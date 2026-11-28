@@ -7,8 +7,8 @@
  * 4. 核心生成参数（上下文自动破除锁定上限 / 最大回复 / 温度）与提示词条目 (`prompts` + `prompt_order`) 开关、排序、增删改与防白改自动落盘。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.24';
-import { STM_NAMESPACE, normalizePresetStudio } from '../core/schema.js?v=0.9.24';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.25';
+import { STM_NAMESPACE, normalizePresetStudio } from '../core/schema.js?v=0.9.25';
 
 export const UNLOCKED_MAX_CONTEXT = 2000000;
 
@@ -2224,19 +2224,24 @@ export function resolveActivePromptOrderBucket(
 
   const list = oaiSettings.prompt_order;
   const pmCharId = promptManager?.activeCharacter?.id;
+  const findBucketByCharId = targetId => {
+    const matches = list.filter(item => item && String(item.character_id) === String(targetId));
+    if (matches.length === 0) return null;
+    return matches.find(item => Array.isArray(item.order) && item.order.length > 0) || matches[0];
+  };
 
   let bucket = null;
   if (pmCharId !== undefined && pmCharId !== null) {
-    bucket = list.find(item => item && String(item.character_id) === String(pmCharId)) || null;
+    bucket = findBucketByCharId(pmCharId);
   }
   if (!bucket) {
-    bucket = list.find(item => item && Number(item.character_id) === 100001) || null;
+    bucket = findBucketByCharId(100001);
   }
   if (!bucket) {
-    bucket = list.find(item => item && Number(item.character_id) === 100000) || null;
+    bucket = findBucketByCharId(100000);
   }
   if (!bucket && list.length > 0) {
-    bucket = list[0];
+    bucket = list.find(item => item && Array.isArray(item.order) && item.order.length > 0) || list[0];
   }
 
   if (!bucket && ensureIfMissing) {
@@ -2688,10 +2693,14 @@ export function deleteCustomPromptEntry(oaiSettings, identifier) {
 // 并兼容读取第三方 `extensions.entryGrouping` 成员列表 / 起止范围两种格式）
 // =============================================================================
 
-function normalizePresetPromptGroupStateInternal(rawState, validPromptIds = null) {
+function normalizePresetPromptGroupStateInternal(
+  rawState,
+  validPromptIds = null,
+  orderedPromptIds = null,
+) {
   const rawGroups = Array.isArray(rawState?.groups) ? rawState.groups : [];
   const seenGroupIds = new Set();
-  const groups = rawGroups
+  let groups = rawGroups
     .filter(g => g && typeof g === 'object' && String(g.id || '').trim())
     .map((g, idx) => ({
       id: String(g.id).trim(),
@@ -2716,6 +2725,36 @@ function normalizePresetPromptGroupStateInternal(rawState, validPromptIds = null
     if (!gid || !validGroupIds.has(gid)) continue;
     if (validPromptIds instanceof Set && !validPromptIds.has(promptId)) continue;
     prompts[promptId] = { groupId: gid };
+  }
+
+  // 按提示词真实发送顺序 (`prompt_order`) 锚定每个分组的先后位置：
+  // 柏宝箱与 entryGrouping 的原始 groups[].order 仅代表作者当初建组先后（常出现「底部」order 排在「顶部」前面），
+  // 必须以组内首条成员在 prompt_order 中的真实下标排序，空分组按原 order 排在末尾。
+  if (Array.isArray(orderedPromptIds) && orderedPromptIds.length > 0 && groups.length > 1) {
+    const posById = new Map();
+    for (let i = 0; i < orderedPromptIds.length; i += 1) {
+      if (!posById.has(orderedPromptIds[i])) {
+        posById.set(orderedPromptIds[i], i);
+      }
+    }
+    const minPosByGroup = new Map();
+    for (const [pid, meta] of Object.entries(prompts)) {
+      const pos = posById.get(pid);
+      if (pos === undefined) continue;
+      const prev = minPosByGroup.get(meta.groupId);
+      if (prev === undefined || pos < prev) {
+        minPosByGroup.set(meta.groupId, pos);
+      }
+    }
+    groups = groups
+      .slice()
+      .sort((a, b) => {
+        const pa = minPosByGroup.has(a.id) ? minPosByGroup.get(a.id) : Number.POSITIVE_INFINITY;
+        const pb = minPosByGroup.has(b.id) ? minPosByGroup.get(b.id) : Number.POSITIVE_INFINITY;
+        if (pa !== pb) return pa - pb;
+        return a.order - b.order;
+      })
+      .map((g, idx) => ({ ...g, order: idx }));
   }
 
   return { groups, prompts };
@@ -2766,6 +2805,7 @@ function parseCompatEntryGroupingToBaiBaiState(entryGrouping, orderedPromptIds =
     return normalizePresetPromptGroupStateInternal(
       { groups: memberGroups, prompts: memberPrompts },
       validSet,
+      orderedPromptIds,
     );
   }
 
@@ -2801,6 +2841,7 @@ function parseCompatEntryGroupingToBaiBaiState(entryGrouping, orderedPromptIds =
     return normalizePresetPromptGroupStateInternal(
       { groups: rangeGroups, prompts: rangePrompts },
       validSet,
+      orderedPromptIds,
     );
   }
 
@@ -2809,7 +2850,7 @@ function parseCompatEntryGroupingToBaiBaiState(entryGrouping, orderedPromptIds =
 
 /**
  * 读取当前预设的提示词分组配置（优先读取柏宝箱 `extensions.baibaiToolkit.presetPromptGroups`，
- * 兼容读取第三方 `extensions.entryGrouping`）。
+ * 兼容读取第三方 `extensions.entryGrouping`），并严格按 `prompt_order` 真实发送位置排序。
  */
 export function readPresetPromptGroups(
   oaiSettings,
@@ -2825,7 +2866,7 @@ export function readPresetPromptGroups(
     null;
 
   if (directRaw && typeof directRaw === 'object') {
-    const normalized = normalizePresetPromptGroupStateInternal(directRaw, validSet);
+    const normalized = normalizePresetPromptGroupStateInternal(directRaw, validSet, orderedIds);
     if (normalized.groups.length > 0) {
       return { ...normalized, source: 'baibai' };
     }
@@ -3029,6 +3070,55 @@ export function movePresetPromptGroupOrder(
   if (idx < 0) return false;
   const nextIdx = direction === 'down' ? idx + 1 : idx - 1;
   if (nextIdx < 0 || nextIdx >= state.groups.length) return false;
+
+  const targetGroup = state.groups[idx];
+  const neighborGroup = state.groups[nextIdx];
+
+  // 若两组均含实际提示词成员，同步在 prompt_order 中整体移动目标分组条目，保持显示顺序与发送顺序 100% 一致
+  const bucket = resolveActivePromptOrderBucket(oaiSettings, { promptManager, ensureIfMissing: false });
+  if (bucket && Array.isArray(bucket.order) && bucket.order.length > 1) {
+    const targetIds = new Set();
+    const neighborIds = new Set();
+    for (const [pid, meta] of Object.entries(state.prompts)) {
+      if (meta?.groupId === targetGroup.id) targetIds.add(pid);
+      else if (meta?.groupId === neighborGroup.id) neighborIds.add(pid);
+    }
+
+    if (targetIds.size > 0 && neighborIds.size > 0) {
+      const extracted = [];
+      const remaining = [];
+      for (const item of bucket.order) {
+        if (item && targetIds.has(item.identifier)) {
+          extracted.push(item);
+        } else {
+          remaining.push(item);
+        }
+      }
+      if (extracted.length > 0) {
+        let insertAt = -1;
+        if (direction === 'down') {
+          for (let i = remaining.length - 1; i >= 0; i -= 1) {
+            if (remaining[i] && neighborIds.has(remaining[i].identifier)) {
+              insertAt = i + 1;
+              break;
+            }
+          }
+        } else {
+          for (let i = 0; i < remaining.length; i += 1) {
+            if (remaining[i] && neighborIds.has(remaining[i].identifier)) {
+              insertAt = i;
+              break;
+            }
+          }
+        }
+        if (insertAt >= 0) {
+          remaining.splice(insertAt, 0, ...extracted);
+          bucket.order.splice(0, bucket.order.length, ...remaining);
+        }
+      }
+    }
+  }
+
   const [moved] = state.groups.splice(idx, 1);
   state.groups.splice(nextIdx, 0, moved);
   state.groups.forEach((g, i) => {

@@ -7,15 +7,15 @@
  * 4. 核心参数调节（上下文快捷档位自动解锁高上限 / 最大回复 / 温度）+ 提示词条目开关、上下微调与内联编辑，350ms 防抖自动落盘。
  */
 
-import { saveExportBlob } from '../core/file-saver.js?v=0.9.24';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.24';
+import { saveExportBlob } from '../core/file-saver.js?v=0.9.25';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.25';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,
   openNativeDrawer,
   toastMessage,
-} from '../shell/host-actions.js?v=0.9.24';
-import { createPresetAssistantPanel } from './preset-assistant.js?v=0.9.24';
+} from '../shell/host-actions.js?v=0.9.25';
+import { createPresetAssistantPanel } from './preset-assistant.js?v=0.9.25';
 import {
   CONTEXT_QUICK_TIERS,
   MAX_TOKENS_QUICK_TIERS,
@@ -63,7 +63,7 @@ import {
   toggleArchivePreset,
   togglePromptEntryEnabled,
   updatePromptEntryFields,
-} from './preset-backend.js?v=0.9.24';
+} from './preset-backend.js?v=0.9.25';
 
 const AUTO_SAVE_DEBOUNCE_MS = 350;
 
@@ -124,7 +124,6 @@ export function createPresetDock({
   let renamingPromptGroupId = '';
   let renamePromptGroupDraft = '';
   let confirmDeletePromptGroupId = '';
-  let ungroupedPromptsCollapsed = false;
 
   // 防白改 & 防跨预设串写自动持久化状态机（绑定修改时刻的目标预设名与快照）
   let saveState = { tone: 'idle', text: '自动保存' };
@@ -996,6 +995,12 @@ export function createPresetDock({
     const wrap = liveRefs.promptListWrap;
     const doc = globalThis.document;
     if (!wrap || !doc) return;
+    const prevBodyScroll = bodyEl ? bodyEl.scrollTop : 0;
+    const prevWrapScroll = wrap.scrollTop || 0;
+    const restorePromptListScroll = () => {
+      if (bodyEl && prevBodyScroll > 0) bodyEl.scrollTop = prevBodyScroll;
+      if (prevWrapScroll > 0) wrap.scrollTop = prevWrapScroll;
+    };
     wrap.replaceChildren();
 
     const ctx = getContext?.();
@@ -1064,7 +1069,6 @@ export function createPresetDock({
         expandAllBtn.type = 'button';
         expandAllBtn.addEventListener('click', () => {
           setAllPresetPromptGroupsCollapsed(oai, false, { fallbackPreset });
-          ungroupedPromptsCollapsed = false;
           scheduleAutoPersist();
           renderPromptListOnly();
         });
@@ -1072,7 +1076,6 @@ export function createPresetDock({
         collapseAllBtn.type = 'button';
         collapseAllBtn.addEventListener('click', () => {
           setAllPresetPromptGroupsCollapsed(oai, true, { fallbackPreset });
-          ungroupedPromptsCollapsed = true;
           scheduleAutoPersist();
           renderPromptListOnly();
         });
@@ -1504,42 +1507,44 @@ export function createPresetDock({
       for (const entry of visibleEntries) {
         wrap.append(buildPromptCard(entry));
       }
+      restorePromptListScroll();
       return;
     }
 
-    // 有分组时：极简细线折叠节 + 整组总控 + 搜索命中自动临时展开
+    // 有分组时：严格沿 prompt_order 真实发送顺序就地交错渲染（未分组条目留原位，分组锚定在其首条成员位置，100% 还原原版 + 柏宝箱顺序）
     const isSearching = Boolean(promptSearchQuery.trim());
+    const visibleIdSet = new Set(visibleEntries.map(e => e.identifier));
+    const groupById = new Map();
+    const groupIndexById = new Map();
     const allByGroup = new Map();
     const visibleByGroup = new Map();
-    for (const g of groupState.groups) {
+    groupState.groups.forEach((g, idx) => {
+      groupById.set(g.id, g);
+      groupIndexById.set(g.id, idx);
       allByGroup.set(g.id, []);
       visibleByGroup.set(g.id, []);
-    }
-    const visibleUngrouped = [];
-    const allUngrouped = [];
+    });
 
     for (const entry of entries) {
       const gid = groupState.prompts[entry.identifier]?.groupId || '';
       if (gid && allByGroup.has(gid)) {
         allByGroup.get(gid).push(entry);
-      } else {
-        allUngrouped.push(entry);
       }
     }
     for (const entry of visibleEntries) {
       const gid = groupState.prompts[entry.identifier]?.groupId || '';
       if (gid && visibleByGroup.has(gid)) {
         visibleByGroup.get(gid).push(entry);
-      } else {
-        visibleUngrouped.push(entry);
       }
     }
 
-    groupState.groups.forEach((group, gIdx) => {
+    const buildGroupSection = (group, gIdx) => {
       const groupAll = allByGroup.get(group.id) || [];
       const groupVisible = visibleByGroup.get(group.id) || [];
-      if (isSearching && groupVisible.length === 0) return;
-      if (promptFilterMode !== 'all' && groupVisible.length === 0 && groupAll.length > 0) return;
+      if (isSearching && groupVisible.length === 0) return null;
+      if (promptFilterMode !== 'all' && groupVisible.length === 0 && groupAll.length > 0) {
+        return null;
+      }
 
       const enabledInGroup = groupAll.filter(e => e.enabled).length;
       const groupOpen = isSearching ? true : !group.collapsed;
@@ -1620,65 +1625,70 @@ export function createPresetDock({
         });
         head.append(toggleHeadBtn);
 
-        const gActions = el('div', 'stm-entry-group-actions');
-        if (groupState.groups.length > 1) {
-          const gUp = el('button', 'stm-prompt-order-btn');
-          gUp.type = 'button';
-          gUp.disabled = gIdx === 0;
-          gUp.title = '分组上移';
-          gUp.innerHTML = svgMarkup('arrowup');
-          gUp.addEventListener('click', evt => {
-            evt.stopPropagation();
-            if (movePresetPromptGroupOrder(oai, group.id, 'up', { fallbackPreset })) {
-              scheduleAutoPersist();
-              renderPromptListOnly();
-            }
-          });
-          const gDown = el('button', 'stm-prompt-order-btn');
-          gDown.type = 'button';
-          gDown.disabled = gIdx >= groupState.groups.length - 1;
-          gDown.title = '分组下移';
-          gDown.innerHTML = svgMarkup('arrowdown');
-          gDown.addEventListener('click', evt => {
-            evt.stopPropagation();
-            if (movePresetPromptGroupOrder(oai, group.id, 'down', { fallbackPreset })) {
-              scheduleAutoPersist();
-              renderPromptListOnly();
-            }
-          });
-          gActions.append(gUp, gDown);
-        }
-
-        const renameBtn = el('button', 'stm-ghost-link', '改名');
-        renameBtn.type = 'button';
-        renameBtn.addEventListener('click', evt => {
-          evt.stopPropagation();
-          confirmDeletePromptGroupId = '';
-          renamingPromptGroupId = group.id;
-          renamePromptGroupDraft = group.name;
-          renderPromptListOnly();
-        });
-
-        const isConfirmDel = confirmDeletePromptGroupId === group.id;
-        const delBtn = el('button', `stm-ghost-link${isConfirmDel ? ' is-danger' : ''}`, isConfirmDel ? '确认解散?' : '解散');
-        delBtn.type = 'button';
-        delBtn.title = '仅解散分组，组内提示词条目全部保留并回到未分组';
-        delBtn.addEventListener('click', evt => {
-          evt.stopPropagation();
-          if (!isConfirmDel) {
-            confirmDeletePromptGroupId = group.id;
-            renderPromptListOnly();
-            return;
+        // 方案 A：日常浏览保持分组行清爽防误触，仅点开顶部「分组」管理态时显示上移/下移/改名/解散
+        if (promptGroupManageOpen) {
+          const gActions = el('div', 'stm-entry-group-actions');
+          if (groupState.groups.length > 1) {
+            const gUp = el('button', 'stm-prompt-order-btn');
+            gUp.type = 'button';
+            gUp.disabled = gIdx === 0;
+            gUp.title = '将整组条目在发送顺序中上移';
+            gUp.innerHTML = svgMarkup('arrowup');
+            gUp.addEventListener('click', evt => {
+              evt.stopPropagation();
+              if (movePresetPromptGroupOrder(oai, group.id, 'up', { fallbackPreset })) {
+                void syncHostPromptManagerAndSettings({ getContext, immediateRender: true });
+                scheduleAutoPersist();
+                renderPromptListOnly();
+              }
+            });
+            const gDown = el('button', 'stm-prompt-order-btn');
+            gDown.type = 'button';
+            gDown.disabled = gIdx >= groupState.groups.length - 1;
+            gDown.title = '将整组条目在发送顺序中下移';
+            gDown.innerHTML = svgMarkup('arrowdown');
+            gDown.addEventListener('click', evt => {
+              evt.stopPropagation();
+              if (movePresetPromptGroupOrder(oai, group.id, 'down', { fallbackPreset })) {
+                void syncHostPromptManagerAndSettings({ getContext, immediateRender: true });
+                scheduleAutoPersist();
+                renderPromptListOnly();
+              }
+            });
+            gActions.append(gUp, gDown);
           }
-          deletePresetPromptGroup(oai, group.id, { fallbackPreset });
-          confirmDeletePromptGroupId = '';
-          scheduleAutoPersist();
-          toastMessage(`已解散分组「${group.name}」，条目已保留`, 'info');
-          renderPromptListOnly();
-        });
 
-        gActions.append(renameBtn, delBtn);
-        head.append(gActions);
+          const renameBtn = el('button', 'stm-ghost-link', '改名');
+          renameBtn.type = 'button';
+          renameBtn.addEventListener('click', evt => {
+            evt.stopPropagation();
+            confirmDeletePromptGroupId = '';
+            renamingPromptGroupId = group.id;
+            renamePromptGroupDraft = group.name;
+            renderPromptListOnly();
+          });
+
+          const isConfirmDel = confirmDeletePromptGroupId === group.id;
+          const delBtn = el('button', `stm-ghost-link${isConfirmDel ? ' is-danger' : ''}`, isConfirmDel ? '确认解散?' : '解散');
+          delBtn.type = 'button';
+          delBtn.title = '仅解散分组，组内提示词条目全部保留并回到原发送位置';
+          delBtn.addEventListener('click', evt => {
+            evt.stopPropagation();
+            if (!isConfirmDel) {
+              confirmDeletePromptGroupId = group.id;
+              renderPromptListOnly();
+              return;
+            }
+            deletePresetPromptGroup(oai, group.id, { fallbackPreset });
+            confirmDeletePromptGroupId = '';
+            scheduleAutoPersist();
+            toastMessage(`已解散分组「${group.name}」，条目已保留`, 'info');
+            renderPromptListOnly();
+          });
+
+          gActions.append(renameBtn, delBtn);
+          head.append(gActions);
+        }
       }
 
       sec.append(head);
@@ -1697,37 +1707,33 @@ export function createPresetDock({
         sec.append(body);
       }
 
-      wrap.append(sec);
-    });
+      return sec;
+    };
 
-    if (visibleUngrouped.length > 0) {
-      const enabledUngrouped = allUngrouped.filter(e => e.enabled).length;
-      const unOpen = isSearching ? true : !ungroupedPromptsCollapsed;
-      const unSec = el('div', `stm-entry-group-section is-ungrouped${unOpen ? ' is-open' : ''}`);
-      const unHead = el('div', 'stm-entry-group-head');
-      const unToggle = el('button', 'stm-entry-group-toggle');
-      unToggle.type = 'button';
-      unToggle.setAttribute('aria-expanded', String(unOpen));
-      unToggle.append(
-        createIconNode(doc, 'chevron', 'stm-entry-group-chevron'),
-        el('span', 'stm-entry-group-title', '未分组'),
-        el('span', 'stm-entry-group-count', `${enabledUngrouped}/${allUngrouped.length}`),
-      );
-      unToggle.addEventListener('click', () => {
-        ungroupedPromptsCollapsed = !ungroupedPromptsCollapsed;
-        renderPromptListOnly();
-      });
-      unHead.append(unToggle);
-      unSec.append(unHead);
-      if (unOpen) {
-        const unBody = el('div', 'stm-entry-group-body');
-        for (const entry of visibleUngrouped) {
-          unBody.append(buildPromptCard(entry));
-        }
-        unSec.append(unBody);
+    const renderedGroupIds = new Set();
+    for (const entry of entries) {
+      const gid = groupState.prompts[entry.identifier]?.groupId || '';
+      if (gid && groupById.has(gid)) {
+        if (renderedGroupIds.has(gid)) continue;
+        renderedGroupIds.add(gid);
+        const sec = buildGroupSection(groupById.get(gid), groupIndexById.get(gid));
+        if (sec) wrap.append(sec);
+      } else if (visibleIdSet.has(entry.identifier)) {
+        wrap.append(buildPromptCard(entry));
       }
-      wrap.append(unSec);
     }
+
+    // 暂无成员的空分组（如刚新建的分组）排在末尾便于继续整理
+    if (!isSearching) {
+      for (const group of groupState.groups) {
+        if (renderedGroupIds.has(group.id)) continue;
+        renderedGroupIds.add(group.id);
+        const sec = buildGroupSection(group, groupIndexById.get(group.id));
+        if (sec) wrap.append(sec);
+      }
+    }
+
+    restorePromptListScroll();
   }
 
   // ===========================================================================
@@ -2533,9 +2539,19 @@ export function createPresetDock({
     confirmDeletePromptId = '';
     renamingPresetName = '';
 
+    const beforePrimeCharId = readOrderedPromptEntries(
+      getContext?.()?.chatCompletionSettings || {},
+    ).characterId;
     void primeHostOpenAiModule().then(mod => {
       if (mod && isOpen) {
-        refreshPromptCounterHeader();
+        const afterPrimeCharId = readOrderedPromptEntries(
+          getContext?.()?.chatCompletionSettings || {},
+        ).characterId;
+        if (afterPrimeCharId !== beforePrimeCharId) {
+          renderPromptListOnly();
+        } else {
+          refreshPromptCounterHeader();
+        }
       }
     });
 

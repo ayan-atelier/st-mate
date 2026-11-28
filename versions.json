@@ -1,8 +1,15 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "0.9.24",
+  "latest": "0.9.25",
   "releases": [
+    {
+      "version": "0.9.25",
+      "branch": "release-0.9.25",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "修复兼容柏宝箱（baibaiToolkit）与第三方 entryGrouping 预设分组时按建组顺序排序导致「尾部/底部」跑到上方的问题：全面改按提示词真实发送顺序（prompt_order）就地交错渲染分组与未分组条目；分组行日常浏览保持清爽防误触（仅保留总开关/名称/计数），点开顶部「分组」进入整理态再展示上移/下移/改名/解散，且上下移动分组同步带动整组条目在发送顺序中整体移动；补充展开分组滚动位保护与首次打开预设馆异步宿主槽位对齐。"
+    },
     {
       "version": "0.9.24",
       "branch": "release-0.9.24",

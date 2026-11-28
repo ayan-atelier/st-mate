@@ -11467,13 +11467,28 @@ test('preset BaiBai-compat grouping & worldbook grouping: 柏宝箱双向兼容�
     renamePresetPromptGroup(oai, createdG.group.id, '界面与状态栏');
     assert.equal(movePresetPromptGroupOrder(oai, createdG.group.id, 'up'), true);
     assert.equal(readPresetPromptGroups(oai).groups[0].name, '界面与状态栏');
+    assert.deepEqual(
+      oai.prompt_order[0].order.map(x => x.identifier),
+      ['main', 'status_bar', 'style_a', 'style_b'],
+      '分组上移应同步调整 prompt_order 真实发送顺序',
+    );
     assert.deepEqual(oai.extensions.baibaiToolkit.presetPromptFavorites, ['style_a'], '严禁破坏柏宝箱其他子字段');
     assert.deepEqual(oai.extensions.otherPlugin, { keepMe: 42 }, '严禁破坏其他插件扩展字段');
 
     // 验证兼容读取第三方 extensions.entryGrouping（成员列表与起止范围两种格式）
     const legacyRangeOai = {
       prompts: structuredClone(oai.prompts),
-      prompt_order: structuredClone(oai.prompt_order),
+      prompt_order: [
+        {
+          character_id: 100001,
+          order: [
+            { identifier: 'main', enabled: true },
+            { identifier: 'style_a', enabled: true },
+            { identifier: 'style_b', enabled: true },
+            { identifier: 'status_bar', enabled: false },
+          ],
+        },
+      ],
       extensions: {
         entryGrouping: [
           { id: 'r1', name: '区间组', startIdentifier: 'style_a', endIdentifier: 'status_bar', mode: 'inclusive' },
@@ -12880,5 +12895,173 @@ test('bookshelf appearance customization: 书架外观归一化与伴侣「角�
     if (prevBsHandle) registry.modules.set('yantai-bookshelf', prevBsHandle);
     else registry.modules.delete('yantai-bookshelf');
     globalThis.document = prevDoc;
+  }
+});
+
+test('preset prompt groups follow real prompt_order & Scheme A clean header: 按真实发送顺序就地交错排布分组与未分组条目', async () => {
+  const {
+    readPresetPromptGroups,
+    movePresetPromptGroupOrder,
+  } = await import('../src/modules/preset-backend.js');
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const { doc, win } = createMiniDomHarness();
+  globalThis.document = doc;
+  globalThis.window = win;
+
+  try {
+    // 复现真实社区重型预设（如万象/幻象/哭包）：柏宝箱 groups[].order 是建组先后（「尾部」order=0 竟在「头部」order=2 之前），
+    // 且分组之间穿插未分组分隔条/占位槽。
+    const oai = {
+      preset_settings_openai: '万象测试预设',
+      prompts: [
+        { identifier: 'u_top', name: '顶部未分组', role: 'system', content: 'u0' },
+        { identifier: 'h1', name: '头部一', role: 'system', content: 'h1' },
+        { identifier: 'h2', name: '头部二', role: 'system', content: 'h2' },
+        { identifier: 'u_mid', name: '中间分隔条', role: 'system', content: 'um' },
+        { identifier: 'm1', name: '材料一', role: 'system', content: 'm1' },
+        { identifier: 'm2', name: '材料二', role: 'system', content: 'm2' },
+        { identifier: 't1', name: '尾部一', role: 'system', content: 't1' },
+        { identifier: 't2', name: '尾部二', role: 'system', content: 't2' },
+        { identifier: 'u_end', name: '末尾未分组', role: 'system', content: 'ue' },
+      ],
+      prompt_order: [
+        {
+          character_id: 100001,
+          order: [
+            { identifier: 'u_top', enabled: true },
+            { identifier: 'h1', enabled: true },
+            { identifier: 'h2', enabled: false },
+            { identifier: 'u_mid', enabled: true },
+            { identifier: 'm1', enabled: true },
+            { identifier: 'm2', enabled: true },
+            { identifier: 't1', enabled: false },
+            { identifier: 't2', enabled: true },
+            { identifier: 'u_end', enabled: true },
+          ],
+        },
+      ],
+      extensions: {
+        baibaiToolkit: {
+          presetPromptGroups: {
+            groups: [
+              { id: 'g_tail', name: '尾部', order: 0, collapsed: true, enabled: true },
+              { id: 'g_mid', name: '材料区', order: 1, collapsed: true, enabled: true },
+              { id: 'g_head', name: '头部', order: 2, collapsed: true, enabled: true },
+              { id: 'g_empty', name: '空分组', order: 3, collapsed: false, enabled: true },
+            ],
+            prompts: {
+              h1: { groupId: 'g_head' },
+              h2: { groupId: 'g_head' },
+              m1: { groupId: 'g_mid' },
+              m2: { groupId: 'g_mid' },
+              t1: { groupId: 'g_tail' },
+              t2: { groupId: 'g_tail' },
+            },
+          },
+        },
+      },
+    };
+
+    // 1. readPresetPromptGroups 必须严格按 prompt_order 锚定排序：头部 -> 材料区 -> 尾部 -> 空分组
+    const state = readPresetPromptGroups(oai);
+    assert.deepEqual(
+      state.groups.map(g => g.name),
+      ['头部', '材料区', '尾部', '空分组'],
+      '分组必须按组内首条成员在 prompt_order 中的真实发送位置排序，空分组在末尾',
+    );
+
+    // 2. Preset Dock DOM 必须按真实发送顺序就地交错渲染：顶部未分组 -> 头部组 -> 中间分隔条 -> 材料区组 -> 尾部组 -> 末尾未分组 -> 空分组
+    const ctx = {
+      characterId: 0,
+      groupId: null,
+      characters: [{ avatar: 'c1.png', name: '清砚', data: { extensions: {} } }],
+      chat: [{ is_user: false, mes: '开场' }],
+      chatMetadata: {},
+      extensionSettings: { st_mate: {} },
+      chatCompletionSettings: oai,
+      saveSettingsDebounced() {},
+      getPresetManager: () => ({
+        getPresetList: () => ({ presets: [oai], preset_names: { 万象测试预设: 0 } }),
+        getSelectedPresetName: () => '万象测试预设',
+      }),
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+    const dock = createPresetDock({ getContext: () => ctx, store });
+    dock.open();
+    const dockEl = doc.getElementById('stm-preset-dock');
+    const promptListEl = dockEl.querySelector('.stm-prompt-list');
+
+    const childSummary = promptListEl.children.map(child => {
+      if (child.classList.contains('stm-entry-group-section')) {
+        return `G:${child.querySelector('.stm-entry-group-title')?.textContent}`;
+      }
+      if (child.classList.contains('stm-prompt-card')) {
+        return `P:${child.querySelector('.stm-prompt-name')?.textContent}`;
+      }
+      return child.className;
+    });
+    assert.deepEqual(
+      childSummary,
+      ['P:顶部未分组', 'G:头部', 'P:中间分隔条', 'G:材料区', 'G:尾部', 'P:末尾未分组', 'G:空分组'],
+      '分组与未分组条目必须严格沿 prompt_order 发送顺序就地交错呈现',
+    );
+
+    // 3. 方案 A：日常浏览态隐藏分组行上的 ↑ ↓ 改名 解散，点开顶部「分组」管理态后再显示
+    assert.equal(
+      dockEl.querySelectorAll('.stm-entry-group-actions').length,
+      0,
+      '未进入分组管理态时，分组行只保留总开关/名称/计数，隐藏管理按钮防误触',
+    );
+    dockEl.querySelector('.stm-prompt-group-btn').click();
+    assert.equal(
+      dockEl.querySelectorAll('.stm-entry-group-actions').length,
+      4,
+      '点开「分组」进入整理态后展示各组 ↑ ↓ 改名 解散操作区',
+    );
+    dock.destroy();
+
+    // 4. 点上移/下移同步带动该组条目在 prompt_order 中整体移动，保证显示与真实发送顺序始终一致
+    assert.equal(movePresetPromptGroupOrder(oai, 'g_tail', 'up'), true);
+    assert.deepEqual(
+      oai.prompt_order[0].order.map(x => x.identifier),
+      ['u_top', 'h1', 'h2', 'u_mid', 't1', 't2', 'm1', 'm2', 'u_end'],
+      '分组上移同步将该组全部成员整体移到相邻前一组之前',
+    );
+    assert.deepEqual(
+      readPresetPromptGroups(oai).groups.map(g => g.name),
+      ['头部', '尾部', '材料区', '空分组'],
+    );
+
+    // 5. 第三方 entryGrouping 乱序声明（底部排在顶部前）同样按 prompt_order 真实位置排布
+    const egOai = {
+      prompts: structuredClone(oai.prompts),
+      prompt_order: [
+        {
+          character_id: 100001,
+          order: [
+            { identifier: 'h1', enabled: true },
+            { identifier: 'm1', enabled: true },
+            { identifier: 't1', enabled: true },
+          ],
+        },
+      ],
+      extensions: {
+        entryGrouping: [
+          { id: 'eg_tail', name: '底部', memberIdentifiers: ['t1'] },
+          { id: 'eg_head', name: '顶部', memberIdentifiers: ['h1'] },
+        ],
+      },
+    };
+    assert.deepEqual(
+      readPresetPromptGroups(egOai).groups.map(g => g.name),
+      ['顶部', '底部'],
+      'entryGrouping 乱序数组也应按真实发送位置排布',
+    );
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
   }
 });
