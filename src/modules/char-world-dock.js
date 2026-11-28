@@ -7,15 +7,15 @@
  * 4. Tab 2「清爽世界书」：四源生效聚合、未启用世界书强预警一键绑定、预设世界书槽位双关自检修复、人话蓝绿灯切换、绿灯空词预警、中英文逗号关键词解析与 300ms 防串书自动落盘。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.22';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.22';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.23';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.23';
 import {
   closeAllNativeDrawers,
   openNativeDrawer,
   resolveAssetHref,
   returnToHomeScreen,
   toastMessage,
-} from '../shell/host-actions.js?v=0.9.22';
+} from '../shell/host-actions.js?v=0.9.23';
 import {
   formatSubtleImportTime,
   getBoundPresetForEntity,
@@ -23,7 +23,7 @@ import {
   primeHostOpenAiModule,
   selectHostPresetByName,
   setBoundPresetForEntity,
-} from './preset-backend.js?v=0.9.22';
+} from './preset-backend.js?v=0.9.23';
 import {
   CHAR_PROFILE_AUTO_SAVE_MS,
   WI_DEPTH_ROLE_OPTIONS,
@@ -81,7 +81,7 @@ import {
   updateWorldInfoBookEntry,
   uploadCharacterGalleryFiles,
   writeCharacterCoverGallery,
-} from './char-world-backend.js?v=0.9.22';
+} from './char-world-backend.js?v=0.9.23';
 
 const CORE_FIELD_DEFS = Object.freeze([
   {
@@ -141,6 +141,8 @@ export function createCharWorldDock({
   let lastOpenedAt = 0;
   let boundsRaf = 0;
   let internalBusy = false;
+  let pointerInsideDown = false;
+  let pendingRefreshAfterPointerUp = false;
 
   // 角色档案局部交互状态
   let lastEntityKey = '';
@@ -4095,7 +4097,17 @@ export function createCharWorldDock({
     if (!bodyEl) return;
     const prevTop = bodyEl.scrollTop;
     renderBody();
-    bodyEl.scrollTop = prevTop;
+    if (prevTop > 0) {
+      bodyEl.scrollTop = prevTop;
+      const req = globalThis.requestAnimationFrame;
+      if (typeof req === 'function') {
+        req(() => {
+          if (isOpen && bodyEl && !pointerInsideDown) {
+            bodyEl.scrollTop = prevTop;
+          }
+        });
+      }
+    }
   }
 
   function ensureDom() {
@@ -4123,13 +4135,16 @@ export function createCharWorldDock({
     if (cleanups.length === 0) {
       const onDocPointerDown = evt => {
         if (!isOpen || !dockEl) return;
-        if (Date.now() - lastOpenedAt < 120) return;
         const target = evt.target;
         const elTarget =
           target && typeof target.closest === 'function' ? target : target?.parentElement;
+        if (elTarget && dockEl.contains(elTarget)) {
+          pointerInsideDown = true;
+          return;
+        }
+        if (Date.now() - lastOpenedAt < 120) return;
         if (!elTarget || typeof elTarget.closest !== 'function') return;
         if (
-          dockEl.contains(elTarget) ||
           elTarget.closest(
             '.stm-topbar-identity, #rightNavHolder > .drawer-toggle, #WI-SP-button > .drawer-toggle',
           ) ||
@@ -4138,6 +4153,16 @@ export function createCharWorldDock({
           return;
         }
         close();
+      };
+      const onDocPointerUp = () => {
+        if (!pointerInsideDown) return;
+        pointerInsideDown = false;
+        if (pendingRefreshAfterPointerUp && isOpen) {
+          pendingRefreshAfterPointerUp = false;
+          setTimeout(() => {
+            if (isOpen && !pointerInsideDown) refresh();
+          }, 0);
+        }
       };
 
       const onDocKeyDown = evt => {
@@ -4166,10 +4191,14 @@ export function createCharWorldDock({
       };
 
       doc.addEventListener('pointerdown', onDocPointerDown, true);
+      doc.addEventListener('pointerup', onDocPointerUp, true);
+      doc.addEventListener('pointercancel', onDocPointerUp, true);
       doc.addEventListener('keydown', onDocKeyDown, true);
       globalThis.addEventListener?.('resize', scheduleSheldBounds, { passive: true });
       cleanups.push(
         () => doc.removeEventListener('pointerdown', onDocPointerDown, true),
+        () => doc.removeEventListener('pointerup', onDocPointerUp, true),
+        () => doc.removeEventListener('pointercancel', onDocPointerUp, true),
         () => doc.removeEventListener('keydown', onDocKeyDown, true),
         () => globalThis.removeEventListener?.('resize', scheduleSheldBounds),
       );
@@ -4319,6 +4348,8 @@ export function createCharWorldDock({
     exportMenuOpen = false;
     coverStudioOpen = false;
     confirmDeleteEntryUid = null;
+    pointerInsideDown = false;
+    pendingRefreshAfterPointerUp = false;
     if (dockEl) {
       dockEl.hidden = true;
     }
@@ -4445,6 +4476,11 @@ export function createCharWorldDock({
       curSessionKey === lastChatSessionKey
     ) {
       renderHeader();
+      return;
+    }
+
+    if (pointerInsideDown) {
+      pendingRefreshAfterPointerUp = true;
       return;
     }
 

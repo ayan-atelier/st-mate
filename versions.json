@@ -1,8 +1,15 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "0.9.22",
+  "latest": "0.9.23",
   "releases": [
+    {
+      "version": "0.9.23",
+      "branch": "release-0.9.23",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "修复电脑端（含 Vivaldi / Chrome 等浏览器）在酒馆后台或第三方扩展频繁触发 SETTINGS_UPDATED 时，预设馆（以及 API 工作台、Aa 排版、角色档案/世界书抽屉）无故全量重建 DOM 导致滚动条自动弹回顶部、拖滑块脱手的问题：新增状态签名比对（数据未变零重建）、按住滑块拖动期防打断暂缓刷新与双帧滚动位恢复。"
+    },
     {
       "version": "0.9.22",
       "branch": "release-0.9.22",

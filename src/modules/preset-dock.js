@@ -7,15 +7,15 @@
  * 4. 核心参数调节（上下文快捷档位自动解锁高上限 / 最大回复 / 温度）+ 提示词条目开关、上下微调与内联编辑，350ms 防抖自动落盘。
  */
 
-import { saveExportBlob } from '../core/file-saver.js?v=0.9.22';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.22';
+import { saveExportBlob } from '../core/file-saver.js?v=0.9.23';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.23';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,
   openNativeDrawer,
   toastMessage,
-} from '../shell/host-actions.js?v=0.9.22';
-import { createPresetAssistantPanel } from './preset-assistant.js?v=0.9.22';
+} from '../shell/host-actions.js?v=0.9.23';
+import { createPresetAssistantPanel } from './preset-assistant.js?v=0.9.23';
 import {
   CONTEXT_QUICK_TIERS,
   MAX_TOKENS_QUICK_TIERS,
@@ -63,7 +63,7 @@ import {
   toggleArchivePreset,
   togglePromptEntryEnabled,
   updatePromptEntryFields,
-} from './preset-backend.js?v=0.9.22';
+} from './preset-backend.js?v=0.9.23';
 
 const AUTO_SAVE_DEBOUNCE_MS = 350;
 
@@ -129,6 +129,9 @@ export function createPresetDock({
   // 防白改 & 防跨预设串写自动持久化状态机（绑定修改时刻的目标预设名与快照）
   let saveState = { tone: 'idle', text: '自动保存' };
   let lastRenderedActivePreset = '';
+  let lastRenderedSignature = '';
+  let pointerInsideDown = false;
+  let pendingRefreshAfterPointerUp = false;
   let internalBusy = false;
 
   // 局部刷新 DOM 引用（杜绝打字或拖滑杆时销毁重建焦点节点）
@@ -335,6 +338,41 @@ export function createPresetDock({
     store.update({ presetStudio: nextPresetStudio }, { silent });
   }
 
+  function buildRefreshSignature(doc = globalThis.document) {
+    const ctx = getContext?.();
+    const hostState = getHostPresetState({ getContext, doc });
+    const ps = store.get().presetStudio || {};
+    const entityKey = getEntityBindingKey(ctx) || '';
+    const boundPreset = entityKey ? getBoundPresetForEntity(ps, entityKey) : '';
+    const oai = ctx?.chatCompletionSettings || {};
+    const gp = readGenerationParams(oai);
+    const stats = computePresetTextStats(oai);
+    const archived = Array.isArray(ps.archivedPresets) ? ps.archivedPresets.join('\u0002') : '';
+    const bindingsSig =
+      ps.charBindings && typeof ps.charBindings === 'object'
+        ? Object.entries(ps.charBindings)
+            .sort(([a], [b]) => a.localeCompare(b))
+            .map(([k, v]) => `${k}=${v}`)
+            .join('\u0002')
+        : '';
+    return [
+      hostState.activePreset || '',
+      hostState.isGuiPreset ? '1' : '0',
+      (hostState.presetNames || []).join('\u0001'),
+      entityKey,
+      boundPreset || '',
+      ps.defaultPreset || '',
+      archived,
+      bindingsSig,
+      `${gp.maxContext}:${gp.maxTokens}:${gp.temperature}:${gp.streaming ? 1 : 0}`,
+      `${stats.enabledCount}/${stats.totalCount}:${stats.signature}`,
+      assistantOpen ? '1' : '0',
+      activeVaultTab,
+      vaultListCollapsed ? '1' : '0',
+      paramsExpanded ? '1' : '0',
+    ].join('\u0003');
+  }
+
   function renderBodyPreservingVaultScroll() {
     const bodyScroll = bodyEl ? bodyEl.scrollTop : 0;
     const presetScroll = liveRefs.presetListWrap ? liveRefs.presetListWrap.scrollTop : 0;
@@ -342,11 +380,24 @@ export function createPresetDock({
     const promptScroll = liveRefs.promptListWrap ? liveRefs.promptListWrap.scrollTop : 0;
     const astLogScroll = assistantOpen ? assistantPanel.getScrollTop() : 0;
     renderBody();
-    if (bodyEl) bodyEl.scrollTop = bodyScroll;
-    if (liveRefs.presetListWrap) liveRefs.presetListWrap.scrollTop = presetScroll;
-    if (liveRefs.bindCharListWrap) liveRefs.bindCharListWrap.scrollTop = bindScroll;
-    if (liveRefs.promptListWrap) liveRefs.promptListWrap.scrollTop = promptScroll;
-    if (assistantOpen) assistantPanel.setScrollTop(astLogScroll);
+    const restoreScrolls = () => {
+      if (bodyEl && bodyScroll > 0) bodyEl.scrollTop = bodyScroll;
+      if (liveRefs.presetListWrap && presetScroll > 0) liveRefs.presetListWrap.scrollTop = presetScroll;
+      if (liveRefs.bindCharListWrap && bindScroll > 0) liveRefs.bindCharListWrap.scrollTop = bindScroll;
+      if (liveRefs.promptListWrap && promptScroll > 0) liveRefs.promptListWrap.scrollTop = promptScroll;
+      if (assistantOpen && astLogScroll > 0) assistantPanel.setScrollTop(astLogScroll);
+    };
+    restoreScrolls();
+    if (bodyScroll > 0 || presetScroll > 0 || bindScroll > 0 || promptScroll > 0) {
+      const req = globalThis.requestAnimationFrame;
+      if (typeof req === 'function') {
+        req(() => {
+          if (isOpen && !pointerInsideDown) {
+            restoreScrolls();
+          }
+        });
+      }
+    }
   }
 
   // ===========================================================================
@@ -2344,6 +2395,7 @@ export function createPresetDock({
     secPrompts.append(footerBar);
 
     bodyEl.append(secPrompts);
+    lastRenderedSignature = buildRefreshSignature(doc);
   }
 
   function ensureDom() {
@@ -2406,18 +2458,31 @@ export function createPresetDock({
     if (cleanups.length === 0) {
       const onDocPointerDown = evt => {
         if (!isOpen || !dockEl) return;
-        if (Date.now() - lastOpenedAt < 120) return;
         const target = evt.target;
         const elTarget =
           target && typeof target.closest === 'function' ? target : target?.parentElement;
+        if (elTarget && dockEl.contains(elTarget)) {
+          pointerInsideDown = true;
+          return;
+        }
+        if (Date.now() - lastOpenedAt < 120) return;
         if (!elTarget || typeof elTarget.closest !== 'function') return;
-        if (
-          dockEl.contains(elTarget) ||
-          elTarget.closest('.stm-topbar-preset, #ai-config-button > .drawer-toggle')
-        ) {
+        if (elTarget.closest('.stm-topbar-preset, #ai-config-button > .drawer-toggle')) {
           return;
         }
         close();
+      };
+      const onDocPointerUp = () => {
+        if (!pointerInsideDown) return;
+        pointerInsideDown = false;
+        if (pendingRefreshAfterPointerUp && isOpen) {
+          pendingRefreshAfterPointerUp = false;
+          setTimeout(() => {
+            if (isOpen && !pointerInsideDown) {
+              refresh();
+            }
+          }, 0);
+        }
       };
       const onDocKeyDown = evt => {
         if (isOpen && evt.key === 'Escape') {
@@ -2431,10 +2496,14 @@ export function createPresetDock({
         }
       };
       doc.addEventListener('pointerdown', onDocPointerDown, true);
+      doc.addEventListener('pointerup', onDocPointerUp, true);
+      doc.addEventListener('pointercancel', onDocPointerUp, true);
       doc.addEventListener('keydown', onDocKeyDown, true);
       globalThis.addEventListener?.('resize', scheduleSheldBounds, { passive: true });
       cleanups.push(
         () => doc.removeEventListener('pointerdown', onDocPointerDown, true),
+        () => doc.removeEventListener('pointerup', onDocPointerUp, true),
+        () => doc.removeEventListener('pointercancel', onDocPointerUp, true),
         () => doc.removeEventListener('keydown', onDocKeyDown, true),
         () => globalThis.removeEventListener?.('resize', scheduleSheldBounds),
       );
@@ -2489,6 +2558,8 @@ export function createPresetDock({
     if (!isOpen) return;
     void flushPendingPersistIfAny();
     isOpen = false;
+    pointerInsideDown = false;
+    pendingRefreshAfterPointerUp = false;
     renamingPresetName = '';
     confirmDeletePresetName = '';
     confirmDeletePromptId = '';
@@ -2556,7 +2627,19 @@ export function createPresetDock({
       return;
     }
 
-    renderBody();
+    // 状态签名未变时零 DOM 重建：彻底杜绝酒馆或第三方扩展高频触发 SETTINGS_UPDATED 导致预设列表滚动条弹回顶部或拖滑块脱手！
+    const nextSig = buildRefreshSignature(doc);
+    if (nextSig === lastRenderedSignature) {
+      return;
+    }
+
+    // 用户正按住鼠标拖动滑块或操作面板期间暂缓销毁重建，待松手后无感补刷并保留滚动位
+    if (pointerInsideDown) {
+      pendingRefreshAfterPointerUp = true;
+      return;
+    }
+
+    renderBodyPreservingVaultScroll();
   }
 
   function destroy() {

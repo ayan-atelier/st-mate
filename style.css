@@ -6067,7 +6067,7 @@ body.stm-shell-active.stm-pure-reading .stm-preset-dock {
   padding: 2px;
   border-radius: 9px;
   border: 1px solid rgba(128, 128, 128, 0.16);
-  background: rgba(0, 0, 0, 0.1);
+  background: var(--stm-sub-bg);
 }
 
 .stm-preset-empty-note {

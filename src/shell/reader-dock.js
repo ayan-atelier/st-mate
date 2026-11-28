@@ -7,17 +7,18 @@
  * 4. 其它：字体切换 · 隐去头像 · 无框书页 · 右滑重Roll开关（直连酒馆底层 power_user.gestures）
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.22';
-import { svgMarkup } from '../core/icons.js?v=0.9.22';
-import { hexLuminance, sanitizeAssetUrl, sanitizeHexColor } from '../core/schema.js?v=0.9.22';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.23';
+import { svgMarkup } from '../core/icons.js?v=0.9.23';
+import { hexLuminance, sanitizeAssetUrl, sanitizeHexColor } from '../core/schema.js?v=0.9.23';
 import {
   closeAllNativeDrawers,
+  getCurrentEntityMeta,
   getSwipeGesturesEnabled,
   setSwipeGesturesEnabled,
   toastMessage,
   uploadBackgroundAsset,
-} from './host-actions.js?v=0.9.22';
-import { openImageCropDialog } from './image-cropper.js?v=0.9.22';
+} from './host-actions.js?v=0.9.23';
+import { openImageCropDialog } from './image-cropper.js?v=0.9.23';
 
 const FONT_OPTIONS = Object.freeze([
   { id: 'default', shortLabel: '默认', label: '跟随原美化' },
@@ -318,6 +319,9 @@ export function createReaderDock({ getContext, store, onPreviewAtmosphere, onOpe
   let busyUploading = false;
   let previewRaf = 0;
   let boundsRaf = 0;
+  let lastRenderedSignature = '';
+  let pointerInsideDown = false;
+  let pendingRefreshAfterPointerUp = false;
   const cleanups = [];
 
   function el(tag, className = '', text = '') {
@@ -1327,6 +1331,38 @@ export function createReaderDock({ getContext, store, onPreviewAtmosphere, onOpe
     }
 
     bodyEl.append(secOther);
+    lastRenderedSignature = buildRefreshSignature();
+  }
+
+  function buildRefreshSignature() {
+    const s = store.get();
+    const ctx = getContext?.();
+    const entity = getCurrentEntityMeta(ctx);
+    return [
+      JSON.stringify(s.vibe || {}),
+      entity?.active ? `${entity.name || ''}|${entity.thumbUrl || ''}` : '',
+      fontDrawerOpen ? '1' : '0',
+      styleTrayMode,
+      manualPaletteTone,
+      showUrlInput ? '1' : '0',
+      busyUploading ? '1' : '0',
+    ].join('\u0003');
+  }
+
+  function renderBodyPreservingScroll() {
+    const prevTop = bodyEl ? bodyEl.scrollTop : 0;
+    renderBody();
+    if (bodyEl && prevTop > 0) {
+      bodyEl.scrollTop = prevTop;
+      const req = globalThis.requestAnimationFrame;
+      if (typeof req === 'function') {
+        req(() => {
+          if (isOpen && bodyEl && !pointerInsideDown) {
+            bodyEl.scrollTop = prevTop;
+          }
+        });
+      }
+    }
   }
 
   function ensureDom() {
@@ -1365,13 +1401,16 @@ export function createReaderDock({ getContext, store, onPreviewAtmosphere, onOpe
     if (cleanups.length === 0) {
       const onDocPointerDown = evt => {
         if (!isOpen || !dockEl) return;
-        if (Date.now() - lastOpenedAt < 120) return;
         const target = evt.target;
         const elTarget =
           target && typeof target.closest === 'function' ? target : target?.parentElement;
+        if (elTarget && dockEl.contains(elTarget)) {
+          pointerInsideDown = true;
+          return;
+        }
+        if (Date.now() - lastOpenedAt < 120) return;
         if (!elTarget || typeof elTarget.closest !== 'function') return;
         if (
-          dockEl.contains(elTarget) ||
           elTarget.closest(
             '#stm-pure-aa-pill, .stm-topbar-reader-btn, #advanced-formatting-button > .drawer-toggle, .stm-crop-dialog',
           )
@@ -1380,6 +1419,16 @@ export function createReaderDock({ getContext, store, onPreviewAtmosphere, onOpe
         }
         close();
       };
+      const onDocPointerUp = () => {
+        if (!pointerInsideDown) return;
+        pointerInsideDown = false;
+        if (pendingRefreshAfterPointerUp && isOpen) {
+          pendingRefreshAfterPointerUp = false;
+          setTimeout(() => {
+            if (isOpen && !pointerInsideDown) refresh();
+          }, 0);
+        }
+      };
       const onDocKeyDown = evt => {
         if (isOpen && evt.key === 'Escape' && !doc.querySelector('.stm-crop-dialog[open]')) {
           evt.stopPropagation();
@@ -1387,10 +1436,14 @@ export function createReaderDock({ getContext, store, onPreviewAtmosphere, onOpe
         }
       };
       doc.addEventListener('pointerdown', onDocPointerDown, true);
+      doc.addEventListener('pointerup', onDocPointerUp, true);
+      doc.addEventListener('pointercancel', onDocPointerUp, true);
       doc.addEventListener('keydown', onDocKeyDown, true);
       globalThis.addEventListener?.('resize', scheduleSheldBounds, { passive: true });
       cleanups.push(
         () => doc.removeEventListener('pointerdown', onDocPointerDown, true),
+        () => doc.removeEventListener('pointerup', onDocPointerUp, true),
+        () => doc.removeEventListener('pointercancel', onDocPointerUp, true),
         () => doc.removeEventListener('keydown', onDocKeyDown, true),
         () => globalThis.removeEventListener?.('resize', scheduleSheldBounds),
       );
@@ -1417,6 +1470,8 @@ export function createReaderDock({ getContext, store, onPreviewAtmosphere, onOpe
   function close() {
     if (!isOpen) return;
     isOpen = false;
+    pointerInsideDown = false;
+    pendingRefreshAfterPointerUp = false;
     showUrlInput = false;
     styleTrayMode = 'none';
     manualPaletteTone = '';
@@ -1457,7 +1512,14 @@ export function createReaderDock({ getContext, store, onPreviewAtmosphere, onOpe
           activeEl.tagName === 'TEXTAREA' ||
           activeEl.tagName === 'SELECT');
       if (!isTypingInside && !busyUploading) {
-        renderBody();
+        if (buildRefreshSignature() === lastRenderedSignature) {
+          return;
+        }
+        if (pointerInsideDown) {
+          pendingRefreshAfterPointerUp = true;
+          return;
+        }
+        renderBodyPreservingScroll();
       }
     }
   }

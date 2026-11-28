@@ -12611,3 +12611,135 @@ test('companion uiTheme selector & light-tone clarity: 伴侣面板独立配色�
     globalThis.document = prevDoc;
   }
 });
+
+test('preset/api/reader docks anti-scroll-reset guard: 高频 SETTINGS_UPDATED 下零重建不弹顶、按住滑块拖动不脱手', async () => {
+  const prevDoc = globalThis.document;
+  const { doc } = createMiniDomHarness();
+  globalThis.document = doc;
+
+  const presetNames = Array.from({ length: 18 }, (_, i) => `未定预设 v${i + 1}`);
+  const presetSelect = doc.createElement('select');
+  presetSelect.id = 'settings_preset_openai';
+  for (const name of presetNames) {
+    const opt = doc.createElement('option');
+    opt.value = name;
+    opt.textContent = name;
+    presetSelect.append(opt);
+  }
+  presetSelect.value = presetNames[0];
+  doc.body.append(presetSelect);
+
+  let activeName = presetNames[0];
+  const ctx = {
+    characterId: 0,
+    characters: [{ name: '测试角色', avatar: 'test.png' }],
+    chatCompletionSettings: {
+      openai_max_context: 65536,
+      openai_max_tokens: 4096,
+      temperature: 1,
+      stream_openai: true,
+      prompts: [{ identifier: 'main', name: '主提示词', content: '测试内容' }],
+      prompt_order: [{ character_id: 100001, order: [{ identifier: 'main', enabled: true }] }],
+    },
+    getPresetManager: () => ({
+      getSelectedPresetName: () => activeName,
+      getPresetList: () => ({ preset_names: Object.fromEntries(presetNames.map((n, i) => [n, i])) }),
+      getCompletionPresetByName: n => ({ name: n }),
+    }),
+    extensionSettings: {
+      st_mate: {
+        shellEnabled: true,
+        modules: { presets: true, api: true, reader: true },
+        apiStudio: {
+          activeStationId: 'st1',
+          stations: [
+            {
+              id: 'st1',
+              name: '主站',
+              source: 'custom',
+              url: 'https://example.com/v1',
+              model: 'gpt-4o',
+              cachedModels: ['gpt-4o', 'claude-3-7'],
+            },
+          ],
+        },
+      },
+    },
+    saveSettingsDebounced() {},
+  };
+
+  const store = createSettingsStore({ getContext: () => ctx });
+  store.hydrate();
+
+  const presetDock = createPresetDock({ getContext: () => ctx, store });
+  const apiDock = createApiDock({ getContext: () => ctx, store });
+  const readerDock = createReaderDock({ getContext: () => ctx, store });
+
+  try {
+    // 1. 预设馆：滚动列表后在未聚焦搜索框状态下连续触发 refresh()，DOM 不被重建且 scrollTop 纹丝不动
+    presetDock.open();
+    const pDockEl = doc.getElementById('stm-preset-dock');
+    const pBodyEl = pDockEl.querySelector('.stm-preset-dock-body');
+    const pListEl = pDockEl.querySelector('.stm-preset-list');
+    assert.ok(pBodyEl && pListEl, '预设馆渲染主体与预设滚动列表');
+
+    pBodyEl.scrollTop = 95;
+    pListEl.scrollTop = 148;
+    doc.activeElement = doc.body; // 模拟搜索框已失焦
+
+    for (let i = 0; i < 5; i += 1) {
+      presetDock.refresh();
+    }
+    assert.equal(
+      pDockEl.querySelector('.stm-preset-list'),
+      pListEl,
+      '状态签名未变时 refresh() 绝不销毁重建 .stm-preset-list，彻底杜绝滑块脱手弹顶',
+    );
+    assert.equal(pListEl.scrollTop, 148, '预设列表 scrollTop 完整保持在 148');
+    assert.equal(pBodyEl.scrollTop, 95, '面板主体 scrollTop 完整保持在 95');
+
+    // 2. 模拟用户正按住滑块（pointerdown 在面板内）期间外部预设名变更：暂缓重建，松手后才补刷并保留滚动位
+    doc.dispatchEvent({ type: 'pointerdown', target: pListEl });
+    activeName = presetNames[1];
+    presetSelect.value = activeName;
+    presetDock.refresh();
+    assert.equal(
+      pDockEl.querySelector('.stm-preset-list'),
+      pListEl,
+      '按住滑块期间即便外部预设变更也不得强行销毁 DOM 打断拖动',
+    );
+
+    doc.dispatchEvent({ type: 'pointerup', target: pListEl });
+    await new Promise(r => setTimeout(r, 25));
+    const refreshedListEl = pDockEl.querySelector('.stm-preset-list');
+    assert.equal(refreshedListEl.scrollTop, 148, '松手补刷后依然完整恢复预设列表滚动位');
+    assert.equal(pBodyEl.scrollTop, 95, '松手补刷后依然完整恢复主体滚动位');
+    presetDock.close();
+
+    // 3. API 工作台与 Aa 排版抽屉：外部无关 refresh() 零重建、scrollTop 不回顶
+    apiDock.open();
+    const aDockEl = doc.getElementById('stm-api-dock');
+    const aBodyEl = aDockEl.querySelector('.stm-api-dock-body');
+    const aFirstChild = aBodyEl.children[0];
+    aBodyEl.scrollTop = 120;
+    apiDock.refresh();
+    assert.equal(aBodyEl.children[0], aFirstChild, 'API 工作台状态未变时零重建');
+    assert.equal(aBodyEl.scrollTop, 120, 'API 工作台 scrollTop 完整保持');
+    apiDock.close();
+
+    readerDock.open();
+    const rDockEl = doc.getElementById('stm-reader-dock');
+    const rBodyEl = rDockEl.querySelector('.stm-dock-body');
+    const rFirstChild = rBodyEl.children[0];
+    rBodyEl.scrollTop = 88;
+    readerDock.refresh();
+    assert.equal(rBodyEl.children[0], rFirstChild, 'Aa 排版抽屉状态未变时零重建');
+    assert.equal(rBodyEl.scrollTop, 88, 'Aa 排版抽屉 scrollTop 完整保持');
+    readerDock.close();
+  } finally {
+    presetDock.destroy();
+    apiDock.destroy();
+    readerDock.destroy();
+    globalThis.document = prevDoc;
+  }
+});

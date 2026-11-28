@@ -6,9 +6,9 @@
  * 3. 「副 API 通道」独立卡片清晰呈现，选定站子后支持直接下拉搜索该站子模型列表（收藏置顶）或后台静默拉取模型，告别纯手填。
  */
 
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.22';
-import { normalizeApiStation, sanitizeEndpointUrl } from '../core/schema.js?v=0.9.22';
-import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from '../shell/host-actions.js?v=0.9.22';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.23';
+import { normalizeApiStation, sanitizeEndpointUrl } from '../core/schema.js?v=0.9.23';
+import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from '../shell/host-actions.js?v=0.9.23';
 import {
   API_SOURCES,
   MORE_SOURCE_IDS,
@@ -33,7 +33,7 @@ import {
   testStationChatReply,
   toggleFavoriteModel,
   writeStationSecret,
-} from './api-backend.js?v=0.9.22';
+} from './api-backend.js?v=0.9.23';
 
 export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOpen }) {
   let dockEl = null;
@@ -51,6 +51,9 @@ export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOp
   let busyImporting = false;
   let busyPullingAux = false;
   let showPlainSecret = false;
+  let lastRenderedSignature = '';
+  let pointerInsideDown = false;
+  let pendingRefreshAfterPointerUp = false;
 
   // 按站子隔离暂存尚未点「保存并连接」的密钥草稿（纯内存态，绝不落盘，destroy 时清空）
   const pendingSecretsByStation = new Map();
@@ -2097,6 +2100,55 @@ export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOp
 
     secAux.append(auxCard);
     bodyEl.append(secAux);
+    lastRenderedSignature = buildRefreshSignature();
+  }
+
+  function buildRefreshSignature() {
+    const s = store.get();
+    const studio = s.apiStudio || {};
+    const aux = s.auxApi || {};
+    const stationsSig = (studio.stations || [])
+      .map(
+        st =>
+          `${st.id}|${st.name}|${st.source}|${st.url}|${st.model}|${st.secretId}|${(st.favoriteModels || []).length}|${(st.cachedModels || []).length}`,
+      )
+      .join('\u0001');
+    const secSig = Object.keys(secretsCache || {})
+      .sort()
+      .map(k => `${k}:${Array.isArray(secretsCache[k]) ? secretsCache[k].length : 0}`)
+      .join(',');
+    return [
+      studio.activeStationId || '',
+      studio.defaultStationId || '',
+      stationsSig,
+      `${aux.mode || ''}|${aux.stationId || ''}|${aux.model || ''}`,
+      secSig,
+      `${configExpanded ? 1 : 0}:${advancedExpanded ? 1 : 0}:${stationPickerOpen ? 1 : 0}:${modelDropdownOpen ? 1 : 0}:${auxModelDropdownOpen ? 1 : 0}`,
+      `${connectionBanner.tone}:${connectionBanner.text}`,
+    ].join('\u0003');
+  }
+
+  function renderBodyPreservingScroll() {
+    const bodyScroll = bodyEl ? bodyEl.scrollTop : 0;
+    const stationListScroll = liveRefs.stationListWrap ? liveRefs.stationListWrap.scrollTop : 0;
+    const modelDropScroll = liveRefs.modelDropdownWrap ? liveRefs.modelDropdownWrap.scrollTop : 0;
+    const auxDropScroll = liveRefs.auxModelDropdownWrap ? liveRefs.auxModelDropdownWrap.scrollTop : 0;
+    renderBody();
+    const restoreScrolls = () => {
+      if (bodyEl && bodyScroll > 0) bodyEl.scrollTop = bodyScroll;
+      if (liveRefs.stationListWrap && stationListScroll > 0) liveRefs.stationListWrap.scrollTop = stationListScroll;
+      if (liveRefs.modelDropdownWrap && modelDropScroll > 0) liveRefs.modelDropdownWrap.scrollTop = modelDropScroll;
+      if (liveRefs.auxModelDropdownWrap && auxDropScroll > 0) liveRefs.auxModelDropdownWrap.scrollTop = auxDropScroll;
+    };
+    restoreScrolls();
+    if (bodyScroll > 0 || stationListScroll > 0 || modelDropScroll > 0 || auxDropScroll > 0) {
+      const req = globalThis.requestAnimationFrame;
+      if (typeof req === 'function') {
+        req(() => {
+          if (isOpen && !pointerInsideDown) restoreScrolls();
+        });
+      }
+    }
   }
 
   function ensureDom() {
@@ -2122,18 +2174,29 @@ export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOp
     if (cleanups.length === 0) {
       const onDocPointerDown = evt => {
         if (!isOpen || !dockEl) return;
-        if (Date.now() - lastOpenedAt < 120) return;
         const target = evt.target;
         const elTarget =
           target && typeof target.closest === 'function' ? target : target?.parentElement;
+        if (elTarget && dockEl.contains(elTarget)) {
+          pointerInsideDown = true;
+          return;
+        }
+        if (Date.now() - lastOpenedAt < 120) return;
         if (!elTarget || typeof elTarget.closest !== 'function') return;
-        if (
-          dockEl.contains(elTarget) ||
-          elTarget.closest('.stm-topbar-api-btn, #sys-settings-button > .drawer-toggle')
-        ) {
+        if (elTarget.closest('.stm-topbar-api-btn, #sys-settings-button > .drawer-toggle')) {
           return;
         }
         close();
+      };
+      const onDocPointerUp = () => {
+        if (!pointerInsideDown) return;
+        pointerInsideDown = false;
+        if (pendingRefreshAfterPointerUp && isOpen) {
+          pendingRefreshAfterPointerUp = false;
+          setTimeout(() => {
+            if (isOpen && !pointerInsideDown) refresh();
+          }, 0);
+        }
       };
       const onDocKeyDown = evt => {
         if (isOpen && evt.key === 'Escape') {
@@ -2142,10 +2205,14 @@ export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOp
         }
       };
       doc.addEventListener('pointerdown', onDocPointerDown, true);
+      doc.addEventListener('pointerup', onDocPointerUp, true);
+      doc.addEventListener('pointercancel', onDocPointerUp, true);
       doc.addEventListener('keydown', onDocKeyDown, true);
       globalThis.addEventListener?.('resize', scheduleSheldBounds, { passive: true });
       cleanups.push(
         () => doc.removeEventListener('pointerdown', onDocPointerDown, true),
+        () => doc.removeEventListener('pointerup', onDocPointerUp, true),
+        () => doc.removeEventListener('pointercancel', onDocPointerUp, true),
         () => doc.removeEventListener('keydown', onDocKeyDown, true),
         () => globalThis.removeEventListener?.('resize', scheduleSheldBounds),
       );
@@ -2229,6 +2296,8 @@ export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOp
     if (!isOpen) return;
     flushPendingFormInputs({ syncHostIfActive: true });
     isOpen = false;
+    pointerInsideDown = false;
+    pendingRefreshAfterPointerUp = false;
     confirmDeleteId = '';
     stationPickerOpen = false;
     stationFilterText = '';
@@ -2274,7 +2343,16 @@ export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOp
       return;
     }
 
-    renderBody();
+    if (buildRefreshSignature() === lastRenderedSignature) {
+      return;
+    }
+
+    if (pointerInsideDown) {
+      pendingRefreshAfterPointerUp = true;
+      return;
+    }
+
+    renderBodyPreservingScroll();
   }
 
   function destroy() {
