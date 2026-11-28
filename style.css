@@ -500,16 +500,24 @@ html body.stm-shell-active.jd-bookshelf-home-active:not(.hp-js) #chat#chat#chat#
   display: none !important;
 }
 
-/* 浅色/日间主题兜底：角色卡封面右上角的置顶/收藏角标始终压在深色半透底托上，激活态保持纯白高对比，避免浅色主题下 --SmartThemeUnderlineColor 变黑后糊成暗圆点 */
-body.stm-shell-active .jd-bookshelf .jd-card-tools .jd-favorite[aria-pressed="true"],
-body.stm-shell-active .jd-bookshelf .jd-card-tools .jd-pin[aria-pressed="true"] {
+/* 浅色/日间主题兜底：半透圆底态下角标激活保纯白高对比；极简无底/小巧无底态保持透明底托不被覆写 */
+body.stm-shell-active .jd-bookshelf:not([data-jd-tool-style="bare"]):not([data-jd-tool-style="mini"]) .jd-card-tools .jd-favorite[aria-pressed="true"],
+body.stm-shell-active .jd-bookshelf:not([data-jd-tool-style="bare"]):not([data-jd-tool-style="mini"]) .jd-card-tools .jd-pin[aria-pressed="true"],
+body.stm-shell-active .jd-bookshelf:not([data-jd-tool-style="bare"]):not([data-jd-tool-style="mini"]) .jd-card-tools .jd-gallery[aria-pressed="true"] {
   background: rgba(14, 14, 18, 0.62) !important;
   color: #ffffff !important;
   border: 0 !important;
 }
 
+body.stm-shell-active .jd-bookshelf:is([data-jd-tool-style="bare"], [data-jd-tool-style="mini"]) .jd-card-tools .jd-icon-button[aria-pressed="true"] {
+  background: transparent !important;
+  color: #ffffff !important;
+  border: 0 !important;
+}
+
 body.stm-shell-active .jd-bookshelf .jd-card-tools .jd-favorite[aria-pressed="true"] svg path,
-body.stm-shell-active .jd-bookshelf .jd-card-tools .jd-pin[aria-pressed="true"] svg path {
+body.stm-shell-active .jd-bookshelf .jd-card-tools .jd-pin[aria-pressed="true"] svg path,
+body.stm-shell-active .jd-bookshelf .jd-card-tools .jd-gallery[aria-pressed="true"] svg path {
   fill: currentColor;
   fill-opacity: 0.42;
 }
@@ -11478,4 +11486,66 @@ html[data-stm-ui-tone="light"] .stm-wi-switch-input:checked + .stm-wi-switch-tra
   .stm-ui-theme-slots {
     grid-template-columns: 1fr;
   }
+}
+
+/* 角色书架设置二级页 (.stm-bs-*) */
+.stm-bs-reset-btn {
+  margin-left: auto;
+}
+
+.stm-bs-opt-card {
+  padding: 9px 12px !important;
+}
+
+.stm-bs-opt-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 7px 10px;
+}
+
+.stm-bs-opt-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--stm-ink);
+  white-space: nowrap;
+}
+
+.stm-bs-pills {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.stm-bs-pill {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 26px;
+  padding: 2px 9px !important;
+  margin: 0 !important;
+  border-radius: 999px;
+  border: 1px solid var(--stm-border);
+  background: var(--stm-sub-bg);
+  color: var(--stm-muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+}
+
+.stm-bs-pill:hover {
+  border-color: var(--stm-accent);
+  color: var(--stm-ink);
+}
+
+.stm-bs-pill.is-active {
+  border-color: var(--stm-accent);
+  background: color-mix(in srgb, var(--stm-accent) 20%, var(--stm-card-bg));
+  color: var(--stm-ink);
+  font-weight: 600;
 }

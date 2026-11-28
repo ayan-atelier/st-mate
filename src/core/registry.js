@@ -4,7 +4,7 @@
  * 杜绝双份 DOM 挂载、重复事件监听与顶栏控制权打架。
  */
 
-import { retireRedundantLegacyPlugins } from './suite-guard.js?v=0.9.23';
+import { retireRedundantLegacyPlugins } from './suite-guard.js?v=0.9.24';
 
 export const CONTROL_REGISTRY_KEY = Symbol.for('yantai.control.registry.v1');
 export const STM_RUNTIME_KEY = Symbol.for('yantai.st_mate.runtime.v1');
@@ -225,8 +225,8 @@ export function createModuleBridge({ root = globalThis, getContext, store }) {
 
   async function applyAllFromStore() {
     const current = store.get();
+    // 伴侣处于原生挂起态时彻底礼让，绝不在刷新页面后强行按灭用户在扩展面板手动单独开启的书架/人设/记忆等插件
     if (!current.shellEnabled) {
-      await suspendAllForNative();
       return;
     }
     yieldLegacyInterfaceTopbar();

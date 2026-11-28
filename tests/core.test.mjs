@@ -510,9 +510,10 @@ test('registry: 点「原生酒馆」一键挂起全部子模块，回到伴侣�
   assert.equal(store.get().modules.echoes, true);
   assert.equal(store.get().modules.memory, true);
 
+  // 原生挂起态下若用户手动在扩展面板重新开启了角色书架，下次刷新（applyAllFromStore）必须礼让，不得强行按灭！
   bookshelfLive = true;
   await bridge.applyAllFromStore();
-  assert.equal(bookshelfLive, false);
+  assert.equal(bookshelfLive, true, '伴侣关闭时刷新酒馆应尊重用户手动单独启用的角色书架');
 
   store.update({ shellEnabled: true });
   await bridge.applyAllFromStore();
@@ -12740,6 +12741,144 @@ test('preset/api/reader docks anti-scroll-reset guard: 高频 SETTINGS_UPDATED �
     presetDock.destroy();
     apiDock.destroy();
     readerDock.destroy();
+    globalThis.document = prevDoc;
+  }
+});
+
+test('bookshelf appearance customization: 书架外观归一化与伴侣「角色书架设置」二级页双向联动', async () => {
+  const { DEFAULT_APPEARANCE, normalizeAppearance } = await import(
+    '../../../plugins/yantai-bookshelf/core.js'
+  );
+  // 1. 书架外观默认值与非法值收敛校验
+  assert.deepEqual(normalizeAppearance({}), DEFAULT_APPEARANCE);
+  assert.deepEqual(
+    normalizeAppearance({
+      desktopCols: 5,
+      mobileCols: 3,
+      coverRatio: '1:1',
+      cardRadius: 16,
+      toolStyle: 'mini',
+      showPin: false,
+      showCrop: true,
+      showGallery: true,
+      showTags: false,
+      showBottomBar: false,
+    }),
+    {
+      desktopCols: 5,
+      mobileCols: 3,
+      coverRatio: '1:1',
+      cardRadius: 16,
+      toolStyle: 'mini',
+      showPin: false,
+      showFavorite: true,
+      showCrop: true,
+      showGallery: true,
+      showSaveCount: true,
+      showTags: false,
+      showBottomBar: false,
+    },
+  );
+  assert.equal(normalizeAppearance({ desktopCols: 99, mobileCols: 1, cardRadius: 7 }).desktopCols, 0);
+
+  // 2. 伴侣设置中心「配套增强 -> 角色书架首页 [设置]」二级页联动控制注册表
+  const prevDoc = globalThis.document;
+  const { doc } = createMiniDomHarness();
+  globalThis.document = doc;
+
+  let curAppearance = { ...DEFAULT_APPEARANCE };
+  const updateCalls = [];
+  const ctx = {
+    extensionSettings: {
+      st_mate: { shellEnabled: true, modules: { bookshelf: true } },
+      jingdu_bookshelf: { enabled: true, appearance: curAppearance },
+    },
+    saveSettingsDebounced() {},
+  };
+  const store = createSettingsStore({ getContext: () => ctx });
+  store.hydrate();
+  const moduleBridge = createModuleBridge({ root: globalThis, getContext: () => ctx, store });
+  const registry = (globalThis[CONTROL_REGISTRY_KEY] = globalThis[CONTROL_REGISTRY_KEY] || {
+    version: 1,
+    modules: new Map(),
+  });
+  const prevBsHandle = registry.modules.get('yantai-bookshelf');
+  registry.modules.set('yantai-bookshelf', {
+    id: 'yantai-bookshelf',
+    inspect: () => ({ installed: true, enabled: true, health: 'ok' }),
+    getAppearance: () => ({ ...curAppearance }),
+    updateAppearance: patch => {
+      updateCalls.push(patch);
+      curAppearance = patch === null ? { ...DEFAULT_APPEARANCE } : normalizeAppearance({ ...curAppearance, ...patch });
+      return { ...curAppearance };
+    },
+    setEnabled: async v => v,
+  });
+
+  const dlg = createSettingsDialog({
+    getContext: () => ctx,
+    store,
+    moduleBridge,
+    onToggleShell: () => {},
+  });
+
+  try {
+    dlg.open('modules');
+    const dialogEl = doc.getElementById('stm-settings-dialog');
+    // 在扩展功能页找到「角色书架首页」行的「设置」按钮并进入二级页
+    const bsCard = dialogEl
+      .querySelectorAll('.stm-switch-card')
+      .find(c => c.querySelector('.stm-switch-title')?.textContent === '角色书架首页');
+    assert.ok(bsCard, '扩展功能页存在角色书架首页卡片');
+    const settingsBtn = bsCard.querySelector('.stm-row-inline-btn');
+    assert.equal(settingsBtn?.textContent, '设置', '角色书架首页启用时展示「设置」按钮');
+
+    settingsBtn.click();
+    assert.equal(
+      dialogEl.querySelector('.stm-subview-title')?.textContent,
+      '角色书架设置',
+      '点击设置按钮进入「角色书架设置」二级页',
+    );
+
+    // 切换手机 3 列、电脑 5 列、1:1 方形、极简无底
+    dialogEl.querySelectorAll('.stm-bs-pill').find(b => b.dataset.bsKey === 'mobileCols' && b.dataset.bsVal === '3').click();
+    dialogEl.querySelectorAll('.stm-bs-pill').find(b => b.dataset.bsKey === 'desktopCols' && b.dataset.bsVal === '5').click();
+    dialogEl.querySelectorAll('.stm-bs-pill').find(b => b.dataset.bsKey === 'coverRatio' && b.dataset.bsVal === '1:1').click();
+    dialogEl.querySelectorAll('.stm-bs-pill').find(b => b.dataset.bsKey === 'toolStyle' && b.dataset.bsVal === 'bare').click();
+
+    assert.equal(curAppearance.mobileCols, 3);
+    assert.equal(curAppearance.desktopCols, 5);
+    assert.equal(curAppearance.coverRatio, '1:1');
+    assert.equal(curAppearance.toolStyle, 'bare');
+
+    // 开启「调整封面（裁剪焦点）」与「多封面图库与轮换」开关
+    const cropCard = dialogEl
+      .querySelectorAll('.stm-switch-card')
+      .find(c => (c.querySelector('.stm-switch-title')?.textContent || '').includes('调整封面'));
+    const cropInput = cropCard.querySelector('.stm-switch-input');
+    cropInput.checked = true;
+    cropInput.dispatchEvent({ type: 'change' });
+
+    const galCard = dialogEl
+      .querySelectorAll('.stm-switch-card')
+      .find(c => (c.querySelector('.stm-switch-title')?.textContent || '').includes('多封面图库'));
+    const galInput = galCard.querySelector('.stm-switch-input');
+    galInput.checked = true;
+    galInput.dispatchEvent({ type: 'change' });
+
+    assert.equal(curAppearance.showCrop, true);
+    assert.equal(curAppearance.showGallery, true);
+
+    // 点击顶部「恢复默认」一键还原全部外观配置
+    const resetBtn = dialogEl.querySelector('.stm-bs-reset-btn');
+    assert.ok(resetBtn, '有自定义项时展示恢复默认按钮');
+    resetBtn.click();
+    assert.deepEqual(curAppearance, DEFAULT_APPEARANCE, '点击恢复默认完整还原书架全部默认外观');
+    assert.ok(updateCalls.length >= 7);
+  } finally {
+    dlg.destroy();
+    if (prevBsHandle) registry.modules.set('yantai-bookshelf', prevBsHandle);
+    else registry.modules.delete('yantai-bookshelf');
     globalThis.document = prevDoc;
   }
 });

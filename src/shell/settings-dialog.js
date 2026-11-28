@@ -14,14 +14,14 @@ import {
   getActiveHostThemeName,
   importOrActivateYantaiPreset,
   isMoonNoteThemeName,
-} from '../core/companion-kit.js?v=0.9.23';
-import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.23';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.23';
-import { NATIVE_TOPBAR_DRAWER_ITEMS } from '../core/schema.js?v=0.9.23';
-import { createVersionManager } from '../core/version-manager.js?v=0.9.23';
-import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.23';
-import { discoverWandEntries } from './extensions-tidy.js?v=0.9.23';
-import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.23';
+} from '../core/companion-kit.js?v=0.9.24';
+import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.24';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.24';
+import { NATIVE_TOPBAR_DRAWER_ITEMS } from '../core/schema.js?v=0.9.24';
+import { createVersionManager } from '../core/version-manager.js?v=0.9.24';
+import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.24';
+import { discoverWandEntries } from './extensions-tidy.js?v=0.9.24';
+import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.24';
 
 const TABS = Object.freeze([
   { id: 'modules', icon: 'spark', label: '扩展功能' },
@@ -55,6 +55,52 @@ const UI_THEME_COLOR_SLOTS = Object.freeze([
   { key: 'surfaceColor', label: '面板底色' },
   { key: 'textColor', label: '文字颜色' },
   { key: 'accentColor', label: '强调色' },
+]);
+
+const BOOKSHELF_APPEARANCE_DEFAULTS = Object.freeze({
+  desktopCols: 0,
+  mobileCols: 2,
+  coverRatio: '3:4',
+  cardRadius: 5,
+  toolStyle: 'pill',
+  showPin: true,
+  showFavorite: true,
+  showCrop: false,
+  showGallery: false,
+  showSaveCount: true,
+  showTags: true,
+  showBottomBar: true,
+});
+
+const BOOKSHELF_MOBILE_COL_OPTS = Object.freeze([
+  { value: 2, label: '2 列（默认）' },
+  { value: 3, label: '3 列（小图）' },
+]);
+
+const BOOKSHELF_DESKTOP_COL_OPTS = Object.freeze([
+  { value: 0, label: '自动' },
+  { value: 3, label: '3 列' },
+  { value: 4, label: '4 列' },
+  { value: 5, label: '5 列' },
+  { value: 6, label: '6 列' },
+]);
+
+const BOOKSHELF_RATIO_OPTS = Object.freeze([
+  { value: '3:4', label: '3:4 竖版' },
+  { value: '1:1', label: '1:1 方形' },
+]);
+
+const BOOKSHELF_RADIUS_OPTS = Object.freeze([
+  { value: 0, label: '直角' },
+  { value: 5, label: '微圆' },
+  { value: 10, label: '柔和' },
+  { value: 16, label: '圆润' },
+]);
+
+const BOOKSHELF_TOOL_STYLE_OPTS = Object.freeze([
+  { value: 'pill', label: '半透圆底' },
+  { value: 'bare', label: '极简无底' },
+  { value: 'mini', label: '小巧无底' },
 ]);
 
 const CORE_TAKEOVER_ROWS = Object.freeze([
@@ -98,7 +144,7 @@ export function createSettingsDialog({
   moduleBridge,
   suiteCoordinator = null,
   versionManager = null,
-  stmVersion = '0.9.23',
+  stmVersion = '0.9.24',
   onToggleShell,
   onForcePruneTurbo = null,
   onOpenWelcomeGuide = null,
@@ -112,7 +158,7 @@ export function createSettingsDialog({
   let bodyEl = null;
   let statusBadgeEl = null;
   let activeTab = 'modules';
-  let activeSubView = ''; // '' | 'tidy' | 'version'
+  let activeSubView = ''; // '' | 'tidy' | 'bookshelf' | 'version'
   let expandedHelpKey = '';
   let nativeBarFoldOpen = false;
   let turboFoldOpen = false;
@@ -1115,6 +1161,242 @@ export function createSettingsDialog({
     container.append(wandGroup);
   }
 
+  function readBookshelfAppearance() {
+    const handle = moduleBridge?.getRegisteredHandle?.('yantai-bookshelf');
+    let raw = null;
+    if (handle && typeof handle.getAppearance === 'function') {
+      try {
+        raw = handle.getAppearance();
+      } catch {
+        raw = null;
+      }
+    }
+    if (!raw) {
+      const ctx = getContext?.();
+      raw = ctx?.extensionSettings?.jingdu_bookshelf?.appearance || {};
+    }
+    const src = raw && typeof raw === 'object' ? raw : {};
+    const pickBool = (val, fb) => (typeof val === 'boolean' ? val : fb);
+    return {
+      desktopCols: [0, 3, 4, 5, 6].includes(Number(src.desktopCols))
+        ? Number(src.desktopCols)
+        : BOOKSHELF_APPEARANCE_DEFAULTS.desktopCols,
+      mobileCols: [2, 3].includes(Number(src.mobileCols))
+        ? Number(src.mobileCols)
+        : BOOKSHELF_APPEARANCE_DEFAULTS.mobileCols,
+      coverRatio: ['3:4', '1:1'].includes(src.coverRatio)
+        ? src.coverRatio
+        : BOOKSHELF_APPEARANCE_DEFAULTS.coverRatio,
+      cardRadius: [0, 5, 10, 16].includes(Number(src.cardRadius))
+        ? Number(src.cardRadius)
+        : BOOKSHELF_APPEARANCE_DEFAULTS.cardRadius,
+      toolStyle: ['pill', 'bare', 'mini'].includes(src.toolStyle)
+        ? src.toolStyle
+        : BOOKSHELF_APPEARANCE_DEFAULTS.toolStyle,
+      showPin: pickBool(src.showPin, BOOKSHELF_APPEARANCE_DEFAULTS.showPin),
+      showFavorite: pickBool(src.showFavorite, BOOKSHELF_APPEARANCE_DEFAULTS.showFavorite),
+      showCrop: pickBool(src.showCrop, BOOKSHELF_APPEARANCE_DEFAULTS.showCrop),
+      showGallery: pickBool(src.showGallery, BOOKSHELF_APPEARANCE_DEFAULTS.showGallery),
+      showSaveCount: pickBool(src.showSaveCount, BOOKSHELF_APPEARANCE_DEFAULTS.showSaveCount),
+      showTags: pickBool(src.showTags, BOOKSHELF_APPEARANCE_DEFAULTS.showTags),
+      showBottomBar: pickBool(src.showBottomBar, BOOKSHELF_APPEARANCE_DEFAULTS.showBottomBar),
+    };
+  }
+
+  function writeBookshelfAppearance(patch) {
+    const handle = moduleBridge?.getRegisteredHandle?.('yantai-bookshelf');
+    if (handle && typeof handle.updateAppearance === 'function') {
+      try {
+        handle.updateAppearance(patch);
+        render();
+        return;
+      } catch {
+        // fallback to direct extensionSettings write
+      }
+    }
+    const ctx = getContext?.();
+    if (ctx?.extensionSettings && typeof ctx.extensionSettings === 'object') {
+      if (
+        !ctx.extensionSettings.jingdu_bookshelf ||
+        typeof ctx.extensionSettings.jingdu_bookshelf !== 'object'
+      ) {
+        ctx.extensionSettings.jingdu_bookshelf = {};
+      }
+      const prev = readBookshelfAppearance();
+      ctx.extensionSettings.jingdu_bookshelf.appearance =
+        patch === null ? { ...BOOKSHELF_APPEARANCE_DEFAULTS } : { ...prev, ...patch };
+      ctx.saveSettingsDebounced?.();
+      globalThis.dispatchEvent?.(new CustomEvent('yantai:bookshelf:appearance-updated'));
+    }
+    render();
+  }
+
+  function renderBookshelfSubView(container) {
+    const doc = globalThis.document;
+    const app = readBookshelfAppearance();
+    const isCustomized = Object.keys(BOOKSHELF_APPEARANCE_DEFAULTS).some(
+      k => app[k] !== BOOKSHELF_APPEARANCE_DEFAULTS[k],
+    );
+
+    const navRow = el('div', 'stm-subview-bar');
+    const backBtn = el('button', 'stm-subview-back-btn');
+    backBtn.type = 'button';
+    backBtn.append(createIconNode(doc, 'back', 'stm-row-icon'), el('span', '', '返回扩展功能'));
+    backBtn.addEventListener('click', () => {
+      activeSubView = '';
+      expandedHelpKey = '';
+      render();
+    });
+    navRow.append(backBtn, el('strong', 'stm-subview-title', '角色书架设置'));
+    if (isCustomized) {
+      const resetBtn = el('button', 'stm-text-btn stm-bs-reset-btn', '恢复默认');
+      resetBtn.type = 'button';
+      resetBtn.addEventListener('click', () => {
+        writeBookshelfAppearance(null);
+      });
+      navRow.append(resetBtn);
+    }
+    container.append(navRow);
+
+    const makeOptionRow = ({ title, keyName, options, currentVal }) => {
+      const card = el('div', 'stm-switch-card is-compact stm-bs-opt-card');
+      const row = el('div', 'stm-bs-opt-row');
+      row.append(el('span', 'stm-bs-opt-title', title));
+      const pills = el('div', 'stm-bs-pills');
+      pills.setAttribute('role', 'radiogroup');
+      pills.setAttribute('aria-label', title);
+      for (const opt of options) {
+        const selected = currentVal === opt.value;
+        const btn = el('button', `stm-bs-pill${selected ? ' is-active' : ''}`, opt.label);
+        btn.type = 'button';
+        btn.dataset.bsKey = keyName;
+        btn.dataset.bsVal = String(opt.value);
+        btn.setAttribute('role', 'radio');
+        btn.setAttribute('aria-checked', String(selected));
+        btn.addEventListener('click', () => {
+          if (currentVal === opt.value) return;
+          writeBookshelfAppearance({ [keyName]: opt.value });
+        });
+        pills.append(btn);
+      }
+      row.append(pills);
+      card.append(row);
+      return card;
+    };
+
+    container.append(el('div', 'stm-settings-subhead', '卡片尺寸与外观'));
+    const layoutGroup = el('div', 'stm-settings-group');
+    layoutGroup.append(
+      makeOptionRow({
+        title: '手机端每行',
+        keyName: 'mobileCols',
+        options: BOOKSHELF_MOBILE_COL_OPTS,
+        currentVal: app.mobileCols,
+      }),
+      makeOptionRow({
+        title: '电脑端每行',
+        keyName: 'desktopCols',
+        options: BOOKSHELF_DESKTOP_COL_OPTS,
+        currentVal: app.desktopCols,
+      }),
+      makeOptionRow({
+        title: '封面比例',
+        keyName: 'coverRatio',
+        options: BOOKSHELF_RATIO_OPTS,
+        currentVal: app.coverRatio,
+      }),
+      makeOptionRow({
+        title: '卡片圆角',
+        keyName: 'cardRadius',
+        options: BOOKSHELF_RADIUS_OPTS,
+        currentVal: app.cardRadius,
+      }),
+    );
+    container.append(layoutGroup);
+
+    container.append(el('div', 'stm-settings-subhead', '封面右上角操作按钮'));
+    const toolsGroup = el('div', 'stm-settings-group');
+    toolsGroup.append(
+      makeOptionRow({
+        title: '按钮样式',
+        keyName: 'toolStyle',
+        options: BOOKSHELF_TOOL_STYLE_OPTS,
+        currentVal: app.toolStyle,
+      }),
+      makeSwitchRow({
+        helpKey: 'bs_show_pin',
+        icon: 'pin',
+        title: '置顶按钮',
+        desc: '在角色封面右上角显示图钉按钮，点一下即可置顶到书架最前（全部按钮均可自由关闭，零遮挡纯享画册）。',
+        checked: app.showPin,
+        onChange: val => writeBookshelfAppearance({ showPin: val }),
+      }),
+      makeSwitchRow({
+        helpKey: 'bs_show_fav',
+        icon: 'star',
+        title: '收藏按钮',
+        desc: '在角色封面右上角显示星标收藏按钮，方便配合书架顶部「收藏」筛选页签快速定位常玩角色。',
+        checked: app.showFavorite,
+        onChange: val => writeBookshelfAppearance({ showFavorite: val }),
+      }),
+      makeSwitchRow({
+        helpKey: 'bs_show_crop',
+        icon: 'sliders',
+        title: '调整封面（裁剪焦点）',
+        desc: '默认关闭保持画面简洁；开启后会在封面右上角出现裁剪图标，可直接拖拽调整人物上下左右构图焦点，或替换角色卡原始封面图。',
+        checked: app.showCrop,
+        onChange: val => writeBookshelfAppearance({ showCrop: val }),
+      }),
+      makeSwitchRow({
+        helpKey: 'bs_show_gallery',
+        icon: 'image',
+        title: '多封面图库与轮换',
+        desc: '默认关闭；开启后会在封面右上角出现图库图标，直接在首页就能为角色上传多张立绘并开启「回首页随机轮换」（与伴侣角色档案 100% 互通，传完图可随时关掉此按钮，轮换照常生效）。',
+        checked: app.showGallery,
+        onChange: val => writeBookshelfAppearance({ showGallery: val }),
+      }),
+    );
+    container.append(toolsGroup);
+
+    container.append(el('div', 'stm-settings-subhead', '卡片信息显示'));
+    const metaGroup = el('div', 'stm-settings-group');
+    metaGroup.append(
+      makeSwitchRow({
+        helpKey: 'bs_show_count',
+        icon: 'layers',
+        title: '封面左下角「存档数」',
+        desc: '关闭后隐藏封面左下角的存档数小标签，画面更干净。',
+        checked: app.showSaveCount,
+        onChange: val => writeBookshelfAppearance({ showSaveCount: val }),
+      }),
+      makeSwitchRow({
+        helpKey: 'bs_show_tags',
+        icon: 'fold',
+        title: '角色标签行（Tags）',
+        desc: '关闭后隐藏角色名下方的标签简介行，卡片更紧凑清爽。',
+        checked: app.showTags,
+        onChange: val => writeBookshelfAppearance({ showTags: val }),
+      }),
+      makeSwitchRow({
+        helpKey: 'bs_show_bottom',
+        icon: 'book',
+        title: '底部时间与「打开」栏',
+        desc: '关闭后隐藏卡片底部的最近游玩时间与「打开」分隔栏；配合隐藏标签行即可切换为极简画册墙。',
+        checked: app.showBottomBar,
+        onChange: val => writeBookshelfAppearance({ showBottomBar: val }),
+      }),
+    );
+    container.append(metaGroup);
+
+    container.append(
+      el(
+        'p',
+        'stm-ver-foot-hint',
+        '全部书架外观设置均实时生效、无需刷新页面，且仅影响展示样式，绝不修改角色卡文件与聊天存档。',
+      ),
+    );
+  }
+
   function renderModulesTab(container, current) {
     const doc = globalThis.document;
     const suiteBusy = Boolean(suiteCoordinator?.isBusy?.());
@@ -1200,7 +1482,13 @@ export function createSettingsDialog({
         helpKey: 'mod_bookshelf',
         icon: 'shelf',
         title: '角色书架首页',
-        desc: '首页展示 3:4 竖版角色卡画册、分类文件夹与多存档管理；关闭后保留酒馆原版主页，伴侣的文字排版、预设、API 与顶栏等功能照常使用。',
+        desc: '首页展示 3:4 竖版角色卡画册、分类文件夹与多存档管理；点「设置」可自定义每行卡片数量、圆角、右上角裁剪/多封面按钮与卡片精简显示；关闭后保留酒馆原版主页。',
+        actionLabel: current.modules.bookshelf !== false ? '设置' : '',
+        onAction: () => {
+          activeSubView = 'bookshelf';
+          expandedHelpKey = '';
+          render();
+        },
         badgeText: resolveCompanionBadge('bookshelf', current, suiteBusy),
         checked: current.modules.bookshelf !== false,
         onChange: val => {
@@ -1902,6 +2190,8 @@ export function createSettingsDialog({
     bodyEl.replaceChildren();
     if (activeSubView === 'tidy') {
       renderTidySubView(bodyEl, current);
+    } else if (activeSubView === 'bookshelf') {
+      renderBookshelfSubView(bodyEl, current);
     } else if (activeSubView === 'version') {
       renderVersionSubView(bodyEl);
     } else if (activeTab === 'modules') {
@@ -1916,6 +2206,9 @@ export function createSettingsDialog({
     if (tabId === 'tidy') {
       activeTab = 'modules';
       activeSubView = 'tidy';
+    } else if (tabId === 'bookshelf') {
+      activeTab = 'modules';
+      activeSubView = 'bookshelf';
     } else if (tabId === 'version') {
       activeTab = 'native';
       activeSubView = 'version';
