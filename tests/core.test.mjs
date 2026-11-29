@@ -13526,7 +13526,7 @@ test('extensions-tidy custom fold/pin & settings dual-tab: 魔法棒与拼图扩
     const extTidy = createExtensionsTidy({
       root: { document: doc },
       store,
-      stmVersion: '0.9.34',
+      stmVersion: '0.9.35',
     });
     extTidy.sync();
 
@@ -13550,7 +13550,7 @@ test('extensions-tidy custom fold/pin & settings dual-tab: 魔法棒与拼图扩
     const dialog = createSettingsDialog({
       getContext: () => ctx,
       store,
-      stmVersion: '0.9.34',
+      stmVersion: '0.9.35',
     });
     dialog.open('tidy');
     const dlgEl = doc.getElementById('stm-settings-dialog');
@@ -14904,6 +14904,144 @@ test('v0.9.34 wand reader entry & worldbook direct import button: 魔法棒提�
       true,
     );
     cwDock.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});
+
+test('v0.9.35 preset editor in-place expand/typing debounce & grouped entry toggle never collapses group', async () => {
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const { doc, win } = createMiniDomHarness();
+  globalThis.document = doc;
+  globalThis.window = win;
+
+  try {
+    const presetSel = doc.createElement('select');
+    presetSel.id = 'settings_preset_openai';
+    const pOpt = doc.createElement('option');
+    pOpt.value = '0';
+    pOpt.textContent = '长文大预设';
+    presetSel.append(pOpt);
+    presetSel.value = '0';
+    doc.body.append(presetSel);
+
+    const oai = {
+      openai_max_context: 32768,
+      openai_max_tokens: 4096,
+      temp_openai: 1,
+      stream_openai: true,
+      prompts: [
+        { identifier: 'p1', name: '规则一', role: 'system', content: '初始内容一' },
+        { identifier: 'p2', name: '规则二', role: 'system', content: '初始内容二' },
+        { identifier: 'p3', name: '未分组项', role: 'system', content: '外部内容' },
+      ],
+      prompt_order: [
+        {
+          character_id: 100001,
+          order: [
+            { identifier: 'p1', enabled: true },
+            { identifier: 'p2', enabled: true },
+            { identifier: 'p3', enabled: true },
+          ],
+        },
+      ],
+      extensions: {
+        baibaiToolkit: {
+          presetPromptGroups: {
+            groups: [{ id: 'g1', name: '文风组', order: 0, collapsed: true, enabled: true }],
+            prompts: { p1: { groupId: 'g1' }, p2: { groupId: 'g1' } },
+          },
+        },
+      },
+    };
+
+    let saveSettingsCalls = 0;
+    const ctx = {
+      characterId: 0,
+      characters: [{ name: '测试角色', avatar: 'p.png' }],
+      chatCompletionSettings: oai,
+      extensionSettings: { st_mate: { shellEnabled: true, modules: { presets: true } } },
+      getPresetManager: () => ({
+        getSelectedPresetName: () => '长文大预设',
+        getPresetList: () => ({
+          presets: [{ name: '长文大预设', ...structuredClone(oai) }],
+          preset_names: { 长文大预设: 0 },
+        }),
+      }),
+      saveSettingsDebounced() {
+        saveSettingsCalls += 1;
+      },
+    };
+
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+    const dock = createPresetDock({ getContext: () => ctx, store });
+    dock.open();
+
+    const dockEl = doc.getElementById('stm-preset-dock');
+    const secBefore = dockEl.querySelector('.stm-entry-group-section');
+    assert.ok(secBefore, '应渲染预设分组卡片');
+    assert.equal(secBefore.classList.contains('is-open'), false, '初始默认折叠');
+
+    // 1. 点击分组标题原地展开（不销毁重造分组外框）
+    const groupHeadBtn = secBefore.querySelector('.stm-entry-group-toggle');
+    groupHeadBtn.click();
+    assert.equal(dockEl.querySelector('.stm-entry-group-section'), secBefore, '展开分组应原地挂载，绝不重建分组节点');
+    assert.equal(secBefore.classList.contains('is-open'), true);
+
+    const cards = secBefore.querySelectorAll('.stm-prompt-card');
+    assert.equal(cards.length, 2);
+    const card1 = cards[0];
+    const card2 = cards[1];
+
+    // 2. 在分组内开关条目 p1：原地切换并更新计数为 1/2，分组保持展开且节点不被销毁
+    const toggle1 = card1.querySelector('.stm-prompt-toggle');
+    toggle1.click();
+    assert.equal(dockEl.querySelector('.stm-entry-group-section'), secBefore, '开关组内条目不得销毁分组');
+    assert.equal(secBefore.classList.contains('is-open'), true, '开关组内条目后分组必须保持展开');
+    assert.equal(secBefore.querySelectorAll('.stm-prompt-card')[1], card2, '兄弟条目节点不得重建');
+    assert.equal(secBefore.querySelector('.stm-entry-group-count').textContent, '1/2');
+    assert.equal(card1.classList.contains('is-disabled'), true);
+
+    // 3. 点击条目 p1 展开编辑：原地仅挂载 p1 编辑框，兄弟卡片 p2 与外层分组 0 重建
+    card1.querySelector('.stm-prompt-main-btn').click();
+    assert.equal(secBefore.querySelectorAll('.stm-prompt-card')[1], card2, '展开编辑不得重建兄弟卡片');
+    const ta = card1.querySelector('.stm-prompt-textarea');
+    assert.ok(ta, '展开后应原地挂载 textarea');
+
+    // 4. 连续快速打字 5 次：同步更新内存内容，但防抖期间不狂刷 saveSettingsDebounced
+    const callsBeforeType = saveSettingsCalls;
+    for (let i = 1; i <= 5; i += 1) {
+      ta.value = `新正文_${i}`;
+      ta.dispatchEvent({ type: 'input', target: ta });
+    }
+    assert.equal(oai.prompts[0].content, '新正文_5', '打字应实时同步内存条目内容');
+    assert.equal(saveSettingsCalls, callsBeforeType, '连续打字期间应防抖，不得逐字同步存盘卡死主线程');
+
+    // blur 立即刷盘
+    ta.dispatchEvent({ type: 'blur', target: ta });
+    await new Promise(r => setTimeout(r, 15));
+    assert.ok(saveSettingsCalls > callsBeforeType, '失焦后应立即刷出保存与同步');
+
+    // 5. 即使外部插件把 oai.extensions 里的 collapsed 篡改回 true，刷新渲染时已展开的分组依然保持展开
+    oai.extensions.baibaiToolkit.presetPromptGroups.groups[0].collapsed = true;
+    card1.querySelector('.stm-reset-link').click(); // 原地收起编辑
+    assert.equal(card1.querySelector('.stm-prompt-textarea'), null);
+    assert.equal(secBefore.classList.contains('is-open'), true);
+
+    // 触发一次列表重绘（如切筛选再切回），验证会话级展开记忆抵御外部重置
+    const filterBtns = dockEl.querySelectorAll('.stm-preset-filter-pill');
+    const allFilterBtn = filterBtns.find(b => b.textContent.includes('全部'));
+    if (allFilterBtn) allFilterBtn.click();
+    assert.equal(
+      dockEl.querySelector('.stm-entry-group-section').classList.contains('is-open'),
+      true,
+      '会话级展开记忆应防止外部把已打开的分组重置折叠',
+    );
+
+    dock.destroy();
   } finally {
     globalThis.document = prevDoc;
     globalThis.window = prevWin;

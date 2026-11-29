@@ -14,14 +14,14 @@ import {
   getActiveHostThemeName,
   importOrActivateYantaiPreset,
   isMoonNoteThemeName,
-} from '../core/companion-kit.js?v=0.9.34';
-import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.34';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.34';
-import { NATIVE_TOPBAR_DRAWER_ITEMS } from '../core/schema.js?v=0.9.34';
-import { createVersionManager } from '../core/version-manager.js?v=0.9.34';
-import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.34';
-import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.34';
-import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.34';
+} from '../core/companion-kit.js?v=0.9.35';
+import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.35';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.35';
+import { NATIVE_TOPBAR_DRAWER_ITEMS } from '../core/schema.js?v=0.9.35';
+import { createVersionManager } from '../core/version-manager.js?v=0.9.35';
+import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.35';
+import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.35';
+import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.35';
 
 const TABS = Object.freeze([
   { id: 'modules', icon: 'spark', label: '扩展功能' },
@@ -144,7 +144,7 @@ export function createSettingsDialog({
   moduleBridge,
   suiteCoordinator = null,
   versionManager = null,
-  stmVersion = '0.9.34',
+  stmVersion = '0.9.35',
   onToggleShell,
   onForcePruneTurbo = null,
   onOpenWelcomeGuide = null,
@@ -984,6 +984,9 @@ export function createSettingsDialog({
               return;
             }
             const clamped = Math.max(minVal, Math.min(maxVal, parsed));
+            if (clamped !== parsed) {
+              toastMessage(`范围需在 ${minVal} ~ ${maxVal} 楼之间，已自动调整为 ${clamped} 楼`, 'info');
+            }
             onApply(clamped);
           };
           numInput.addEventListener('change', commitNum);

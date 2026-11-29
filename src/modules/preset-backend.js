@@ -7,8 +7,8 @@
  * 4. 核心生成参数（上下文自动破除锁定上限 / 最大回复 / 温度）与提示词条目 (`prompts` + `prompt_order`) 开关、排序、增删改与防白改自动落盘。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.34';
-import { STM_NAMESPACE, normalizePresetStudio } from '../core/schema.js?v=0.9.34';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.35';
+import { STM_NAMESPACE, normalizePresetStudio } from '../core/schema.js?v=0.9.35';
 
 export const UNLOCKED_MAX_CONTEXT = 2000000;
 
@@ -1132,15 +1132,15 @@ function looksLikeValidChatCompletionPreset(obj) {
 /**
  * 清洗并脱敏任意预设对象（移除反代地址、反代密码、自定义 URL 与私钥字段）。
  */
-export function stripSensitivePresetFields(rawObj = {}) {
-  const cloned = structuredClone(rawObj);
+export function stripSensitivePresetFields(rawObj = {}, { clone = true } = {}) {
+  const target = clone ? structuredClone(rawObj) : rawObj;
   for (const field of PRESET_SENSITIVE_FIELDS) {
-    delete cloned[field];
+    delete target[field];
   }
   for (const extra of EXTRA_STRIP_KEYS) {
-    delete cloned[extra];
+    delete target[extra];
   }
-  return cloned;
+  return target;
 }
 
 /**
@@ -1187,11 +1187,11 @@ export function sanitizePresetForImport(rawInput, fallbackFileName = '导入预�
 /**
  * 将预设对象清洗为适合导出的纯净数据结构（剥离全部连接层敏感字段）。
  */
-export function sanitizePresetForExport(rawPreset = {}) {
+export function sanitizePresetForExport(rawPreset = {}, { clone = true } = {}) {
   if (!rawPreset || typeof rawPreset !== 'object' || Array.isArray(rawPreset)) {
     return {};
   }
-  const clean = stripSensitivePresetFields(rawPreset);
+  const clean = stripSensitivePresetFields(rawPreset, { clone });
   if (clean.temperature === undefined && typeof clean.temp_openai === 'number') {
     clean.temperature = clean.temp_openai;
   }
@@ -1369,7 +1369,7 @@ export function buildPresetPayloadFromHost(
     payload.temperature = Number(oai.temperature);
   }
 
-  return sanitizePresetForExport(payload);
+  return sanitizePresetForExport(payload, { clone: false });
 }
 
 /**
@@ -1490,7 +1490,7 @@ export function createPresetAutoSaver({
 
     pendingRecord = {
       presetName: targetName,
-      payload: structuredClone(snap.payload),
+      payload: explicitSnapshot ? structuredClone(snap.payload) : snap.payload,
       capturedAt: Date.now(),
     };
 
@@ -3514,7 +3514,7 @@ export async function syncHostPromptManagerAndSettings({
         } catch {
           // ignore
         }
-      }, 280);
+      }, 650);
     }
   }
 
