@@ -7,15 +7,15 @@
  * 4. Tab 2「清爽世界书」：四源生效聚合、未启用世界书强预警一键绑定、预设世界书槽位双关自检修复、人话蓝绿灯切换、绿灯空词预警、中英文逗号关键词解析与 300ms 防串书自动落盘。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.28';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.28';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.29';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.29';
 import {
   closeAllNativeDrawers,
   openNativeDrawer,
   resolveAssetHref,
   returnToHomeScreen,
   toastMessage,
-} from '../shell/host-actions.js?v=0.9.28';
+} from '../shell/host-actions.js?v=0.9.29';
 import {
   formatSubtleImportTime,
   getBoundPresetForEntity,
@@ -23,7 +23,12 @@ import {
   primeHostOpenAiModule,
   selectHostPresetByName,
   setBoundPresetForEntity,
-} from './preset-backend.js?v=0.9.28';
+} from './preset-backend.js?v=0.9.29';
+import {
+  getAppearanceBindingForEntity,
+  getHostThemeState,
+  setBoundThemeForEntity,
+} from './theme-binding.js?v=0.9.29';
 import {
   CHAR_PROFILE_AUTO_SAVE_MS,
   WI_DEPTH_ROLE_OPTIONS,
@@ -83,7 +88,7 @@ import {
   updateWorldInfoBookEntry,
   uploadCharacterGalleryFiles,
   writeCharacterCoverGallery,
-} from './char-world-backend.js?v=0.9.28';
+} from './char-world-backend.js?v=0.9.29';
 
 const CORE_FIELD_DEFS = Object.freeze([
   {
@@ -128,9 +133,11 @@ const CORE_FIELD_DEFS = Object.freeze([
 export function createCharWorldDock({
   getContext,
   store,
+  baselineTracker = null,
   onBeforeOpen,
   onOpenStateChange,
   onPresetChanged,
+  onAppearanceChanged = null,
   onCharacterChanged,
 }) {
   let dockEl = null;
@@ -846,6 +853,95 @@ export function createCharWorldDock({
     return box;
   }
 
+  function buildEntityThemeBindControl(ctx, profile) {
+    const doc = globalThis.document;
+    const appStudio = store.get().appearanceStudio;
+    const hostThemeState = getHostThemeState({ getContext, doc });
+    const binding = getAppearanceBindingForEntity(appStudio, ctx);
+    const boundTheme = binding?.theme || '';
+    const hasVibe = Boolean(binding?.vibe);
+    const defaultTheme = appStudio?.defaultTheme || '';
+
+    const box = el('div', 'stm-cw-bind-box');
+    const head = el('div', 'stm-cw-bind-head');
+    const leftTitle = el('span', 'stm-cw-bind-label');
+    leftTitle.append(
+      createIconNode(doc, 'palette', 'stm-row-icon'),
+      el('span', '', profile.kind === 'group' ? '群专属美化绑定' : '专属美化绑定'),
+    );
+    const statusText =
+      boundTheme && hasVibe
+        ? '主题 + Aa'
+        : boundTheme
+          ? '已绑主题'
+          : hasVibe
+            ? '仅绑 Aa'
+            : '跟随默认';
+    const statusChip = el(
+      'span',
+      `stm-cw-mini-badge${boundTheme || hasVibe ? ' is-accent' : ''}`,
+      statusText,
+    );
+    head.append(leftTitle, statusChip);
+
+    const select = el('select', 'stm-cw-select stm-cw-theme-bind-select');
+    select.setAttribute('aria-label', '绑定专属美化主题');
+    const followOpt = el(
+      'option',
+      '',
+      defaultTheme
+        ? `跟随全局默认（${defaultTheme}）`
+        : '跟随全局默认（不绑定主题）',
+    );
+    followOpt.value = '';
+    followOpt.selected = !boundTheme;
+    select.append(followOpt);
+
+    const names = [...hostThemeState.themeNames];
+    if (boundTheme && !names.includes(boundTheme)) {
+      const missingOpt = el('option', '', `${boundTheme}（主题已缺失）`);
+      missingOpt.value = boundTheme;
+      missingOpt.selected = true;
+      select.append(missingOpt);
+    }
+
+    for (const tName of names) {
+      const opt = el(
+        'option',
+        '',
+        tName === hostThemeState.activeTheme ? `${tName}（当前使用）` : tName,
+      );
+      opt.value = tName;
+      opt.selected = boundTheme === tName;
+      select.append(opt);
+    }
+
+    select.addEventListener('change', () => {
+      const targetTheme = select.value;
+      const res = setBoundThemeForEntity({
+        getContext,
+        store,
+        doc,
+        baselineTracker,
+        themeName: targetTheme,
+      });
+      if (res?.ok) {
+        onAppearanceChanged?.();
+        if (targetTheme) {
+          toastMessage(`已为「${profile.name}」绑定并切换美化主题：${targetTheme}`, 'success');
+        } else if (res.restoredTheme) {
+          toastMessage(`已解除专属美化主题，回退至全局默认：${res.restoredTheme}`, 'info');
+        } else {
+          toastMessage(`已解除「${profile.name}」的专属美化主题绑定`, 'info');
+        }
+        renderBodyPreservingScroll();
+      }
+    });
+
+    box.append(head, select);
+    return box;
+  }
+
   function buildInlineChatWorldBindRow(ctx, activation, { includeWorldRowClass = false } = {}) {
     const doc = globalThis.document;
     const currentChatBook = String(activation?.chatBook || '').trim();
@@ -990,9 +1086,12 @@ export function createCharWorldDock({
     hero.append(portraitBtn, metaCol);
     container.append(hero);
 
-    // 2. 群专属预设绑定 + 群聊生效世界书速览
+    // 2. 群专属预设绑定 + 群专属美化绑定 + 群聊生效世界书速览
     const bindGrid = el('div', 'stm-cw-bind-grid');
-    bindGrid.append(buildEntityPresetBindControl(ctx, profile));
+    bindGrid.append(
+      buildEntityPresetBindControl(ctx, profile),
+      buildEntityThemeBindControl(ctx, profile),
+    );
 
     const worldSummaryBox = el('div', 'stm-cw-bind-box');
     const wHead = el('div', 'stm-cw-bind-head');
@@ -1139,6 +1238,87 @@ export function createCharWorldDock({
     });
 
     row.append(leftLabel, select);
+    return row;
+  }
+
+  function buildInlineThemeBindRow(ctx, profile) {
+    const doc = globalThis.document;
+    const appStudio = store.get().appearanceStudio;
+    const hostThemeState = getHostThemeState({ getContext, doc });
+    const binding = getAppearanceBindingForEntity(appStudio, ctx);
+    const boundTheme = binding?.theme || '';
+    const hasVibe = Boolean(binding?.vibe);
+    const defaultTheme = appStudio?.defaultTheme || '';
+
+    const row = el('div', 'stm-cw-inline-bind-row is-theme-row');
+    const leftLabel = el('span', 'stm-cw-inline-bind-label');
+    leftLabel.title = '为当前角色绑定专属酒馆界面美化主题，切卡自动切换与还原（也可在顶栏 Aa 抽屉同时绑定排版配色）';
+    leftLabel.append(
+      createIconNode(doc, 'palette', 'stm-row-icon'),
+      el('span', '', '绑定美化'),
+    );
+
+    const right = el('div', 'stm-cw-inline-world-right');
+    const select = el('select', 'stm-cw-select is-clean stm-cw-theme-bind-select');
+    select.setAttribute('aria-label', '绑定专属美化');
+    const followOpt = el(
+      'option',
+      '',
+      defaultTheme ? `跟随默认（${defaultTheme}）` : '跟随默认（不绑定主题）',
+    );
+    followOpt.value = '';
+    followOpt.selected = !boundTheme;
+    select.append(followOpt);
+
+    const names = [...hostThemeState.themeNames];
+    if (boundTheme && !names.includes(boundTheme)) {
+      const missingOpt = el('option', '', `${boundTheme}（已缺失）`);
+      missingOpt.value = boundTheme;
+      missingOpt.selected = true;
+      select.append(missingOpt);
+    }
+
+    for (const tName of names) {
+      const opt = el(
+        'option',
+        '',
+        tName === hostThemeState.activeTheme ? `${tName}（当前）` : tName,
+      );
+      opt.value = tName;
+      opt.selected = boundTheme === tName;
+      select.append(opt);
+    }
+
+    select.addEventListener('change', () => {
+      const targetTheme = select.value;
+      const res = setBoundThemeForEntity({
+        getContext,
+        store,
+        doc,
+        baselineTracker,
+        themeName: targetTheme,
+      });
+      if (res?.ok) {
+        onAppearanceChanged?.();
+        if (targetTheme) {
+          toastMessage(`已为「${profile.name}」绑定并切换美化主题：${targetTheme}`, 'success');
+        } else if (res.restoredTheme) {
+          toastMessage(`已解除专属美化主题，回退至全局默认：${res.restoredTheme}`, 'info');
+        } else {
+          toastMessage(`已解除「${profile.name}」的专属美化主题绑定`, 'info');
+        }
+        renderBodyPreservingScroll();
+      }
+    });
+
+    right.append(select);
+    if (hasVibe) {
+      const aaBadge = el('span', 'stm-cw-mini-badge is-accent stm-cw-theme-aa-chip', '含 Aa');
+      aaBadge.title = '该角色同时绑定了专属 Aa 页面排版与配色，可在顶栏 Aa 抽屉管理';
+      right.append(aaBadge);
+    }
+
+    row.append(leftLabel, right);
     return row;
   }
 
@@ -1387,9 +1567,12 @@ export function createCharWorldDock({
     });
     exportRow.append(nativeCharLink);
 
-    // 3. 清爽无外框单行绑定栏：绑定预设 + 角色世界书（按需显隐）+ 聊天世界书绑定
+    // 3. 清爽无外框单行绑定栏：绑定预设 + 绑定美化 + 角色世界书（按需显隐）+ 聊天世界书绑定
     const inlineBinds = el('div', 'stm-cw-inline-binds');
-    inlineBinds.append(buildInlinePresetBindRow(ctx, profile));
+    inlineBinds.append(
+      buildInlinePresetBindRow(ctx, profile),
+      buildInlineThemeBindRow(ctx, profile),
+    );
 
     const hasCharWorld = Boolean(
       profile.primaryWorld ||

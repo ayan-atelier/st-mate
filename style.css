@@ -173,28 +173,9 @@ html body.stm-shell-active.stm-native-topbar #top-settings-holder > .drawer > .d
   opacity: 1 !important;
 }
 
-/* 原版顶栏独立「排版与背景 (Aa)」图标：复用原生 .drawer 槽位并自动继承当前主题顶栏图标颜色，绝不被 font-size:0 压扁 */
+/* 原版顶栏独立「排版与美化 (Aa)」图标：复用原生 .drawer + FontAwesome fa-solid 槽位，100% 继承当前美化主题的尺寸、字重、颜色与悬停态 */
 html body.stm-shell-active.stm-native-topbar #top-settings-holder > #stm-native-reader-button.stm-native-reader-drawer > .stm-native-reader-toggle {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   cursor: pointer;
-}
-
-html body.stm-shell-active.stm-native-topbar #top-settings-holder > #stm-native-reader-button.stm-native-reader-drawer > .stm-native-reader-toggle > .stm-native-reader-icon {
-  display: inline-flex !important;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  line-height: 1;
-}
-
-html body.stm-shell-active.stm-native-topbar #top-settings-holder > #stm-native-reader-button.stm-native-reader-drawer > .stm-native-reader-toggle > .stm-native-reader-icon svg {
-  width: 19px;
-  height: 19px;
-  flex: 0 0 auto;
-  display: block;
 }
 
 /* 10 个顶栏图标同时开启时，窄屏适度收紧间距并等比微缩 10%（不触碰 .drawer-icon font-size，100% 兼容观月札记等 mask 主题） */
@@ -11834,4 +11815,474 @@ html[data-stm-ui-tone="light"] .stm-wi-switch-input:checked + .stm-wi-switch-tra
   background: color-mix(in srgb, var(--stm-accent) 20%, var(--stm-card-bg));
   color: var(--stm-ink);
   font-weight: 600;
+}
+
+/* 悬浮快捷球自定义翻楼步幅（默认折叠，点「设置」无边框内嵌展开，与流畅渲染引擎统一） */
+.stm-float-step-fold {
+  margin-top: 0;
+  padding: 10px 12px 12px;
+  gap: 8px;
+  background: var(--stm-sub-bg);
+}
+
+.stm-float-step-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+
+.stm-float-step-label {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--stm-ink);
+}
+
+.stm-float-step-hint {
+  font-size: 11px;
+  color: var(--stm-muted);
+}
+
+.stm-float-step-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+.stm-float-step-pills {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.stm-float-step-pill {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 26px;
+  padding: 2px 9px !important;
+  margin: 0 !important;
+  border-radius: 999px;
+  border: 1px solid var(--stm-border);
+  background: var(--stm-card-bg);
+  color: var(--stm-muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+}
+
+.stm-float-step-pill:hover {
+  border-color: var(--stm-accent);
+  color: var(--stm-ink);
+}
+
+.stm-float-step-pill.is-active {
+  border-color: var(--stm-accent);
+  background: color-mix(in srgb, var(--stm-accent) 20%, var(--stm-card-bg));
+  color: var(--stm-ink);
+  font-weight: 600;
+}
+
+.stm-float-step-custom {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0 !important;
+  font-size: 11.5px;
+  color: var(--stm-muted);
+}
+
+.stm-float-step-input {
+  width: 52px !important;
+  min-height: 26px;
+  padding: 2px 6px !important;
+  margin: 0 !important;
+  border-radius: 7px;
+  border: 1px solid var(--stm-border) !important;
+  background: var(--stm-card-bg) !important;
+  color: var(--stm-ink) !important;
+  font-size: 12px;
+  text-align: center;
+}
+
+.stm-float-step-input:focus {
+  outline: none;
+  border-color: var(--stm-accent) !important;
+}
+
+.stm-float-step-unit {
+  font-size: 11.5px;
+  color: var(--stm-muted);
+}
+
+/* Aa 抽屉顶部 · 角色专属美化一键绑定条 (.stm-reader-bind-*) */
+.stm-reader-bind-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  margin-bottom: 10px;
+  border-radius: 10px;
+  border: 1px solid var(--stm-border);
+  background: var(--stm-sub-bg);
+}
+
+.stm-reader-bind-bar.is-bound {
+  border-color: color-mix(in srgb, var(--stm-accent) 42%, var(--stm-border));
+  background: color-mix(in srgb, var(--stm-accent) 8%, var(--stm-sub-bg));
+}
+
+.stm-reader-bind-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+
+.stm-reader-bind-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 160px;
+}
+
+.stm-reader-bind-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  color: var(--stm-accent);
+  flex-shrink: 0;
+}
+
+.stm-reader-bind-icon svg {
+  width: 14px;
+  height: 14px;
+}
+
+.stm-reader-bind-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--stm-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stm-reader-bind-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--stm-border);
+  background: var(--stm-card-bg);
+  color: var(--stm-muted);
+  font-size: 10.5px;
+  line-height: 1.35;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.stm-reader-bind-badge.is-bound {
+  border-color: color-mix(in srgb, var(--stm-accent) 55%, transparent);
+  background: color-mix(in srgb, var(--stm-accent) 18%, var(--stm-card-bg));
+  color: var(--stm-ink);
+}
+
+.stm-reader-bind-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.stm-reader-bind-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 25px;
+  padding: 2px 9px !important;
+  margin: 0 !important;
+  border-radius: 7px;
+  border: 1px solid var(--stm-border) !important;
+  background: var(--stm-card-bg) !important;
+  color: var(--stm-ink) !important;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+}
+
+.stm-reader-bind-btn:hover {
+  border-color: var(--stm-accent) !important;
+}
+
+.stm-reader-bind-btn.is-primary {
+  border-color: var(--stm-accent) !important;
+  background: color-mix(in srgb, var(--stm-accent) 22%, var(--stm-card-bg)) !important;
+  font-weight: 600;
+}
+
+.stm-reader-bind-btn.is-ghost {
+  background: transparent !important;
+  color: var(--stm-muted) !important;
+}
+
+.stm-reader-bind-btn.is-ghost:hover {
+  color: var(--stm-ink) !important;
+}
+
+.stm-reader-bind-scopes {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.stm-reader-scope-chip {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  min-height: 23px;
+  padding: 1px 8px !important;
+  margin: 0 !important;
+  border-radius: 999px;
+  border: 1px solid var(--stm-border) !important;
+  background: transparent !important;
+  color: var(--stm-muted) !important;
+  font-size: 11px;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+}
+
+.stm-reader-scope-chip.is-active {
+  border-color: color-mix(in srgb, var(--stm-accent) 55%, var(--stm-border)) !important;
+  background: color-mix(in srgb, var(--stm-accent) 16%, var(--stm-card-bg)) !important;
+  color: var(--stm-ink) !important;
+}
+
+.stm-reader-bind-sub {
+  font-size: 11px;
+  color: var(--stm-muted);
+  line-height: 1.45;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stm-cw-theme-aa-chip {
+  flex-shrink: 0;
+}
+
+/* 第三方「预设分组 (TT-Preset-Groups)」兼容筛选条与折叠分组 (.stm-ttpg-*) */
+.stm-ttpg-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  margin-bottom: 8px;
+}
+
+.stm-ttpg-pills {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.stm-ttpg-chip {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  padding: 2px 8px !important;
+  margin: 0 !important;
+  border-radius: 999px;
+  border: 1px solid var(--stm-border) !important;
+  background: var(--stm-sub-bg) !important;
+  color: var(--stm-muted) !important;
+  font-size: 11px;
+  line-height: 1.3;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+}
+
+.stm-ttpg-chip:hover {
+  border-color: var(--stm-accent) !important;
+  color: var(--stm-ink) !important;
+}
+
+.stm-ttpg-chip.is-active {
+  border-color: var(--stm-accent) !important;
+  background: color-mix(in srgb, var(--stm-accent) 20%, var(--stm-card-bg)) !important;
+  color: var(--stm-ink) !important;
+  font-weight: 600;
+}
+
+.stm-ttpg-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.stm-ttpg-tool-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 2px 8px !important;
+  margin: 0 !important;
+  border-radius: 6px;
+  border: 1px solid var(--stm-border) !important;
+  background: transparent !important;
+  color: var(--stm-muted) !important;
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.stm-ttpg-tool-btn:hover,
+.stm-ttpg-tool-btn.is-active {
+  border-color: var(--stm-accent) !important;
+  color: var(--stm-ink) !important;
+}
+
+.stm-ttpg-star-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0 !important;
+  margin: 0 !important;
+  border: 0 !important;
+  border-radius: 6px;
+  background: transparent !important;
+  color: var(--stm-muted);
+  opacity: 0.55;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: opacity 0.14s ease, color 0.14s ease;
+}
+
+.stm-ttpg-star-btn:hover {
+  opacity: 1;
+  color: var(--stm-accent);
+}
+
+.stm-ttpg-star-btn.is-fav {
+  opacity: 1;
+  color: var(--stm-accent);
+}
+
+.stm-ttpg-star-btn.is-fav svg {
+  fill: currentColor;
+}
+
+.stm-ttpg-folder {
+  display: flex;
+  flex-direction: column;
+  border-radius: 9px;
+  border: 1px solid var(--stm-border);
+  background: var(--stm-sub-bg);
+  overflow: hidden;
+}
+
+.stm-ttpg-folder-head {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px !important;
+  margin: 0 !important;
+  border: 0 !important;
+  background: transparent !important;
+  color: var(--stm-ink) !important;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+}
+
+.stm-ttpg-folder-head:hover {
+  background: color-mix(in srgb, var(--stm-accent) 8%, transparent) !important;
+}
+
+.stm-ttpg-folder-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.stm-ttpg-folder-chevron {
+  width: 13px;
+  height: 13px;
+  color: var(--stm-muted);
+  transform: rotate(-90deg);
+  transition: transform 0.14s ease;
+  flex-shrink: 0;
+}
+
+.stm-ttpg-folder.is-open .stm-ttpg-folder-chevron {
+  transform: rotate(0deg);
+}
+
+.stm-ttpg-folder-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stm-ttpg-folder-count {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--stm-card-bg);
+  color: var(--stm-muted);
+  font-size: 10.5px;
+  line-height: 1.5;
+  flex-shrink: 0;
+}
+
+.stm-ttpg-folder-active-tag {
+  font-size: 10.5px;
+  color: var(--stm-accent);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.stm-ttpg-folder-body {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 4px 6px 6px;
+  border-top: 1px solid var(--stm-border);
+  background: var(--stm-card-bg);
 }

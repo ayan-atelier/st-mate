@@ -6,14 +6,14 @@
  * - 性能铁律：窄屏（<= 1000px）跳过 #sheld 几何观察器，桌面宽屏采用 rAF 合批读取，杜绝强制同步回流。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.28';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.29';
 import {
   isQuietRoomActive,
   isQuietRoomSidebarOpen,
   toggleQuietRoomSidebar,
-} from '../core/compat-bridges.js?v=0.9.28';
-import { svgMarkup } from '../core/icons.js?v=0.9.28';
-import { NATIVE_TOPBAR_DRAWER_ITEMS } from '../core/schema.js?v=0.9.28';
+} from '../core/compat-bridges.js?v=0.9.29';
+import { svgMarkup } from '../core/icons.js?v=0.9.29';
+import { NATIVE_TOPBAR_DRAWER_ITEMS } from '../core/schema.js?v=0.9.29';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,
@@ -22,7 +22,7 @@ import {
   openNativeDrawer,
   returnToHomeScreen,
   toastMessage,
-} from './host-actions.js?v=0.9.28';
+} from './host-actions.js?v=0.9.29';
 
 const PRESET_WATCH_IDS = new Set([
   'main_api',
@@ -481,13 +481,12 @@ export function createTopbar({
       toggle.className = 'drawer-toggle stm-native-reader-toggle';
       toggle.setAttribute('role', 'button');
       toggle.setAttribute('tabindex', '0');
-      toggle.title = '页面排版与背景 (Aa)';
-      toggle.setAttribute('aria-label', '页面排版与背景 (Aa)');
+      toggle.title = '页面排版与美化 (Aa)';
+      toggle.setAttribute('aria-label', '页面排版与美化 (Aa)');
 
       const icon = doc.createElement('div');
-      icon.className = 'drawer-icon closedIcon interactable stm-native-reader-icon';
-      icon.title = '页面排版与背景 (Aa)';
-      icon.innerHTML = svgMarkup('typography');
+      icon.className = 'drawer-icon fa-solid fa-palette fa-fw closedIcon interactable stm-native-reader-icon';
+      icon.title = '页面排版与美化 (Aa)';
 
       toggle.addEventListener('keydown', evt => {
         if (evt.key === 'Enter' || evt.key === ' ') {
@@ -613,6 +612,11 @@ export function createTopbar({
     for (const [drawerId, highlighted] of map) {
       const toggle = doc.getElementById?.(drawerId)?.querySelector?.('.drawer-toggle');
       toggle?.classList?.toggle?.('stm-native-icon-active', highlighted);
+      if (drawerId === 'stm-native-reader-button') {
+        const icon = toggle?.querySelector?.('.drawer-icon');
+        icon?.classList?.toggle?.('openIcon', highlighted);
+        icon?.classList?.toggle?.('closedIcon', !highlighted);
+      }
     }
   }
 

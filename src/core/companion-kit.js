@@ -11,7 +11,7 @@ import {
   getHostPresetState,
   importPresetItems,
   selectHostPresetByName,
-} from '../modules/preset-backend.js?v=0.9.28';
+} from '../modules/preset-backend.js?v=0.9.29';
 
 export const COMPANION_THEME_NIGHT_NAME = '伴侣主题 · 静夜';
 export const COMPANION_THEME_DAY_NAME = '伴侣主题 · 浅昼';
@@ -159,6 +159,7 @@ const ICON_MASKS = Object.freeze({
   globe: svgMask("<circle cx='12' cy='12' r='8.8'/><line x1='3.2' y1='12' x2='20.8' y2='12'/><path d='M12 3.2a14.2 14.2 0 0 1 0 17.6 14.2 14.2 0 0 1 0-17.6z'/>"),
   settings: svgMask("<line x1='4' y1='8' x2='10' y2='8'/><line x1='14' y1='8' x2='20' y2='8'/><circle cx='12' cy='8' r='2'/><line x1='4' y1='16' x2='8' y2='16'/><line x1='12' y1='16' x2='20' y2='16'/><circle cx='10' cy='16' r='2'/>"),
   image: svgMask("<rect x='3.5' y='4.5' width='17' height='15' rx='2'/><circle cx='8.8' cy='9.5' r='1.4'/><path d='M20.5 16l-4.8-4.5L7 19.5'/>"),
+  palette: svgMask("<circle cx='12' cy='12' r='8.5'/><circle cx='9' cy='10' r='1.1' fill='black' stroke='none'/><circle cx='12.5' cy='8.5' r='1.1' fill='black' stroke='none'/><circle cx='15.5' cy='11' r='1.1' fill='black' stroke='none'/>"),
   grid: svgMask("<rect x='3.5' y='3.5' width='7' height='7' rx='1.5'/><rect x='13.5' y='3.5' width='7' height='7' rx='1.5'/><rect x='3.5' y='13.5' width='7' height='7' rx='1.5'/><rect x='13.5' y='13.5' width='7' height='7' rx='1.5'/>"),
   user: svgMask("<circle cx='12' cy='8' r='3.6'/><path d='M5.2 19.8c1.5-3.1 4-4.6 6.8-4.6s5.3 1.5 6.8 4.6'/>"),
   idcard: svgMask("<rect x='3' y='5' width='18' height='14' rx='2'/><circle cx='8.5' cy='10.8' r='2.1'/><path d='M5.8 16.2c.7-1.4 1.7-2 2.7-2s2 .6 2.7 2'/><line x1='13.5' y1='9.5' x2='18' y2='9.5'/><line x1='13.5' y1='13.5' x2='17' y2='13.5'/>"),
@@ -315,6 +316,7 @@ hr { height: 1px; margin: 12px 0; border: 0; background: var(--yt-line); }
   #WI-SP-button,
   #user-settings-button,
   #backgrounds-button,
+  #stm-native-reader-button,
   #extensions-settings-button,
   #persona-management-button,
   #rightNavHolder
@@ -339,6 +341,7 @@ hr { height: 1px; margin: 12px 0; border: 0; background: var(--yt-line); }
   #WI-SP-button,
   #user-settings-button,
   #backgrounds-button,
+  #stm-native-reader-button,
   #extensions-settings-button,
   #persona-management-button,
   #rightNavHolder
@@ -367,6 +370,7 @@ hr { height: 1px; margin: 12px 0; border: 0; background: var(--yt-line); }
 #top-settings-holder > #WI-SP-button > .drawer-toggle > .drawer-icon::before { -webkit-mask-image: ${ICON_MASKS.globe}; mask-image: ${ICON_MASKS.globe}; }
 #top-settings-holder > #user-settings-button > .drawer-toggle > .drawer-icon::before { -webkit-mask-image: ${ICON_MASKS.settings}; mask-image: ${ICON_MASKS.settings}; }
 #top-settings-holder > #backgrounds-button > .drawer-toggle > .drawer-icon::before { -webkit-mask-image: ${ICON_MASKS.image}; mask-image: ${ICON_MASKS.image}; }
+#top-settings-holder > #stm-native-reader-button > .drawer-toggle > .drawer-icon::before { -webkit-mask-image: ${ICON_MASKS.palette}; mask-image: ${ICON_MASKS.palette}; }
 #top-settings-holder > #extensions-settings-button > .drawer-toggle > .drawer-icon::before { -webkit-mask-image: ${ICON_MASKS.grid}; mask-image: ${ICON_MASKS.grid}; }
 #top-settings-holder > #persona-management-button > .drawer-toggle > .drawer-icon::before { -webkit-mask-image: ${ICON_MASKS.user}; mask-image: ${ICON_MASKS.user}; }
 #top-settings-holder > #rightNavHolder > .drawer-toggle > .drawer-icon::before { -webkit-mask-image: ${ICON_MASKS.idcard}; mask-image: ${ICON_MASKS.idcard}; }

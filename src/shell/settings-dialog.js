@@ -14,14 +14,14 @@ import {
   getActiveHostThemeName,
   importOrActivateYantaiPreset,
   isMoonNoteThemeName,
-} from '../core/companion-kit.js?v=0.9.28';
-import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.28';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.28';
-import { NATIVE_TOPBAR_DRAWER_ITEMS } from '../core/schema.js?v=0.9.28';
-import { createVersionManager } from '../core/version-manager.js?v=0.9.28';
-import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.28';
-import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.28';
-import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.28';
+} from '../core/companion-kit.js?v=0.9.29';
+import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.29';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.29';
+import { NATIVE_TOPBAR_DRAWER_ITEMS } from '../core/schema.js?v=0.9.29';
+import { createVersionManager } from '../core/version-manager.js?v=0.9.29';
+import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.29';
+import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.29';
+import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.29';
 
 const TABS = Object.freeze([
   { id: 'modules', icon: 'spark', label: '扩展功能' },
@@ -144,7 +144,7 @@ export function createSettingsDialog({
   moduleBridge,
   suiteCoordinator = null,
   versionManager = null,
-  stmVersion = '0.9.28',
+  stmVersion = '0.9.29',
   onToggleShell,
   onForcePruneTurbo = null,
   onOpenWelcomeGuide = null,
@@ -163,6 +163,7 @@ export function createSettingsDialog({
   let lastRenderViewKey = '';
   let expandedHelpKey = '';
   let nativeBarFoldOpen = false;
+  let floatStepFoldOpen = false;
   let turboFoldOpen = false;
   let themePickerOpen = false;
   let applyingThemeBusy = false;
@@ -1578,16 +1579,77 @@ export function createSettingsDialog({
           updateStoreFromDialog({ hideHomeComposer: val });
         },
       }),
-      makeSwitchRow({
-        helpKey: 'float_capsule',
-        icon: 'capsule',
-        title: '悬浮快捷栏与底栏收纳',
-        desc: '默认关闭；开启后在侧边展示一体拖动、视觉独立的轻盈小圆球（上翻 5 楼 · 动态收纳球 · 下翻 5 楼；无外挂按钮时自动隐去收纳球，连戳两下浮出「到顶 / 到底」），自动收起底栏外挂按钮，还支持拖入或点选收纳野生悬浮球（全局跨角色卡记忆，换卡无需重收）！',
-        checked: Boolean(current.floatCapsuleEnabled),
-        onChange: val => {
-          updateStoreFromDialog({ floatCapsuleEnabled: val });
-        },
-      }),
+    );
+
+    const currentStep = Math.min(20, Math.max(1, Math.round(Number(current.floatCapsuleStepFloors) || 5)));
+    const floatCapsuleRow = makeSwitchRow({
+      helpKey: 'float_capsule',
+      icon: 'capsule',
+      title: '悬浮快捷栏与底栏收纳',
+      desc: '默认关闭；开启后在侧边展示一体拖动、视觉独立的轻盈小圆球（上翻 / 下翻楼层步幅可自定义，默认 5 楼；无外挂按钮时自动隐去中间收纳球，连戳两下浮出「到顶 / 到底」），自动收起底栏外挂按钮，还支持拖入或点选收纳野生悬浮球（全局跨角色卡记忆，换卡无需重收）！',
+      actionLabel: current.floatCapsuleEnabled ? (floatStepFoldOpen ? '收起' : '设置') : '',
+      onAction: () => {
+        floatStepFoldOpen = !floatStepFoldOpen;
+        render();
+      },
+      checked: Boolean(current.floatCapsuleEnabled),
+      onChange: val => {
+        if (!val) floatStepFoldOpen = false;
+        updateStoreFromDialog({ floatCapsuleEnabled: val });
+      },
+    });
+
+    if (current.floatCapsuleEnabled && floatStepFoldOpen) {
+      floatCapsuleRow.classList.add('is-fold-open');
+      const stepFold = el('div', 'stm-native-bar-fold stm-float-step-fold');
+      const stepHead = el('div', 'stm-float-step-head');
+      stepHead.append(
+        el('span', 'stm-float-step-label', '单次翻楼步幅'),
+        el('span', 'stm-float-step-hint', `当前每次上 / 下翻 ${currentStep} 楼（1~20 楼可调）`),
+      );
+      const stepCtrl = el('div', 'stm-float-step-controls');
+      const pills = el('div', 'stm-float-step-pills');
+      for (const presetStep of [1, 3, 5, 10]) {
+        const pill = el('button', `stm-float-step-pill${currentStep === presetStep ? ' is-active' : ''}`, `${presetStep} 楼`);
+        pill.type = 'button';
+        pill.dataset.stepFloors = String(presetStep);
+        pill.addEventListener('click', () => {
+          if (currentStep === presetStep) return;
+          updateStoreFromDialog({ floatCapsuleStepFloors: presetStep });
+        });
+        pills.append(pill);
+      }
+      const customWrap = el('label', 'stm-float-step-custom');
+      const customInput = el('input', 'stm-float-step-input');
+      customInput.type = 'number';
+      customInput.min = '1';
+      customInput.max = '20';
+      customInput.step = '1';
+      customInput.value = String(currentStep);
+      customInput.setAttribute('aria-label', '自定义每次翻动楼层数');
+      const commitCustomStep = () => {
+        const parsed = Math.round(Number(customInput.value));
+        const clamped = Number.isFinite(parsed) ? Math.min(20, Math.max(1, parsed)) : 5;
+        customInput.value = String(clamped);
+        if (clamped !== currentStep) {
+          updateStoreFromDialog({ floatCapsuleStepFloors: clamped });
+        }
+      };
+      customInput.addEventListener('change', commitCustomStep);
+      customInput.addEventListener('keydown', evt => {
+        if (evt.key === 'Enter') {
+          evt.preventDefault?.();
+          commitCustomStep();
+        }
+      });
+      customWrap.append(customInput, el('span', 'stm-float-step-unit', '楼'));
+      stepCtrl.append(pills, customWrap);
+      stepFold.append(stepHead, stepCtrl);
+      floatCapsuleRow.append(stepFold);
+    }
+
+    expGroup.append(
+      floatCapsuleRow,
       makeSwitchRow({
         helpKey: 'tap_pure_reading',
         icon: 'spark',

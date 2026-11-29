@@ -14,55 +14,60 @@ import {
   syncCompanionUiTheme,
   syncSurfaceOpacityGuard,
   syncTauriSafeAreaGuard,
-} from './src/core/env.js?v=0.9.28';
+} from './src/core/env.js?v=0.9.29';
 import {
   closeExportFallbackDialog,
   isExportFallbackDialogOpen,
-} from './src/core/file-saver.js?v=0.9.28';
-import { STM_SCHEMA_VERSION, createSettingsStore } from './src/core/schema.js?v=0.9.28';
-import { CONTROL_REGISTRY_KEY, STM_RUNTIME_KEY, createModuleBridge, ensureControlRegistry } from './src/core/registry.js?v=0.9.28';
-import { createSuiteCoordinator, isSafeModeRequested } from './src/core/suite-guard.js?v=0.9.28';
+} from './src/core/file-saver.js?v=0.9.29';
+import { STM_SCHEMA_VERSION, createSettingsStore } from './src/core/schema.js?v=0.9.29';
+import { CONTROL_REGISTRY_KEY, STM_RUNTIME_KEY, createModuleBridge, ensureControlRegistry } from './src/core/registry.js?v=0.9.29';
+import { createSuiteCoordinator, isSafeModeRequested } from './src/core/suite-guard.js?v=0.9.29';
 import {
   closeAllNativeDrawers,
   formatStartupToastText,
   getOpenNativeDrawerIds,
   toastMessage,
-} from './src/shell/host-actions.js?v=0.9.28';
-import { createDrawerBridge } from './src/shell/drawer-bridge.js?v=0.9.28';
-import { createExtensionsTidy } from './src/shell/extensions-tidy.js?v=0.9.28';
-import { createChatVision } from './src/shell/chat-vision.js?v=0.9.28';
-import { createFloorActions } from './src/shell/floor-actions.js?v=0.9.28';
-import { createFloatCapsule } from './src/shell/float-capsule.js?v=0.9.28';
-import { createTopbar } from './src/shell/topbar.js?v=0.9.28';
-import { createHomeCloak } from './src/shell/home-cloak.js?v=0.9.28';
-import { createTapImmersive } from './src/shell/tap-immersive.js?v=0.9.28';
-import { createAtmosphere } from './src/shell/atmosphere.js?v=0.9.28';
-import { createPerfEngine } from './src/shell/perf-engine.js?v=0.9.28';
-import { createReaderDock } from './src/shell/reader-dock.js?v=0.9.28';
-import { readSecretsMap } from './src/modules/api-backend.js?v=0.9.28';
+} from './src/shell/host-actions.js?v=0.9.29';
+import { createDrawerBridge } from './src/shell/drawer-bridge.js?v=0.9.29';
+import { createExtensionsTidy } from './src/shell/extensions-tidy.js?v=0.9.29';
+import { createChatVision } from './src/shell/chat-vision.js?v=0.9.29';
+import { createFloorActions } from './src/shell/floor-actions.js?v=0.9.29';
+import { createFloatCapsule } from './src/shell/float-capsule.js?v=0.9.29';
+import { createTopbar } from './src/shell/topbar.js?v=0.9.29';
+import { createHomeCloak } from './src/shell/home-cloak.js?v=0.9.29';
+import { createTapImmersive } from './src/shell/tap-immersive.js?v=0.9.29';
+import { createAtmosphere } from './src/shell/atmosphere.js?v=0.9.29';
+import { createPerfEngine } from './src/shell/perf-engine.js?v=0.9.29';
+import { createReaderDock } from './src/shell/reader-dock.js?v=0.9.29';
+import { readSecretsMap } from './src/modules/api-backend.js?v=0.9.29';
 import {
   requestAssistantCompletion,
   resolveAssistantRuntimeChannel,
-} from './src/modules/assistant-core.js?v=0.9.28';
-import { createApiDock } from './src/modules/api-dock.js?v=0.9.28';
+} from './src/modules/assistant-core.js?v=0.9.29';
+import { createApiDock } from './src/modules/api-dock.js?v=0.9.29';
 import {
   createActiveChatPresetSyncScheduler,
   primeHostOpenAiModule,
   syncPresetForActiveChat,
-} from './src/modules/preset-backend.js?v=0.9.28';
-import { createPresetDock } from './src/modules/preset-dock.js?v=0.9.28';
+} from './src/modules/preset-backend.js?v=0.9.29';
+import {
+  createActiveChatAppearanceSyncScheduler,
+  createAppearanceBaselineTracker,
+  syncAppearanceForActiveChat,
+} from './src/modules/theme-binding.js?v=0.9.29';
+import { createPresetDock } from './src/modules/preset-dock.js?v=0.9.29';
 import {
   primeHostWorldInfoModule,
   refreshHostWorldInfoList,
-} from './src/modules/char-world-backend.js?v=0.9.28';
-import { createCharWorldDock } from './src/modules/char-world-dock.js?v=0.9.28';
-import { createSmartImporterController } from './src/modules/smart-importer.js?v=0.9.28';
-import { syncActiveCompanionThemeOnBoot } from './src/core/companion-kit.js?v=0.9.28';
-import { createSettingsDialog } from './src/shell/settings-dialog.js?v=0.9.28';
-import { createWelcomeGuide } from './src/shell/welcome-guide.js?v=0.9.28';
+} from './src/modules/char-world-backend.js?v=0.9.29';
+import { createCharWorldDock } from './src/modules/char-world-dock.js?v=0.9.29';
+import { createSmartImporterController } from './src/modules/smart-importer.js?v=0.9.29';
+import { syncActiveCompanionThemeOnBoot } from './src/core/companion-kit.js?v=0.9.29';
+import { createSettingsDialog } from './src/shell/settings-dialog.js?v=0.9.29';
+import { createWelcomeGuide } from './src/shell/welcome-guide.js?v=0.9.29';
 
-const STM_VERSION = '0.9.28';
-const STM_ASSET_REV = '0.9.28';
+const STM_VERSION = '0.9.29';
+const STM_ASSET_REV = '0.9.29';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，
@@ -119,6 +124,52 @@ function createStMateRuntime() {
   let charWorldDock = null;
   let ttOverlayBackGuard = null;
   let lastDockDismissedAt = 0;
+  let appearanceFollowupTimer = 0;
+  const appearanceBaselineTracker = createAppearanceBaselineTracker();
+
+  function handleAppearanceChanged() {
+    if (!enabled) return;
+    syncUiThemeAndSurface();
+    atmosphere?.refresh();
+    tapImmersive?.refresh();
+    readerDock?.refresh();
+    charWorldDock?.refresh();
+    if (appearanceFollowupTimer) {
+      globalThis.clearTimeout(appearanceFollowupTimer);
+    }
+    appearanceFollowupTimer = globalThis.setTimeout(() => {
+      appearanceFollowupTimer = 0;
+      if (!enabled) return;
+      syncUiThemeAndSurface();
+      atmosphere?.refresh();
+      tapImmersive?.refresh();
+    }, 90);
+  }
+
+  const appearanceSyncScheduler = createActiveChatAppearanceSyncScheduler({
+    isEnabled: () => enabled,
+    runSync: ({ isCurrent }) => {
+      const res = syncAppearanceForActiveChat({
+        getContext,
+        store,
+        doc: globalThis.document,
+        baselineTracker: appearanceBaselineTracker,
+        onApplied: () => {
+          if (isCurrent()) {
+            handleAppearanceChanged();
+          }
+        },
+      });
+      if (res?.changed && isCurrent()) {
+        handleAppearanceChanged();
+      }
+      return res;
+    },
+  });
+
+  function scheduleActiveChatAppearanceSync(delayMs = 45) {
+    appearanceSyncScheduler.schedule(delayMs);
+  }
 
   const presetSyncScheduler = createActiveChatPresetSyncScheduler({
     isEnabled: () => enabled,
@@ -440,6 +491,7 @@ function createStMateRuntime() {
       void moduleBridge.applyAllFromStore();
       refreshAll({ shouldHydrate: true });
       scheduleActiveChatPresetSync(40);
+      scheduleActiveChatAppearanceSync(50);
       scheduleSuiteAutoProvision(1200);
       welcomeGuide?.maybeOpenOnFirstBoot(900);
     });
@@ -458,6 +510,7 @@ function createStMateRuntime() {
       tapImmersive?.exit();
       refreshAll();
       scheduleActiveChatPresetSync(30);
+      scheduleActiveChatAppearanceSync(45);
     });
 
     subscribe(types.CHAT_COMPLETION_PROMPT_READY || 'chat_completion_prompt_ready', () => {
@@ -603,7 +656,9 @@ function createStMateRuntime() {
     readerDock = createReaderDock({
       getContext,
       store,
+      baselineTracker: appearanceBaselineTracker,
       onPreviewAtmosphere: () => atmosphere?.refresh(),
+      onAppearanceChanged: handleAppearanceChanged,
       onOpenStateChange: opened => {
         if (opened) {
           syncUiThemeAndSurface();
@@ -669,6 +724,7 @@ function createStMateRuntime() {
     charWorldDock = createCharWorldDock({
       getContext,
       store,
+      baselineTracker: appearanceBaselineTracker,
       onBeforeOpen: () => {
         syncUiThemeAndSurface();
         readerDock?.close();
@@ -687,6 +743,7 @@ function createStMateRuntime() {
         topbar?.refresh();
         presetDock?.refresh();
       },
+      onAppearanceChanged: handleAppearanceChanged,
       onCharacterChanged: () => {
         atmosphere?.invalidateCurrentEntityBackdrop();
         topbar?.refresh();
@@ -1015,6 +1072,7 @@ function createStMateRuntime() {
           }
         }
         scheduleActiveChatPresetSync(40);
+        scheduleActiveChatAppearanceSync(60);
         scheduleSuiteAutoProvision(1800);
         welcomeGuide?.maybeOpenOnFirstBoot(1100);
         return bound;
@@ -1050,7 +1108,13 @@ function createStMateRuntime() {
     while (lateGuardTimers.length) {
       globalThis.clearTimeout(lateGuardTimers.pop());
     }
+    if (appearanceFollowupTimer) {
+      globalThis.clearTimeout(appearanceFollowupTimer);
+      appearanceFollowupTimer = 0;
+    }
     presetSyncScheduler.cancel();
+    appearanceSyncScheduler.cancel();
+    appearanceBaselineTracker.clear();
 
     unsubscribeStore?.();
     unsubscribeStore = null;

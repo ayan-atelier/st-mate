@@ -7,8 +7,8 @@
  * 4. 核心生成参数（上下文自动破除锁定上限 / 最大回复 / 温度）与提示词条目 (`prompts` + `prompt_order`) 开关、排序、增删改与防白改自动落盘。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.28';
-import { STM_NAMESPACE, normalizePresetStudio } from '../core/schema.js?v=0.9.28';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.29';
+import { STM_NAMESPACE, normalizePresetStudio } from '../core/schema.js?v=0.9.29';
 
 export const UNLOCKED_MAX_CONTEXT = 2000000;
 
@@ -2026,6 +2026,7 @@ export async function renameHostPreset({
     const nextStudio = renamePresetReferences(store.get().presetStudio, fromName, saved.name);
     store.update({ presetStudio: nextStudio }, { silent: true });
   }
+  syncTtPresetGroupsOnRenameOrDelete(ctx, fromName, saved.name);
 
   return { ok: true, oldName: fromName, name: saved.name };
 }
@@ -2068,6 +2069,9 @@ export async function deleteHostPreset({
   if (deletedOk && store?.get && store?.update) {
     const nextStudio = cleanupDeletedPresetReferences(store.get().presetStudio, target);
     store.update({ presetStudio: nextStudio }, { silent: true });
+  }
+  if (deletedOk) {
+    syncTtPresetGroupsOnRenameOrDelete(ctx, target, '');
   }
 
   return {
@@ -3358,4 +3362,252 @@ export async function syncHostPromptManagerAndSettings({
       // ignore
     }
   }
+}
+
+// ============================================================================
+// 十、第三方「预设分组 (TT-Preset-Groups)」无损只读/轻同步兼容层
+// 仅在检测到 extensionSettings.tt_preset_groups_v1 存在分组或收藏时自动激活，
+// 零侵入原始插件数据结构，重命名/删除/星标收藏双向保持同步。
+// ============================================================================
+
+export const TT_PRESET_GROUPS_SLUG = 'tt_preset_groups_v1';
+
+const TT_PG_COLLATOR = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' });
+
+/**
+ * 读取第三方「预设分组 (TT-Preset-Groups)」的分组、排序与收藏状态（纯读零篡改）。
+ */
+export function readTtPresetGroupsState(ctx, presetNames = []) {
+  const empty = {
+    available: false,
+    hasGroups: false,
+    groups: [],
+    favorites: [],
+    favoriteSet: new Set(),
+    uncategorized: [],
+    membershipsByPreset: {},
+  };
+
+  const raw = ctx?.extensionSettings?.[TT_PRESET_GROUPS_SLUG];
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return empty;
+  }
+
+  const validNames = [];
+  const validSet = new Set();
+  for (const name of Array.isArray(presetNames) ? presetNames : []) {
+    const clean = typeof name === 'string' ? name.trim() : '';
+    if (!clean || validSet.has(clean)) continue;
+    validSet.add(clean);
+    validNames.push(clean);
+  }
+
+  const rawGroupMap = new Map();
+  if (Array.isArray(raw.groups)) {
+    for (const g of raw.groups) {
+      if (!g || typeof g !== 'object') continue;
+      const id = typeof g.id === 'string' ? g.id.trim() : '';
+      const name = typeof g.name === 'string' ? g.name.trim() : '';
+      if (!id || !name || rawGroupMap.has(id)) continue;
+      rawGroupMap.set(id, {
+        id,
+        name,
+        type: g.type === 'auto' ? 'auto' : 'manual',
+        anchor: typeof g.anchor === 'string' ? g.anchor : '',
+      });
+    }
+  }
+
+  // 严格沿用 TT-Preset-Groups 的 groupOrder + 中文自然排序兜底
+  const orderedGroupIds = [];
+  const seenGroupIds = new Set();
+  if (Array.isArray(raw.groupOrder)) {
+    for (const gid of raw.groupOrder) {
+      if (typeof gid === 'string' && rawGroupMap.has(gid) && !seenGroupIds.has(gid)) {
+        seenGroupIds.add(gid);
+        orderedGroupIds.push(gid);
+      }
+    }
+  }
+  const remainingGroups = [...rawGroupMap.values()]
+    .filter(g => !seenGroupIds.has(g.id))
+    .sort((a, b) => TT_PG_COLLATOR.compare(a.name, b.name));
+  for (const g of remainingGroups) {
+    orderedGroupIds.push(g.id);
+  }
+
+  const membershipsByPreset = {};
+  const membersByGroup = new Map();
+  for (const gid of orderedGroupIds) {
+    membersByGroup.set(gid, []);
+  }
+
+  const rawMemberships =
+    raw.memberships && typeof raw.memberships === 'object' && !Array.isArray(raw.memberships)
+      ? raw.memberships
+      : {};
+
+  for (const pName of validNames) {
+    const rawIds = Array.isArray(rawMemberships[pName]) ? rawMemberships[pName] : [];
+    const validIds = [];
+    const seen = new Set();
+    for (const gid of rawIds) {
+      if (typeof gid === 'string' && rawGroupMap.has(gid) && !seen.has(gid)) {
+        seen.add(gid);
+        validIds.push(gid);
+        membersByGroup.get(gid)?.push(pName);
+      }
+    }
+    if (validIds.length > 0) {
+      membershipsByPreset[pName] = validIds;
+    }
+  }
+
+  const rawPresetOrder =
+    raw.presetOrder && typeof raw.presetOrder === 'object' && !Array.isArray(raw.presetOrder)
+      ? raw.presetOrder
+      : {};
+  const freshSet = Array.isArray(raw.newPresets) ? raw.newPresets : [];
+
+  const groups = orderedGroupIds.map(gid => {
+    const meta = rawGroupMap.get(gid);
+    const rawMembers = membersByGroup.get(gid) || [];
+    const memberSet = new Set(rawMembers);
+    const savedOrder = Array.isArray(rawPresetOrder[gid]) ? rawPresetOrder[gid] : [];
+    const ordered = [];
+    const added = new Set();
+    for (const name of freshSet) {
+      if (memberSet.has(name) && !savedOrder.includes(name) && !added.has(name)) {
+        added.add(name);
+        ordered.push(name);
+      }
+    }
+    for (const name of savedOrder) {
+      if (memberSet.has(name) && !added.has(name)) {
+        added.add(name);
+        ordered.push(name);
+      }
+    }
+    for (const name of rawMembers) {
+      if (!added.has(name)) {
+        added.add(name);
+        ordered.push(name);
+      }
+    }
+    return {
+      ...meta,
+      members: ordered,
+    };
+  });
+
+  const favorites = [];
+  const favoriteSet = new Set();
+  if (Array.isArray(raw.favorites)) {
+    for (const favName of raw.favorites) {
+      const clean = typeof favName === 'string' ? favName.trim() : '';
+      if (!clean || !validSet.has(clean) || favoriteSet.has(clean)) continue;
+      favoriteSet.add(clean);
+      favorites.push(clean);
+    }
+  }
+
+  const uncategorized = validNames.filter(name => !membershipsByPreset[name]?.length);
+  const hasGroups = groups.length > 0;
+  const available = Boolean(hasGroups || favorites.length > 0);
+
+  return {
+    available,
+    hasGroups,
+    groups,
+    favorites,
+    favoriteSet,
+    uncategorized,
+    membershipsByPreset,
+  };
+}
+
+/**
+ * 双向切换 TT-Preset-Groups 中的预设收藏星标，并触发宿主保存。
+ */
+export function toggleTtPresetGroupFavorite(ctx, presetName) {
+  const clean = typeof presetName === 'string' ? presetName.trim() : '';
+  const bag = ctx?.extensionSettings?.[TT_PRESET_GROUPS_SLUG];
+  if (!clean || !bag || typeof bag !== 'object') {
+    return { ok: false, isFavorite: false };
+  }
+  const current = Array.isArray(bag.favorites) ? bag.favorites : [];
+  const set = new Set(current);
+  let isFavorite = false;
+  if (set.has(clean)) {
+    set.delete(clean);
+    isFavorite = false;
+  } else {
+    set.add(clean);
+    isFavorite = true;
+  }
+  bag.favorites = [...set];
+  ctx?.saveSettingsDebounced?.();
+  return { ok: true, isFavorite };
+}
+
+/**
+ * 在伴侣内重命名或删除预设时，顺手同步迁移/清理 TT-Preset-Groups 的分组归属、收藏与排序，避免断链。
+ */
+export function syncTtPresetGroupsOnRenameOrDelete(ctx, oldName, newName = '') {
+  const from = typeof oldName === 'string' ? oldName.trim() : '';
+  const to = typeof newName === 'string' ? newName.trim() : '';
+  const bag = ctx?.extensionSettings?.[TT_PRESET_GROUPS_SLUG];
+  if (!from || !bag || typeof bag !== 'object') return false;
+
+  let touched = false;
+
+  if (bag.memberships && typeof bag.memberships === 'object' && from in bag.memberships) {
+    const ids = bag.memberships[from];
+    delete bag.memberships[from];
+    if (to) bag.memberships[to] = ids;
+    touched = true;
+  }
+
+  if (bag.manualOverrides && typeof bag.manualOverrides === 'object' && from in bag.manualOverrides) {
+    const val = bag.manualOverrides[from];
+    delete bag.manualOverrides[from];
+    if (to) bag.manualOverrides[to] = val;
+    touched = true;
+  }
+
+  for (const arrKey of ['favorites', 'newPresets', 'knownPresets']) {
+    if (Array.isArray(bag[arrKey]) && bag[arrKey].includes(from)) {
+      const next = [];
+      const seen = new Set();
+      for (const item of bag[arrKey]) {
+        const mapped = item === from ? to : item;
+        if (!mapped || seen.has(mapped)) continue;
+        seen.add(mapped);
+        next.push(mapped);
+      }
+      bag[arrKey] = next;
+      touched = true;
+    }
+  }
+
+  if (bag.presetOrder && typeof bag.presetOrder === 'object') {
+    for (const [gid, arr] of Object.entries(bag.presetOrder)) {
+      if (!Array.isArray(arr) || !arr.includes(from)) continue;
+      const next = [];
+      const seen = new Set();
+      for (const item of arr) {
+        const mapped = item === from ? to : item;
+        if (!mapped || seen.has(mapped)) continue;
+        seen.add(mapped);
+        next.push(mapped);
+      }
+      bag.presetOrder[gid] = next;
+      touched = true;
+    }
+  }
+
+  if (touched) {
+    ctx?.saveSettingsDebounced?.();
+  }
+  return touched;
 }

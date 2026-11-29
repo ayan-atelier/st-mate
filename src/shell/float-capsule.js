@@ -11,9 +11,9 @@
  *    - 页面上若有角色卡或外部脚本挂出的小型 position:fixed 野生悬浮球（如大梁邸报卷轴球、柏宝书、千千结、两三事等），按住它直接拖到伴侣圆球上松手即可「吞入收纳」（亦支持在收纳面板内一键吸纳或点选收纳，全局跨角色卡自动记忆，随时可点「放出」还原）。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.28';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.28';
-import { toastMessage } from './host-actions.js?v=0.9.28';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.29';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.29';
+import { toastMessage } from './host-actions.js?v=0.9.29';
 
 export const DEFAULT_STEP_FLOORS = 5;
 export const DOUBLE_TAP_WINDOW_MS = 750;
@@ -118,6 +118,8 @@ const EXCLUDED_OVERLAY_SUBTREE_IDS = new Set([
   'stsc_manager_overlay',
   'stsc_dialog_overlay',
   'sttts-panel',
+  'pg-panel',
+  'pg-confirm',
 ]);
 
 const KNOWN_HOST_LABEL_MAP = Object.freeze({
@@ -126,6 +128,7 @@ const KNOWN_HOST_LABEL_MAP = Object.freeze({
   'qqj-fab-host': '千千结',
   'tmt-fab-host': '两三事',
   'tmt-card-fab-host': '两三事·随卡',
+  'pg-floating': '预设分组',
 });
 
 const WILD_MAX_SCAN_DEPTH = 5;
@@ -2128,13 +2131,32 @@ export function createFloatCapsule({
     else openPopover();
   }
 
+  function readStepFloors() {
+    const raw = Number(store?.get?.()?.floatCapsuleStepFloors);
+    if (!Number.isFinite(raw)) return DEFAULT_STEP_FLOORS;
+    return Math.min(20, Math.max(1, Math.round(raw)));
+  }
+
+  function syncStepButtonLabels() {
+    const step = readStepFloors();
+    if (upBtn) {
+      upBtn.title = `向上翻 ${step} 楼（连点两下浮出「到顶」）`;
+      upBtn.setAttribute('aria-label', `向上翻 ${step} 楼`);
+    }
+    if (downBtn) {
+      downBtn.title = `向下翻 ${step} 楼（连点两下浮出「到底」）`;
+      downBtn.setAttribute('aria-label', `向下翻 ${step} 楼`);
+    }
+  }
+
   function handleStepArrowClick(dir) {
     if (suppressNextClick) return;
     const doc = root?.document;
     const chatEl = doc?.getElementById?.('chat');
     if (popoverOpen) closePopover();
 
-    stepChatByFloors(chatEl, dir === 'up' ? -DEFAULT_STEP_FLOORS : DEFAULT_STEP_FLOORS);
+    const step = readStepFloors();
+    stepChatByFloors(chatEl, dir === 'up' ? -step : step);
     const tap = tapTracker.recordTap(dir);
     if (tap.showQuickJump) {
       showQuickJumpChip(tap.mode);
@@ -2503,10 +2525,12 @@ export function createFloatCapsule({
 
     const track = el('div', 'stm-float-track');
 
+    const step = readStepFloors();
+
     upBtn = el('button', 'stm-float-slot stm-float-up');
     upBtn.type = 'button';
-    upBtn.title = '向上翻 5 楼（连点两下浮出「到顶」）';
-    upBtn.setAttribute('aria-label', '向上翻 5 楼');
+    upBtn.title = `向上翻 ${step} 楼（连点两下浮出「到顶」）`;
+    upBtn.setAttribute('aria-label', `向上翻 ${step} 楼`);
     upBtn.innerHTML = svgMarkup('chevronup');
     upBtn.addEventListener('click', () => handleStepArrowClick('up'));
 
@@ -2523,8 +2547,8 @@ export function createFloatCapsule({
 
     downBtn = el('button', 'stm-float-slot stm-float-down');
     downBtn.type = 'button';
-    downBtn.title = '向下翻 5 楼（连点两下浮出「到底」）';
-    downBtn.setAttribute('aria-label', '向下翻 5 楼');
+    downBtn.title = `向下翻 ${step} 楼（连点两下浮出「到底」）`;
+    downBtn.setAttribute('aria-label', `向下翻 ${step} 楼`);
     downBtn.innerHTML = svgMarkup('chevron');
     downBtn.addEventListener('click', () => handleStepArrowClick('down'));
 
@@ -2789,6 +2813,7 @@ export function createFloatCapsule({
     }
 
     ensureDom();
+    syncStepButtonLabels();
     bindHostObservers(doc);
     if (capsuleEl) {
       capsuleEl.hidden = false;

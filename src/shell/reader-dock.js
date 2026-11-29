@@ -7,9 +7,9 @@
  * 4. 其它：字体切换 · 隐去头像 · 无框书页 · 右滑重Roll开关（直连酒馆底层 power_user.gestures）
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.28';
-import { svgMarkup } from '../core/icons.js?v=0.9.28';
-import { hexLuminance, sanitizeAssetUrl, sanitizeHexColor } from '../core/schema.js?v=0.9.28';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.29';
+import { svgMarkup } from '../core/icons.js?v=0.9.29';
+import { hexLuminance, sanitizeAssetUrl, sanitizeHexColor } from '../core/schema.js?v=0.9.29';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,
@@ -17,8 +17,15 @@ import {
   setSwipeGesturesEnabled,
   toastMessage,
   uploadBackgroundAsset,
-} from './host-actions.js?v=0.9.28';
-import { openImageCropDialog } from './image-cropper.js?v=0.9.28';
+} from './host-actions.js?v=0.9.29';
+import { openImageCropDialog } from './image-cropper.js?v=0.9.29';
+import {
+  bindCurrentAppearanceToEntity,
+  getAppearanceBindingForEntity,
+  getHostThemeState,
+  syncBoundVibeEditIfActive,
+  unbindAppearanceForEntity,
+} from '../modules/theme-binding.js?v=0.9.29';
 
 const FONT_OPTIONS = Object.freeze([
   { id: 'default', shortLabel: '默认', label: '跟随原美化' },
@@ -306,7 +313,14 @@ function isDefaultTextStyle(vibe) {
   );
 }
 
-export function createReaderDock({ getContext, store, onPreviewAtmosphere, onOpenStateChange }) {
+export function createReaderDock({
+  getContext,
+  store,
+  baselineTracker = null,
+  onPreviewAtmosphere,
+  onAppearanceChanged = null,
+  onOpenStateChange,
+}) {
   let dockEl = null;
   let bodyEl = null;
   let purePillBtn = null;
@@ -317,6 +331,8 @@ export function createReaderDock({ getContext, store, onPreviewAtmosphere, onOpe
   let manualPaletteTone = ''; // '' 跟随上方背景与主题智能联动 | 'dark' | 'light'
   let showUrlInput = false;
   let busyUploading = false;
+  let bindIncludeTheme = true;
+  let bindIncludeVibe = true;
   let previewRaf = 0;
   let boundsRaf = 0;
   let lastRenderedSignature = '';
@@ -333,6 +349,7 @@ export function createReaderDock({ getContext, store, onPreviewAtmosphere, onOpe
 
   function scheduleLiveVibe(vibePatch) {
     store.update({ vibe: vibePatch }, { silent: true });
+    syncBoundVibeEditIfActive({ getContext, store });
     if (!previewRaf) {
       const req = globalThis.requestAnimationFrame || (fn => setTimeout(fn, 16));
       previewRaf = req(() => {
@@ -344,6 +361,7 @@ export function createReaderDock({ getContext, store, onPreviewAtmosphere, onOpe
 
   function commitVibe(vibePatch, { reRender = true } = {}) {
     store.update({ vibe: vibePatch });
+    syncBoundVibeEditIfActive({ getContext, store });
     if (reRender && isOpen) {
       renderBody();
     }
@@ -540,6 +558,153 @@ export function createReaderDock({ getContext, store, onPreviewAtmosphere, onOpe
 
     const current = store.get();
     const vibe = current.vibe;
+    const ctx = getContext?.();
+    const entityMeta = getCurrentEntityMeta(ctx);
+
+    // =========================================================================
+    // 0. 角色专属美化一键绑定条（酒馆界面美化主题 + 伴侣 Aa 排版配色）
+    // =========================================================================
+    if (entityMeta?.active) {
+      const binding = getAppearanceBindingForEntity(current.appearanceStudio, ctx);
+      const hostTheme = getHostThemeState({ getContext, doc });
+      const bindBar = el('section', `stm-reader-bind-bar${binding ? ' is-bound' : ''}`);
+      const bindHead = el('div', 'stm-reader-bind-head');
+
+      const titleGroup = el('div', 'stm-reader-bind-title-group');
+      const iconSpan = el('span', 'stm-reader-bind-icon');
+      iconSpan.innerHTML = svgMarkup('palette');
+      const titleText = el('span', 'stm-reader-bind-title', `${entityMeta.name || '当前角色'} · 专属美化`);
+      const badgeText = !binding
+        ? '未绑定'
+        : binding.theme && binding.vibe
+          ? '主题 + Aa'
+          : binding.theme
+            ? '仅主题'
+            : '仅 Aa';
+      const badge = el('span', `stm-reader-bind-badge${binding ? ' is-bound' : ''}`, badgeText);
+      titleGroup.append(iconSpan, titleText, badge);
+
+      const actionWrap = el('div', 'stm-reader-bind-actions');
+      if (!binding) {
+        const bindBtn = el('button', 'stm-reader-bind-btn is-primary', '绑当前美化');
+        bindBtn.type = 'button';
+        bindBtn.title = '将当前勾选的酒馆主题 / Aa 排版绑定到此角色，切卡自动切换与还原';
+        bindBtn.addEventListener('click', () => {
+          if (!bindIncludeTheme && !bindIncludeVibe) {
+            toastMessage('请至少保留「酒馆主题」或「Aa 排版」其中一项', 'info');
+            return;
+          }
+          const useTheme = Boolean(bindIncludeTheme && hostTheme.activeTheme);
+          const useVibe = Boolean(bindIncludeVibe);
+          if (!useTheme && !useVibe) {
+            toastMessage('当前未检测到可绑定的酒馆主题，可勾选「Aa 排版」或先在酒馆保存主题', 'info');
+            return;
+          }
+          const res = bindCurrentAppearanceToEntity({
+            getContext,
+            store,
+            doc,
+            baselineTracker,
+            includeTheme: useTheme,
+            includeVibe: useVibe,
+          });
+          if (res.ok) {
+            onAppearanceChanged?.();
+            const parts = [];
+            if (res.binding?.theme) parts.push(`主题「${res.binding.theme}」`);
+            if (res.binding?.vibe) parts.push('Aa 排版配色');
+            toastMessage(`已为「${entityMeta.name}」绑定专属美化：${parts.join(' + ')}`, 'success');
+            renderBody();
+          }
+        });
+        actionWrap.append(bindBtn);
+      } else {
+        const updateBtn = el('button', 'stm-reader-bind-btn', '更新为当前');
+        updateBtn.type = 'button';
+        updateBtn.title = '将当前酒馆主题与 Aa 排版重新保存到此角色专属美化';
+        updateBtn.addEventListener('click', () => {
+          const wantTheme = Boolean(binding.theme || (bindIncludeTheme && hostTheme.activeTheme));
+          const wantVibe = Boolean(binding.vibe || bindIncludeVibe);
+          const res = bindCurrentAppearanceToEntity({
+            getContext,
+            store,
+            doc,
+            baselineTracker,
+            includeTheme: wantTheme,
+            includeVibe: wantVibe,
+          });
+          if (res.ok) {
+            onAppearanceChanged?.();
+            const parts = [];
+            if (res.binding?.theme) parts.push(`主题「${res.binding.theme}」`);
+            if (res.binding?.vibe) parts.push('Aa 排版配色');
+            toastMessage(`已更新「${entityMeta.name}」的专属美化：${parts.join(' + ')}`, 'success');
+            renderBody();
+          }
+        });
+
+        const unbindBtn = el('button', 'stm-reader-bind-btn is-ghost', '解绑');
+        unbindBtn.type = 'button';
+        unbindBtn.title = '解除当前角色的专属美化，并立即还原全局默认外观';
+        unbindBtn.addEventListener('click', () => {
+          const res = unbindAppearanceForEntity({
+            getContext,
+            store,
+            doc,
+            baselineTracker,
+          });
+          if (res.ok) {
+            onAppearanceChanged?.();
+            toastMessage(`已解除「${entityMeta.name}」专属美化并还原默认外观`, 'info');
+            renderBody();
+          }
+        });
+        actionWrap.append(updateBtn, unbindBtn);
+      }
+
+      bindHead.append(titleGroup, actionWrap);
+      bindBar.append(bindHead);
+
+      if (!binding) {
+        const scopeRow = el('div', 'stm-reader-bind-scopes');
+        const themeScopeBtn = el(
+          'button',
+          `stm-reader-scope-chip${bindIncludeTheme ? ' is-active' : ''}`,
+          hostTheme.activeTheme ? `酒馆主题：${hostTheme.activeTheme}` : '酒馆主题',
+        );
+        themeScopeBtn.type = 'button';
+        themeScopeBtn.dataset.bindScope = 'theme';
+        themeScopeBtn.setAttribute('aria-pressed', bindIncludeTheme ? 'true' : 'false');
+        themeScopeBtn.addEventListener('click', () => {
+          bindIncludeTheme = !bindIncludeTheme;
+          renderBody();
+        });
+
+        const vibeScopeBtn = el(
+          'button',
+          `stm-reader-scope-chip${bindIncludeVibe ? ' is-active' : ''}`,
+          'Aa 排版与配色',
+        );
+        vibeScopeBtn.type = 'button';
+        vibeScopeBtn.dataset.bindScope = 'vibe';
+        vibeScopeBtn.setAttribute('aria-pressed', bindIncludeVibe ? 'true' : 'false');
+        vibeScopeBtn.addEventListener('click', () => {
+          bindIncludeVibe = !bindIncludeVibe;
+          renderBody();
+        });
+
+        scopeRow.append(themeScopeBtn, vibeScopeBtn);
+        bindBar.append(scopeRow);
+      } else {
+        const descParts = [];
+        if (binding.theme) descParts.push(`主题：${binding.theme}`);
+        if (binding.vibe) descParts.push('卡内调 Aa 自动同步到此卡');
+        else descParts.push('Aa 跟随全局默认');
+        bindBar.append(el('div', 'stm-reader-bind-sub', descParts.join(' · ')));
+      }
+
+      bodyEl.append(bindBar);
+    }
 
     // =========================================================================
     // 1. 文字排版（字号 · 边距 · 首行 · 行距）
@@ -1338,9 +1503,15 @@ export function createReaderDock({ getContext, store, onPreviewAtmosphere, onOpe
     const s = store.get();
     const ctx = getContext?.();
     const entity = getCurrentEntityMeta(ctx);
+    const binding = getAppearanceBindingForEntity(s.appearanceStudio, ctx);
+    const activeTheme = getHostThemeState({ getContext, doc: globalThis.document }).activeTheme;
     return [
       JSON.stringify(s.vibe || {}),
+      JSON.stringify(binding || null),
+      activeTheme,
       entity?.active ? `${entity.name || ''}|${entity.thumbUrl || ''}` : '',
+      bindIncludeTheme ? '1' : '0',
+      bindIncludeVibe ? '1' : '0',
       fontDrawerOpen ? '1' : '0',
       styleTrayMode,
       manualPaletteTone,

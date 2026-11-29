@@ -8717,6 +8717,9 @@ test('v0.8.8: 原版顶栏模式默认保留原生背景图图标，并支持在
     // 验证独立 Aa 节点精准插入在「背景图」与「扩展管理」之间
     const readerDrawer = doc.getElementById('stm-native-reader-button');
     assert.ok(readerDrawer, '顶栏自动挂载 #stm-native-reader-button');
+    const readerIcon = readerDrawer.querySelector('.drawer-icon');
+    assert.equal(readerIcon?.classList?.contains('fa-solid'), true, '原版顶栏伴侣排版按钮应采用原生 fa-solid 图标样式');
+    assert.equal(readerIcon?.classList?.contains('fa-palette'), true, '原版顶栏伴侣排版按钮应采用调色盘 fa-palette 图标');
     assert.deepEqual(
       holder.children.map(n => n.id),
       ['backgrounds-button', 'stm-native-reader-button', 'extensions-settings-button'],
@@ -13522,7 +13525,7 @@ test('extensions-tidy custom fold/pin & settings dual-tab: 魔法棒与拼图扩
     const extTidy = createExtensionsTidy({
       root: { document: doc },
       store,
-      stmVersion: '0.9.28',
+      stmVersion: '0.9.29',
     });
     extTidy.sync();
 
@@ -13546,7 +13549,7 @@ test('extensions-tidy custom fold/pin & settings dual-tab: 魔法棒与拼图扩
     const dialog = createSettingsDialog({
       getContext: () => ctx,
       store,
-      stmVersion: '0.9.28',
+      stmVersion: '0.9.29',
     });
     dialog.open('tidy');
     const dlgEl = doc.getElementById('stm-settings-dialog');
@@ -13737,6 +13740,430 @@ test('world-info double recursion controls: 单条防递归开关与整本世界
 
     cwDock.destroy();
     await new Promise(r => setTimeout(r, 15));
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});
+
+test('float-capsule custom step floors: 支持 1~20 楼自定义翻楼步幅、快捷档位胶囊与动态悬浮球提示', async () => {
+  const { createFloatCapsule } = await import('../src/shell/float-capsule.js');
+
+  // 1. schema 归一化边界校验
+  assert.equal(normalizeSettings({}).floatCapsuleStepFloors, 5);
+  assert.equal(normalizeSettings({ floatCapsuleStepFloors: 1 }).floatCapsuleStepFloors, 1);
+  assert.equal(normalizeSettings({ floatCapsuleStepFloors: 0 }).floatCapsuleStepFloors, 1);
+  assert.equal(normalizeSettings({ floatCapsuleStepFloors: 99 }).floatCapsuleStepFloors, 20);
+  assert.equal(normalizeSettings({ floatCapsuleStepFloors: 12 }).floatCapsuleStepFloors, 12);
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const { doc, win } = createMiniDomHarness();
+  globalThis.document = doc;
+  globalThis.window = win;
+
+  try {
+    const chatEl = doc.createElement('div');
+    chatEl.id = 'chat';
+    chatEl.clientHeight = 400;
+    chatEl.scrollHeight = 4000;
+    chatEl.scrollTop = 1000;
+    chatEl.scrollTo = ({ top }) => {
+      chatEl.scrollTop = top;
+    };
+    for (let i = 0; i < 20; i += 1) {
+      const mes = doc.createElement('div');
+      mes.className = 'mes';
+      mes.offsetTop = i * 200;
+      mes.offsetHeight = 200;
+      mes.getBoundingClientRect = () => ({
+        top: i * 200 - chatEl.scrollTop,
+        height: 200,
+        bottom: (i + 1) * 200 - chatEl.scrollTop,
+      });
+      chatEl.append(mes);
+    }
+    chatEl.getBoundingClientRect = () => ({ top: 0, height: 400, bottom: 400 });
+    doc.body.append(chatEl);
+
+    const ctx = {
+      characterId: 0,
+      characters: [{ name: '测试角色', avatar: 'step.png' }],
+      extensionSettings: {
+        st_mate: {
+          shellEnabled: true,
+          floatCapsuleEnabled: true,
+          floatCapsuleStepFloors: 5,
+        },
+      },
+      saveSettingsDebounced() {},
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+
+    const capsule = createFloatCapsule({
+      root: { ...win, document: doc },
+      getContext: () => ctx,
+      store,
+      isHomeCloaked: () => false,
+    });
+    capsule.refresh();
+
+    const capEl = doc.getElementById('stm-float-capsule');
+    const upBtn = capEl.querySelector('.stm-float-up');
+    const downBtn = capEl.querySelector('.stm-float-down');
+    assert.equal(upBtn.getAttribute('aria-label'), '向上翻 5 楼');
+    assert.equal(downBtn.getAttribute('aria-label'), '向下翻 5 楼');
+
+    // 设置页交互：切为「1 楼」与自定义输入「10」
+    const dlg = createSettingsDialog({
+      getContext: () => ctx,
+      store,
+      moduleBridge: createModuleBridge({ root: win, getContext: () => ctx, store }),
+      onToggleShell() {},
+      onPreviewAtmosphere() {},
+    });
+    dlg.open('modules');
+    const dialogEl = doc.getElementById('stm-settings-dialog');
+    assert.equal(dialogEl.querySelectorAll('.stm-float-step-pill').length, 0, '单次翻楼步幅默认收起，不干扰主开关列表');
+
+    const floatSwitchCards = dialogEl.querySelectorAll('.stm-switch-card');
+    const floatCard = floatSwitchCards.find(
+      c => c.querySelector('.stm-switch-title')?.textContent === '悬浮快捷栏与底栏收纳',
+    );
+    const floatSettingBtn = floatCard?.querySelector('.stm-row-inline-btn');
+    assert.ok(floatSettingBtn, '开启悬浮快捷栏后同行应提供「设置」展开按钮');
+    assert.equal(floatSettingBtn.textContent, '设置');
+    floatSettingBtn.click();
+
+    const pills = dialogEl.querySelectorAll('.stm-float-step-pill');
+    assert.equal(pills.length, 4, '点击「设置」展开后应显示 1/3/5/10 楼 4 枚快捷档位胶囊');
+
+    const oneFloorPill = pills.find(p => p.dataset.stepFloors === '1');
+    oneFloorPill.click();
+    assert.equal(store.get().floatCapsuleStepFloors, 1);
+
+    capsule.refresh();
+    assert.equal(upBtn.getAttribute('aria-label'), '向上翻 1 楼');
+    assert.equal(downBtn.getAttribute('aria-label'), '向下翻 1 楼');
+
+    // 从第 5 楼（scrollTop=1000）按 1 楼步幅上翻 1 楼 -> 目标第 4 楼（offsetTop=800, rawTargetTop=792）
+    chatEl.scrollTop = 1000;
+    upBtn.click();
+    assert.equal(chatEl.scrollTop, 792, '单步 1 楼上翻应精准停在上一楼顶部');
+
+    // 在设置页数字框自定义输入 10 楼
+    const stepInput = dialogEl.querySelector('.stm-float-step-input');
+    stepInput.value = '10';
+    stepInput.dispatchEvent({ type: 'change', target: stepInput });
+    assert.equal(store.get().floatCapsuleStepFloors, 10);
+    capsule.refresh();
+    assert.equal(downBtn.getAttribute('aria-label'), '向下翻 10 楼');
+
+    // 从第 2 楼（scrollTop=400）按 10 楼步幅下翻 -> 目标第 12 楼（offsetTop=2400, rawTargetTop=2392）
+    chatEl.scrollTop = 400;
+    downBtn.click();
+    assert.equal(chatEl.scrollTop, 2392, '自定义 10 楼下翻应精准跳到 +10 楼');
+
+    dlg.destroy();
+    capsule.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});
+
+test('per-character appearance binding: 切卡自动切换酒馆美化主题与伴侣 Aa 排版，切出无感还原且卡内微调不串染默认', async () => {
+  const {
+    createAppearanceBaselineTracker,
+    syncAppearanceForActiveChat,
+  } = await import('../src/modules/theme-binding.js');
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const { doc, win } = createMiniDomHarness();
+  globalThis.document = doc;
+  globalThis.window = win;
+
+  try {
+    // 模拟酒馆原生 #themes 下拉
+    const themesSel = doc.createElement('select');
+    themesSel.id = 'themes';
+    for (const name of ['默认浅月', '天气预报·雪', '观月札记']) {
+      const opt = doc.createElement('option');
+      opt.value = name;
+      opt.textContent = name;
+      themesSel.append(opt);
+    }
+    themesSel.value = '默认浅月';
+    let hostThemeChanges = [];
+    themesSel.addEventListener('change', () => {
+      hostThemeChanges.push(themesSel.value);
+    });
+    doc.body.append(themesSel);
+
+    const ctx = {
+      characterId: 0,
+      characters: [
+        { name: '林渝恩', avatar: 'lin.png', data: {} },
+        { name: '江晚照', avatar: 'jiang.png', data: {} },
+        { name: '沈清河', avatar: 'shen.png', data: {} },
+      ],
+      powerUserSettings: { theme: '默认浅月', gestures: true },
+      extensionSettings: {
+        st_mate: {
+          shellEnabled: true,
+          modules: { reader: true, charCard: true, worldBook: true },
+          vibe: { fontSizePx: 16, quoteColor: '' },
+        },
+      },
+      saveSettingsDebounced() {},
+    };
+
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+    const baselineTracker = createAppearanceBaselineTracker();
+
+    // 1. 初次进入未绑定卡 A（林渝恩）-> 基准捕获器锁存全局默认「默认浅月 + 16px」
+    const initSync = syncAppearanceForActiveChat({ getContext: () => ctx, store, doc, baselineTracker });
+    assert.equal(initSync.mode, 'unbound');
+    assert.equal(baselineTracker.get().theme, '默认浅月');
+    assert.equal(baselineTracker.get().vibe.fontSizePx, 16);
+
+    // 2. 用户在林渝恩卡里换成「天气预报·雪」并在 Aa 里改字号 19 + 对话色，再点击 Aa 顶部「绑当前美化」
+    themesSel.value = '天气预报·雪';
+    ctx.powerUserSettings.theme = '天气预报·雪';
+    store.update({ vibe: { fontSizePx: 19, quoteColor: '#3d6082' } });
+
+    const readerDock = createReaderDock({
+      getContext: () => ctx,
+      store,
+      baselineTracker,
+      onPreviewAtmosphere() {},
+    });
+    readerDock.open();
+    const dockEl = doc.getElementById('stm-reader-dock');
+    const bindBtn = dockEl.querySelector('.stm-reader-bind-btn');
+    assert.ok(bindBtn, 'Aa 抽屉顶部应渲染角色专属美化一键绑定按钮');
+    assert.equal(bindBtn.textContent, '绑当前美化');
+    bindBtn.click();
+
+    const afterBind = store.get().appearanceStudio;
+    assert.equal(afterBind.defaultTheme, '默认浅月', '锁存的回退默认主题应为调卡前的「默认浅月」而非新主题');
+    assert.equal(afterBind.defaultVibe.fontSizePx, 16, '锁存的回退默认 Aa 字号应为调卡前的 16px');
+    assert.equal(afterBind.charBindings['char:lin.png'].theme, '天气预报·雪');
+    assert.equal(afterBind.charBindings['char:lin.png'].vibe.fontSizePx, 19);
+    assert.equal(afterBind.charBindings['char:lin.png'].vibe.quoteColor, '#3d6082');
+
+    // 3. 切到未绑定卡 B（江晚照）-> 自动无感还原「默认浅月 + 16px + 无对话覆写色」
+    ctx.characterId = 1;
+    const toUnbound = syncAppearanceForActiveChat({ getContext: () => ctx, store, doc, baselineTracker });
+    assert.equal(toUnbound.mode, 'restored');
+    assert.equal(themesSel.value, '默认浅月');
+    assert.equal(ctx.powerUserSettings.theme, '默认浅月');
+    assert.equal(store.get().vibe.fontSizePx, 16);
+    assert.equal(store.get().vibe.quoteColor, '');
+
+    // 4. 切回已绑定卡 A（林渝恩）-> 自动切回「天气预报·雪 + 19px + #3d6082」
+    ctx.characterId = 0;
+    const backToA = syncAppearanceForActiveChat({ getContext: () => ctx, store, doc, baselineTracker });
+    assert.equal(backToA.mode, 'bound');
+    assert.equal(themesSel.value, '天气预报·雪');
+    assert.equal(store.get().vibe.fontSizePx, 19);
+    assert.equal(store.get().vibe.quoteColor, '#3d6082');
+
+    // 5. 在已绑定卡 A 内通过 Aa 点「+A」将字号微调至 20px -> 自动同步进卡 A 快照且绝不污染全局默认 16px
+    readerDock.refresh();
+    const stepBtns = dockEl.querySelectorAll('.stm-wr-step');
+    const plusFontBtn = stepBtns.find(b => b.textContent === '+A');
+    assert.ok(plusFontBtn);
+    plusFontBtn.click();
+    assert.equal(store.get().vibe.fontSizePx, 20);
+    assert.equal(store.get().appearanceStudio.charBindings['char:lin.png'].vibe.fontSizePx, 20);
+    assert.equal(store.get().appearanceStudio.defaultVibe.fontSizePx, 16, '卡内微调绝不串染全局默认 Aa');
+
+    // 6. 直接从卡 A 切进卡 C（沈清河），在角色档案页用「绑定美化」下拉仅绑定「观月札记」主题
+    ctx.characterId = 2;
+    syncAppearanceForActiveChat({ getContext: () => ctx, store, doc, baselineTracker });
+    assert.equal(themesSel.value, '默认浅月');
+    assert.equal(store.get().vibe.fontSizePx, 16);
+
+    const cwDock = createCharWorldDock({
+      getContext: () => ctx,
+      store,
+      baselineTracker,
+    });
+    cwDock.open('char');
+    const cwEl = doc.getElementById('stm-char-world-dock');
+    const themeBindSelect = cwEl.querySelector('.stm-cw-theme-bind-select');
+    assert.ok(themeBindSelect, '角色档案页应渲染「绑定美化」下拉选择框');
+    themeBindSelect.value = '观月札记';
+    themeBindSelect.dispatchEvent({ type: 'change', target: themeBindSelect });
+    assert.equal(themesSel.value, '观月札记');
+    assert.equal(store.get().appearanceStudio.charBindings['char:shen.png'].theme, '观月札记');
+    assert.equal(store.get().appearanceStudio.charBindings['char:shen.png'].vibe, null);
+
+    // 7. 直接从卡 C（仅绑主题）切到卡 A（主题 + Aa）-> 自动切换到天气预报·雪 + 20px
+    ctx.characterId = 0;
+    syncAppearanceForActiveChat({ getContext: () => ctx, store, doc, baselineTracker });
+    assert.equal(themesSel.value, '天气预报·雪');
+    assert.equal(store.get().vibe.fontSizePx, 20);
+
+    // 切回卡 C（仅绑主题）-> 切回观月札记且 Aa 还原全局 16px，全局默认主题仍保持默认浅月
+    ctx.characterId = 2;
+    syncAppearanceForActiveChat({ getContext: () => ctx, store, doc, baselineTracker });
+    assert.equal(themesSel.value, '观月札记');
+    assert.equal(store.get().vibe.fontSizePx, 16);
+    assert.equal(store.get().appearanceStudio.defaultTheme, '默认浅月');
+
+    // 8. 切回卡 A 在 Aa 抽屉点「解绑」-> 删除绑定并立即还原全局默认「默认浅月 + 16px」
+    ctx.characterId = 0;
+    syncAppearanceForActiveChat({ getContext: () => ctx, store, doc, baselineTracker });
+    readerDock.refresh();
+    const allBindBtns = dockEl.querySelectorAll('.stm-reader-bind-btn');
+    const unbindBtn = allBindBtns.find(b => b.textContent === '解绑');
+    assert.ok(unbindBtn, '已绑定角色在 Aa 抽屉顶部应显示「解绑」按钮');
+    unbindBtn.click();
+    assert.equal(store.get().appearanceStudio.charBindings['char:lin.png'], undefined);
+    assert.equal(themesSel.value, '默认浅月');
+    assert.equal(store.get().vibe.fontSizePx, 16);
+    assert.ok(hostThemeChanges.includes('观月札记') && hostThemeChanges.includes('默认浅月'));
+
+    cwDock.destroy();
+    readerDock.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});
+
+test('TT-Preset-Groups compat: 自动读取 tt_preset_groups_v1 分组、排序、收藏，并在伴侣预设馆按分组折叠展示与双向同步收藏/改名', async () => {
+  const {
+    TT_PRESET_GROUPS_SLUG,
+    readTtPresetGroupsState,
+    toggleTtPresetGroupFavorite,
+    syncTtPresetGroupsOnRenameOrDelete,
+  } = await import('../src/modules/preset-backend.js');
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const { doc, win } = createMiniDomHarness();
+  globalThis.document = doc;
+  globalThis.window = win;
+
+  try {
+    const presetSel = doc.createElement('select');
+    presetSel.id = 'settings_preset_openai';
+    const names = ['古风慢热 v2', '古风慢热 v1', '现代悬疑', '随手新建'];
+    names.forEach((n, idx) => {
+      const opt = doc.createElement('option');
+      opt.value = String(idx);
+      opt.textContent = n;
+      presetSel.append(opt);
+    });
+    presetSel.value = '0';
+    doc.body.append(presetSel);
+
+    const ctx = {
+      characterId: 0,
+      characters: [{ name: '测试角色', avatar: 't.png' }],
+      chatCompletionSettings: { prompts: [], prompt_order: [] },
+      extensionSettings: {
+        st_mate: { shellEnabled: true, modules: { presets: true } },
+        [TT_PRESET_GROUPS_SLUG]: {
+          groups: [
+            { id: 'g_mod', name: '现代系列', type: 'manual', anchor: '' },
+            { id: 'g_anc', name: '古风系列', type: 'auto', anchor: '古风慢热' },
+          ],
+          groupOrder: ['g_anc', 'g_mod'],
+          memberships: {
+            '古风慢热 v2': ['g_anc'],
+            '古风慢热 v1': ['g_anc'],
+            '现代悬疑': ['g_mod', 'g_anc'],
+          },
+          presetOrder: {
+            g_anc: ['古风慢热 v2', '现代悬疑', '古风慢热 v1'],
+          },
+          favorites: ['古风慢热 v2'],
+          manualOverrides: { '现代悬疑': true },
+          newPresets: [],
+          knownPresets: [...names],
+        },
+      },
+      getPresetManager: () => ({
+        getSelectedPresetName: () => '古风慢热 v2',
+        getPresetList: () => ({
+          presets: names.map(name => ({ name, prompts: [], prompt_order: [] })),
+          preset_names: { '古风慢热 v2': 0, '古风慢热 v1': 1, '现代悬疑': 2, '随手新建': 3 },
+        }),
+      }),
+      saveSettingsDebounced() {},
+    };
+
+    // 1. 纯读解析：严格遵守 groupOrder、presetOrder、多归属、收藏与未分类
+    const parsed = readTtPresetGroupsState(ctx, names);
+    assert.equal(parsed.available, true);
+    assert.deepEqual(parsed.groups.map(g => g.name), ['古风系列', '现代系列']);
+    assert.deepEqual(parsed.groups[0].members, ['古风慢热 v2', '现代悬疑', '古风慢热 v1']);
+    assert.deepEqual(parsed.groups[1].members, ['现代悬疑']);
+    assert.deepEqual(parsed.favorites, ['古风慢热 v2']);
+    assert.deepEqual(parsed.uncategorized, ['随手新建']);
+
+    // 2. 伴侣预设馆端到端渲染：显示分组筛选胶囊、折叠文件夹、点击过滤与双向收藏星标
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+    const dock = createPresetDock({ getContext: () => ctx, store });
+    dock.open();
+
+    const dockEl = doc.getElementById('stm-preset-dock');
+    const bar = dockEl.querySelector('.stm-ttpg-bar');
+    assert.ok(bar && !bar.hidden, '检测到 tt_preset_groups_v1 时应展示分组筛选条');
+
+    const chips = dockEl.querySelectorAll('.stm-ttpg-chip');
+    assert.deepEqual(
+      chips.map(c => c.dataset.ttpgFilter),
+      ['all', 'fav', 'g_anc', 'g_mod', '__uncategorized__'],
+    );
+
+    const folders = dockEl.querySelectorAll('.stm-ttpg-folder');
+    assert.equal(folders.length, 3, '默认分组视图应渲染 2 个分组文件夹 + 1 个未分类文件夹');
+    assert.equal(folders[0].classList.contains('is-open'), true, '含当前激活预设的分组应默认展开');
+    assert.equal(folders[1].classList.contains('is-open'), false, '其他不含当前预设的分组默认保持收起清爽');
+
+    // 点击「收藏」胶囊 -> 仅显示已收藏的「古风慢热 v2」
+    chips.find(c => c.dataset.ttpgFilter === 'fav').click();
+    assert.deepEqual(
+      dockEl.querySelectorAll('.stm-preset-item-name').map(n => n.textContent),
+      ['古风慢热 v2'],
+    );
+
+    // 点击「现代系列」胶囊 -> 筛选至现代系列成员，并可直接在卡片右侧点星标写入 tt_preset_groups_v1.favorites
+    dockEl.querySelectorAll('.stm-ttpg-chip').find(c => c.dataset.ttpgFilter === 'g_mod').click();
+    assert.deepEqual(
+      dockEl.querySelectorAll('.stm-preset-item-name').map(n => n.textContent),
+      ['现代悬疑'],
+    );
+    const starBtn = dockEl.querySelector('.stm-ttpg-star-btn');
+    assert.ok(starBtn);
+    starBtn.click();
+    assert.equal(ctx.extensionSettings[TT_PRESET_GROUPS_SLUG].favorites.includes('现代悬疑'), true);
+
+    // 3. 切换收藏辅助函数 & 重命名/删除双向防断链同步
+    const toggledOff = toggleTtPresetGroupFavorite(ctx, '现代悬疑');
+    assert.equal(toggledOff.isFavorite, false);
+    assert.equal(ctx.extensionSettings[TT_PRESET_GROUPS_SLUG].favorites.includes('现代悬疑'), false);
+
+    syncTtPresetGroupsOnRenameOrDelete(ctx, '古风慢热 v2', '古风慢热 v3');
+    assert.deepEqual(ctx.extensionSettings[TT_PRESET_GROUPS_SLUG].memberships['古风慢热 v3'], ['g_anc']);
+    assert.equal(ctx.extensionSettings[TT_PRESET_GROUPS_SLUG].memberships['古风慢热 v2'], undefined);
+    assert.equal(ctx.extensionSettings[TT_PRESET_GROUPS_SLUG].favorites.includes('古风慢热 v3'), true);
+    assert.equal(ctx.extensionSettings[TT_PRESET_GROUPS_SLUG].presetOrder.g_anc[0], '古风慢热 v3');
+
+    syncTtPresetGroupsOnRenameOrDelete(ctx, '古风慢热 v1', '');
+    assert.equal(ctx.extensionSettings[TT_PRESET_GROUPS_SLUG].memberships['古风慢热 v1'], undefined);
+    assert.equal(ctx.extensionSettings[TT_PRESET_GROUPS_SLUG].presetOrder.g_anc.includes('古风慢热 v1'), false);
+
+    dock.destroy();
   } finally {
     globalThis.document = prevDoc;
     globalThis.window = prevWin;

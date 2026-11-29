@@ -17,7 +17,7 @@ export const NATIVE_TOPBAR_DRAWER_ITEMS = Object.freeze([
   { id: 'WI-SP-button', label: '世界书', icon: 'globe' },
   { id: 'user-settings-button', label: '界面主题', icon: 'settings' },
   { id: 'backgrounds-button', label: '背景图', icon: 'image' },
-  { id: 'stm-native-reader-button', label: '排版与背景', icon: 'typography' },
+  { id: 'stm-native-reader-button', label: '排版与背景', icon: 'palette' },
   { id: 'extensions-settings-button', label: '扩展管理', icon: 'grid' },
   { id: 'persona-management-button', label: '人设管理', icon: 'user' },
   { id: 'rightNavHolder', label: '角色管理', icon: 'idcard' },
@@ -120,9 +120,10 @@ export const DEFAULT_SETTINGS = Object.freeze({
   hideHomeComposer: true, // 默认开启：在角色书架首页隐藏酒馆原生底部输入栏，关闭即可在首页使用底部魔法棒与快捷指令
   chatImageButton: true,
   floorActionsBottom: true, // 默认开启：将每楼顶部「··· / 编辑」与长段编辑保存栏挪至楼层底部，并升级为手机看得懂的人话菜单
-  floatCapsuleEnabled: false, // 默认关闭：对话侧边独立圆球快捷组（上翻5楼 / 动态收纳球 / 下翻5楼，连戳两下浮出到顶到底）
+  floatCapsuleEnabled: false, // 默认关闭：对话侧边独立圆球快捷组（上翻 N 楼 / 动态收纳球 / 下翻 N 楼，连戳两下浮出到顶到底）
   floatCapsuleSide: 'right',
   floatCapsuleTopPct: 62,
+  floatCapsuleStepFloors: 5, // 单次点击悬浮球上下翻楼步幅（1 ~ 20 楼，默认 5 楼）
   floatTuckedSelectors: Object.freeze({}), // 全局记忆被玩家拖入/点选收纳的野生悬浮挂件标识（跨角色卡生效）
   uiTheme: Object.freeze({
     mode: 'follow', // follow (跟随美化) | dark (默认深色) | light (默认浅色) | custom (自定义配色)
@@ -206,6 +207,12 @@ export const DEFAULT_SETTINGS = Object.freeze({
     charBindings: Object.freeze({}),
     archivedPresets: Object.freeze([]),
     importedAt: Object.freeze({}),
+  }),
+  appearanceStudio: Object.freeze({
+    defaultTheme: '',
+    defaultVibe: null,
+    activeBoundKey: '',
+    charBindings: Object.freeze({}),
   }),
   suiteProvisioned: Object.freeze([]),
   suiteSync: Object.freeze({
@@ -418,6 +425,133 @@ export function normalizePresetStudio(raw = {}) {
   };
 }
 
+/**
+ * 归一化单份 Aa 排版与背景快照（用于主配置 `vibe` 及角色卡专属美化绑定快照）。
+ */
+export function normalizeVibeSnapshot(rawVibe = {}, { omitLargeDataUrl = false } = {}) {
+  const rv = rawVibe && typeof rawVibe === 'object' && !Array.isArray(rawVibe) ? rawVibe : {};
+  const backdropBlur = clampInt(rv.backdropBlur, 0, 48, DEFAULT_SETTINGS.vibe.backdropBlur);
+  const backdropDim = clampInt(rv.backdropDim, 0, 88, DEFAULT_SETTINGS.vibe.backdropDim);
+
+  const derivedBrightness =
+    rv.backdropBrightness !== undefined
+      ? clampInt(rv.backdropBrightness, 8, 95, DEFAULT_SETTINGS.vibe.backdropBrightness)
+      : rv.backdropDim !== undefined
+        ? clampInt(100 - backdropDim, 8, 95, DEFAULT_SETTINGS.vibe.backdropBrightness)
+        : DEFAULT_SETTINGS.vibe.backdropBrightness;
+
+  const derivedClarity =
+    rv.backdropClarity !== undefined
+      ? clampInt(rv.backdropClarity, 0, 100, DEFAULT_SETTINGS.vibe.backdropClarity)
+      : rv.backdropBlur !== undefined
+        ? clampInt(Math.round(100 - backdropBlur * 2.1), 0, 100, DEFAULT_SETTINGS.vibe.backdropClarity)
+        : DEFAULT_SETTINGS.vibe.backdropClarity;
+
+  const fontScale = clampInt(rv.fontScale, 85, 140, DEFAULT_SETTINGS.vibe.fontScale);
+  const derivedFontSizePx =
+    rv.fontSizePx !== undefined
+      ? rv.fontSizePx === 0
+        ? 0
+        : clampInt(rv.fontSizePx, 13, 26, 0)
+      : fontScale !== 100
+        ? clampInt(Math.round((15 * fontScale) / 100), 13, 26, 15)
+        : 0;
+
+  const derivedLineHeight =
+    rv.lineHeight !== undefined
+      ? rv.lineHeight === 0
+        ? 0
+        : clampInt(rv.lineHeight, 130, 240, 0)
+      : 0;
+
+  const derivedParagraphIndent =
+    rv.paragraphIndent === true
+      ? 'indent'
+      : pickEnum(rv.paragraphIndent, PARAGRAPH_INDENTS, DEFAULT_SETTINGS.vibe.paragraphIndent);
+
+  const rawIndentEm = Number(rv.paragraphIndentEm);
+  const derivedParagraphIndentEm = Number.isFinite(rawIndentEm)
+    ? Math.min(4, Math.max(1, Math.round(rawIndentEm * 2) / 2))
+    : DEFAULT_SETTINGS.vibe.paragraphIndentEm;
+
+  let customBackdropUrl = sanitizeAssetUrl(rv.customBackdropUrl);
+  if (omitLargeDataUrl && customBackdropUrl.startsWith('data:') && customBackdropUrl.length > 65536) {
+    customBackdropUrl = '';
+  }
+
+  return {
+    backdropMode: pickEnum(rv.backdropMode, BACKDROP_MODES, DEFAULT_SETTINGS.vibe.backdropMode),
+    backdropBrightness: derivedBrightness,
+    backdropClarity: derivedClarity,
+    backdropBlur,
+    backdropDim,
+    customBackdropUrl,
+    customBackdropName:
+      typeof rv.customBackdropName === 'string'
+        ? rv.customBackdropName.trim().slice(0, 120)
+        : '',
+    fontScale,
+    fontSizePx: derivedFontSizePx,
+    paddingX: clampInt(rv.paddingX, 0, 64, DEFAULT_SETTINGS.vibe.paddingX),
+    desktopPaddingX: clampInt(rv.desktopPaddingX, 0, 120, DEFAULT_SETTINGS.vibe.desktopPaddingX),
+    lineHeight: derivedLineHeight,
+    paragraphIndent: derivedParagraphIndent,
+    paragraphIndentEm: derivedParagraphIndentEm,
+    hideAvatars: pickBool(rv.hideAvatars, DEFAULT_SETTINGS.vibe.hideAvatars),
+    bookPageFlow: pickBool(rv.bookPageFlow, DEFAULT_SETTINGS.vibe.bookPageFlow),
+    fontChoice: pickEnum(rv.fontChoice, FONT_CHOICES, DEFAULT_SETTINGS.vibe.fontChoice),
+    customFontUrl: sanitizeAssetUrl(rv.customFontUrl),
+    bodyColor: sanitizeHexColor(rv.bodyColor),
+    quoteColor: sanitizeHexColor(rv.quoteColor),
+    quoteStyle: pickEnum(rv.quoteStyle, TEXT_DECO_STYLES, DEFAULT_SETTINGS.vibe.quoteStyle),
+    quoteMarkColor: sanitizeHexColor(rv.quoteMarkColor),
+    emColor: sanitizeHexColor(rv.emColor),
+    emStyle: pickEnum(rv.emStyle, TEXT_DECO_STYLES, DEFAULT_SETTINGS.vibe.emStyle),
+    emMarkColor: sanitizeHexColor(rv.emMarkColor),
+    emItalic: pickEnum(rv.emItalic, EM_ITALIC_MODES, DEFAULT_SETTINGS.vibe.emItalic),
+  };
+}
+
+/**
+ * 归一化「切卡绑定美化」工作台配置（酒馆界面美化主题 + 伴侣 Aa 排版快照二合一，支持切回未绑卡自动还原全局默认）。
+ */
+export function normalizeAppearanceStudio(raw = {}) {
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const defaultTheme =
+    typeof src.defaultTheme === 'string' ? src.defaultTheme.trim().slice(0, 160) : '';
+  const defaultVibe =
+    src.defaultVibe && typeof src.defaultVibe === 'object' && !Array.isArray(src.defaultVibe)
+      ? normalizeVibeSnapshot(src.defaultVibe, { omitLargeDataUrl: true })
+      : null;
+  const activeBoundKey =
+    typeof src.activeBoundKey === 'string' ? src.activeBoundKey.trim().slice(0, 240) : '';
+
+  const charBindings = {};
+  if (src.charBindings && typeof src.charBindings === 'object' && !Array.isArray(src.charBindings)) {
+    let count = 0;
+    for (const [rawKey, rawVal] of Object.entries(src.charBindings)) {
+      if (count >= 240) break;
+      const key = String(rawKey || '').trim().slice(0, 240);
+      if (!key || !rawVal || typeof rawVal !== 'object' || Array.isArray(rawVal)) continue;
+      const theme = typeof rawVal.theme === 'string' ? rawVal.theme.trim().slice(0, 160) : '';
+      const vibe =
+        rawVal.vibe && typeof rawVal.vibe === 'object' && !Array.isArray(rawVal.vibe)
+          ? normalizeVibeSnapshot(rawVal.vibe, { omitLargeDataUrl: true })
+          : null;
+      if (!theme && !vibe) continue;
+      charBindings[key] = { theme, vibe };
+      count += 1;
+    }
+  }
+
+  return {
+    defaultTheme,
+    defaultVibe,
+    activeBoundKey,
+    charBindings,
+  };
+}
+
 export function normalizeSettings(raw = {}) {
   const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const rawModules = src.modules && typeof src.modules === 'object' ? src.modules : {};
@@ -428,46 +562,15 @@ export function normalizeSettings(raw = {}) {
   const rawStudio = src.apiStudio && typeof src.apiStudio === 'object' ? src.apiStudio : {};
   const rawAux = src.auxApi && typeof src.auxApi === 'object' ? src.auxApi : {};
   const rawPresetStudio = src.presetStudio && typeof src.presetStudio === 'object' ? src.presetStudio : {};
+  const rawAppearanceStudio =
+    src.appearanceStudio && typeof src.appearanceStudio === 'object' ? src.appearanceStudio : {};
   const rawSuiteSync = src.suiteSync && typeof src.suiteSync === 'object' ? src.suiteSync : {};
 
   const hiddenWandEntries = cleanStringList(rawTidy.hiddenWandEntries, 80, 120);
   const pinnedExtensions = cleanStringList(rawTidy.pinnedExtensions, 80, 120);
   const foldedExtensions = cleanStringList(rawTidy.foldedExtensions, 120, 120);
 
-  const backdropBlur = clampInt(rawVibe.backdropBlur, 0, 48, DEFAULT_SETTINGS.vibe.backdropBlur);
-  const backdropDim = clampInt(rawVibe.backdropDim, 0, 88, DEFAULT_SETTINGS.vibe.backdropDim);
-
-  const derivedBrightness =
-    rawVibe.backdropBrightness !== undefined
-      ? clampInt(rawVibe.backdropBrightness, 8, 95, DEFAULT_SETTINGS.vibe.backdropBrightness)
-      : rawVibe.backdropDim !== undefined
-        ? clampInt(100 - backdropDim, 8, 95, DEFAULT_SETTINGS.vibe.backdropBrightness)
-        : DEFAULT_SETTINGS.vibe.backdropBrightness;
-
-  const derivedClarity =
-    rawVibe.backdropClarity !== undefined
-      ? clampInt(rawVibe.backdropClarity, 0, 100, DEFAULT_SETTINGS.vibe.backdropClarity)
-      : rawVibe.backdropBlur !== undefined
-        ? clampInt(Math.round(100 - backdropBlur * 2.1), 0, 100, DEFAULT_SETTINGS.vibe.backdropClarity)
-        : DEFAULT_SETTINGS.vibe.backdropClarity;
-
-  const fontScale = clampInt(rawVibe.fontScale, 85, 140, DEFAULT_SETTINGS.vibe.fontScale);
-  const fontSizePx =
-    rawVibe.fontSizePx === 0 || rawVibe.fontSizePx === undefined || rawVibe.fontSizePx === null
-      ? rawVibe.fontScale !== undefined && fontScale !== 100
-        ? clampInt(Math.round((16 * fontScale) / 100), 13, 26, 0)
-        : 0
-      : clampInt(rawVibe.fontSizePx, 13, 26, 0);
-
-  // 兼容旧版 spaced 枚举自动归并至 flush（顶格）
-  const normalizedIndent =
-    rawVibe.paragraphIndent === 'spaced'
-      ? 'flush'
-      : pickEnum(rawVibe.paragraphIndent, PARAGRAPH_INDENTS, DEFAULT_SETTINGS.vibe.paragraphIndent);
-  const rawIndentEm = Number(rawVibe.paragraphIndentEm);
-  const normalizedIndentEm = Number.isFinite(rawIndentEm)
-    ? Math.min(4, Math.max(1, Math.round(rawIndentEm * 2) / 2))
-    : DEFAULT_SETTINGS.vibe.paragraphIndentEm;
+  const normalizedVibe = normalizeVibeSnapshot(rawVibe);
 
   // 归一化 API 站子卡片列表（确保 ID 唯一、最多保留 50 张）
   const stations = [];
@@ -586,6 +689,12 @@ export function normalizeSettings(raw = {}) {
     floatCapsuleEnabled: pickBool(src.floatCapsuleEnabled, DEFAULT_SETTINGS.floatCapsuleEnabled),
     floatCapsuleSide: pickEnum(src.floatCapsuleSide, FLOAT_CAPSULE_SIDES, DEFAULT_SETTINGS.floatCapsuleSide),
     floatCapsuleTopPct: clampInt(src.floatCapsuleTopPct, 0, 100, DEFAULT_SETTINGS.floatCapsuleTopPct),
+    floatCapsuleStepFloors: clampInt(
+      src.floatCapsuleStepFloors,
+      1,
+      20,
+      DEFAULT_SETTINGS.floatCapsuleStepFloors,
+    ),
     floatTuckedSelectors,
     uiTheme,
     tapPureReading: pickBool(src.tapPureReading, DEFAULT_SETTINGS.tapPureReading),
@@ -624,37 +733,7 @@ export function normalizeSettings(raw = {}) {
         DEFAULT_SETTINGS.turboConfig.loadStepFloors,
       ),
     },
-    vibe: {
-      backdropMode: pickEnum(rawVibe.backdropMode, BACKDROP_MODES, DEFAULT_SETTINGS.vibe.backdropMode),
-      backdropBrightness: derivedBrightness,
-      backdropClarity: derivedClarity,
-      backdropBlur,
-      backdropDim,
-      customBackdropUrl: sanitizeAssetUrl(rawVibe.customBackdropUrl),
-      customBackdropName: typeof rawVibe.customBackdropName === 'string' ? rawVibe.customBackdropName.trim().slice(0, 80) : '',
-      fontScale,
-      fontSizePx,
-      paddingX: clampInt(rawVibe.paddingX, 0, 64, DEFAULT_SETTINGS.vibe.paddingX),
-      desktopPaddingX: clampInt(rawVibe.desktopPaddingX, 0, 120, DEFAULT_SETTINGS.vibe.desktopPaddingX),
-      lineHeight:
-        rawVibe.lineHeight === 0 || rawVibe.lineHeight === undefined || rawVibe.lineHeight === null
-          ? 0
-          : clampInt(rawVibe.lineHeight, 135, 240, 0),
-      paragraphIndent: normalizedIndent,
-      paragraphIndentEm: normalizedIndentEm,
-      hideAvatars: pickBool(rawVibe.hideAvatars, DEFAULT_SETTINGS.vibe.hideAvatars),
-      bookPageFlow: pickBool(rawVibe.bookPageFlow, DEFAULT_SETTINGS.vibe.bookPageFlow),
-      fontChoice: pickEnum(rawVibe.fontChoice, FONT_CHOICES, DEFAULT_SETTINGS.vibe.fontChoice),
-      customFontUrl: sanitizeAssetUrl(rawVibe.customFontUrl),
-      bodyColor: sanitizeHexColor(rawVibe.bodyColor),
-      quoteColor: sanitizeHexColor(rawVibe.quoteColor),
-      quoteStyle: pickEnum(rawVibe.quoteStyle, TEXT_DECO_STYLES, DEFAULT_SETTINGS.vibe.quoteStyle),
-      quoteMarkColor: sanitizeHexColor(rawVibe.quoteMarkColor),
-      emColor: sanitizeHexColor(rawVibe.emColor),
-      emStyle: pickEnum(rawVibe.emStyle, TEXT_DECO_STYLES, DEFAULT_SETTINGS.vibe.emStyle),
-      emMarkColor: sanitizeHexColor(rawVibe.emMarkColor),
-      emItalic: pickEnum(rawVibe.emItalic, EM_ITALIC_MODES, DEFAULT_SETTINGS.vibe.emItalic),
-    },
+    vibe: normalizedVibe,
     tidy: {
       enabled: pickBool(rawTidy.enabled, DEFAULT_SETTINGS.tidy.enabled),
       optimizeOptionsMenu: pickBool(rawTidy.optimizeOptionsMenu, DEFAULT_SETTINGS.tidy.optimizeOptionsMenu),
@@ -677,6 +756,7 @@ export function normalizeSettings(raw = {}) {
       endpoint: typeof rawAux.endpoint === 'string' ? rawAux.endpoint.trim().slice(0, 500) : '',
     },
     presetStudio: normalizePresetStudio(rawPresetStudio),
+    appearanceStudio: normalizeAppearanceStudio(rawAppearanceStudio),
     suiteProvisioned: Array.isArray(src.suiteProvisioned)
       ? [
           ...new Set(
@@ -738,6 +818,9 @@ export function createSettingsStore({ getContext }) {
       apiStudio: patch?.apiStudio ? { ...cache.apiStudio, ...patch.apiStudio } : cache.apiStudio,
       auxApi: { ...cache.auxApi, ...(patch?.auxApi || {}) },
       presetStudio: patch?.presetStudio ? { ...cache.presetStudio, ...patch.presetStudio } : cache.presetStudio,
+      appearanceStudio: patch?.appearanceStudio
+        ? { ...cache.appearanceStudio, ...patch.appearanceStudio }
+        : cache.appearanceStudio,
       suiteSync: patch?.suiteSync ? { ...cache.suiteSync, ...patch.suiteSync } : cache.suiteSync,
     };
     cache = normalizeSettings(nextRaw);

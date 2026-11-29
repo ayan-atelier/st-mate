@@ -7,15 +7,15 @@
  * 4. 核心参数调节（上下文快捷档位自动解锁高上限 / 最大回复 / 温度）+ 提示词条目开关、上下微调与内联编辑，350ms 防抖自动落盘。
  */
 
-import { saveExportBlob } from '../core/file-saver.js?v=0.9.28';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.28';
+import { saveExportBlob } from '../core/file-saver.js?v=0.9.29';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.29';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,
   openNativeDrawer,
   toastMessage,
-} from '../shell/host-actions.js?v=0.9.28';
-import { createPresetAssistantPanel } from './preset-assistant.js?v=0.9.28';
+} from '../shell/host-actions.js?v=0.9.29';
+import { createPresetAssistantPanel } from './preset-assistant.js?v=0.9.29';
 import {
   CONTEXT_QUICK_TIERS,
   MAX_TOKENS_QUICK_TIERS,
@@ -49,6 +49,7 @@ import {
   readOrderedPromptEntries,
   readPresetPromptGroups,
   readStoredPresetByName,
+  readTtPresetGroupsState,
   recordPresetImportedAt,
   renameHostPreset,
   renamePresetPromptGroup,
@@ -62,8 +63,9 @@ import {
   syncHostPromptManagerAndSettings,
   toggleArchivePreset,
   togglePromptEntryEnabled,
+  toggleTtPresetGroupFavorite,
   updatePromptEntryFields,
-} from './preset-backend.js?v=0.9.28';
+} from './preset-backend.js?v=0.9.29';
 
 const AUTO_SAVE_DEBOUNCE_MS = 350;
 
@@ -86,6 +88,9 @@ export function createPresetDock({
   // 预设馆视图与交互局部状态
   let activeVaultTab = 'common'; // 'common' | 'archived'
   let presetSearchQuery = '';
+  let ttpgFilter = 'all'; // 'all' | 'fav' | '__uncategorized__' | <groupId>
+  let ttpgGroupedView = true; // 检测到第三方「预设分组 (TT-Preset-Groups)」时默认按分组折叠呈现
+  const ttpgExpandedGroups = new Map(); // 会话内分组展开状态记忆（不篡改原插件 collapsed 配置）
   let expandedManagePreset = ''; // 非激活预设按需点「管理」展开动作栏
   let bindingDrawerPreset = ''; // 当前展开一对多绑卡面板的预设名
   let bindingCharQuery = '';
@@ -137,6 +142,7 @@ export function createPresetDock({
   let liveRefs = {
     saveBadgeEl: null,
     paramSummaryEl: null,
+    ttpgBarWrap: null,
     presetListWrap: null,
     bindCharListWrap: null,
     promptCountSpan: null,
@@ -387,6 +393,10 @@ export function createPresetDock({
             .map(([k, v]) => `${k}=${v}`)
             .join('\u0002')
         : '';
+    const ttpg = readTtPresetGroupsState(ctx, hostState.presetNames);
+    const ttpgSig = ttpg.available
+      ? `${ttpg.groups.map(g => `${g.id}:${g.name}:${g.members.length}`).join(',')}|${ttpg.favorites.join(',')}|${ttpgFilter}|${ttpgGroupedView ? 1 : 0}`
+      : '';
     return [
       hostState.activePreset || '',
       hostState.isGuiPreset ? '1' : '0',
@@ -396,6 +406,7 @@ export function createPresetDock({
       ps.defaultPreset || '',
       archived,
       bindingsSig,
+      ttpgSig,
       `${gp.maxContext}:${gp.maxTokens}:${gp.temperature}:${gp.streaming ? 1 : 0}`,
       `${stats.enabledCount}/${stats.totalCount}:${stats.signature}`,
       assistantOpen ? '1' : '0',
@@ -527,11 +538,13 @@ export function createPresetDock({
   // ===========================================================================
   function renderPresetListOnly() {
     const wrap = liveRefs.presetListWrap;
+    const barWrap = liveRefs.ttpgBarWrap;
     const doc = globalThis.document;
     if (!wrap || !doc) return;
     const prevListScroll = wrap.scrollTop;
     wrap.replaceChildren();
 
+    const ctx = getContext?.();
     const hostState = getHostPresetState({ getContext, doc });
     const ps = store.get().presetStudio;
     const part = partitionPresetsByArchive(hostState.presetNames, ps, {
@@ -540,6 +553,102 @@ export function createPresetDock({
     });
 
     const list = activeVaultTab === 'archived' ? part.archivedPresets : part.commonPresets;
+    const ttpg = readTtPresetGroupsState(ctx, hostState.presetNames);
+
+    if (
+      ttpgFilter !== 'all' &&
+      ttpgFilter !== 'fav' &&
+      ttpgFilter !== '__uncategorized__' &&
+      !ttpg.groups.some(g => g.id === ttpgFilter)
+    ) {
+      ttpgFilter = 'all';
+    }
+
+    const itemByName = new Map(list.map(it => [it.name, it]));
+    const favItems = ttpg.available ? list.filter(it => ttpg.favoriteSet.has(it.name)) : [];
+    const groupedBuckets = ttpg.available
+      ? ttpg.groups
+          .map(g => ({
+            ...g,
+            items: g.members.map(name => itemByName.get(name)).filter(Boolean),
+          }))
+          .filter(g => g.items.length > 0)
+      : [];
+    const uncatItems = ttpg.available
+      ? ttpg.uncategorized.map(name => itemByName.get(name)).filter(Boolean)
+      : [];
+
+    if (barWrap) {
+      barWrap.replaceChildren();
+      if (ttpg.available) {
+        barWrap.hidden = false;
+        const pillsRow = el('div', 'stm-ttpg-pills');
+
+        const makeFilterChip = (key, label, { icon = '' } = {}) => {
+          const btn = el(
+            'button',
+            `stm-ttpg-chip${ttpgFilter === key ? ' is-active' : ''}`,
+          );
+          btn.type = 'button';
+          btn.dataset.ttpgFilter = key;
+          if (icon) {
+            btn.append(createIconNode(doc, icon, 'stm-inline-svg'));
+          }
+          btn.append(el('span', '', label));
+          btn.addEventListener('click', () => {
+            ttpgFilter = ttpgFilter === key && key !== 'all' ? 'all' : key;
+            renderPresetListOnly();
+          });
+          return btn;
+        };
+
+        pillsRow.append(
+          makeFilterChip('all', `全部 (${list.length})`),
+          makeFilterChip('fav', `收藏 (${favItems.length})`, { icon: 'star' }),
+        );
+        for (const g of groupedBuckets) {
+          pillsRow.append(makeFilterChip(g.id, `${g.name} (${g.items.length})`));
+        }
+        if (ttpg.hasGroups && uncatItems.length > 0) {
+          pillsRow.append(makeFilterChip('__uncategorized__', `未分类 (${uncatItems.length})`));
+        }
+
+        const toolsRow = el('div', 'stm-ttpg-tools');
+        if (ttpgFilter === 'all' && ttpg.hasGroups) {
+          const viewBtn = el(
+            'button',
+            `stm-ttpg-tool-btn${ttpgGroupedView ? ' is-active' : ''}`,
+            ttpgGroupedView ? '分组视图' : '平铺视图',
+          );
+          viewBtn.type = 'button';
+          viewBtn.title = '切换按「预设分组」折叠显示或平铺显示全部预设';
+          viewBtn.addEventListener('click', () => {
+            ttpgGroupedView = !ttpgGroupedView;
+            renderPresetListOnly();
+          });
+          toolsRow.append(viewBtn);
+        }
+
+        const pgTrigger =
+          doc.getElementById?.('pg-menu-entry') || doc.getElementById?.('pg-floating');
+        if (pgTrigger) {
+          const manageGroupsBtn = el('button', 'stm-ttpg-tool-btn', '管理分组');
+          manageGroupsBtn.type = 'button';
+          manageGroupsBtn.title = '打开「预设分组」插件面板以编辑分组、自动分类或排序';
+          manageGroupsBtn.addEventListener('click', () => {
+            close();
+            setTimeout(() => {
+              (doc.getElementById?.('pg-menu-entry') || doc.getElementById?.('pg-floating'))?.click?.();
+            }, 30);
+          });
+          toolsRow.append(manageGroupsBtn);
+        }
+
+        barWrap.append(pillsRow, toolsRow);
+      } else {
+        barWrap.hidden = true;
+      }
+    }
 
     if (list.length === 0) {
       const emptyMsg = presetSearchQuery
@@ -553,7 +662,7 @@ export function createPresetDock({
       return;
     }
 
-    for (const item of list) {
+    const buildPresetCard = item => {
       const isBindOpen = bindingDrawerPreset === item.name;
       const isRenamingThis = renamingPresetName === item.name;
       const showManageBar =
@@ -578,6 +687,21 @@ export function createPresetDock({
       });
 
       const rightMeta = el('div', 'stm-preset-row-meta');
+      if (ttpg.available) {
+        const isFav = ttpg.favoriteSet.has(item.name);
+        const starBtn = el('button', `stm-ttpg-star-btn${isFav ? ' is-fav' : ''}`);
+        starBtn.type = 'button';
+        starBtn.title = isFav ? '取消预设分组收藏' : '加入预设分组收藏';
+        starBtn.setAttribute('aria-label', starBtn.title);
+        starBtn.setAttribute('aria-pressed', isFav ? 'true' : 'false');
+        starBtn.append(createIconNode(doc, 'star', 'stm-inline-svg'));
+        starBtn.addEventListener('click', evt => {
+          evt.stopPropagation();
+          toggleTtPresetGroupFavorite(getContext?.(), item.name);
+          renderPresetListOnly();
+        });
+        rightMeta.append(starBtn);
+      }
       if (item.isDefault) {
         rightMeta.append(el('span', 'stm-preset-badge is-default', '默认'));
       }
@@ -916,7 +1040,94 @@ export function createPresetDock({
         renderBindCharacterListOnly(item.name);
       }
 
-      wrap.append(card);
+      return card;
+    };
+
+    if (!ttpg.available) {
+      for (const item of list) {
+        wrap.append(buildPresetCard(item));
+      }
+    } else if (ttpgFilter === 'fav') {
+      if (favItems.length === 0) {
+        wrap.append(
+          el('div', 'stm-preset-empty-note', '当前暂无已收藏的预设 · 点预设右侧星标即可加入收藏'),
+        );
+      } else {
+        for (const item of favItems) {
+          wrap.append(buildPresetCard(item));
+        }
+      }
+    } else if (ttpgFilter === '__uncategorized__') {
+      if (uncatItems.length === 0) {
+        wrap.append(el('div', 'stm-preset-empty-note', '当前没有未分类预设'));
+      } else {
+        for (const item of uncatItems) {
+          wrap.append(buildPresetCard(item));
+        }
+      }
+    } else if (ttpgFilter !== 'all') {
+      const targetBucket = groupedBuckets.find(g => g.id === ttpgFilter);
+      if (!targetBucket || targetBucket.items.length === 0) {
+        wrap.append(el('div', 'stm-preset-empty-note', '该分组在当前列表下暂无匹配预设'));
+      } else {
+        for (const item of targetBucket.items) {
+          wrap.append(buildPresetCard(item));
+        }
+      }
+    } else if (ttpgGroupedView && ttpg.hasGroups) {
+      const folders = [...groupedBuckets];
+      if (uncatItems.length > 0) {
+        folders.push({ id: '__uncategorized__', name: '未分类', items: uncatItems });
+      }
+      const searching = Boolean(presetSearchQuery.trim());
+      const anyHasActive = folders.some(f => f.items.some(it => it.isActive));
+
+      for (let idx = 0; idx < folders.length; idx += 1) {
+        const folder = folders[idx];
+        const hasActiveHere = folder.items.some(it => it.isActive);
+        const isExpanded = searching
+          ? true
+          : ttpgExpandedGroups.has(folder.id)
+            ? Boolean(ttpgExpandedGroups.get(folder.id))
+            : anyHasActive
+              ? hasActiveHere
+              : idx === 0;
+
+        const folderEl = el('div', `stm-ttpg-folder${isExpanded ? ' is-open' : ''}`);
+        folderEl.dataset.ttpgGroupId = folder.id;
+
+        const headBtn = el('button', 'stm-ttpg-folder-head');
+        headBtn.type = 'button';
+        headBtn.setAttribute('aria-expanded', isExpanded ? 'true' : 'false');
+        const headLeft = el('span', 'stm-ttpg-folder-left');
+        headLeft.append(
+          createIconNode(doc, 'chevron', 'stm-ttpg-folder-chevron'),
+          el('span', 'stm-ttpg-folder-name', folder.name),
+          el('span', 'stm-ttpg-folder-count', String(folder.items.length)),
+        );
+        headBtn.append(headLeft);
+        if (hasActiveHere) {
+          headBtn.append(el('span', 'stm-ttpg-folder-active-tag', '当前使用'));
+        }
+        headBtn.addEventListener('click', () => {
+          ttpgExpandedGroups.set(folder.id, !isExpanded);
+          renderPresetListOnly();
+        });
+        folderEl.append(headBtn);
+
+        if (isExpanded) {
+          const bodyBox = el('div', 'stm-ttpg-folder-body');
+          for (const item of folder.items) {
+            bodyBox.append(buildPresetCard(item));
+          }
+          folderEl.append(bodyBox);
+        }
+        wrap.append(folderEl);
+      }
+    } else {
+      for (const item of list) {
+        wrap.append(buildPresetCard(item));
+      }
     }
 
     if (prevListScroll > 0) {
@@ -2150,6 +2361,11 @@ export function createPresetDock({
       vaultRightTools.append(presetSearchBox, collapseVaultBtn);
       vaultToolbar.append(tabsGroup, vaultRightTools);
       secVault.append(vaultToolbar);
+
+      const ttpgBarWrap = el('div', 'stm-ttpg-bar');
+      ttpgBarWrap.hidden = true;
+      liveRefs.ttpgBarWrap = ttpgBarWrap;
+      secVault.append(ttpgBarWrap);
 
       const presetListWrap = el('div', 'stm-preset-list');
       liveRefs.presetListWrap = presetListWrap;
