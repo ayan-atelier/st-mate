@@ -7,15 +7,15 @@
  * 4. 核心参数调节（上下文快捷档位自动解锁高上限 / 最大回复 / 温度）+ 提示词条目开关、上下微调与内联编辑，350ms 防抖自动落盘。
  */
 
-import { saveExportBlob } from '../core/file-saver.js?v=0.9.32';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.32';
+import { saveExportBlob } from '../core/file-saver.js?v=0.9.33';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.33';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,
   openNativeDrawer,
   toastMessage,
-} from '../shell/host-actions.js?v=0.9.32';
-import { createPresetAssistantPanel } from './preset-assistant.js?v=0.9.32';
+} from '../shell/host-actions.js?v=0.9.33';
+import { createPresetAssistantPanel } from './preset-assistant.js?v=0.9.33';
 import {
   CONTEXT_QUICK_TIERS,
   MAX_TOKENS_QUICK_TIERS,
@@ -48,6 +48,7 @@ import {
   primeHostOpenAiModule,
   readGenerationParams,
   readOrderedPromptEntries,
+  readPresetPromptGroupToggleMemory,
   readPresetPromptGroups,
   readStoredPresetByName,
   readTtPresetGroupsState,
@@ -66,7 +67,7 @@ import {
   togglePromptEntryEnabled,
   toggleTtPresetGroupFavorite,
   updatePromptEntryFields,
-} from './preset-backend.js?v=0.9.32';
+} from './preset-backend.js?v=0.9.33';
 
 const AUTO_SAVE_DEBOUNCE_MS = 350;
 
@@ -1880,15 +1881,22 @@ export function createPresetDock({
 
       const head = el('div', 'stm-entry-group-head');
 
-      // 整组总开关
+      // 整组总开关（支持关组自动记忆当前已开启的小条目，再开组精准还原）
       const anyOn = groupAll.length > 0 ? enabledInGroup > 0 : group.enabled;
+      const groupMemberIds = new Set(groupAll.map(e => e.identifier));
+      const rememberedCount = !anyOn
+        ? readPresetPromptGroupToggleMemory(oai, group.id, groupMemberIds, { fallbackPreset }).length
+        : 0;
+      const hasPartialMemory = !anyOn && rememberedCount > 0 && rememberedCount < groupAll.length;
       const masterToggle = el('button', `stm-prompt-toggle stm-group-master-toggle${anyOn ? ' is-on' : ''}`);
       masterToggle.type = 'button';
       masterToggle.setAttribute('role', 'switch');
       masterToggle.setAttribute('aria-checked', String(anyOn));
       masterToggle.title = anyOn
-        ? `停用「${group.name}」组内全部条目`
-        : `启用「${group.name}」组内全部条目`;
+        ? `停用「${group.name}」组内条目（自动记住当前 ${enabledInGroup} 条开关状态）`
+        : hasPartialMemory
+          ? `恢复「${group.name}」上次开启的 ${rememberedCount} 条`
+          : `启用「${group.name}」组内全部条目`;
       masterToggle.append(el('span', 'stm-prompt-toggle-knob'));
       masterToggle.addEventListener('click', evt => {
         evt.stopPropagation();
@@ -1943,7 +1951,13 @@ export function createPresetDock({
         toggleHeadBtn.append(
           createIconNode(doc, 'chevron', 'stm-entry-group-chevron'),
           el('span', 'stm-entry-group-title', group.name),
-          el('span', 'stm-entry-group-count', `${enabledInGroup}/${groupAll.length}`),
+          el(
+            'span',
+            'stm-entry-group-count',
+            hasPartialMemory
+              ? `${enabledInGroup}/${groupAll.length} · 记${rememberedCount}条`
+              : `${enabledInGroup}/${groupAll.length}`,
+          ),
         );
         toggleHeadBtn.addEventListener('click', () => {
           setPresetPromptGroupCollapsed(oai, group.id, !group.collapsed, { fallbackPreset });

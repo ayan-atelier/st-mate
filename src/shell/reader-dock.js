@@ -7,9 +7,9 @@
  * 4. 其它：字体切换 · 隐去头像 · 无框书页 · 右滑重Roll开关（直连酒馆底层 power_user.gestures）
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.32';
-import { svgMarkup } from '../core/icons.js?v=0.9.32';
-import { hexLuminance, sanitizeAssetUrl, sanitizeHexColor } from '../core/schema.js?v=0.9.32';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.33';
+import { svgMarkup } from '../core/icons.js?v=0.9.33';
+import { hexLuminance, sanitizeAssetUrl, sanitizeHexColor } from '../core/schema.js?v=0.9.33';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,
@@ -17,15 +17,15 @@ import {
   setSwipeGesturesEnabled,
   toastMessage,
   uploadBackgroundAsset,
-} from './host-actions.js?v=0.9.32';
-import { openImageCropDialog } from './image-cropper.js?v=0.9.32';
+} from './host-actions.js?v=0.9.33';
+import { openImageCropDialog } from './image-cropper.js?v=0.9.33';
 import {
   bindCurrentAppearanceToEntity,
   getAppearanceBindingForEntity,
   getHostThemeState,
   syncBoundVibeEditIfActive,
   unbindAppearanceForEntity,
-} from '../modules/theme-binding.js?v=0.9.32';
+} from '../modules/theme-binding.js?v=0.9.33';
 
 const FONT_OPTIONS = Object.freeze([
   { id: 'default', shortLabel: '默认', label: '跟随原美化' },
@@ -320,6 +320,8 @@ export function createReaderDock({
   onPreviewAtmosphere,
   onAppearanceChanged = null,
   onOpenStateChange,
+  onToggleAutoScroll = null,
+  isAutoScrollActive = null,
 }) {
   let dockEl = null;
   let bodyEl = null;
@@ -1455,6 +1457,27 @@ export function createReaderDock({
     });
 
     capsGrid.append(fontBtn, hideAvatarBtn, bookFlowBtn, gestureBtn);
+    if (typeof onToggleAutoScroll === 'function') {
+      const autoScrollOn = Boolean(isAutoScrollActive?.());
+      const autoScrollBtn = el(
+        'button',
+        `stm-wr-cap${autoScrollOn ? ' is-active' : ''}`,
+        autoScrollOn ? '自动滚动·进行中' : '自动滚动',
+      );
+      autoScrollBtn.type = 'button';
+      autoScrollBtn.title = '自动平滑向下滚动正文（触屏/滚轮/到底自动暂停，右下角可调速或关闭）';
+      autoScrollBtn.addEventListener('click', () => {
+        const wasOn = Boolean(isAutoScrollActive?.());
+        if (!wasOn) {
+          close();
+          onToggleAutoScroll();
+        } else {
+          onToggleAutoScroll();
+          renderBody();
+        }
+      });
+      capsGrid.append(autoScrollBtn);
+    }
     secOther.append(capsGrid);
 
     if (fontDrawerOpen) {
@@ -1517,6 +1540,7 @@ export function createReaderDock({
       manualPaletteTone,
       showUrlInput ? '1' : '0',
       busyUploading ? '1' : '0',
+      isAutoScrollActive?.() ? '1' : '0',
     ].join('\u0003');
   }
 

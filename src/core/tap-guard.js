@@ -37,6 +37,8 @@ export const INTERACTIVE_ANCESTOR_SELECTOR = [
   '.stm-dialog',
   '.stm-popover',
   '.stm-reader-dock',
+  '.stm-catalog-dock',
+  '.stm-autoscroll-pill',
   '.stm-api-dock',
   '.stm-preset-dock',
   '.stm-char-world-dock',

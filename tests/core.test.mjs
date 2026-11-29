@@ -13526,7 +13526,7 @@ test('extensions-tidy custom fold/pin & settings dual-tab: 魔法棒与拼图扩
     const extTidy = createExtensionsTidy({
       root: { document: doc },
       store,
-      stmVersion: '0.9.32',
+      stmVersion: '0.9.33',
     });
     extTidy.sync();
 
@@ -13550,7 +13550,7 @@ test('extensions-tidy custom fold/pin & settings dual-tab: 魔法棒与拼图扩
     const dialog = createSettingsDialog({
       getContext: () => ctx,
       store,
-      stmVersion: '0.9.32',
+      stmVersion: '0.9.33',
     });
     dialog.open('tidy');
     const dlgEl = doc.getElementById('stm-settings-dialog');
@@ -14534,4 +14534,294 @@ test('v0.9.32 secret masking, user-settings collapsible sections, floor bar orde
   assert.ok(turboMesBlock.includes('contain: style;'));
   const apiBodyBlock = cssText.slice(cssText.indexOf('.stm-api-dock-body {'), cssText.indexOf('.stm-api-empty {'));
   assert.ok(apiBodyBlock.includes('overflow-x: hidden'), '.stm-api-dock-body 必须限制横向溢出');
+});
+
+test('v0.9.33 group toggle memory: 预设与世界书大组关闭自动记住组内开启条目，再次打开精准还原且不污染第三方分组结构', async () => {
+  const {
+    createPresetPromptGroup,
+    deletePresetPromptGroup,
+    readPresetPromptGroupToggleMemory,
+    setPresetPromptGroupEnabled,
+  } = await import('../src/modules/preset-backend.js');
+  const {
+    createWorldInfoEntryGroup,
+    deleteWorldInfoEntryGroup,
+    readWorldInfoEntries,
+    readWorldInfoEntryGroupToggleMemory,
+    setWorldInfoEntryGroupEnabled,
+  } = await import('../src/modules/char-world-backend.js');
+
+  // 1. 预设大组开关记忆
+  const oai = {
+    prompts: [
+      { identifier: 'p1', name: '文风甲', content: 'A' },
+      { identifier: 'p2', name: '文风乙', content: 'B' },
+      { identifier: 'p3', name: '文风丙', content: 'C' },
+    ],
+    prompt_order: [
+      {
+        character_id: 100001,
+        order: [
+          { identifier: 'p1', enabled: true },
+          { identifier: 'p2', enabled: false },
+          { identifier: 'p3', enabled: true },
+        ],
+      },
+    ],
+  };
+  const createdPg = createPresetPromptGroup(oai, '文风模块', { initialPromptIds: ['p1', 'p2', 'p3'] });
+  assert.equal(createdPg.ok, true);
+  const pgId = createdPg.group.id;
+
+  // 关闭大组 -> 全关 + 记住 p1/p3，且不向 baibaiToolkit.presetPromptGroups 注入脏字段
+  const offRes = setPresetPromptGroupEnabled(oai, pgId, false);
+  assert.equal(offRes.ok, true);
+  assert.equal(offRes.savedCount, 2);
+  assert.deepEqual(
+    oai.prompt_order[0].order.map(x => x.enabled),
+    [false, false, false],
+    '关闭大组应将组内全部条目关闭（0 Token 发送）',
+  );
+  assert.deepEqual(readPresetPromptGroupToggleMemory(oai, pgId, new Set(['p1', 'p2', 'p3'])), ['p1', 'p3']);
+  assert.equal('toggleMemory' in oai.extensions.baibaiToolkit.presetPromptGroups.groups[0], false);
+
+  // 再次打开大组 -> 精准只恢复 p1 与 p3，p2 保持关闭，且恢复后清空临时记忆
+  const onRes = setPresetPromptGroupEnabled(oai, pgId, true);
+  assert.equal(onRes.ok, true);
+  assert.equal(onRes.restoredFromMemory, true);
+  assert.equal(onRes.restoredCount, 2);
+  assert.deepEqual(
+    oai.prompt_order[0].order.map(x => x.enabled),
+    [true, false, true],
+    '再次打开大组应精准还原上次开启的 p1 与 p3',
+  );
+  assert.deepEqual(readPresetPromptGroupToggleMemory(oai, pgId), []);
+
+  // 解散分组时应清理残留记忆
+  setPresetPromptGroupEnabled(oai, pgId, false);
+  deletePresetPromptGroup(oai, pgId);
+  assert.deepEqual(readPresetPromptGroupToggleMemory(oai, pgId), []);
+
+  // 无记忆且全关的大组首次打开 -> 全开
+  const pg2 = createPresetPromptGroup(oai, '备用组', { initialPromptIds: ['p1', 'p2', 'p3'] });
+  const freshOn = setPresetPromptGroupEnabled(oai, pg2.group.id, true);
+  assert.equal(freshOn.restoredFromMemory, false);
+  assert.deepEqual(
+    oai.prompt_order[0].order.map(x => x.enabled),
+    [true, true, true],
+  );
+
+  // 2. 世界书大组开关记忆（原生伴侣分组 + 预设转移工具分组均适用）
+  const book = {
+    entries: {
+      '0': { uid: 0, comment: '总纲', content: 'A', disable: false, key: [] },
+      '1': { uid: 1, comment: '支线1', content: 'B', disable: true, key: [] },
+      '2': { uid: 2, comment: '支线2', content: 'C', disable: false, key: [] },
+    },
+  };
+  const wg = createWorldInfoEntryGroup(book, '设定组', { initialUids: ['0', '1', '2'] });
+  assert.equal(wg.ok, true);
+  const wOff = setWorldInfoEntryGroupEnabled(book, wg.group.id, false);
+  assert.equal(wOff.savedCount, 2);
+  assert.deepEqual(
+    readWorldInfoEntries(book).entries.map(e => e.enabled),
+    [false, false, false],
+  );
+  assert.deepEqual(readWorldInfoEntryGroupToggleMemory(book, wg.group.id, new Set(['0', '1', '2'])), ['0', '2']);
+
+  const wOn = setWorldInfoEntryGroupEnabled(book, wg.group.id, true);
+  assert.equal(wOn.restoredFromMemory, true);
+  assert.deepEqual(
+    readWorldInfoEntries(book).entries.map(e => e.enabled),
+    [true, false, true],
+  );
+  deleteWorldInfoEntryGroup(book, wg.group.id);
+  assert.deepEqual(readWorldInfoEntryGroupToggleMemory(book, wg.group.id), []);
+
+  // 兼容「预设转移工具」世界书条目分组：关闭/打开一样带记忆，且绝不覆写 presetTransfer 原始结构
+  const ptBook = {
+    entries: {
+      '10': { uid: 10, comment: '一', content: 'A', disable: false, key: [] },
+      '11': { uid: 11, comment: '二', content: 'B', disable: true, key: [] },
+    },
+    extensions: {
+      presetTransfer: {
+        worldbookEntryGrouping: [{ id: 'pt_g1', name: '转移组', startUid: 10, endUid: 11 }],
+      },
+    },
+  };
+  setWorldInfoEntryGroupEnabled(ptBook, 'pt_g1', false);
+  assert.equal(ptBook.extensions.stmEntryGroups, undefined, '兼容预设转移分组时不得误建 stmEntryGroups 遮蔽原分组');
+  assert.deepEqual(readWorldInfoEntryGroupToggleMemory(ptBook, 'pt_g1'), ['10']);
+  setWorldInfoEntryGroupEnabled(ptBook, 'pt_g1', true);
+  assert.deepEqual(
+    readWorldInfoEntries(ptBook).entries.map(e => e.enabled),
+    [true, false],
+  );
+});
+
+test('v0.9.33 floor catalog & auto-scroll: 三横菜单楼层目录（零API标题/书签/搜索/跳楼）与 Aa 其它自动滚动药丸', async () => {
+  const {
+    AUTOSCROLL_SPEEDS,
+    buildFloorCatalogEntries,
+    createReadingTools,
+    extractFloorCatalogTitle,
+  } = await import('../src/shell/reading-tools.js');
+
+  // 1. 纯本地标题提取器校验
+  assert.deepEqual(
+    extractFloorCatalogTitle('<think>内部推理</think>\n### 第三章 江南夜雨\n他推开门走了进来。').title,
+    '第三章 江南夜雨',
+  );
+  assert.equal(
+    extractFloorCatalogTitle('<details><summary>思考</summary>xxx</details>\n【1468年11月25日 · 保定府】\n陆大侠放下筷子。').title,
+    '1468年11月25日 · 保定府',
+  );
+  assert.equal(
+    extractFloorCatalogTitle('---\n江南陆大侠放下筷子，用指节在桌沿敲了两下。随后说道。').title,
+    '江南陆大侠放下筷子，用指节在桌沿敲了两下。',
+  );
+
+  const chat = [
+    { name: '沈清河', is_user: false, mes: '### 序章 初遇\n雪落无声。' },
+    { name: '阿砚', is_user: true, mes: '我推开客栈的门。' },
+    { name: '沈清河', is_user: false, mes: '他微微抬眸，目光落在你肩头积雪上。' },
+  ];
+  const aiOnly = buildFloorCatalogEntries(chat, { filter: 'ai' });
+  assert.equal(aiOnly.items.length, 2, '默认「仅剧情」过滤应只列出 0 楼开场白与 AI 剧情楼');
+  const searchHit = buildFloorCatalogEntries(chat, { filter: 'all', query: '客栈' });
+  assert.deepEqual(searchHit.items.map(i => i.mesId), [1]);
+
+  // 2. 端到端集成：三横菜单入口 + 楼层目录书签/跳楼 + Aa 其它自动滚动药丸
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const { doc, win } = createMiniDomHarness();
+  globalThis.document = doc;
+  globalThis.window = win;
+
+  try {
+    const chatEl = doc.createElement('div');
+    chatEl.id = 'chat';
+    chatEl.scrollTop = 0;
+    chatEl.clientHeight = 400;
+    chatEl.scrollHeight = 1600;
+    const mes2 = doc.createElement('div');
+    mes2.className = 'mes';
+    mes2.setAttribute('mesid', '2');
+    mes2.offsetTop = 640;
+    chatEl.append(mes2);
+
+    const optionsPanel = doc.createElement('div');
+    optionsPanel.id = 'options';
+    optionsPanel.style.display = 'block';
+    const optionsContent = doc.createElement('div');
+    optionsContent.className = 'options-content';
+    const selectChatOpt = doc.createElement('a');
+    selectChatOpt.id = 'option_select_chat';
+    optionsContent.append(selectChatOpt);
+    optionsPanel.append(optionsContent);
+    doc.body.append(chatEl, optionsPanel);
+
+    let savedMetadataCount = 0;
+    const ctx = {
+      characterId: 0,
+      characters: [{ name: '沈清河', avatar: 'shen.png', data: {} }],
+      chat,
+      chatMetadata: {},
+      extensionSettings: { st_mate: { shellEnabled: true, modules: { reader: true } } },
+      saveSettingsDebounced() {},
+      saveMetadataDebounced() {
+        savedMetadataCount += 1;
+      },
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+
+    let revealedMesId = -1;
+    const tools = createReadingTools({
+      root: { ...win, document: doc, requestAnimationFrame: fn => setTimeout(() => fn(Date.now() + 25), 5), cancelAnimationFrame: clearTimeout },
+      getContext: () => ctx,
+      perfEngine: {
+        async revealFloor(id) {
+          revealedMesId = id;
+          return id === 2 ? mes2 : null;
+        },
+      },
+    });
+
+    const atm = createAtmosphere({
+      getContext: () => ctx,
+      store,
+      isHomeCloaked: () => false,
+      onOpenCatalog: () => tools.openCatalog(),
+    });
+    atm.refresh();
+
+    const catalogMenuItem = doc.getElementById('stm-option-catalog');
+    assert.ok(catalogMenuItem, '三横菜单中应挂载「楼层目录」入口');
+    catalogMenuItem.click();
+    assert.equal(optionsPanel.style.display, 'none', '点楼层目录应顺手收起三横菜单');
+    assert.equal(tools.isCatalogOpen(), true);
+
+    const catalogDock = doc.getElementById('stm-catalog-dock');
+    assert.ok(catalogDock);
+    const starBtns = catalogDock.querySelectorAll('.stm-catalog-star-btn');
+    assert.equal(starBtns.length, 2);
+    starBtns[1].click();
+    assert.equal(savedMetadataCount >= 1, true, '收藏书签应落盘 chatMetadata');
+    assert.ok(Object.prototype.hasOwnProperty.call(ctx.chatMetadata.stm_bookmarks, '2'));
+
+    // 点击第 2 楼跳楼
+    const rowBtns = catalogDock.querySelectorAll('.stm-catalog-row-main');
+    rowBtns[1].click();
+    await new Promise(r => setTimeout(r, 15));
+    assert.equal(revealedMesId, 2, '跳楼应调用 perfEngine.revealFloor 自动展开窗口');
+    assert.equal(chatEl.scrollTop, 628, '跳楼应精准滚动到目标楼层顶部留白处');
+    assert.equal(tools.isCatalogOpen(), false, '跳楼后目录抽屉应自动收起');
+
+    // Aa 抽屉「其它」里的「自动滚动」按钮：点击自动收起 Aa 并浮出右下角药丸
+    const readerDock = createReaderDock({
+      getContext: () => ctx,
+      store,
+      onPreviewAtmosphere() {},
+      onToggleAutoScroll: () => tools.toggleAutoScroll(),
+      isAutoScrollActive: () => tools.isAutoScrollActive(),
+    });
+    readerDock.open();
+    const rdEl = doc.getElementById('stm-reader-dock');
+    const autoBtn = rdEl.querySelectorAll('.stm-wr-cap').find(b => b.textContent.includes('自动滚动'));
+    assert.ok(autoBtn, 'Aa 抽屉「其它」区应提供极简「自动滚动」胶囊按钮');
+    autoBtn.click();
+    assert.equal(readerDock.isOpen(), false, '开启自动滚动应自动收起 Aa 抽屉不遮挡阅读');
+    assert.equal(tools.isAutoScrollActive(), true);
+    assert.equal(tools.isAutoScrollRunning(), true);
+
+    const pill = doc.getElementById('stm-autoscroll-pill');
+    assert.ok(pill, '开启自动滚动后应挂载极简悬浮控制药丸');
+    assert.equal(tools.getAutoScrollSpeed().id, AUTOSCROLL_SPEEDS[1].id);
+    pill.querySelector('.stm-autoscroll-speed').click();
+    assert.equal(tools.getAutoScrollSpeed().id, AUTOSCROLL_SPEEDS[2].id, '点速度胶囊应顺次切换档位');
+
+    await new Promise(r => setTimeout(r, 40));
+    assert.ok(chatEl.scrollTop > 628, '自动滚动运行期间应平滑推进 #chat.scrollTop');
+
+    // 模拟用户滚轮介入 -> 自动暂停
+    tools.pauseAutoScroll('interact');
+    assert.equal(tools.isAutoScrollActive(), true);
+    assert.equal(tools.isAutoScrollRunning(), false);
+
+    // 点药丸关闭按钮 -> 彻底卸载药丸
+    pill.querySelector('.stm-autoscroll-close').click();
+    assert.equal(tools.isAutoScrollActive(), false);
+    assert.equal(doc.getElementById('stm-autoscroll-pill'), null);
+
+    // 销毁清理校验
+    atm.destroy();
+    assert.equal(doc.getElementById('stm-option-catalog'), null, '关闭伴侣时三横目录项必须无痕清除');
+    readerDock.destroy();
+    tools.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
 });

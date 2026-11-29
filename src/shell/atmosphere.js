@@ -6,14 +6,14 @@
  * 3. 动态高优先级覆盖表 (#stm-page-overrides) 驻留于 document.head 末尾，未调项零覆盖，已调项破除主题锁定即刻生效。
  */
 
-import { clarityToBlurPx, createBackdropCache } from '../core/backdrop-cache.js?v=0.9.32';
+import { clarityToBlurPx, createBackdropCache } from '../core/backdrop-cache.js?v=0.9.33';
 import {
   EM_ITALIC_MODES,
   TEXT_DECO_STYLES,
   hexLuminance,
   sanitizeHexColor,
-} from '../core/schema.js?v=0.9.32';
-import { getCurrentEntityMeta, resolveAssetHref } from './host-actions.js?v=0.9.32';
+} from '../core/schema.js?v=0.9.33';
+import { getCurrentEntityMeta, resolveAssetHref } from './host-actions.js?v=0.9.33';
 
 const LOW_FREQ_OPTION_IDS = Object.freeze([
   'option_toggle_AN',
@@ -412,7 +412,7 @@ ${CHAT_OVERRIDE_SCOPE} > .mes:not(.smallSysMes) .mes_text :is(em, i):not(q *):no
   return rules.join('\n');
 }
 
-export function createAtmosphere({ getContext, store, isHomeCloaked }) {
+export function createAtmosphere({ getContext, store, isHomeCloaked, onOpenCatalog = null }) {
   const backdropCache = createBackdropCache({ root: globalThis });
 
   let backdropEl = null;
@@ -433,6 +433,7 @@ export function createAtmosphere({ getContext, store, isHomeCloaked }) {
   let menuToggleBtn = null;
   let menuExtraPanel = null;
   let menuDividerEl = null;
+  let catalogOptionItem = null;
   const movedMenuNodes = new Map();
   let originalOptionOrder = null; // Array<Node> 初始节点顺序快照
   const originalSpanMeta = new WeakMap(); // span -> { text, i18n }
@@ -721,13 +722,83 @@ export function createAtmosphere({ getContext, store, isHomeCloaked }) {
 
     if (Array.isArray(originalOptionOrder) && originalOptionOrder.length > 0) {
       for (const node of originalOptionOrder) {
-        if (node && node !== menuExtraWrap && node !== menuDividerEl && container.contains?.(node)) {
+        if (
+          node &&
+          node !== menuExtraWrap &&
+          node !== menuDividerEl &&
+          node !== catalogOptionItem &&
+          container.contains?.(node)
+        ) {
           container.appendChild(node);
         }
       }
       if (menuExtraWrap?.parentNode === container) {
         container.appendChild(menuExtraWrap);
       }
+    }
+  }
+
+  function removeCatalogOptionItem(doc = globalThis.document) {
+    catalogOptionItem?.remove?.();
+    catalogOptionItem = null;
+    doc?.getElementById?.('stm-option-catalog')?.remove?.();
+  }
+
+  function syncCatalogOptionItem(doc, container, shellEnabled) {
+    if (!shellEnabled || typeof onOpenCatalog !== 'function' || !container) {
+      removeCatalogOptionItem(doc);
+      return;
+    }
+    if (!catalogOptionItem || !catalogOptionItem.isConnected) {
+      doc.getElementById?.('stm-option-catalog')?.remove?.();
+      catalogOptionItem = doc.createElement('a');
+      catalogOptionItem.id = 'stm-option-catalog';
+      catalogOptionItem.className = 'interactable stm-option-catalog-item';
+      catalogOptionItem.tabIndex = 0;
+      catalogOptionItem.setAttribute('role', 'button');
+      catalogOptionItem.innerHTML =
+        '<i class="fa-lg fa-solid fa-list-ul" aria-hidden="true"></i><span>楼层目录</span>';
+      const triggerOpen = event => {
+        event.preventDefault();
+        event.stopPropagation();
+        const optionsPanel = doc.getElementById?.('options');
+        if (optionsPanel?.style) {
+          optionsPanel.style.display = 'none';
+        }
+        onOpenCatalog();
+      };
+      catalogOptionItem.addEventListener('click', triggerOpen);
+      catalogOptionItem.addEventListener('keydown', event => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          triggerOpen(event);
+        }
+      });
+    }
+
+    const selectChatEl = doc.getElementById?.('option_select_chat');
+    if (
+      selectChatEl &&
+      selectChatEl.parentNode === container &&
+      !menuExtraPanel?.contains?.(selectChatEl)
+    ) {
+      const nextSib = selectChatEl.nextSibling || null;
+      if (nextSib !== catalogOptionItem) {
+        if (typeof container.insertBefore === 'function') {
+          container.insertBefore(catalogOptionItem, nextSib);
+        } else {
+          container.appendChild(catalogOptionItem);
+        }
+      }
+    } else if (menuExtraWrap && menuExtraWrap.parentNode === container) {
+      if (catalogOptionItem.nextSibling !== menuExtraWrap) {
+        if (typeof container.insertBefore === 'function') {
+          container.insertBefore(catalogOptionItem, menuExtraWrap);
+        } else {
+          container.appendChild(catalogOptionItem);
+        }
+      }
+    } else if (catalogOptionItem.parentNode !== container) {
+      container.appendChild(catalogOptionItem);
     }
   }
 
@@ -766,7 +837,7 @@ export function createAtmosphere({ getContext, store, isHomeCloaked }) {
   function applyOptionsMenuOptimize(doc, container) {
     if (!originalOptionOrder && container.children) {
       originalOptionOrder = [...container.children].filter(
-        n => n !== menuExtraWrap && n !== menuDividerEl,
+        n => n !== menuExtraWrap && n !== menuDividerEl && n !== catalogOptionItem,
       );
     }
 
@@ -845,6 +916,7 @@ export function createAtmosphere({ getContext, store, isHomeCloaked }) {
     if (!doc) return;
 
     const current = store.get();
+    const container = getOptionsContentEl(doc);
     const tidyActive = Boolean(
       current.shellEnabled &&
         current.tidy?.enabled !== false &&
@@ -853,16 +925,16 @@ export function createAtmosphere({ getContext, store, isHomeCloaked }) {
 
     if (!tidyActive) {
       restoreOptionsMenu();
+      syncCatalogOptionItem(doc, container, Boolean(current.shellEnabled));
       return;
     }
 
-    const container = getOptionsContentEl(doc);
     if (!container) return;
 
     // 1. 先记录初始顺序，避免折叠抽走节点后再快照漏项
     if (!originalOptionOrder && container.children) {
       originalOptionOrder = [...container.children].filter(
-        n => n !== menuExtraWrap && n !== menuDividerEl,
+        n => n !== menuExtraWrap && n !== menuDividerEl && n !== catalogOptionItem,
       );
     }
 
@@ -924,6 +996,8 @@ export function createAtmosphere({ getContext, store, isHomeCloaked }) {
     } else {
       restoreOptionsMenuNamesAndOrder(doc);
     }
+
+    syncCatalogOptionItem(doc, container, Boolean(current.shellEnabled));
   }
 
   function invalidateCurrentEntityBackdrop() {
@@ -949,6 +1023,7 @@ export function createAtmosphere({ getContext, store, isHomeCloaked }) {
     loadedCustomFontUrl = '';
 
     restoreOptionsMenu();
+    removeCatalogOptionItem(globalThis.document);
     backdropCache.destroy();
     backdropEl?.remove();
     backdropEl = null;

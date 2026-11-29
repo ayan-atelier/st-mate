@@ -7,15 +7,15 @@
  * 4. Tab 2「清爽世界书」：四源生效聚合、未启用世界书强预警一键绑定、预设世界书槽位双关自检修复、人话蓝绿灯切换、绿灯空词预警、中英文逗号关键词解析与 300ms 防串书自动落盘。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.32';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.32';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.33';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.33';
 import {
   closeAllNativeDrawers,
   openNativeDrawer,
   resolveAssetHref,
   returnToHomeScreen,
   toastMessage,
-} from '../shell/host-actions.js?v=0.9.32';
+} from '../shell/host-actions.js?v=0.9.33';
 import {
   formatSubtleImportTime,
   getBoundPresetForEntity,
@@ -23,12 +23,12 @@ import {
   primeHostOpenAiModule,
   selectHostPresetByName,
   setBoundPresetForEntity,
-} from './preset-backend.js?v=0.9.32';
+} from './preset-backend.js?v=0.9.33';
 import {
   getAppearanceBindingForEntity,
   getHostThemeState,
   setBoundThemeForEntity,
-} from './theme-binding.js?v=0.9.32';
+} from './theme-binding.js?v=0.9.33';
 import {
   CHAR_PROFILE_AUTO_SAVE_MS,
   WI_DEPTH_ROLE_OPTIONS,
@@ -69,6 +69,7 @@ import {
   readCharacterCoverGallery,
   readPresetTransferWorldbookGroups,
   readWorldInfoEntries,
+  readWorldInfoEntryGroupToggleMemory,
   readWorldInfoEntryGroups,
   refreshHostWorldInfoList,
   reimportEmbeddedCharacterBook,
@@ -88,7 +89,7 @@ import {
   updateWorldInfoBookEntry,
   uploadCharacterGalleryFiles,
   writeCharacterCoverGallery,
-} from './char-world-backend.js?v=0.9.32';
+} from './char-world-backend.js?v=0.9.33';
 
 const CORE_FIELD_DEFS = Object.freeze([
   {
@@ -3258,10 +3259,17 @@ export function createCharWorldDock({
       const head = el('div', 'stm-entry-group-head');
 
       const anyOn = groupAll.length > 0 && enabledInGroup > 0;
+      const groupMemberUids = new Set(groupAll.map(e => String(e.uid)));
+      const rememberedCount = !anyOn
+        ? readWorldInfoEntryGroupToggleMemory(loadedBookData, group.id, groupMemberUids).length
+        : 0;
+      const hasPartialMemory = !anyOn && rememberedCount > 0 && rememberedCount < groupAll.length;
       const swLabel = el('label', 'stm-wi-switch');
       swLabel.title = anyOn
-        ? `停用「${group.name}」组内全部条目`
-        : `启用「${group.name}」组内全部条目`;
+        ? `停用「${group.name}」组内条目（自动记住当前 ${enabledInGroup} 条开关状态）`
+        : hasPartialMemory
+          ? `恢复「${group.name}」上次开启的 ${rememberedCount} 条`
+          : `启用「${group.name}」组内全部条目`;
       const swInput = el('input', 'stm-wi-switch-input stm-wi-group-master-input');
       swInput.type = 'checkbox';
       swInput.checked = anyOn;
@@ -3319,7 +3327,13 @@ export function createCharWorldDock({
         toggleHeadBtn.append(
           createIconNode(doc, 'chevron', 'stm-entry-group-chevron'),
           el('span', 'stm-entry-group-title', group.name),
-          el('span', 'stm-entry-group-count', `${enabledInGroup}/${groupAll.length}`),
+          el(
+            'span',
+            'stm-entry-group-count',
+            hasPartialMemory
+              ? `${enabledInGroup}/${groupAll.length} · 记${rememberedCount}条`
+              : `${enabledInGroup}/${groupAll.length}`,
+          ),
         );
         toggleHeadBtn.addEventListener('click', () => {
           if (isPtEntryGroups) {

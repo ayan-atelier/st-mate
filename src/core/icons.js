@@ -136,6 +136,13 @@ const PATHS = Object.freeze({
   maximize:
     '<polyline points="15 4 20 4 20 9"/><polyline points="9 20 4 20 4 15"/>' +
     '<line x1="20" y1="4" x2="14" y2="10"/><line x1="4" y1="20" x2="10" y2="14"/>',
+  play: '<polygon points="7 5 19 12 7 19 7 5"/>',
+  pause: '<line x1="8.5" y1="5.5" x2="8.5" y2="18.5"/><line x1="15.5" y1="5.5" x2="15.5" y2="18.5"/>',
+  bookmark: '<path d="M6.5 4.5h11a1 1 0 0 1 1 1v14.8l-6.5-4.3-6.5 4.3V5.5a1 1 0 0 1 1-1z"/>',
+  toc:
+    '<line x1="9" y1="6.5" x2="20" y2="6.5"/><line x1="9" y1="12" x2="20" y2="12"/>' +
+    '<line x1="9" y1="17.5" x2="20" y2="17.5"/><circle cx="5" cy="6.5" r="1"/>' +
+    '<circle cx="5" cy="12" r="1"/><circle cx="5" cy="17.5" r="1"/>',
 });
 
 export const ICON_NAMES = Object.freeze(Object.keys(PATHS));

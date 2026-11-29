@@ -8,8 +8,8 @@
  * 5. 人话蓝绿灯切换、中英文逗号关键词解析、条目增删改搜与 300ms 锁死 `{ bookName, dataSnapshot }` 防串书自动落盘队列。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.32';
-import { saveExportBlob } from '../core/file-saver.js?v=0.9.32';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.33';
+import { saveExportBlob } from '../core/file-saver.js?v=0.9.33';
 import {
   captureCurrentPresetSnapshot,
   getEntityBindingKey,
@@ -19,7 +19,7 @@ import {
   saveHostPreset,
   syncHostPromptManagerAndSettings,
   togglePromptEntryEnabled,
-} from './preset-backend.js?v=0.9.32';
+} from './preset-backend.js?v=0.9.33';
 
 export const WORLD_INFO_AUTO_SAVE_MS = 300;
 export const CHAR_PROFILE_AUTO_SAVE_MS = 350;
@@ -3988,6 +3988,56 @@ export function renameWorldInfoEntryGroup(bookData, groupId, newName) {
   return { ok: true, group: target, state: saved };
 }
 
+export function readWorldInfoEntryGroupToggleMemory(bookData, groupId, validMemberUids = null) {
+  const cleanGid = String(groupId || '').trim();
+  if (!cleanGid) return [];
+  const rawMap = bookData?.extensions?.stmEntryGroupToggleMemory;
+  const rawList = rawMap && typeof rawMap === 'object' ? rawMap[cleanGid] : null;
+  if (!Array.isArray(rawList) || rawList.length === 0) return [];
+  const validSet = validMemberUids instanceof Set ? validMemberUids : null;
+  const out = [];
+  const seen = new Set();
+  for (const item of rawList) {
+    const uidKey = String(item ?? '').trim();
+    if (!uidKey || seen.has(uidKey)) continue;
+    if (validSet && !validSet.has(uidKey)) continue;
+    seen.add(uidKey);
+    out.push(uidKey);
+  }
+  return out;
+}
+
+function writeWorldInfoEntryGroupToggleMemory(bookData, groupId, enabledUids) {
+  if (!bookData || typeof bookData !== 'object') return;
+  const cleanGid = String(groupId || '').trim();
+  if (!cleanGid) return;
+  const cleanList = Array.isArray(enabledUids)
+    ? [...new Set(enabledUids.map(v => String(v ?? '').trim()).filter(Boolean))]
+    : [];
+  if (cleanList.length === 0) {
+    if (bookData.extensions?.stmEntryGroupToggleMemory) {
+      delete bookData.extensions.stmEntryGroupToggleMemory[cleanGid];
+      if (Object.keys(bookData.extensions.stmEntryGroupToggleMemory).length === 0) {
+        delete bookData.extensions.stmEntryGroupToggleMemory;
+        if (Object.keys(bookData.extensions).length === 0) {
+          delete bookData.extensions;
+        }
+      }
+    }
+    return;
+  }
+  if (!bookData.extensions || typeof bookData.extensions !== 'object') {
+    bookData.extensions = {};
+  }
+  if (
+    !bookData.extensions.stmEntryGroupToggleMemory ||
+    typeof bookData.extensions.stmEntryGroupToggleMemory !== 'object'
+  ) {
+    bookData.extensions.stmEntryGroupToggleMemory = {};
+  }
+  bookData.extensions.stmEntryGroupToggleMemory[cleanGid] = cleanList;
+}
+
 /**
  * 解散世界书条目分组（仅解除分组归属，绝不删除任何条目，亦不触碰原生 `entry.group`）。
  */
@@ -3997,6 +4047,8 @@ export function deleteWorldInfoEntryGroup(bookData, groupId) {
   if (!target) {
     return { ok: false, reason: 'not_found' };
   }
+
+  writeWorldInfoEntryGroupToggleMemory(bookData, groupId, []);
 
   if (state.source === 'presetTransfer') {
     const ptList = bookData?.extensions?.presetTransfer?.worldbookEntryGrouping;
@@ -4042,14 +4094,47 @@ export function setWorldInfoEntryGroupEnabled(bookData, groupId, enabled) {
     return { ok: false, reason: 'not_found' };
   }
   const nextEnabled = Boolean(enabled);
-  const affectedUids = [];
+  const memberUids = [];
   for (const [uidKey, meta] of Object.entries(state.entries)) {
     if (meta?.groupId === groupId) {
-      toggleWorldInfoEntryEnabled(bookData, uidKey, nextEnabled);
-      affectedUids.push(uidKey);
+      memberUids.push(uidKey);
     }
   }
-  return { ok: true, enabled: nextEnabled, affectedUids };
+  const memberSet = new Set(memberUids);
+
+  if (!nextEnabled) {
+    const entryList = readWorldInfoEntries(bookData).entries;
+    const enabledByUid = new Map(entryList.map(item => [String(item.uid), Boolean(item.enabled)]));
+    const prevEnabledUids = memberUids.filter(uidKey => enabledByUid.get(uidKey) === true);
+    writeWorldInfoEntryGroupToggleMemory(bookData, groupId, prevEnabledUids);
+    for (const uidKey of memberUids) {
+      toggleWorldInfoEntryEnabled(bookData, uidKey, false);
+    }
+    return {
+      ok: true,
+      enabled: false,
+      affectedUids: memberUids,
+      savedCount: prevEnabledUids.length,
+      restoredFromMemory: false,
+    };
+  }
+
+  const rememberedUids = readWorldInfoEntryGroupToggleMemory(bookData, groupId, memberSet);
+  const restoreSet = rememberedUids.length > 0 ? new Set(rememberedUids) : null;
+  const affectedUids = [];
+  for (const uidKey of memberUids) {
+    const shouldOn = restoreSet ? restoreSet.has(uidKey) : true;
+    toggleWorldInfoEntryEnabled(bookData, uidKey, shouldOn);
+    if (shouldOn) affectedUids.push(uidKey);
+  }
+  writeWorldInfoEntryGroupToggleMemory(bookData, groupId, []);
+  return {
+    ok: true,
+    enabled: true,
+    affectedUids,
+    restoredFromMemory: Boolean(restoreSet),
+    restoredCount: affectedUids.length,
+  };
 }
 
 export function assignWorldInfoEntryToGroup(bookData, uid, groupId) {

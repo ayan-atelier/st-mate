@@ -7,7 +7,7 @@
  * 5. 移动端窄屏智能卸除酒馆 20+ 处高耗电多层高斯毛玻璃 + 软键盘弹出视口稳定锁。
  */
 
-import { detectPlatform } from '../core/env.js?v=0.9.32';
+import { detectPlatform } from '../core/env.js?v=0.9.33';
 
 const AWAKE_TAIL_COUNT = 8;
 const HIBERNATE_MIN_TOTAL = 12;
@@ -795,6 +795,56 @@ export function createPerfEngine({
     }
   }
 
+  async function revealFloor(targetMesId) {
+    const id = Number(targetMesId);
+    if (!Number.isInteger(id) || id < 0) return null;
+    const doc = root?.document;
+    const chatEl = doc?.getElementById?.('chat');
+    if (!chatEl) return null;
+
+    const findRendered = () =>
+      getDirectMesNodes(chatEl).find(n => Number(n?.getAttribute?.('mesid')) === id) || null;
+
+    let hit = findRendered();
+    if (hit) {
+      hit.classList?.remove?.('stm-mes-hibernate');
+      return hit;
+    }
+
+    userExpandedHistory = true;
+    if (typeof cachedShowMoreFn !== 'function') {
+      await warmHostShowMoreFn();
+    }
+    if (typeof cachedShowMoreFn !== 'function') {
+      return findRendered();
+    }
+
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      const mesNodes = getDirectMesNodes(chatEl);
+      const firstId = mesNodes.length > 0 ? Number(mesNodes[0]?.getAttribute?.('mesid')) : -1;
+      if (!Number.isFinite(firstId) || firstId <= id) break;
+      const needed = Math.max(1, firstId - id + 2);
+      expandingBusy = true;
+      try {
+        await Promise.resolve(cachedShowMoreFn(needed));
+      } catch {
+        break;
+      } finally {
+        expandingBusy = false;
+      }
+      syncShowMoreBanner(chatEl);
+      syncFloorZeroStyleAnchor(chatEl);
+      hit = findRendered();
+      if (hit) break;
+    }
+
+    scheduleChatHibernation();
+    if (hit) {
+      hit.classList?.remove?.('stm-mes-hibernate');
+    }
+    return hit;
+  }
+
   function destroy() {
     stopEngine();
   }
@@ -802,6 +852,7 @@ export function createPerfEngine({
   return {
     isActive: () => active,
     pruneNow: opts => pruneOverflowFloorsNow(opts),
+    revealFloor,
     handleChatChanged,
     handleGenerationEnded,
     refresh,

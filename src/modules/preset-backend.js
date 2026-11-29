@@ -7,8 +7,8 @@
  * 4. 核心生成参数（上下文自动破除锁定上限 / 最大回复 / 温度）与提示词条目 (`prompts` + `prompt_order`) 开关、排序、增删改与防白改自动落盘。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.32';
-import { STM_NAMESPACE, normalizePresetStudio } from '../core/schema.js?v=0.9.32';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.33';
+import { STM_NAMESPACE, normalizePresetStudio } from '../core/schema.js?v=0.9.33';
 
 export const UNLOCKED_MAX_CONTEXT = 2000000;
 
@@ -2867,6 +2867,22 @@ export function deleteCustomPromptEntry(oaiSettings, identifier) {
     delete bbGroups.prompts[identifier];
   }
 
+  const toggleMem = oaiSettings?.extensions?.stmGroupToggleMemory;
+  if (toggleMem && typeof toggleMem === 'object') {
+    for (const [gid, ids] of Object.entries(toggleMem)) {
+      if (!Array.isArray(ids)) continue;
+      const filtered = ids.filter(id => id !== identifier);
+      if (filtered.length > 0) {
+        toggleMem[gid] = filtered;
+      } else {
+        delete toggleMem[gid];
+      }
+    }
+    if (Object.keys(toggleMem).length === 0) {
+      delete oaiSettings.extensions.stmGroupToggleMemory;
+    }
+  }
+
   return { ok: true, deletedId: identifier };
 }
 
@@ -3143,6 +3159,61 @@ export function renamePresetPromptGroup(
   return { ok: true, group: target, state: saved };
 }
 
+export function readPresetPromptGroupToggleMemory(
+  oaiSettings,
+  groupId,
+  validMemberIds = null,
+  { fallbackPreset = null } = {},
+) {
+  const cleanGid = String(groupId || '').trim();
+  if (!cleanGid) return [];
+  const rawMap =
+    oaiSettings?.extensions?.stmGroupToggleMemory ??
+    fallbackPreset?.extensions?.stmGroupToggleMemory ??
+    null;
+  const rawList = rawMap && typeof rawMap === 'object' ? rawMap[cleanGid] : null;
+  if (!Array.isArray(rawList) || rawList.length === 0) return [];
+  const validSet = validMemberIds instanceof Set ? validMemberIds : null;
+  const out = [];
+  const seen = new Set();
+  for (const item of rawList) {
+    const pid = String(item || '').trim();
+    if (!pid || seen.has(pid)) continue;
+    if (validSet && !validSet.has(pid)) continue;
+    seen.add(pid);
+    out.push(pid);
+  }
+  return out;
+}
+
+function writePresetPromptGroupToggleMemory(oaiSettings, groupId, enabledIds) {
+  if (!oaiSettings || typeof oaiSettings !== 'object') return;
+  const cleanGid = String(groupId || '').trim();
+  if (!cleanGid) return;
+  const cleanList = Array.isArray(enabledIds)
+    ? [...new Set(enabledIds.map(v => String(v || '').trim()).filter(Boolean))]
+    : [];
+  if (cleanList.length === 0) {
+    if (oaiSettings.extensions?.stmGroupToggleMemory) {
+      delete oaiSettings.extensions.stmGroupToggleMemory[cleanGid];
+      if (Object.keys(oaiSettings.extensions.stmGroupToggleMemory).length === 0) {
+        delete oaiSettings.extensions.stmGroupToggleMemory;
+      }
+    }
+    return;
+  }
+  if (!oaiSettings.extensions || typeof oaiSettings.extensions !== 'object') {
+    oaiSettings.extensions = {};
+  }
+  if (
+    !oaiSettings.extensions.stmGroupToggleMemory ||
+    typeof oaiSettings.extensions.stmGroupToggleMemory !== 'object'
+  ) {
+    oaiSettings.extensions.stmGroupToggleMemory = {};
+  }
+  oaiSettings.extensions.stmGroupToggleMemory[cleanGid] = cleanList;
+}
+
 /**
  * 解散指定预设分组（仅解除分组归属，所有提示词条目安全回到「未分组」，绝不删除任何条目本身）。
  */
@@ -3162,6 +3233,7 @@ export function deletePresetPromptGroup(
       nextPrompts[pid] = meta;
     }
   }
+  writePresetPromptGroupToggleMemory(oaiSettings, groupId, []);
   const saved = writePresetPromptGroups(oaiSettings, { groups: nextGroups, prompts: nextPrompts });
   return { ok: true, state: saved };
 }
@@ -3195,7 +3267,9 @@ export function setAllPresetPromptGroupsCollapsed(
 }
 
 /**
- * 一键启用或停用指定分组内的全部提示词条目，并同步更新分组 `enabled` 状态。
+ * 一键启用或停用指定分组内的提示词条目（支持关组自动记忆上次开启的小条目、再次开组精准还原）：
+ * - 关组时：先记录组内当时处于开启状态的条目 IDs 至 `extensions.stmGroupToggleMemory`，再将组内全部条目关闭（0 Token 发送）；
+ * - 开组时：若存在有效记忆快照，仅还原上次开启的那几条并清空该次记忆；若无记忆或记忆条目已失效，则开启组内全部条目。
  */
 export function setPresetPromptGroupEnabled(
   oaiSettings,
@@ -3208,15 +3282,54 @@ export function setPresetPromptGroupEnabled(
   if (!target) return { ok: false, reason: 'not_found' };
   const nextEnabled = Boolean(enabled);
   target.enabled = nextEnabled;
-  const affectedIds = [];
+
+  const memberIds = [];
   for (const [pid, meta] of Object.entries(state.prompts)) {
     if (meta?.groupId === groupId) {
-      togglePromptEntryEnabled(oaiSettings, pid, nextEnabled, { promptManager });
-      affectedIds.push(pid);
+      memberIds.push(pid);
     }
   }
+  const memberSet = new Set(memberIds);
+
+  if (!nextEnabled) {
+    const ordered = readOrderedPromptEntries(oaiSettings, { promptManager });
+    const enabledById = new Map(ordered.entries.map(e => [e.identifier, Boolean(e.enabled)]));
+    const prevEnabledIds = memberIds.filter(pid => enabledById.get(pid) === true);
+    writePresetPromptGroupToggleMemory(oaiSettings, groupId, prevEnabledIds);
+    for (const pid of memberIds) {
+      togglePromptEntryEnabled(oaiSettings, pid, false, { promptManager });
+    }
+    const saved = writePresetPromptGroups(oaiSettings, state);
+    return {
+      ok: true,
+      enabled: false,
+      affectedIds: memberIds,
+      savedCount: prevEnabledIds.length,
+      restoredFromMemory: false,
+      state: saved,
+    };
+  }
+
+  const rememberedIds = readPresetPromptGroupToggleMemory(oaiSettings, groupId, memberSet, {
+    fallbackPreset,
+  });
+  const restoreSet = rememberedIds.length > 0 ? new Set(rememberedIds) : null;
+  const affectedIds = [];
+  for (const pid of memberIds) {
+    const shouldOn = restoreSet ? restoreSet.has(pid) : true;
+    togglePromptEntryEnabled(oaiSettings, pid, shouldOn, { promptManager });
+    if (shouldOn) affectedIds.push(pid);
+  }
+  writePresetPromptGroupToggleMemory(oaiSettings, groupId, []);
   const saved = writePresetPromptGroups(oaiSettings, state);
-  return { ok: true, enabled: nextEnabled, affectedIds, state: saved };
+  return {
+    ok: true,
+    enabled: true,
+    affectedIds,
+    restoredFromMemory: Boolean(restoreSet),
+    restoredCount: affectedIds.length,
+    state: saved,
+  };
 }
 
 export function assignPromptToGroup(
