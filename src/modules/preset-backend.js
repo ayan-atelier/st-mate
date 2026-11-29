@@ -7,8 +7,8 @@
  * 4. 核心生成参数（上下文自动破除锁定上限 / 最大回复 / 温度）与提示词条目 (`prompts` + `prompt_order`) 开关、排序、增删改与防白改自动落盘。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.30';
-import { STM_NAMESPACE, normalizePresetStudio } from '../core/schema.js?v=0.9.30';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.31';
+import { STM_NAMESPACE, normalizePresetStudio } from '../core/schema.js?v=0.9.31';
 
 export const UNLOCKED_MAX_CONTEXT = 2000000;
 
@@ -2085,8 +2085,19 @@ export async function deleteHostPreset({
 // 五、核心生成参数调节（上下文自动解锁 + 最大回复 + 温度）
 // ============================================================================
 
+export const REASONING_EFFORT_OPTIONS = Object.freeze([
+  { id: 'auto', label: '自动' },
+  { id: 'min', label: '最低' },
+  { id: 'low', label: '低' },
+  { id: 'medium', label: '中' },
+  { id: 'high', label: '高' },
+  { id: 'max', label: '最高' },
+]);
+
+const REASONING_EFFORT_SET = new Set(REASONING_EFFORT_OPTIONS.map(o => o.id));
+
 /**
- * 读取当前生效的核心生成参数（上下文长度、最大回复、温度、流式传输）。
+ * 读取当前生效的核心生成参数（上下文长度、最大回复、温度、流式传输、函数调用、继续预填充、推理强度）。
  */
 export function readGenerationParams(ctx) {
   const oai = ctx?.chatCompletionSettings || {};
@@ -2096,6 +2107,10 @@ export function readGenerationParams(ctx) {
   const temperature = Math.round(clampFloat(rawTemp, 0, 2, 1) * 100) / 100;
   const maxContextUnlocked = Boolean(oai.max_context_unlocked);
   const streaming = Boolean(oai.stream_openai);
+  const functionCalling = Boolean(oai.function_calling);
+  const continuePrefill = Boolean(oai.continue_prefill);
+  const rawEffort = typeof oai.reasoning_effort === 'string' ? oai.reasoning_effort.trim().toLowerCase() : '';
+  const reasoningEffort = REASONING_EFFORT_SET.has(rawEffort) ? rawEffort : 'auto';
 
   return {
     maxContext,
@@ -2103,6 +2118,9 @@ export function readGenerationParams(ctx) {
     temperature,
     maxContextUnlocked,
     streaming,
+    functionCalling,
+    continuePrefill,
+    reasoningEffort,
   };
 }
 
@@ -2199,6 +2217,40 @@ export function applyGenerationParams(patch = {}, { getContext, doc = globalThis
     if (streamToggle) {
       streamToggle.checked = nextStreaming;
       streamToggle.dispatchEvent?.(new EventCtor('change', { bubbles: true }));
+    }
+  }
+
+  if (patch.functionCalling !== undefined) {
+    const nextFn = Boolean(patch.functionCalling);
+    oai.function_calling = nextFn;
+    const fnToggle = doc?.getElementById?.('openai_function_calling');
+    if (fnToggle) {
+      fnToggle.checked = nextFn;
+      fnToggle.dispatchEvent?.(new EventCtor('input', { bubbles: true }));
+      fnToggle.dispatchEvent?.(new EventCtor('change', { bubbles: true }));
+    }
+  }
+
+  if (patch.continuePrefill !== undefined) {
+    const nextPrefill = Boolean(patch.continuePrefill);
+    oai.continue_prefill = nextPrefill;
+    const prefillToggle = doc?.getElementById?.('continue_prefill');
+    if (prefillToggle) {
+      prefillToggle.checked = nextPrefill;
+      prefillToggle.dispatchEvent?.(new EventCtor('input', { bubbles: true }));
+      prefillToggle.dispatchEvent?.(new EventCtor('change', { bubbles: true }));
+    }
+  }
+
+  if (patch.reasoningEffort !== undefined) {
+    const cleanEffort = String(patch.reasoningEffort || '').trim().toLowerCase();
+    const nextEffort = REASONING_EFFORT_SET.has(cleanEffort) ? cleanEffort : 'auto';
+    oai.reasoning_effort = nextEffort;
+    const effortSelect = doc?.getElementById?.('openai_reasoning_effort');
+    if (effortSelect) {
+      effortSelect.value = nextEffort;
+      effortSelect.dispatchEvent?.(new EventCtor('input', { bubbles: true }));
+      effortSelect.dispatchEvent?.(new EventCtor('change', { bubbles: true }));
     }
   }
 

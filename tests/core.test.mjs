@@ -13525,7 +13525,7 @@ test('extensions-tidy custom fold/pin & settings dual-tab: 魔法棒与拼图扩
     const extTidy = createExtensionsTidy({
       root: { document: doc },
       store,
-      stmVersion: '0.9.30',
+      stmVersion: '0.9.31',
     });
     extTidy.sync();
 
@@ -13549,7 +13549,7 @@ test('extensions-tidy custom fold/pin & settings dual-tab: 魔法棒与拼图扩
     const dialog = createSettingsDialog({
       getContext: () => ctx,
       store,
-      stmVersion: '0.9.30',
+      stmVersion: '0.9.31',
     });
     dialog.open('tidy');
     const dlgEl = doc.getElementById('stm-settings-dialog');
@@ -14241,6 +14241,131 @@ test('companion uiScale & preset save badge overflow guard: 伴侣面板四档�
     );
 
     dlg.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});
+
+test('v0.9.31 preset extra generation params & group folder flex-shrink guard: 生成设置支持函数调用/继续预填充/推理强度，世界书与预设分组卡片禁止弹性压扁', () => {
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const { doc, win } = createMiniDomHarness();
+  globalThis.document = doc;
+  globalThis.window = win;
+
+  try {
+    const fnCb = doc.createElement('input');
+    fnCb.id = 'openai_function_calling';
+    fnCb.type = 'checkbox';
+    let fnEvents = 0;
+    fnCb.addEventListener('input', () => { fnEvents += 1; });
+
+    const prefillCb = doc.createElement('input');
+    prefillCb.id = 'continue_prefill';
+    prefillCb.type = 'checkbox';
+    let prefillEvents = 0;
+    prefillCb.addEventListener('input', () => { prefillEvents += 1; });
+
+    const effortSel = doc.createElement('select');
+    effortSel.id = 'openai_reasoning_effort';
+    for (const v of ['auto', 'min', 'low', 'medium', 'high', 'max']) {
+      const opt = doc.createElement('option');
+      opt.value = v;
+      opt.textContent = v;
+      effortSel.append(opt);
+    }
+    effortSel.value = 'auto';
+    let effortEvents = 0;
+    effortSel.addEventListener('input', () => { effortEvents += 1; });
+
+    const presetSel = doc.createElement('select');
+    presetSel.id = 'settings_preset_openai';
+    const pOpt = doc.createElement('option');
+    pOpt.value = '0';
+    pOpt.textContent = '默认预设';
+    presetSel.append(pOpt);
+    presetSel.value = '0';
+
+    doc.body.append(fnCb, prefillCb, effortSel, presetSel);
+
+    const ctx = {
+      characterId: 0,
+      characters: [{ name: '测试角色', avatar: 'p.png' }],
+      chatCompletionSettings: {
+        openai_max_context: 32768,
+        openai_max_tokens: 4096,
+        temp_openai: 1,
+        stream_openai: true,
+        function_calling: false,
+        continue_prefill: false,
+        reasoning_effort: 'auto',
+        prompts: [],
+        prompt_order: [],
+      },
+      extensionSettings: {
+        st_mate: { shellEnabled: true, modules: { presets: true } },
+      },
+      getPresetManager: () => ({
+        getSelectedPresetName: () => '默认预设',
+        getPresetList: () => ({
+          presets: [{ name: '默认预设', prompts: [], prompt_order: [] }],
+          preset_names: { 默认预设: 0 },
+        }),
+      }),
+      saveSettingsDebounced() {},
+    };
+
+    const initial = readGenerationParams(ctx);
+    assert.equal(initial.functionCalling, false);
+    assert.equal(initial.continuePrefill, false);
+    assert.equal(initial.reasoningEffort, 'auto');
+
+    // UI 端到端：打开预设馆 -> 展开「生成设置 ▾」-> 勾选函数调用 & 继续预填充 & 点选推理强度「高」
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+    const dock = createPresetDock({ getContext: () => ctx, store });
+    dock.open();
+
+    const dockEl = doc.getElementById('stm-preset-dock');
+    const genBtn = dockEl.querySelector('.stm-param-head-btn');
+    assert.ok(genBtn);
+    genBtn.click();
+
+    const toggles = dockEl.querySelectorAll('.stm-param-stream-input');
+    const fnToggle = toggles.find(t => t.dataset.paramToggle === 'functionCalling');
+    const prefillToggle = toggles.find(t => t.dataset.paramToggle === 'continuePrefill');
+    assert.ok(fnToggle && prefillToggle, '生成设置面板应包含「启用函数调用」与「继续预填充」开关');
+
+    fnToggle.checked = true;
+    fnToggle.dispatchEvent({ type: 'change', target: fnToggle });
+    prefillToggle.checked = true;
+    prefillToggle.dispatchEvent({ type: 'change', target: prefillToggle });
+
+    const effortBtns = dockEl.querySelectorAll('.stm-tier-pill').filter(b => Boolean(b.dataset.reasoningEffort));
+    assert.deepEqual(
+      effortBtns.map(b => b.dataset.reasoningEffort),
+      ['auto', 'min', 'low', 'medium', 'high', 'max'],
+      '推理强度应提供 6 档选项',
+    );
+    effortBtns.find(b => b.dataset.reasoningEffort === 'high').click();
+
+    assert.equal(ctx.chatCompletionSettings.function_calling, true);
+    assert.equal(ctx.chatCompletionSettings.continue_prefill, true);
+    assert.equal(ctx.chatCompletionSettings.reasoning_effort, 'high');
+    assert.equal(fnCb.checked, true);
+    assert.equal(prefillCb.checked, true);
+    assert.equal(effortSel.value, 'high');
+    assert.ok(fnEvents >= 1 && prefillEvents >= 1 && effortEvents >= 1, '应同步触发酒馆原生 input 事件');
+
+    // 防压扁回归校验：世界书分组卡片 & 预设分组文件夹必须含 flex-shrink: 0
+    const cssText = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../style.css'), 'utf8');
+    const ptGroupBlock = cssText.slice(cssText.indexOf('.stm-cw-pt-lib-group {'), cssText.indexOf('.stm-cw-pt-lib-group-head {'));
+    assert.ok(ptGroupBlock.includes('flex-shrink: 0'), '.stm-cw-pt-lib-group 必须声明 flex-shrink: 0 防止多分组被压成细线');
+    const ttpgFolderBlock = cssText.slice(cssText.indexOf('.stm-ttpg-folder {'), cssText.indexOf('.stm-ttpg-folder-head {'));
+    assert.ok(ttpgFolderBlock.includes('flex-shrink: 0'), '.stm-ttpg-folder 必须声明 flex-shrink: 0 防止多分组被压成细线');
+
+    dock.destroy();
   } finally {
     globalThis.document = prevDoc;
     globalThis.window = prevWin;

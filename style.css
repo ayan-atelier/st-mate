@@ -6205,6 +6205,7 @@ body.stm-shell-active.stm-pure-reading .stm-preset-dock {
 .stm-preset-item-wrap {
   display: flex;
   flex-direction: column;
+  flex-shrink: 0;
   border: 1px solid transparent;
   border-bottom-color: rgba(128, 128, 128, 0.12);
   border-radius: 7px;
@@ -6900,6 +6901,7 @@ body.stm-shell-active.stm-pure-reading .stm-preset-dock {
 .stm-entry-group-section {
   display: flex;
   flex-direction: column;
+  flex-shrink: 0;
   gap: 5px;
   margin-bottom: 4px;
 }
@@ -7017,6 +7019,7 @@ body.stm-shell-active.stm-pure-reading .stm-preset-dock {
 }
 
 .stm-cw-lib-section-head {
+  flex-shrink: 0;
   font-size: 11px;
   font-weight: 600;
   color: var(--stm-muted);
@@ -7034,6 +7037,7 @@ body.stm-shell-active.stm-pure-reading .stm-preset-dock {
 .stm-cw-pt-lib-group {
   display: flex;
   flex-direction: column;
+  flex-shrink: 0;
   border: 1px solid color-mix(in srgb, var(--stm-border) 82%, transparent);
   border-radius: 8px;
   background: color-mix(in srgb, var(--stm-surface-soft) 55%, transparent);
@@ -9600,7 +9604,7 @@ body.stm-shell-active.stm-pure-reading .stm-char-world-dock {
 }
 
 .stm-cw-lib-list {
-  max-height: 230px;
+  max-height: 280px;
   overflow-y: auto;
   overscroll-behavior: contain;
   display: flex;
@@ -9612,6 +9616,7 @@ body.stm-shell-active.stm-pure-reading .stm-char-world-dock {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-shrink: 0;
   gap: 8px;
   padding: 5px 8px;
   border-radius: 7px;
@@ -12216,6 +12221,7 @@ html[data-stm-ui-tone="light"] .stm-wi-switch-input:checked + .stm-wi-switch-tra
 .stm-ttpg-folder {
   display: flex;
   flex-direction: column;
+  flex-shrink: 0;
   border-radius: 9px;
   border: 1px solid var(--stm-border);
   background: var(--stm-sub-bg);
@@ -12306,4 +12312,13 @@ html[data-stm-ui-scale] .stm-dialog > :is(.stm-dialog-header, .stm-tabs, .stm-di
 
 html[data-stm-ui-scale] .stm-dialog > .stm-dialog-body {
   max-height: calc((100dvh - 156px) / var(--stm-ui-scale, 1));
+}
+
+.stm-param-effort-block {
+  padding-top: 6px;
+  border-top: 1px dashed var(--stm-border);
+}
+
+.stm-effort-pills {
+  gap: 5px;
 }

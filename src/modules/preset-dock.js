@@ -7,19 +7,20 @@
  * 4. 核心参数调节（上下文快捷档位自动解锁高上限 / 最大回复 / 温度）+ 提示词条目开关、上下微调与内联编辑，350ms 防抖自动落盘。
  */
 
-import { saveExportBlob } from '../core/file-saver.js?v=0.9.30';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.30';
+import { saveExportBlob } from '../core/file-saver.js?v=0.9.31';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.31';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,
   openNativeDrawer,
   toastMessage,
-} from '../shell/host-actions.js?v=0.9.30';
-import { createPresetAssistantPanel } from './preset-assistant.js?v=0.9.30';
+} from '../shell/host-actions.js?v=0.9.31';
+import { createPresetAssistantPanel } from './preset-assistant.js?v=0.9.31';
 import {
   CONTEXT_QUICK_TIERS,
   MAX_TOKENS_QUICK_TIERS,
   PROMPT_ROLE_OPTIONS,
+  REASONING_EFFORT_OPTIONS,
   UNLOCKED_MAX_CONTEXT,
   applyGenerationParams,
   assignPromptToGroup,
@@ -65,7 +66,7 @@ import {
   togglePromptEntryEnabled,
   toggleTtPresetGroupFavorite,
   updatePromptEntryFields,
-} from './preset-backend.js?v=0.9.30';
+} from './preset-backend.js?v=0.9.31';
 
 const AUTO_SAVE_DEBOUNCE_MS = 350;
 
@@ -198,7 +199,10 @@ export function createPresetDock({
       .toFixed(2)
       .replace(/\.00$/, '.0');
     const streamStr = gp.streaming ? '流式' : '非流式';
-    return `上下文 ${formatContextShort(gp.maxContext)} · 回复 ${gp.maxTokens} · 温度 ${tempStr} · ${streamStr}`;
+    const effortOpt = REASONING_EFFORT_OPTIONS.find(o => o.id === gp.reasoningEffort);
+    const effortStr =
+      effortOpt && effortOpt.id !== 'auto' ? ` · 推理 ${effortOpt.label}` : '';
+    return `上下文 ${formatContextShort(gp.maxContext)} · 回复 ${gp.maxTokens} · 温度 ${tempStr} · ${streamStr}${effortStr}`;
   }
 
   const cleanups = [];
@@ -408,7 +412,7 @@ export function createPresetDock({
       archived,
       bindingsSig,
       ttpgSig,
-      `${gp.maxContext}:${gp.maxTokens}:${gp.temperature}:${gp.streaming ? 1 : 0}`,
+      `${gp.maxContext}:${gp.maxTokens}:${gp.temperature}:${gp.streaming ? 1 : 0}:${gp.functionCalling ? 1 : 0}:${gp.continuePrefill ? 1 : 0}:${gp.reasoningEffort || 'auto'}`,
       `${stats.enabledCount}/${stats.totalCount}:${stats.signature}`,
       assistantOpen ? '1' : '0',
       activeVaultTab,
@@ -2598,27 +2602,98 @@ export function createPresetDock({
       dualParams.append(tokBlock, tempBlock);
       paramCard.append(dualParams);
 
-      // 3.3 流式传输开关（同步宿主 oai_settings.stream_openai 与原生 #stream_toggle）
-      const streamRow = el('div', 'stm-param-toggle-row');
-      const streamCopy = el('div', 'stm-param-toggle-copy');
-      streamCopy.append(
-        el('span', 'stm-cell-label', '流式传输'),
-        el('small', 'stm-param-toggle-hint', '边生成边吐字，减少重型预设或中转反代等待超时断连'),
+      // 3.3 常用开关（流式传输 / 启用函数调用 / 继续预填充）
+      const makeParamToggleRow = ({ label, hint, checked, ariaLabel, paramKey, onToggle }) => {
+        const row = el('div', 'stm-param-toggle-row');
+        const copy = el('div', 'stm-param-toggle-copy');
+        copy.append(
+          el('span', 'stm-cell-label', label),
+          el('small', 'stm-param-toggle-hint', hint),
+        );
+        const switchLabel = el('label', 'stm-param-stream-switch');
+        const toggleInput = el('input', 'stm-param-stream-input');
+        toggleInput.type = 'checkbox';
+        toggleInput.checked = Boolean(checked);
+        toggleInput.dataset.paramToggle = paramKey;
+        toggleInput.setAttribute('aria-label', ariaLabel);
+        const switchTrack = el('span', 'stm-param-stream-track');
+        switchLabel.append(toggleInput, switchTrack);
+        toggleInput.addEventListener('change', () => onToggle(toggleInput.checked));
+        row.append(copy, switchLabel);
+        return row;
+      };
+
+      paramCard.append(
+        makeParamToggleRow({
+          label: '流式传输',
+          hint: '边生成边吐字，减少重型预设或中转反代等待超时断连',
+          checked: genParams.streaming,
+          ariaLabel: '开启或关闭流式传输',
+          paramKey: 'streaming',
+          onToggle: val => {
+            const updated = applyGenerationParams({ streaming: val }, { getContext, doc });
+            syncParamSummaryDisplay(updated);
+            scheduleAutoPersist();
+          },
+        }),
+        makeParamToggleRow({
+          label: '启用函数调用',
+          hint: '允许模型调用函数 / 工具接口（部分反代或预设需按需手动开关）',
+          checked: genParams.functionCalling,
+          ariaLabel: '开启或关闭启用函数调用',
+          paramKey: 'functionCalling',
+          onToggle: val => {
+            const updated = applyGenerationParams({ functionCalling: val }, { getContext, doc });
+            syncParamSummaryDisplay(updated);
+            scheduleAutoPersist();
+          },
+        }),
+        makeParamToggleRow({
+          label: '继续预填充',
+          hint: '使用继续生成或预填预设时，将末条回复作为预填充发送给模型',
+          checked: genParams.continuePrefill,
+          ariaLabel: '开启或关闭继续预填充',
+          paramKey: 'continuePrefill',
+          onToggle: val => {
+            const updated = applyGenerationParams({ continuePrefill: val }, { getContext, doc });
+            syncParamSummaryDisplay(updated);
+            scheduleAutoPersist();
+          },
+        }),
       );
-      const streamLabel = el('label', 'stm-param-stream-switch');
-      const streamInput = el('input', 'stm-param-stream-input');
-      streamInput.type = 'checkbox';
-      streamInput.checked = Boolean(genParams.streaming);
-      streamInput.setAttribute('aria-label', '开启或关闭流式传输');
-      const streamTrack = el('span', 'stm-param-stream-track');
-      streamLabel.append(streamInput, streamTrack);
-      streamInput.addEventListener('change', () => {
-        const updated = applyGenerationParams({ streaming: streamInput.checked }, { getContext, doc });
-        syncParamSummaryDisplay(updated);
-        scheduleAutoPersist();
-      });
-      streamRow.append(streamCopy, streamLabel);
-      paramCard.append(streamRow);
+
+      // 3.4 推理强度（同步宿主 oai_settings.reasoning_effort 与原生 #openai_reasoning_effort）
+      const effortBlock = el('div', 'stm-param-row-block stm-param-effort-block');
+      const effortHead = el('div', 'stm-param-head-line');
+      effortHead.append(
+        el('span', 'stm-cell-label', '推理强度'),
+        el('small', 'stm-param-toggle-hint', '支持思考参数的模型生效'),
+      );
+      const effortPills = el('div', 'stm-tier-pills stm-effort-pills');
+      const effortButtons = [];
+      const syncEffortHighlights = curVal => {
+        for (const { btn, id } of effortButtons) {
+          const active = curVal === id;
+          btn.classList.toggle('is-active', active);
+          btn.setAttribute('aria-pressed', String(active));
+        }
+      };
+      for (const opt of REASONING_EFFORT_OPTIONS) {
+        const btn = el('button', 'stm-tier-pill', opt.label);
+        btn.type = 'button';
+        btn.dataset.reasoningEffort = opt.id;
+        btn.addEventListener('click', () => {
+          const updated = applyGenerationParams({ reasoningEffort: opt.id }, { getContext, doc });
+          syncEffortHighlights(updated.reasoningEffort);
+          syncParamSummaryDisplay(updated);
+          scheduleAutoPersist();
+        });
+        effortButtons.push({ btn, id: opt.id });
+        effortPills.append(btn);
+      }
+      syncEffortHighlights(genParams.reasoningEffort);
+      effortBlock.append(effortHead, effortPills);
+      paramCard.append(effortBlock);
 
       secPrompts.append(paramCard);
     }
