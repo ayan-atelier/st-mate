@@ -9,6 +9,7 @@ export const STM_SCHEMA_VERSION = 6;
 
 export const TOPBAR_MODES = Object.freeze(['rp', 'native']);
 export const UI_THEME_MODES = Object.freeze(['follow', 'dark', 'light', 'custom']);
+export const UI_SCALE_MODES = Object.freeze(['xs', 'sm', 'md', 'lg']);
 export const FLOAT_CAPSULE_SIDES = Object.freeze(['left', 'right']);
 export const NATIVE_TOPBAR_DRAWER_ITEMS = Object.freeze([
   { id: 'ai-config-button', label: '预设与参数', icon: 'sliders' },
@@ -127,6 +128,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   floatTuckedSelectors: Object.freeze({}), // 全局记忆被玩家拖入/点选收纳的野生悬浮挂件标识（跨角色卡生效）
   uiTheme: Object.freeze({
     mode: 'follow', // follow (跟随美化) | dark (默认深色) | light (默认浅色) | custom (自定义配色)
+    uiScale: 'md', // xs (紧凑 84%) | sm (偏小 92%) | md (标准 100%) | lg (偏大 108%)
     surfaceColor: '#1b1d23',
     textColor: '#eef0f5',
     accentColor: '#88a8d8',
@@ -663,6 +665,7 @@ export function normalizeSettings(raw = {}) {
 
   const uiTheme = {
     mode: pickEnum(rawUiTheme.mode, UI_THEME_MODES, DEFAULT_SETTINGS.uiTheme.mode),
+    uiScale: pickEnum(rawUiTheme.uiScale, UI_SCALE_MODES, DEFAULT_SETTINGS.uiTheme.uiScale),
     surfaceColor: sanitizeHexColor(rawUiTheme.surfaceColor) || DEFAULT_SETTINGS.uiTheme.surfaceColor,
     textColor: sanitizeHexColor(rawUiTheme.textColor) || DEFAULT_SETTINGS.uiTheme.textColor,
     accentColor: sanitizeHexColor(rawUiTheme.accentColor) || DEFAULT_SETTINGS.uiTheme.accentColor,

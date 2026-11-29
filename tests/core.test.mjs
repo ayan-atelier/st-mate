@@ -13525,7 +13525,7 @@ test('extensions-tidy custom fold/pin & settings dual-tab: 魔法棒与拼图扩
     const extTidy = createExtensionsTidy({
       root: { document: doc },
       store,
-      stmVersion: '0.9.29',
+      stmVersion: '0.9.30',
     });
     extTidy.sync();
 
@@ -13549,7 +13549,7 @@ test('extensions-tidy custom fold/pin & settings dual-tab: 魔法棒与拼图扩
     const dialog = createSettingsDialog({
       getContext: () => ctx,
       store,
-      stmVersion: '0.9.29',
+      stmVersion: '0.9.30',
     });
     dialog.open('tidy');
     const dlgEl = doc.getElementById('stm-settings-dialog');
@@ -14164,6 +14164,83 @@ test('TT-Preset-Groups compat: 自动读取 tt_preset_groups_v1 分组、排序�
     assert.equal(ctx.extensionSettings[TT_PRESET_GROUPS_SLUG].presetOrder.g_anc.includes('古风慢热 v1'), false);
 
     dock.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});
+
+test('companion uiScale & preset save badge overflow guard: 伴侣面板四档字号缩放无损切换与预设馆窄屏绿胶囊不截断', () => {
+  assert.equal(normalizeSettings({}).uiTheme.uiScale, 'md');
+  assert.equal(normalizeSettings({ uiTheme: { uiScale: 'xs' } }).uiTheme.uiScale, 'xs');
+  assert.equal(normalizeSettings({ uiTheme: { uiScale: 'invalid' } }).uiTheme.uiScale, 'md');
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const { doc, win } = createMiniDomHarness();
+  globalThis.document = doc;
+  globalThis.window = win;
+
+  try {
+    const ctx = {
+      extensionSettings: {
+        st_mate: {
+          shellEnabled: true,
+          uiTheme: { mode: 'follow', uiScale: 'md' },
+        },
+      },
+      saveSettingsDebounced() {},
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+
+    const dlg = createSettingsDialog({
+      getContext: () => ctx,
+      store,
+      moduleBridge: createModuleBridge({ root: win, getContext: () => ctx, store }),
+      onToggleShell() {},
+      onPreviewAtmosphere() {},
+    });
+    dlg.open('native');
+
+    const dialogEl = doc.getElementById('stm-settings-dialog');
+    const scaleBtns = dialogEl
+      .querySelectorAll('.stm-ui-theme-seg-btn')
+      .filter(b => Boolean(b.dataset.uiScaleMode));
+    assert.deepEqual(
+      scaleBtns.map(b => b.dataset.uiScaleMode),
+      ['xs', 'sm', 'md', 'lg'],
+      '系统设置中应展示「紧凑 / 偏小 / 标准 / 偏大」四档面板字号切换',
+    );
+
+    scaleBtns.find(b => b.dataset.uiScaleMode === 'xs').click();
+    assert.equal(store.get().uiTheme.uiScale, 'xs');
+    assert.equal(doc.documentElement.dataset.stmUiScale, 'xs');
+    assert.equal(doc.documentElement.style.getPropertyValue('--stm-ui-scale'), '0.84');
+
+    const freshScaleBtns = dialogEl
+      .querySelectorAll('.stm-ui-theme-seg-btn')
+      .filter(b => Boolean(b.dataset.uiScaleMode));
+    freshScaleBtns.find(b => b.dataset.uiScaleMode === 'md').click();
+    assert.equal(store.get().uiTheme.uiScale, 'md');
+    assert.equal(doc.documentElement.dataset.stmUiScale, undefined);
+    assert.equal(doc.documentElement.style.getPropertyValue('--stm-ui-scale'), '');
+
+    syncCompanionUiTheme({ document: doc }, { mode: 'follow', uiScale: 'sm' }, { active: true });
+    assert.equal(doc.documentElement.style.getPropertyValue('--stm-ui-scale'), '0.92');
+    clearCompanionUiTheme({ document: doc });
+    assert.equal(doc.documentElement.dataset.stmUiScale, undefined);
+    assert.equal(doc.documentElement.style.getPropertyValue('--stm-ui-scale'), '');
+
+    // 验证样式表中已含面板字号 zoom 规则及窄屏绿胶囊防截断规则
+    const cssText = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../style.css'), 'utf8');
+    assert.ok(cssText.includes('html[data-stm-ui-scale]'), 'style.css 应包含伴侣面板字号缩放规则');
+    assert.ok(
+      cssText.includes('.stm-preset-save-inline') && !cssText.includes('.stm-preset-topbar-compact {\n    gap: 4px;\n    flex-wrap: nowrap;'),
+      '窄屏预设馆顶行应允许自动换行与状态胶囊省略，防止右侧绿色字截断',
+    );
+
+    dlg.destroy();
   } finally {
     globalThis.document = prevDoc;
     globalThis.window = prevWin;

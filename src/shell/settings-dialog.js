@@ -14,14 +14,14 @@ import {
   getActiveHostThemeName,
   importOrActivateYantaiPreset,
   isMoonNoteThemeName,
-} from '../core/companion-kit.js?v=0.9.29';
-import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.29';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.29';
-import { NATIVE_TOPBAR_DRAWER_ITEMS } from '../core/schema.js?v=0.9.29';
-import { createVersionManager } from '../core/version-manager.js?v=0.9.29';
-import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.29';
-import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.29';
-import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.29';
+} from '../core/companion-kit.js?v=0.9.30';
+import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.30';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.30';
+import { NATIVE_TOPBAR_DRAWER_ITEMS } from '../core/schema.js?v=0.9.30';
+import { createVersionManager } from '../core/version-manager.js?v=0.9.30';
+import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.30';
+import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.30';
+import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.30';
 
 const TABS = Object.freeze([
   { id: 'modules', icon: 'spark', label: '扩展功能' },
@@ -144,7 +144,7 @@ export function createSettingsDialog({
   moduleBridge,
   suiteCoordinator = null,
   versionManager = null,
-  stmVersion = '0.9.29',
+  stmVersion = '0.9.30',
   onToggleShell,
   onForcePruneTurbo = null,
   onOpenWelcomeGuide = null,
@@ -741,6 +741,68 @@ export function createSettingsDialog({
       }
       customBox.append(slotsGrid);
       card.append(customBox);
+    }
+
+    return card;
+  }
+
+  function makeUiScaleRow(current) {
+    const doc = globalThis.document;
+    const helpKey = 'ui_scale_panel';
+    const isHelpOpen = expandedHelpKey === helpKey;
+    const uiTheme = current.uiTheme || { mode: 'follow', uiScale: 'md' };
+    const activeScale = uiTheme.uiScale || 'md';
+
+    const card = el(
+      'div',
+      `stm-switch-card is-compact stm-ui-theme-row stm-ui-scale-row${isHelpOpen ? ' is-help-open' : ''}`,
+    );
+
+    const bar = el('div', 'stm-switch-bar stm-ui-theme-bar');
+    const head = el('div', 'stm-switch-head');
+    head.append(
+      createIconNode(doc, 'typography', 'stm-row-icon'),
+      el('strong', 'stm-switch-title', '面板字号'),
+      makeHelpTriggerButton(helpKey, '面板字号'),
+    );
+
+    const pillSeg = el('div', 'stm-ui-theme-seg');
+    pillSeg.setAttribute('role', 'radiogroup');
+    pillSeg.setAttribute('aria-label', '伴侣面板字号大小');
+    for (const opt of [
+      { id: 'xs', label: '紧凑' },
+      { id: 'sm', label: '偏小' },
+      { id: 'md', label: '标准' },
+      { id: 'lg', label: '偏大' },
+    ]) {
+      const selected = activeScale === opt.id;
+      const btn = el('button', `stm-ui-theme-seg-btn${selected ? ' is-active' : ''}`, opt.label);
+      btn.type = 'button';
+      btn.dataset.uiScaleMode = opt.id;
+      btn.setAttribute('role', 'radio');
+      btn.setAttribute('aria-checked', String(selected));
+      btn.addEventListener('click', evt => {
+        evt.preventDefault();
+        evt.stopPropagation();
+        if (activeScale === opt.id) return;
+        const nextTheme = { ...uiTheme, uiScale: opt.id };
+        syncCompanionUiTheme(globalThis, nextTheme, { active: true });
+        updateStoreFromDialog({ uiTheme: { uiScale: opt.id } });
+      });
+      pillSeg.append(btn);
+    }
+
+    bar.append(head, pillSeg);
+    card.append(bar);
+
+    if (isHelpOpen) {
+      card.append(
+        el(
+          'div',
+          'stm-switch-help-pop',
+          '统一缩放伴侣设置、预设馆、世界书 / 角色档案、API 与排版抽屉内的字号与界面密度（默认「标准」，习惯小巧精致类美化可选「紧凑」或「偏小」；仅作用于伴侣面板，不影响聊天正文与酒馆原生界面）。',
+        ),
+      );
     }
 
     return card;
@@ -2148,7 +2210,7 @@ export function createSettingsDialog({
       },
     });
 
-    footerGroup.append(makeUiThemeRow(current), versionWrap, diagWrap, masterSwitchRow);
+    footerGroup.append(makeUiThemeRow(current), makeUiScaleRow(current), versionWrap, diagWrap, masterSwitchRow);
     container.append(footerGroup);
   }
 

@@ -285,14 +285,33 @@ export function buildCompanionUiThemeTokens(uiTheme = null) {
   };
 }
 
+const COMPANION_UI_SCALE_MAP = Object.freeze({
+  xs: '0.84',
+  sm: '0.92',
+  md: '1',
+  lg: '1.08',
+});
+
 /**
- * 将伴侣独立面板配色同步至 documentElement（仅影响 .stm-* 面板变量）；
+ * 将伴侣独立面板配色与面板字号缩放同步至 documentElement（仅影响 .stm-* 面板变量）；
  * 当停用伴侣或处于 follow（跟随美化）模式时，清除自定义覆盖并交还给美化主题与透明保底护栏。
  */
 export function syncCompanionUiTheme(root = globalThis, uiTheme = null, { active = true } = {}) {
   const docEl = root?.document?.documentElement;
   if (!docEl) {
-    return { applied: false, mode: 'follow', tone: '' };
+    return { applied: false, mode: 'follow', tone: '', uiScale: 'md' };
+  }
+
+  const rawScale = typeof uiTheme?.uiScale === 'string' ? uiTheme.uiScale : 'md';
+  const resolvedScale = Object.prototype.hasOwnProperty.call(COMPANION_UI_SCALE_MAP, rawScale)
+    ? rawScale
+    : 'md';
+  if (active && resolvedScale !== 'md') {
+    docEl.style?.setProperty?.('--stm-ui-scale', COMPANION_UI_SCALE_MAP[resolvedScale]);
+    if (docEl.dataset) docEl.dataset.stmUiScale = resolvedScale;
+  } else {
+    docEl.style?.removeProperty?.('--stm-ui-scale');
+    if (docEl.dataset) delete docEl.dataset.stmUiScale;
   }
 
   const tokens = active ? buildCompanionUiThemeTokens(uiTheme) : { active: false, mode: 'follow', tone: '', vars: {} };
@@ -307,7 +326,7 @@ export function syncCompanionUiTheme(root = globalThis, uiTheme = null, { active
         delete docEl.dataset.stmUiTone;
       }
     }
-    return { applied: false, mode: 'follow', tone: docEl.dataset?.stmUiTone || '' };
+    return { applied: false, mode: 'follow', tone: docEl.dataset?.stmUiTone || '', uiScale: resolvedScale };
   }
 
   // 独立配色接管时移除透明保底覆盖，避免双重覆盖冲突
@@ -320,7 +339,7 @@ export function syncCompanionUiTheme(root = globalThis, uiTheme = null, { active
   for (const [key, val] of Object.entries(tokens.vars)) {
     docEl.style?.setProperty?.(key, val);
   }
-  return { applied: true, mode: tokens.mode, tone: tokens.tone, vars: tokens.vars };
+  return { applied: true, mode: tokens.mode, tone: tokens.tone, uiScale: resolvedScale, vars: tokens.vars };
 }
 
 /**
@@ -332,9 +351,11 @@ export function clearCompanionUiTheme(root = globalThis) {
   for (const key of COMPANION_UI_VAR_KEYS) {
     docEl.style?.removeProperty?.(key);
   }
+  docEl.style?.removeProperty?.('--stm-ui-scale');
   if (docEl.dataset) {
     delete docEl.dataset.stmUiTheme;
     delete docEl.dataset.stmUiTone;
+    delete docEl.dataset.stmUiScale;
   }
 }
 

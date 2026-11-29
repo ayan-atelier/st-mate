@@ -5913,7 +5913,9 @@ body.stm-shell-active.stm-pure-reading .stm-preset-dock {
   align-items: center;
   gap: 5px;
   margin-left: auto;
-  flex-shrink: 0;
+  min-width: 0;
+  max-width: 100%;
+  flex: 0 1 auto;
 }
 
 .stm-preset-headline {
@@ -5937,6 +5939,10 @@ body.stm-shell-active.stm-pure-reading .stm-preset-dock {
   border-radius: 999px;
   border: 1px solid var(--stm-border);
   color: var(--stm-muted);
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -7414,13 +7420,14 @@ body.stm-shell-active.stm-pure-reading .stm-preset-dock {
   }
 
   .stm-preset-topbar-compact {
-    gap: 4px;
-    flex-wrap: nowrap;
+    gap: 5px 4px;
+    flex-wrap: wrap;
   }
 
   .stm-preset-topbar-compact .stm-api-head-links {
     gap: 3px;
     flex-wrap: nowrap;
+    flex-shrink: 0;
   }
 
   .stm-preset-topbar-compact .stm-assistant-toggle-btn {
@@ -7438,12 +7445,16 @@ body.stm-shell-active.stm-pure-reading .stm-preset-dock {
 
   .stm-preset-save-inline {
     gap: 4px;
+    min-width: 0;
+    max-width: 100%;
+    flex: 0 1 auto;
   }
 
   .stm-preset-topbar-compact .stm-preset-save-badge {
     font-size: 10.5px;
     padding: 1px 6px;
-    max-width: 96px;
+    min-width: 0;
+    max-width: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
   }
@@ -12285,4 +12296,14 @@ html[data-stm-ui-tone="light"] .stm-wi-switch-input:checked + .stm-wi-switch-tra
   padding: 4px 6px 6px;
   border-top: 1px solid var(--stm-border);
   background: var(--stm-card-bg);
+}
+
+/* 伴侣面板统一字号缩放（仅作用于伴侣 5 大面板内部内容，不改变外层固定定位与酒馆原生页面） */
+html[data-stm-ui-scale] :is(.stm-preset-dock, .stm-api-dock, .stm-reader-dock, .stm-char-world-dock) > :is(.stm-dock-body, .stm-cw-header),
+html[data-stm-ui-scale] .stm-dialog > :is(.stm-dialog-header, .stm-tabs, .stm-dialog-body) {
+  zoom: var(--stm-ui-scale, 1);
+}
+
+html[data-stm-ui-scale] .stm-dialog > .stm-dialog-body {
+  max-height: calc((100dvh - 156px) / var(--stm-ui-scale, 1));
 }
