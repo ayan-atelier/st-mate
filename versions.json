@@ -1,8 +1,15 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "0.9.31",
+  "latest": "0.9.32",
   "releases": [
+    {
+      "version": "0.9.32",
+      "branch": "release-0.9.32",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "安全与隐私修复：针对 TauriTavern 或开启 allowKeysExposure 后酒馆返回明文密钥的环境，在伴侣 API 工作台摘要栏与密钥状态中强制本地脱敏为前 4 后 4 短掩码（如 sk-a…1234），同时锁定面板横向溢出防止超长字符把右侧操作按钮顶出屏幕；修复部分美化主题（如《嘎嘎阅读》）对正文区块设置 CSS flex order 时把楼层底部操作条（··· / 复制 / 编辑）反向顶到楼层顶部遮挡思考栏的问题（强制 order: 999 稳固置底）；「界面整理与低频收纳」新增「折叠『用户设置』自定义 CSS 等长区块」开关（默认开启）：为酒馆原生用户设置页的 UI 主题、自定义 CSS（默认折叠防误触）、角色处理、杂项与聊天设置加上无损折叠小三角，输入搜索词自动全展开、关闭即 100% 还原；优化流畅渲染引擎对多层拼接气泡美化的兼容性（.mes 改用轻量化 contain: style，避免 layout containment 干扰跨层贴纸与底纹）。"
+    },
     {
       "version": "0.9.31",
       "branch": "release-0.9.31",

@@ -12,7 +12,7 @@ import {
   normalizeApiStation,
   resolveDefaultSecretKey,
   sanitizeEndpointUrl,
-} from '../core/schema.js?v=0.9.31';
+} from '../core/schema.js?v=0.9.32';
 
 export const PRIMARY_SOURCE_IDS = Object.freeze([
   'custom',
@@ -430,6 +430,44 @@ export function setPrimaryDefaultStation(stations = [], targetStationId = '') {
 }
 
 /**
+ * 对酒馆 / TauriTavern `/api/secrets/read` 返回的密钥预览做强制脱敏展示：
+ * 部分环境（如开启 `allowKeysExposure` 或部分 TauriTavern 后端）会直接下发明文 API Key，
+ * 此函数确保任何界面摘要与状态文案永不泄露完整明文密钥，同时防止超长字符串撑破窄屏面板。
+ */
+export function maskSecretValueDisplay(rawValue = '') {
+  const val = String(rawValue ?? '').trim();
+  if (!val) return '';
+  if (val.length <= 18 && /(?:\.\.\.|…|\*{3,}|•{3,})/.test(val)) {
+    return val;
+  }
+  if (val.startsWith('{') && val.length > 24) {
+    return 'JSON 凭据';
+  }
+  if (val.length >= 10) {
+    return `${val.slice(0, 4)}…${val.slice(-4)}`;
+  }
+  if (val.length >= 5) {
+    return `${val.slice(0, 2)}…${val.slice(-2)}`;
+  }
+  return '••••';
+}
+
+function sanitizeSecretLabelForDisplay(rawLabel = '') {
+  const trimmed = String(rawLabel ?? '').trim();
+  if (!trimmed) return '';
+  if (trimmed.length <= 18 && /(?:\.\.\.|…|\*{3,}|•{3,})/.test(trimmed)) {
+    return trimmed;
+  }
+  const looksLikeRawKey =
+    (/^(?:sk-|AIza|gsk_|xai-|hf_|Bearer\s|ya29\.|eyJ)/i.test(trimmed) && trimmed.length > 18) ||
+    (trimmed.length >= 28 && /^[A-Za-z0-9_\-.+=/:]+$/.test(trimmed));
+  if (looksLikeRawKey) {
+    return maskSecretValueDisplay(trimmed);
+  }
+  return trimmed;
+}
+
+/**
  * 生成当前选中站子的单行紧凑状态摘要（日常态默认收起表单时展示，消灭上下重复与大段灰字）。
  */
 export function formatStationCompactSummary(station, secStatus = {}) {
@@ -456,7 +494,8 @@ export function formatStationCompactSummary(station, secStatus = {}) {
   }
 
   if (secStatus?.valid) {
-    parts.push(secStatus.maskedValue ? `密钥 ${secStatus.maskedValue}` : '密钥已绑');
+    const safeMasked = maskSecretValueDisplay(secStatus.maskedValue || '');
+    parts.push(safeMasked ? `密钥 ${safeMasked}` : '密钥已绑');
   } else if (station.source !== 'pollinations') {
     parts.push('待填密钥');
   }
@@ -765,8 +804,9 @@ export function inspectStationSecretStatus(station, secretsMap = {}) {
   if (station?.secretId) {
     const matched = list.find(item => item && item.id === station.secretId);
     if (matched) {
-      const label = matched.label || station.secretLabel || '专属密钥';
-      const masked = matched.value ? ` (${matched.value})` : '';
+      const maskedVal = maskSecretValueDisplay(matched.value || '');
+      const label = sanitizeSecretLabelForDisplay(matched.label || station.secretLabel || '') || '专属密钥';
+      const masked = maskedVal && maskedVal !== label ? ` (${maskedVal})` : '';
       return {
         secretKeyType,
         bound: true,
@@ -776,7 +816,7 @@ export function inspectStationSecretStatus(station, secretsMap = {}) {
         inherited: false,
         secretId: matched.id,
         label,
-        maskedValue: matched.value || '',
+        maskedValue: maskedVal,
         statusText: `已绑定专属密钥：${label}${masked}`,
       };
     }
@@ -788,7 +828,7 @@ export function inspectStationSecretStatus(station, secretsMap = {}) {
       missing: true,
       inherited: false,
       secretId: station.secretId,
-      label: station.secretLabel || '',
+      label: sanitizeSecretLabelForDisplay(station.secretLabel || ''),
       maskedValue: '',
       statusText: '原绑定密钥已在酒馆中移除，请重新填入密钥',
     };
@@ -796,7 +836,10 @@ export function inspectStationSecretStatus(station, secretsMap = {}) {
 
   const activeFallback = list.find(item => item?.active) || list[0] || null;
   if (activeFallback) {
-    const label = activeFallback.label || activeFallback.value || '已存密钥';
+    const maskedVal = maskSecretValueDisplay(activeFallback.value || '');
+    const safeLabel = sanitizeSecretLabelForDisplay(activeFallback.label || '');
+    const displayLabel = safeLabel || maskedVal || '已存密钥';
+    const suffix = safeLabel && maskedVal && maskedVal !== safeLabel ? ` (${maskedVal})` : '';
     return {
       secretKeyType,
       bound: false,
@@ -805,9 +848,9 @@ export function inspectStationSecretStatus(station, secretsMap = {}) {
       missing: false,
       inherited: true,
       secretId: activeFallback.id || '',
-      label: activeFallback.label || '',
-      maskedValue: activeFallback.value || '',
-      statusText: `复用酒馆当前密钥：${label}`,
+      label: safeLabel,
+      maskedValue: maskedVal,
+      statusText: `复用酒馆当前密钥：${displayLabel}${suffix}`,
     };
   }
 

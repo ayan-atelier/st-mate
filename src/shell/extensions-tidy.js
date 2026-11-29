@@ -6,8 +6,8 @@
  * 3. 严禁使用 display:contents 与 subtree:true 深度监听（彻底杜绝 iOS TauriTavern 多插件重排闪退），关闭开关时 100% 归位原始 DOM。
  */
 
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.31';
-import { closeAllNativeDrawers } from './host-actions.js?v=0.9.31';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.32';
+import { closeAllNativeDrawers } from './host-actions.js?v=0.9.32';
 
 export const LOW_FREQ_BUILTIN_CONTAINER_IDS = Object.freeze([
   'vectors_container',
@@ -278,6 +278,9 @@ export function createExtensionsTidy({
 
   const recordedNodes = new WeakSet();
   const originalRecords = [];
+  const userSettingsFoldBindings = new Map();
+  let userSettingsSearchEl = null;
+  let userSettingsSearchHandler = null;
 
   function el(doc, tag, className = '', text = '') {
     const node = doc.createElement(tag);
@@ -571,6 +574,218 @@ export function createExtensionsTidy({
     }
   }
 
+  function isInteractiveClickTarget(target, stopAt) {
+    let cur = target;
+    while (cur && cur !== stopAt) {
+      const tag = String(cur.tagName || '').toUpperCase();
+      if (
+        tag === 'BUTTON' ||
+        tag === 'INPUT' ||
+        tag === 'SELECT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'A' ||
+        tag === 'LABEL'
+      ) {
+        return true;
+      }
+      const cl = cur.classList;
+      if (
+        cl?.contains?.('menu_button') ||
+        cl?.contains?.('editor_maximize') ||
+        cl?.contains?.('right_menu_button')
+      ) {
+        return true;
+      }
+      cur = cur.parentNode || cur.parentElement || null;
+    }
+    return false;
+  }
+
+  function findDirectChildH4(node) {
+    const kids = node?.children ? [...node.children] : [];
+    for (const child of kids) {
+      if (String(child?.tagName || '').toUpperCase() === 'H4') {
+        return child;
+      }
+    }
+    return null;
+  }
+
+  function walkElements(rootNode, visitor) {
+    if (!rootNode) return;
+    const kids = rootNode.children ? [...rootNode.children] : [];
+    for (const child of kids) {
+      visitor(child);
+      walkElements(child, visitor);
+    }
+  }
+
+  function findUserSettingsFoldTargets(doc, userBlock) {
+    const targets = [];
+    const seenContainers = new Set();
+    const seenHeaders = new Set();
+    const pushTarget = (container, header, defaultCollapsed) => {
+      if (!container || !header) return;
+      if (seenContainers.has(container) || seenHeaders.has(header)) return;
+      seenContainers.add(container);
+      seenHeaders.add(header);
+      targets.push({ container, header, defaultCollapsed });
+    };
+
+    const uiThemeBlock = doc.getElementById?.('UI-Theme-Block') || null;
+    const uiPresetsBlock = doc.getElementById?.('UI-presets-block') || null;
+    if (uiThemeBlock && uiPresetsBlock) {
+      pushTarget(uiThemeBlock, findDirectChildH4(uiPresetsBlock), false);
+    }
+
+    const customCssBlock = doc.getElementById?.('CustomCSS-block') || null;
+    if (customCssBlock) {
+      pushTarget(customCssBlock, findDirectChildH4(customCssBlock), true);
+    }
+
+    const namedDefaultCollapsed = new Set([
+      'CharacterHandlingToggles',
+      'MiscellaneousToggles',
+      'ChatMessageHandlingToggles',
+    ]);
+    walkElements(userBlock, node => {
+      const tag = String(node.tagName || '').toUpperCase();
+      if (tag === 'DIV') {
+        const nameAttr = String(node.getAttribute?.('name') || '');
+        if (namedDefaultCollapsed.has(nameAttr)) {
+          pushTarget(node, findDirectChildH4(node), true);
+        }
+      } else if (tag === 'H4') {
+        const i18nAttr = String(node.getAttribute?.('data-i18n') || '');
+        if (i18nAttr === 'STscript Settings') {
+          const parent = node.parentNode || node.parentElement || null;
+          const parentId = String(parent?.id || '');
+          if (parent && parentId !== 'power-user-option-checkboxes' && parentId !== 'user-settings-block') {
+            pushTarget(parent, node, true);
+          }
+        }
+      }
+    });
+
+    return targets;
+  }
+
+  function restoreUserSettingsFold(doc) {
+    for (const [header, rec] of userSettingsFoldBindings.entries()) {
+      header.removeEventListener?.('click', rec.handler);
+      rec.caretEl?.remove?.();
+      if (header?.dataset) {
+        delete header.dataset.stmUsFoldHead;
+      }
+      header.removeAttribute?.('aria-expanded');
+      if (rec.container?.dataset) {
+        delete rec.container.dataset.stmUsFold;
+        delete rec.container.dataset.stmUsCollapsed;
+      }
+    }
+    userSettingsFoldBindings.clear();
+
+    if (userSettingsSearchEl && userSettingsSearchHandler) {
+      userSettingsSearchEl.removeEventListener?.('input', userSettingsSearchHandler);
+      userSettingsSearchEl.removeEventListener?.('change', userSettingsSearchHandler);
+    }
+    userSettingsSearchEl = null;
+    userSettingsSearchHandler = null;
+
+    const userBlock = doc?.getElementById?.('user-settings-block') || null;
+    if (userBlock?.dataset) {
+      delete userBlock.dataset.stmUsSearching;
+    }
+  }
+
+  function syncUserSettingsFold(doc, settings) {
+    const userBlock = doc?.getElementById?.('user-settings-block') || null;
+    if (!userBlock) return;
+
+    const shouldFold = Boolean(
+      settings?.shellEnabled &&
+        settings?.tidy?.enabled !== false &&
+        settings?.tidy?.foldUserSettings !== false,
+    );
+    if (!shouldFold) {
+      restoreUserSettingsFold(doc);
+      return;
+    }
+
+    const searchEl = doc.getElementById?.('settingsSearch') || null;
+    if (searchEl !== userSettingsSearchEl) {
+      if (userSettingsSearchEl && userSettingsSearchHandler) {
+        userSettingsSearchEl.removeEventListener?.('input', userSettingsSearchHandler);
+        userSettingsSearchEl.removeEventListener?.('change', userSettingsSearchHandler);
+      }
+      userSettingsSearchEl = searchEl;
+      userSettingsSearchHandler = null;
+      if (searchEl) {
+        userSettingsSearchHandler = () => {
+          const hasQuery = Boolean(String(searchEl.value || '').trim());
+          if (userBlock.dataset) {
+            if (hasQuery) {
+              userBlock.dataset.stmUsSearching = '1';
+            } else {
+              delete userBlock.dataset.stmUsSearching;
+            }
+          }
+        };
+        searchEl.addEventListener?.('input', userSettingsSearchHandler);
+        searchEl.addEventListener?.('change', userSettingsSearchHandler);
+      }
+    }
+    if (userSettingsSearchHandler) {
+      userSettingsSearchHandler();
+    }
+
+    const targets = findUserSettingsFoldTargets(doc, userBlock);
+    for (const { container, header, defaultCollapsed } of targets) {
+      if (container.dataset) {
+        container.dataset.stmUsFold = '1';
+        if (container.dataset.stmUsCollapsed !== '0' && container.dataset.stmUsCollapsed !== '1') {
+          container.dataset.stmUsCollapsed = defaultCollapsed ? '1' : '0';
+        }
+      }
+      if (header.dataset) {
+        header.dataset.stmUsFoldHead = '1';
+      }
+      header.setAttribute?.('aria-expanded', container.dataset?.stmUsCollapsed === '1' ? 'false' : 'true');
+
+      if (!userSettingsFoldBindings.has(header)) {
+        let caretEl = null;
+        const headerKids = header.children ? [...header.children] : [];
+        for (const child of headerKids) {
+          if (child?.classList?.contains?.('stm-us-caret')) {
+            caretEl = child;
+            break;
+          }
+        }
+        if (!caretEl) {
+          caretEl = el(doc, 'span', 'stm-us-caret');
+          caretEl.setAttribute?.('aria-hidden', 'true');
+          caretEl.innerHTML = svgMarkup('chevron');
+          if (typeof header.prepend === 'function') {
+            header.prepend(caretEl);
+          } else if (typeof header.insertBefore === 'function') {
+            header.insertBefore(caretEl, header.firstChild || null);
+          }
+        }
+
+        const handler = evt => {
+          if (isInteractiveClickTarget(evt?.target, header)) return;
+          const nextCollapsed = container.dataset?.stmUsCollapsed === '1' ? '0' : '1';
+          if (container.dataset) {
+            container.dataset.stmUsCollapsed = nextCollapsed;
+          }
+          header.setAttribute?.('aria-expanded', nextCollapsed === '1' ? 'false' : 'true');
+        };
+        header.addEventListener?.('click', handler);
+        userSettingsFoldBindings.set(header, { container, handler, caretEl });
+      }
+    }
+  }
+
   function syncNow() {
     syncRaf = 0;
     const doc = root?.document;
@@ -582,6 +797,8 @@ export function createExtensionsTidy({
       attachWandObserver(wandMenu);
       applyWandMenuTidy(doc, s);
     }
+
+    syncUserSettingsFold(doc, s);
 
     const col1 = doc.getElementById?.('extensions_settings') || null;
     const col2 = doc.getElementById?.('extensions_settings2') || null;
@@ -792,6 +1009,7 @@ export function createExtensionsTidy({
     isMutating = true;
     try {
       applyWandMenuTidy(doc, { shellEnabled: false });
+      restoreUserSettingsFold(doc);
       restoreTidiedLayout(doc);
       heroCardEl?.remove?.();
       doc?.getElementById?.('stm-ext-hero-card')?.remove?.();

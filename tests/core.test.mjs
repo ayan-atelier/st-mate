@@ -78,6 +78,7 @@ import {
   inspectStationSecretStatus,
   isLegacySecretsMap,
   isTemperatureUnsupportedModel,
+  maskSecretValueDisplay,
   mergeImportedStations,
   needsV1Suffix,
   readSecretsMap,
@@ -13525,7 +13526,7 @@ test('extensions-tidy custom fold/pin & settings dual-tab: 魔法棒与拼图扩
     const extTidy = createExtensionsTidy({
       root: { document: doc },
       store,
-      stmVersion: '0.9.31',
+      stmVersion: '0.9.32',
     });
     extTidy.sync();
 
@@ -13549,7 +13550,7 @@ test('extensions-tidy custom fold/pin & settings dual-tab: 魔法棒与拼图扩
     const dialog = createSettingsDialog({
       getContext: () => ctx,
       store,
-      stmVersion: '0.9.31',
+      stmVersion: '0.9.32',
     });
     dialog.open('tidy');
     const dlgEl = doc.getElementById('stm-settings-dialog');
@@ -14370,4 +14371,167 @@ test('v0.9.31 preset extra generation params & group folder flex-shrink guard: �
     globalThis.document = prevDoc;
     globalThis.window = prevWin;
   }
+});
+
+test('v0.9.32 secret masking, user-settings collapsible sections, floor bar order & turbo stitched-bubble compat', () => {
+  // 1. TauriTavern / allowKeysExposure 明文密钥强制脱敏
+  const rawKey = 'sk-proj-9f8e7d6c5b4a3210fedcba9876543210abcdefghij';
+  assert.equal(maskSecretValueDisplay(rawKey), 'sk-p…ghij', '超长明文 API Key 应强制脱敏为前 4 后 4');
+  assert.equal(maskSecretValueDisplay('sk-a...1234'), 'sk-a...1234', '酒馆标准短掩码应原样保留');
+  assert.equal(maskSecretValueDisplay('***3Ss'), '***3Ss');
+  assert.equal(maskSecretValueDisplay('{"type":"service_account","private_key":"-----BEGIN"}'), 'JSON 凭据');
+
+  const stationBound = normalizeApiStation({
+    id: 'st_tt_bound',
+    source: 'openai',
+    url: 'https://odyfree.spinsnow.fun/v1',
+    secretId: 'sec_1',
+    secretLabel: rawKey,
+  });
+  const boundStatus = inspectStationSecretStatus(stationBound, {
+    api_key_openai: [{ id: 'sec_1', active: true, label: rawKey, value: rawKey }],
+  });
+  assert.equal(boundStatus.maskedValue, 'sk-p…ghij');
+  assert.equal(boundStatus.statusText.includes(rawKey), false, 'statusText 严禁暴露完整明文密钥');
+  const compactSummary = formatStationCompactSummary(stationBound, boundStatus);
+  assert.equal(compactSummary.includes(rawKey), false, '站子紧凑摘要严禁暴露完整明文密钥');
+  assert.ok(compactSummary.includes('密钥 sk-p…ghij'), '站子紧凑摘要应展示脱敏后的短掩码');
+
+  const stationFallback = normalizeApiStation({
+    id: 'st_tt_fb',
+    source: 'custom',
+    url: 'https://proxy.example.com/v1',
+  });
+  const fallbackStatus = inspectStationSecretStatus(stationFallback, {
+    api_key_custom: [{ id: 'sec_fb', active: true, label: '', value: rawKey }],
+  });
+  assert.equal(fallbackStatus.maskedValue, 'sk-p…ghij');
+  assert.equal(fallbackStatus.statusText.includes(rawKey), false);
+  assert.ok(fallbackStatus.statusText.includes('sk-p…ghij'));
+
+  // 2. 酒馆原生「用户设置」长区块可折叠小三角 + 搜索自动展开 + 关闭恢复原样
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const { doc, win } = createMiniDomHarness();
+  globalThis.document = doc;
+  globalThis.window = win;
+
+  try {
+    const userBlock = doc.createElement('div');
+    userBlock.id = 'user-settings-block';
+
+    const searchInput = doc.createElement('textarea');
+    searchInput.id = 'settingsSearch';
+    searchInput.value = '';
+    userBlock.append(searchInput);
+
+    const uiThemeBlock = doc.createElement('div');
+    uiThemeBlock.id = 'UI-Theme-Block';
+    const uiPresetsBlock = doc.createElement('div');
+    uiPresetsBlock.id = 'UI-presets-block';
+    const uiH4 = doc.createElement('h4');
+    uiH4.className = 'title_restorable';
+    const uiTitleSpan = doc.createElement('span');
+    uiTitleSpan.textContent = 'UI 主题';
+    const uiImportBtn = doc.createElement('div');
+    uiImportBtn.className = 'menu_button';
+    uiH4.append(uiTitleSpan, uiImportBtn);
+    uiPresetsBlock.append(uiH4, doc.createElement('div'));
+    uiThemeBlock.append(uiPresetsBlock, doc.createElement('div'));
+
+    const miscBlock = doc.createElement('div');
+    miscBlock.setAttribute('name', 'MiscellaneousToggles');
+    const miscH4 = doc.createElement('h4');
+    miscH4.textContent = '杂项';
+    const customCssBlock = doc.createElement('div');
+    customCssBlock.id = 'CustomCSS-block';
+    const cssH4 = doc.createElement('h4');
+    cssH4.className = 'title_restorable';
+    const cssTitleSpan = doc.createElement('span');
+    cssTitleSpan.textContent = '自定义 CSS';
+    const cssMaxBtn = doc.createElement('i');
+    cssMaxBtn.className = 'editor_maximize right_menu_button';
+    cssH4.append(cssTitleSpan, cssMaxBtn);
+    const cssBody = doc.createElement('div');
+    cssBody.id = 'CustomCSS-textAreaBlock';
+    customCssBlock.append(cssH4, cssBody);
+    miscBlock.append(miscH4, doc.createElement('label'), customCssBlock);
+
+    const chatHandlingBlock = doc.createElement('div');
+    chatHandlingBlock.setAttribute('name', 'ChatMessageHandlingToggles');
+    const chatH4 = doc.createElement('h4');
+    chatH4.textContent = '聊天/消息处理';
+    chatHandlingBlock.append(chatH4, doc.createElement('div'));
+
+    userBlock.append(uiThemeBlock, miscBlock, chatHandlingBlock);
+    doc.body.append(userBlock);
+
+    const ctx = {
+      extensionSettings: {
+        st_mate: { shellEnabled: true, tidy: { enabled: true, foldUserSettings: true } },
+      },
+      saveSettingsDebounced() {},
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+    assert.equal(store.get().tidy.foldUserSettings, true, 'foldUserSettings 应默认开启');
+
+    const tidy = createExtensionsTidy({ root: { ...win, document: doc }, store });
+    tidy.sync();
+
+    assert.equal(uiThemeBlock.dataset.stmUsFold, '1');
+    assert.equal(uiThemeBlock.dataset.stmUsCollapsed, '0', 'UI 主题默认展开方便切主题');
+    assert.equal(customCssBlock.dataset.stmUsCollapsed, '1', '自定义 CSS 默认折叠防误触');
+    assert.equal(miscBlock.dataset.stmUsCollapsed, '1', '杂项默认折叠');
+    assert.equal(chatHandlingBlock.dataset.stmUsCollapsed, '1', '聊天/消息处理默认折叠');
+    assert.ok(cssH4.querySelector('.stm-us-caret'), '折叠标题应注入细线小三角');
+
+    // 点击全屏放大按钮或导入按钮不得误触发折叠切换
+    cssH4.dispatchEvent({ type: 'click', target: cssMaxBtn });
+    assert.equal(customCssBlock.dataset.stmUsCollapsed, '1', '点击 editor_maximize 不得误展开/折叠');
+    uiH4.dispatchEvent({ type: 'click', target: uiImportBtn });
+    assert.equal(uiThemeBlock.dataset.stmUsCollapsed, '0', '点击原生导入按钮不得误折叠');
+
+    // 点击标题文字可正常切换展开/折叠
+    cssH4.dispatchEvent({ type: 'click', target: cssTitleSpan });
+    assert.equal(customCssBlock.dataset.stmUsCollapsed, '0', '点击「自定义 CSS」标题应展开代码框');
+    assert.equal(cssH4.getAttribute('aria-expanded'), 'true');
+    uiH4.dispatchEvent({ type: 'click', target: uiTitleSpan });
+    assert.equal(uiThemeBlock.dataset.stmUsCollapsed, '1', '点击「UI 主题」标题应可按需收起');
+
+    // 输入搜索词自动标记搜索态全展开，清空后还原
+    searchInput.value = 'css';
+    searchInput.dispatchEvent({ type: 'input', target: searchInput });
+    assert.equal(userBlock.dataset.stmUsSearching, '1');
+    searchInput.value = '';
+    searchInput.dispatchEvent({ type: 'input', target: searchInput });
+    assert.equal(userBlock.dataset.stmUsSearching, undefined);
+
+    // 关闭开关应 100% 无痕清除小三角与属性
+    store.update({ tidy: { foldUserSettings: false } });
+    tidy.sync();
+    assert.equal(customCssBlock.dataset.stmUsFold, undefined);
+    assert.equal(customCssBlock.dataset.stmUsCollapsed, undefined);
+    assert.equal(cssH4.querySelector('.stm-us-caret'), null);
+
+    tidy.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+
+  // 3. CSS 回归校验：楼层操作条 order: 999 置底 + 流畅渲染引擎取消 layout containment 护航拼接气泡 + API 面板横向防撑破
+  const cssText = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../style.css'), 'utf8');
+  const floorBarBlock = cssText.slice(cssText.indexOf('.stm-floor-bar {'), cssText.indexOf('.stm-floor-bar[hidden]'));
+  assert.ok(floorBarBlock.includes('order: 999 !important'), '.stm-floor-bar 必须声明 order: 999 !important 防止被主题 flex order 顶到楼层顶部');
+  const floorEditBlock = cssText.slice(cssText.indexOf('.stm-floor-edit-bar {'), cssText.indexOf('.stm-floor-edit-bar[hidden]'));
+  assert.ok(floorEditBlock.includes('order: 999 !important'), '.stm-floor-edit-bar 必须声明 order: 999 !important');
+  const turboMesBlock = cssText.slice(
+    cssText.indexOf('body.stm-turbo-active #chat > .mes {'),
+    cssText.indexOf('body.stm-turbo-active #chat > .mes.stm-mes-hibernate'),
+  );
+  assert.equal(turboMesBlock.includes('contain: layout'), false, '流畅渲染引擎不得对 .mes 施加 layout containment，以免干扰拼接气泡美化');
+  assert.ok(turboMesBlock.includes('contain: style;'));
+  const apiBodyBlock = cssText.slice(cssText.indexOf('.stm-api-dock-body {'), cssText.indexOf('.stm-api-empty {'));
+  assert.ok(apiBodyBlock.includes('overflow-x: hidden'), '.stm-api-dock-body 必须限制横向溢出');
 });

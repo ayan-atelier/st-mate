@@ -1063,13 +1063,14 @@ body.stm-reader-justify #chat > .mes:not(.smallSysMes) .mes_text p:not([align]):
   background: rgba(248, 246, 242, var(--stm-backdrop-dim, 0.58));
 }
 
-/* 隐形流畅渲染引擎 (stm-turbo-active / stm-turbo-mobile) */
+/* 隐形流畅渲染引擎 (stm-turbo-active / stm-turbo-mobile)
+   仅启用 style containment，不启用 layout containment，避免干扰多层拼接气泡美化（::before / repeat-y / ::after）的层叠上下文与越界贴纸 */
 body.stm-turbo-active #chat > .mes {
-  contain: layout style;
+  contain: style;
 }
 
 body.stm-turbo-active #form_sheld {
-  contain: layout style;
+  contain: style;
 }
 
 body.stm-turbo-active #chat > .mes.stm-mes-hibernate:not(.last_mes):not(.selected):not(:has(textarea)) {
@@ -4856,6 +4857,7 @@ body.stm-shell-active.stm-pure-reading .stm-api-dock {
 
 .stm-api-dock-body {
   gap: 11px;
+  overflow-x: hidden;
 }
 
 .stm-api-empty {
@@ -5173,6 +5175,8 @@ body.stm-shell-active.stm-pure-reading .stm-api-dock {
   flex-direction: column;
   align-items: stretch;
   gap: 6px;
+  min-width: 0;
+  max-width: 100%;
   padding: 7px 10px;
   border-radius: 8px;
   border: 1px solid var(--stm-border);
@@ -5183,6 +5187,7 @@ body.stm-shell-active.stm-pure-reading .stm-api-dock {
   font-size: 11.5px;
   color: var(--stm-muted);
   min-width: 0;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -5388,6 +5393,7 @@ body.stm-shell-active.stm-pure-reading .stm-api-dock {
   font-size: 11.5px;
   color: var(--stm-muted);
   min-width: 0;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -11088,6 +11094,7 @@ body.stm-floor-actions-bottom #chat .mes_block > textarea.edit_textarea {
   justify-content: flex-end;
   gap: 8px;
   width: 100%;
+  order: 999 !important;
   grid-row: 7;
   grid-column: 1 / -1;
   margin-top: 6px;
@@ -11211,6 +11218,7 @@ html body.stm-floor-actions-bottom #chat#chat > .mes[data-stm-subgrid-floor="1"]
   flex-direction: column;
   gap: 6px;
   width: 100%;
+  order: 999 !important;
   grid-row: 7;
   grid-column: 1 / -1;
   margin-top: 8px;
@@ -12321,4 +12329,45 @@ html[data-stm-ui-scale] .stm-dialog > .stm-dialog-body {
 
 .stm-effort-pills {
   gap: 5px;
+}
+
+/* 酒馆原生「用户设置」长区块可折叠小三角（纯属性显隐、零 DOM 挪移，搜索时自动全展开，关闭开关 100% 恢复原样） */
+body.stm-shell-active #user-settings-block [data-stm-us-fold-head="1"] {
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+body.stm-shell-active #user-settings-block [data-stm-us-fold-head="1"] > .stm-us-caret {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  margin-right: 5px;
+  vertical-align: -2px;
+  flex-shrink: 0;
+  opacity: 0.72;
+  transform: rotate(0deg);
+  transition: transform 0.14s ease, opacity 0.14s ease;
+}
+
+body.stm-shell-active #user-settings-block [data-stm-us-fold-head="1"] > .stm-us-caret svg {
+  width: 12px;
+  height: 12px;
+}
+
+body.stm-shell-active #user-settings-block [data-stm-us-fold-head="1"].title_restorable > .stm-us-caret + span {
+  margin-right: auto;
+}
+
+body.stm-shell-active #user-settings-block:not([data-stm-us-searching="1"]) [data-stm-us-fold="1"][data-stm-us-collapsed="1"] > [data-stm-us-fold-head="1"] > .stm-us-caret,
+body.stm-shell-active #user-settings-block:not([data-stm-us-searching="1"]) #UI-Theme-Block[data-stm-us-fold="1"][data-stm-us-collapsed="1"] > #UI-presets-block > [data-stm-us-fold-head="1"] > .stm-us-caret {
+  transform: rotate(-90deg);
+}
+
+body.stm-shell-active #user-settings-block:not([data-stm-us-searching="1"]) #UI-Theme-Block[data-stm-us-fold="1"][data-stm-us-collapsed="1"] > #UI-presets-block > :not(h4),
+body.stm-shell-active #user-settings-block:not([data-stm-us-searching="1"]) #UI-Theme-Block[data-stm-us-fold="1"][data-stm-us-collapsed="1"] > :not(#UI-presets-block):not(#CustomCSS-block),
+body.stm-shell-active #user-settings-block:not([data-stm-us-searching="1"]) [data-stm-us-fold="1"][data-stm-us-collapsed="1"]:not(#UI-Theme-Block) > :not(h4):not(#CustomCSS-block) {
+  display: none !important;
 }

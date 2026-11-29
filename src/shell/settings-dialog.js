@@ -14,14 +14,14 @@ import {
   getActiveHostThemeName,
   importOrActivateYantaiPreset,
   isMoonNoteThemeName,
-} from '../core/companion-kit.js?v=0.9.31';
-import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.31';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.31';
-import { NATIVE_TOPBAR_DRAWER_ITEMS } from '../core/schema.js?v=0.9.31';
-import { createVersionManager } from '../core/version-manager.js?v=0.9.31';
-import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.31';
-import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.31';
-import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.31';
+} from '../core/companion-kit.js?v=0.9.32';
+import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.32';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.32';
+import { NATIVE_TOPBAR_DRAWER_ITEMS } from '../core/schema.js?v=0.9.32';
+import { createVersionManager } from '../core/version-manager.js?v=0.9.32';
+import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.32';
+import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.32';
+import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.32';
 
 const TABS = Object.freeze([
   { id: 'modules', icon: 'spark', label: '扩展功能' },
@@ -144,7 +144,7 @@ export function createSettingsDialog({
   moduleBridge,
   suiteCoordinator = null,
   versionManager = null,
-  stmVersion = '0.9.31',
+  stmVersion = '0.9.32',
   onToggleShell,
   onForcePruneTurbo = null,
   onOpenWelcomeGuide = null,
@@ -1175,6 +1175,16 @@ export function createSettingsDialog({
         checked: Boolean(tidyState.tidyExtensionsPanel),
         onChange: val => {
           updateStoreFromDialog({ tidy: { tidyExtensionsPanel: val } });
+        },
+      }),
+      makeSwitchRow({
+        helpKey: 'tidy_sub_user_settings',
+        icon: 'fold',
+        title: '折叠「用户设置」自定义 CSS 等长区块',
+        desc: '为酒馆「用户设置」里的 UI 主题、自定义 CSS、角色处理、杂项与聊天设置加上折叠小三角，默认收起「自定义 CSS」代码框防手机误触；输入搜索词时自动展开，关闭即恢复原样。',
+        checked: tidyState.foldUserSettings !== false,
+        onChange: val => {
+          updateStoreFromDialog({ tidy: { foldUserSettings: val } });
         },
       }),
     );
