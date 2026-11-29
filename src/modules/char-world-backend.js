@@ -8,8 +8,8 @@
  * 5. 人话蓝绿灯切换、中英文逗号关键词解析、条目增删改搜与 300ms 锁死 `{ bookName, dataSnapshot }` 防串书自动落盘队列。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.26';
-import { saveExportBlob } from '../core/file-saver.js?v=0.9.26';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.27';
+import { saveExportBlob } from '../core/file-saver.js?v=0.9.27';
 import {
   captureCurrentPresetSnapshot,
   getEntityBindingKey,
@@ -19,7 +19,7 @@ import {
   saveHostPreset,
   syncHostPromptManagerAndSettings,
   togglePromptEntryEnabled,
-} from './preset-backend.js?v=0.9.26';
+} from './preset-backend.js?v=0.9.27';
 
 export const WORLD_INFO_AUTO_SAVE_MS = 300;
 export const CHAR_PROFILE_AUTO_SAVE_MS = 350;
@@ -3487,7 +3487,274 @@ export function deleteWorldInfoBookEntry(bookData, uid) {
 }
 
 // =============================================================================
-// 世界书条目极简分组（存放在 `bookData.extensions.stmEntryGroups`，绝不篡改原生 `entry.group` 互斥包含组）
+// 兼容「预设转移工具 (Preset Transfer)」世界书书本层级分组
+// 优先读取 extensionSettings.presetTransfer.worldbookGroupingState，兜底读取 localStorage
+// =============================================================================
+
+const PT_WORLDBOOK_GROUPS_STORAGE_KEY = 'preset-transfer-worldbook-batch-groups-v1';
+const PT_LEGACY_BOUND_TITLE = '已绑定角色';
+const PT_LEGACY_UNBOUND_TITLE = '未绑定角色';
+
+function parsePtOrderToken(raw) {
+  const token = String(raw ?? '').trim();
+  if (!token || token === '__ungrouped__') return { type: 'empty', value: '' };
+  if (token.startsWith('g:')) return { type: 'group', value: token.slice(2).trim() };
+  if (token.startsWith('w:')) return { type: 'item', value: token.slice(2).trim() };
+  return { type: 'legacy_group', value: token };
+}
+
+function collectCharacterLinkedWorldbookSet(ctx) {
+  const bound = new Set();
+  if (!ctx || typeof ctx !== 'object') return bound;
+
+  const ptNode = ctx.extensionSettings?.presetTransfer || ctx.extension_settings?.presetTransfer;
+  const cachedByAvatar = ptNode?.worldbookCharacterWorldCache?.byAvatar;
+  if (cachedByAvatar && typeof cachedByAvatar === 'object') {
+    for (const val of Object.values(cachedByAvatar)) {
+      const name = String(val ?? '').trim();
+      if (name) bound.add(name);
+    }
+  }
+
+  const chars = Array.isArray(ctx.characters) ? ctx.characters : [];
+  for (const ch of chars) {
+    const w = String(ch?.data?.extensions?.world ?? ch?.extensions?.world ?? '').trim();
+    if (w) bound.add(w);
+  }
+
+  const wiExt = ctx.extensionSettings?.world_info || ctx.extension_settings?.world_info;
+  const charLore = Array.isArray(wiExt?.charLore) ? wiExt.charLore : [];
+  for (const item of charLore) {
+    const extras = Array.isArray(item?.extraBooks) ? item.extraBooks : [];
+    for (const b of extras) {
+      const name = String(b ?? '').trim();
+      if (name) bound.add(name);
+    }
+  }
+
+  return bound;
+}
+
+/**
+ * 读取并解析「预设转移工具 (Preset Transfer)」的世界书书本分组状态（v4 flat 交错顺序 + v3 binding 兼容 + 自动绑定/未绑定动态组）。
+ * 未检测到预设转移工具分组数据时返回 `{ available: false, items: [], groups: [] }`，绝不干扰非用户。
+ */
+export function readPresetTransferWorldbookGroups({
+  getContext,
+  worldNames = [],
+  storage = null,
+} = {}) {
+  const empty = { available: false, items: [], groups: [], source: 'none' };
+  const cleanWorldNames = (Array.isArray(worldNames) ? worldNames : [])
+    .map(n => String(n ?? '').trim())
+    .filter(Boolean);
+  if (cleanWorldNames.length === 0) return empty;
+
+  const ctx = typeof getContext === 'function' ? getContext() : null;
+  let rawState = null;
+
+  try {
+    const ptNode = ctx?.extensionSettings?.presetTransfer || ctx?.extension_settings?.presetTransfer;
+    const shared = ptNode?.worldbookGroupingState ?? null;
+    if (typeof shared === 'string' && shared.trim()) {
+      rawState = JSON.parse(shared);
+    } else if (shared && typeof shared === 'object') {
+      rawState = shared;
+    }
+  } catch {
+    rawState = null;
+  }
+
+  if (!rawState) {
+    try {
+      const storeObj =
+        storage || (typeof globalThis.localStorage !== 'undefined' ? globalThis.localStorage : null);
+      const rawStr = storeObj?.getItem?.(PT_WORLDBOOK_GROUPS_STORAGE_KEY);
+      if (rawStr && typeof rawStr === 'string') {
+        rawState = JSON.parse(rawStr);
+      }
+    } catch {
+      rawState = null;
+    }
+  }
+
+  if (!rawState || typeof rawState !== 'object') {
+    return empty;
+  }
+
+  const worldSet = new Set(cleanWorldNames);
+  const boundSet = collectCharacterLinkedWorldbookSet(ctx);
+
+  const prefs = rawState.prefs && typeof rawState.prefs === 'object' ? rawState.prefs : {};
+  const titles = prefs.titles && typeof prefs.titles === 'object' ? prefs.titles : {};
+  const enabled = prefs.enabled && typeof prefs.enabled === 'object' ? prefs.enabled : {};
+
+  const boundTitle = String(titles.bound ?? '').trim() || PT_LEGACY_BOUND_TITLE;
+  const unboundTitle = String(titles.unbound ?? '').trim() || PT_LEGACY_UNBOUND_TITLE;
+  const legacyMode = prefs.mode === 'flat' ? 'flat' : 'binding';
+  const boundEnabled =
+    typeof enabled.bound === 'boolean' ? enabled.bound : legacyMode !== 'flat';
+  const unboundEnabled =
+    typeof enabled.unbound === 'boolean' ? enabled.unbound : legacyMode !== 'flat';
+
+  const autoGroupNames = new Set(
+    [boundTitle, unboundTitle, PT_LEGACY_BOUND_TITLE, PT_LEGACY_UNBOUND_TITLE].filter(Boolean),
+  );
+  const boundGroupNames = new Set([boundTitle, PT_LEGACY_BOUND_TITLE].filter(Boolean));
+  const unboundGroupNames = new Set([unboundTitle, PT_LEGACY_UNBOUND_TITLE].filter(Boolean));
+
+  const normalizeAutoGroupName = rawName => {
+    const name = String(rawName ?? '').trim();
+    if (!name) return '';
+    if (!autoGroupNames.has(name)) return name;
+    if (boundGroupNames.has(name)) return boundTitle;
+    if (unboundGroupNames.has(name)) return unboundTitle;
+    return name;
+  };
+
+  // 合并 v4 flat 分组（优先）与 v3 legacy binding 分组（兜底）
+  const flatBucket =
+    rawState.flat && typeof rawState.flat === 'object' ? rawState.flat : { order: [], groups: {} };
+  const flatGroups =
+    flatBucket.groups && typeof flatBucket.groups === 'object' ? flatBucket.groups : {};
+  const rawBucketGroups = { ...flatGroups };
+  const rawBucketOrder = Array.isArray(flatBucket.order) ? [...flatBucket.order] : [];
+
+  const legacyBinding =
+    rawState.binding && typeof rawState.binding === 'object' ? rawState.binding : null;
+  if (Object.keys(rawBucketGroups).length === 0 && legacyBinding) {
+    for (const subKey of ['bound', 'unbound']) {
+      const sub = legacyBinding[subKey];
+      if (!sub || typeof sub !== 'object') continue;
+      for (const [gName, members] of Object.entries(sub.groups || {})) {
+        if (!rawBucketGroups[gName]) rawBucketGroups[gName] = members;
+      }
+      if (Array.isArray(sub.order)) {
+        rawBucketOrder.push(...sub.order);
+      }
+    }
+  }
+
+  const normalizedGroups = {};
+  const manualGroupedNames = new Set();
+
+  for (const [rawName, members] of Object.entries(rawBucketGroups)) {
+    const groupName = String(rawName ?? '').trim();
+    if (!groupName || autoGroupNames.has(groupName)) continue;
+    const seen = new Set();
+    const filtered = (Array.isArray(members) ? members : [])
+      .map(x => String(x ?? '').trim())
+      .filter(x => {
+        if (!x || seen.has(x) || !worldSet.has(x) || manualGroupedNames.has(x)) return false;
+        seen.add(x);
+        return true;
+      });
+    if (filtered.length === 0) continue;
+    normalizedGroups[groupName] = filtered;
+    for (const n of filtered) manualGroupedNames.add(n);
+  }
+
+  const buildAutoMembers = (isBound, isEnabled) => {
+    if (!isEnabled) return [];
+    const candidateGroupNames = isBound
+      ? [boundTitle, PT_LEGACY_BOUND_TITLE, PT_LEGACY_UNBOUND_TITLE, unboundTitle]
+      : [unboundTitle, PT_LEGACY_UNBOUND_TITLE, PT_LEGACY_BOUND_TITLE, boundTitle];
+    const merged = [];
+    const seen = new Set();
+
+    for (const gName of candidateGroupNames) {
+      const members = rawBucketGroups[gName];
+      if (!Array.isArray(members)) continue;
+      for (const raw of members) {
+        const name = String(raw ?? '').trim();
+        if (!name || seen.has(name) || !worldSet.has(name) || manualGroupedNames.has(name)) continue;
+        if (boundSet.has(name) !== isBound) continue;
+        seen.add(name);
+        merged.push(name);
+      }
+    }
+    for (const name of cleanWorldNames) {
+      if (seen.has(name) || manualGroupedNames.has(name)) continue;
+      if (boundSet.has(name) !== isBound) continue;
+      seen.add(name);
+      merged.push(name);
+    }
+    return merged;
+  };
+
+  const unboundAutoMembers = buildAutoMembers(false, unboundEnabled);
+  const boundAutoMembers = buildAutoMembers(true, boundEnabled);
+  if (unboundAutoMembers.length > 0) normalizedGroups[unboundTitle] = unboundAutoMembers;
+  if (boundAutoMembers.length > 0) normalizedGroups[boundTitle] = boundAutoMembers;
+
+  const groupedNames = new Set();
+  for (const members of Object.values(normalizedGroups)) {
+    for (const n of members) groupedNames.add(n);
+  }
+  const ungroupedNames = cleanWorldNames.filter(n => !groupedNames.has(n));
+
+  const renderedGroups = new Set();
+  const renderedItems = new Set();
+  const items = [];
+
+  for (const rawTok of rawBucketOrder) {
+    const parsed = parsePtOrderToken(rawTok);
+    if (parsed.type === 'group' || parsed.type === 'legacy_group') {
+      const groupName = normalizeAutoGroupName(parsed.value);
+      const members = normalizedGroups[groupName];
+      if (!groupName || !members?.length || renderedGroups.has(groupName)) continue;
+      renderedGroups.add(groupName);
+      items.push({
+        type: 'group',
+        key: groupName,
+        name: groupName,
+        books: members,
+        isAuto: autoGroupNames.has(groupName),
+      });
+    } else if (parsed.type === 'item') {
+      const bookName = parsed.value;
+      if (!bookName || renderedItems.has(bookName) || groupedNames.has(bookName) || !worldSet.has(bookName)) {
+        continue;
+      }
+      renderedItems.add(bookName);
+      items.push({ type: 'book', name: bookName });
+    }
+  }
+
+  for (const groupName of Object.keys(normalizedGroups)) {
+    if (renderedGroups.has(groupName)) continue;
+    renderedGroups.add(groupName);
+    items.push({
+      type: 'group',
+      key: groupName,
+      name: groupName,
+      books: normalizedGroups[groupName],
+      isAuto: autoGroupNames.has(groupName),
+    });
+  }
+
+  for (const bookName of ungroupedNames) {
+    if (renderedItems.has(bookName)) continue;
+    renderedItems.add(bookName);
+    items.push({ type: 'book', name: bookName });
+  }
+
+  const groups = items.filter(it => it.type === 'group');
+  if (groups.length === 0) {
+    return empty;
+  }
+
+  return {
+    available: true,
+    items,
+    groups,
+    source: 'presetTransfer',
+  };
+}
+
+// =============================================================================
+// 世界书条目极简分组（存放在 `bookData.extensions.stmEntryGroups`，绝不篡改原生 `entry.group` 互斥包含组；
+// 并自动兼容读取「预设转移工具」写入的 `bookData.extensions.presetTransfer.worldbookEntryGrouping`）
 // =============================================================================
 
 function normalizeWorldInfoEntryGroupState(rawState, validUids = null) {
@@ -3521,19 +3788,105 @@ function normalizeWorldInfoEntryGroupState(rawState, validUids = null) {
   return { groups, entries };
 }
 
+function parsePresetTransferWorldEntryGroups(rawList, orderedUids = []) {
+  const list = Array.isArray(rawList) ? rawList : rawList && typeof rawList === 'object' ? [rawList] : [];
+  if (list.length === 0 || !Array.isArray(orderedUids) || orderedUids.length === 0) {
+    return null;
+  }
+
+  const uidIndex = new Map();
+  orderedUids.forEach((uid, idx) => uidIndex.set(String(uid), idx));
+
+  const resolvedGroups = [];
+  const entries = {};
+  const seenIds = new Set();
+
+  for (let i = 0; i < list.length; i += 1) {
+    const raw = list[i];
+    if (!raw || typeof raw !== 'object') continue;
+
+    let startUid = raw.startUid != null ? String(raw.startUid).trim() : '';
+    let endUid = raw.endUid != null ? String(raw.endUid).trim() : '';
+    if ((!startUid || !endUid) && typeof raw.startIndex === 'number' && typeof raw.endIndex === 'number') {
+      startUid = orderedUids[raw.startIndex] != null ? String(orderedUids[raw.startIndex]) : '';
+      endUid = orderedUids[raw.endIndex] != null ? String(orderedUids[raw.endIndex]) : '';
+    }
+    if (!startUid || !endUid) continue;
+
+    const sIdx = uidIndex.get(startUid);
+    const eIdx = uidIndex.get(endUid);
+    if (sIdx === undefined || eIdx === undefined) continue;
+
+    const start = Math.min(sIdx, eIdx);
+    const end = Math.max(sIdx, eIdx);
+    const memberUids = orderedUids.slice(start, end + 1);
+    if (memberUids.length === 0) continue;
+
+    let id = String(raw.id || '').trim() || `pt_wi_eg_${i}`;
+    while (seenIds.has(id)) id = `${id}_${i}`;
+    seenIds.add(id);
+
+    const name = String(raw.name || raw.groupName || '分组').trim().slice(0, 60) || '分组';
+    resolvedGroups.push({
+      id,
+      name,
+      order: start,
+      collapsed: true,
+      rawIndex: i,
+    });
+    for (const uid of memberUids) {
+      entries[String(uid)] = { groupId: id };
+    }
+  }
+
+  if (resolvedGroups.length === 0) return null;
+
+  // 若存在区间重叠，遵循后覆盖先的规则后，仅保留仍有归属条目的有效组并按世界书真实顺序排序
+  const usedGroupIds = new Set(Object.values(entries).map(meta => meta.groupId));
+  const groups = resolvedGroups
+    .filter(g => usedGroupIds.has(g.id))
+    .sort((a, b) => a.order - b.order)
+    .map((g, idx) => ({
+      id: g.id,
+      name: g.name,
+      order: idx,
+      collapsed: g.collapsed,
+      rawIndex: g.rawIndex,
+    }));
+
+  if (groups.length === 0) return null;
+  return { groups, entries, source: 'presetTransfer' };
+}
+
 export function readWorldInfoEntryGroups(bookData) {
-  const validUids = new Set(
-    readWorldInfoEntries(bookData).entries.map(item => String(item.uid)),
-  );
-  const raw =
-    bookData?.extensions?.stmEntryGroups ??
+  const orderedUids = readWorldInfoEntries(bookData).entries.map(item => String(item.uid));
+  const validUids = new Set(orderedUids);
+
+  const stmRaw = bookData?.extensions?.stmEntryGroups ?? null;
+  if (stmRaw && typeof stmRaw === 'object') {
+    const norm = normalizeWorldInfoEntryGroupState(stmRaw, validUids);
+    if (norm.groups.length > 0) {
+      return { ...norm, source: 'stm' };
+    }
+  }
+
+  const ptRaw = bookData?.extensions?.presetTransfer?.worldbookEntryGrouping ?? null;
+  if (ptRaw) {
+    const parsedPt = parsePresetTransferWorldEntryGroups(ptRaw, orderedUids);
+    if (parsedPt && parsedPt.groups.length > 0) {
+      return parsedPt;
+    }
+  }
+
+  const legacyRaw =
     bookData?.extensions?.baibaiToolkit?.worldInfoEntryGroups ??
     bookData?.extensions?.entryGroups ??
     null;
-  if (!raw || typeof raw !== 'object') {
-    return { groups: [], entries: {} };
+  if (!legacyRaw || typeof legacyRaw !== 'object') {
+    return { groups: [], entries: {}, source: 'none' };
   }
-  return normalizeWorldInfoEntryGroupState(raw, validUids);
+  const legacyNorm = normalizeWorldInfoEntryGroupState(legacyRaw, validUids);
+  return { ...legacyNorm, source: legacyNorm.groups.length > 0 ? 'legacy' : 'none' };
 }
 
 export function writeWorldInfoEntryGroups(bookData, groupState) {
@@ -3586,6 +3939,16 @@ export function renameWorldInfoEntryGroup(bookData, groupId, newName) {
   const state = readWorldInfoEntryGroups(bookData);
   const target = state.groups.find(g => g.id === groupId);
   if (!target) return { ok: false, reason: 'not_found' };
+
+  if (state.source === 'presetTransfer') {
+    const ptList = bookData?.extensions?.presetTransfer?.worldbookEntryGrouping;
+    if (Array.isArray(ptList) && typeof target.rawIndex === 'number' && ptList[target.rawIndex]) {
+      ptList[target.rawIndex].name = cleanName;
+      target.name = cleanName;
+      return { ok: true, group: target, state: readWorldInfoEntryGroups(bookData) };
+    }
+  }
+
   target.name = cleanName;
   const saved = writeWorldInfoEntryGroups(bookData, state);
   return { ok: true, group: target, state: saved };
@@ -3596,10 +3959,20 @@ export function renameWorldInfoEntryGroup(bookData, groupId, newName) {
  */
 export function deleteWorldInfoEntryGroup(bookData, groupId) {
   const state = readWorldInfoEntryGroups(bookData);
-  const nextGroups = state.groups.filter(g => g.id !== groupId);
-  if (nextGroups.length === state.groups.length) {
+  const target = state.groups.find(g => g.id === groupId);
+  if (!target) {
     return { ok: false, reason: 'not_found' };
   }
+
+  if (state.source === 'presetTransfer') {
+    const ptList = bookData?.extensions?.presetTransfer?.worldbookEntryGrouping;
+    if (Array.isArray(ptList) && typeof target.rawIndex === 'number' && ptList[target.rawIndex]) {
+      ptList.splice(target.rawIndex, 1);
+      return { ok: true, state: readWorldInfoEntryGroups(bookData) };
+    }
+  }
+
+  const nextGroups = state.groups.filter(g => g.id !== groupId);
   const nextEntries = {};
   for (const [uidKey, meta] of Object.entries(state.entries)) {
     if (meta?.groupId !== groupId) {

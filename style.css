@@ -6962,6 +6962,67 @@ body.stm-shell-active.stm-pure-reading .stm-preset-dock {
   padding-top: 2px;
 }
 
+.stm-cw-pt-lib-group {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid color-mix(in srgb, var(--stm-border) 82%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--stm-surface-soft) 55%, transparent);
+  overflow: hidden;
+}
+
+.stm-cw-pt-lib-group-head {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--stm-text);
+  width: 100%;
+  min-height: 30px;
+  padding: 5px 8px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.14s ease;
+}
+
+.stm-cw-pt-lib-group-head:hover {
+  background: color-mix(in srgb, var(--stm-accent) 9%, transparent);
+}
+
+.stm-cw-pt-lib-group.is-open .stm-cw-pt-lib-group-head .stm-entry-group-chevron {
+  transform: rotate(90deg);
+}
+
+.stm-cw-pt-lib-group-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stm-cw-pt-lib-group-count {
+  flex: 0 0 auto;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--stm-muted);
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--stm-border) 55%, transparent);
+}
+
+.stm-cw-pt-lib-group-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 6px 6px;
+  border-top: 1px dashed color-mix(in srgb, var(--stm-border) 75%, transparent);
+}
+
 .stm-prompt-card {
   display: flex;
   flex-direction: column;

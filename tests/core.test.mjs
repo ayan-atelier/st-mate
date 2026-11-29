@@ -13236,3 +13236,218 @@ test('preset prompt groups follow real prompt_order & Scheme A clean header: 按
     globalThis.window = prevWin;
   }
 });
+
+test('preset-transfer worldbook grouping compat: 兼容预设转移工具书本分组（v4 flat+自动绑定组+localStorage兜底）与书内区间条目分组', async () => {
+  const {
+    readPresetTransferWorldbookGroups,
+    readWorldInfoEntryGroups,
+    renameWorldInfoEntryGroup,
+    deleteWorldInfoEntryGroup,
+    setWorldInfoEntryGroupEnabled,
+  } = await import('../src/modules/char-world-backend.js');
+  const { createCharWorldDock } = await import('../src/modules/char-world-dock.js');
+
+  // 1. 书本层级分组：v4 flat.order 交错顺序 + 动态绑定/未绑定组 + localStorage 兜底
+  const worldNames = ['通用文风书', '单本杂记', '角色专属书', '闲置古风书', '常用世界观'];
+  const ctx = {
+    characterId: 0,
+    characters: [
+      { name: '沈怀舟', avatar: 'shz.png', data: { extensions: { world: '角色专属书' } } },
+    ],
+    extensionSettings: {
+      st_mate: { shellEnabled: true, modules: { worldBook: true, charCard: true } },
+      world_info: { globalSelect: ['通用文风书'] },
+      presetTransfer: {
+        worldbookGroupingState: {
+          version: 4,
+          prefs: {
+            titles: { bound: '已绑定角色', unbound: '未绑定角色' },
+            enabled: { bound: true, unbound: true },
+          },
+          flat: {
+            order: ['g:常用组合', 'w:单本杂记', 'g:已绑定角色', 'g:未绑定角色'],
+            groups: {
+              常用组合: ['通用文风书', '常用世界观'],
+            },
+          },
+        },
+      },
+    },
+    worldInfo: { globalSelect: ['通用文风书'] },
+    saveSettingsDebounced() {},
+  };
+
+  const parsedBooks = readPresetTransferWorldbookGroups({
+    getContext: () => ctx,
+    worldNames,
+  });
+  assert.equal(parsedBooks.available, true);
+  assert.deepEqual(
+    parsedBooks.items.map(it => (it.type === 'group' ? `g:${it.name}` : `w:${it.name}`)),
+    ['g:常用组合', 'g:已绑定角色', 'g:未绑定角色'],
+    '自动绑定与未绑定组均开启时，未手动归组的书应按绑定状态自动收入对应动态组',
+  );
+  assert.deepEqual(parsedBooks.items[0].books, ['通用文风书', '常用世界观']);
+  assert.deepEqual(parsedBooks.items[1].books, ['角色专属书']);
+  assert.deepEqual(parsedBooks.items[2].books, ['单本杂记', '闲置古风书']);
+
+  // 关闭未绑定自动组时，未归组单本严格按 flat.order（w:单本杂记）与分组交错排布
+  const ctxInterleaved = {
+    ...ctx,
+    extensionSettings: structuredClone(ctx.extensionSettings),
+  };
+  ctxInterleaved.extensionSettings.presetTransfer.worldbookGroupingState.prefs.enabled.unbound = false;
+  const interleavedBooks = readPresetTransferWorldbookGroups({
+    getContext: () => ctxInterleaved,
+    worldNames,
+  });
+  assert.deepEqual(
+    interleavedBooks.items.map(it => (it.type === 'group' ? `g:${it.name}` : `w:${it.name}`)),
+    ['g:常用组合', 'w:单本杂记', 'g:已绑定角色', 'w:闲置古风书'],
+    '关闭未绑定自动组时应按 flat.order 就地交错呈现单本世界书与分组',
+  );
+
+  // localStorage 兜底读取
+  const fallbackStore = {
+    getItem: key =>
+      key === 'preset-transfer-worldbook-batch-groups-v1'
+        ? JSON.stringify({
+            version: 4,
+            prefs: { enabled: { bound: false, unbound: false } },
+            flat: { order: ['g:收藏书架'], groups: { 收藏书架: ['单本杂记'] } },
+          })
+        : null,
+  };
+  const fallbackParsed = readPresetTransferWorldbookGroups({
+    getContext: () => ({ extensionSettings: {} }),
+    worldNames,
+    storage: fallbackStore,
+  });
+  assert.equal(fallbackParsed.available, true);
+  assert.equal(fallbackParsed.groups[0].name, '收藏书架');
+  assert.deepEqual(fallbackParsed.groups[0].books, ['单本杂记']);
+
+  // 2. 书内条目区间分组：bookData.extensions.presetTransfer.worldbookEntryGrouping
+  const ptBookData = {
+    entries: {
+      0: { uid: 0, displayIndex: 0, comment: '序言条目', key: [], content: '零号', constant: true, disable: false },
+      1: { uid: 1, displayIndex: 1, comment: '世界观一', key: ['地理'], content: '一号', constant: false, disable: false },
+      2: { uid: 2, displayIndex: 2, comment: '世界观二', key: ['历史'], content: '二号', constant: false, disable: false },
+      3: { uid: 3, displayIndex: 3, comment: '夹心未分组', key: [], content: '三号', constant: true, disable: false },
+      4: { uid: 4, displayIndex: 4, comment: '角色设定甲', key: ['甲'], content: '四号', constant: false, disable: false },
+      5: { uid: 5, displayIndex: 5, comment: '角色设定乙', key: ['乙'], content: '五号', constant: false, disable: false },
+    },
+    extensions: {
+      presetTransfer: {
+        worldbookEntryGrouping: [
+          { id: 'pt_g2', name: '人物区', startIndex: 4, endIndex: 5, mode: 'inclusive' },
+          { id: 'pt_g1', name: '世界观区', startUid: '1', endUid: '2', mode: 'inclusive' },
+        ],
+      },
+    },
+  };
+
+  const entryGroups = readWorldInfoEntryGroups(ptBookData);
+  assert.equal(entryGroups.source, 'presetTransfer');
+  assert.deepEqual(
+    entryGroups.groups.map(g => g.name),
+    ['世界观区', '人物区'],
+    '书内区间分组应同时兼容 startUid/endUid 与旧版 startIndex/endIndex，并按世界书真实顺序排序',
+  );
+  assert.equal(entryGroups.entries['1'].groupId, 'pt_g1');
+  assert.equal(entryGroups.entries['2'].groupId, 'pt_g1');
+  assert.equal(entryGroups.entries['3'], undefined);
+  assert.equal(entryGroups.entries['4'].groupId, 'pt_g2');
+  assert.equal(entryGroups.entries['5'].groupId, 'pt_g2');
+
+  // 整组总开关与改名/解散直接无损写回 presetTransfer，不篡改/不生成遮盖性的 stmEntryGroups
+  setWorldInfoEntryGroupEnabled(ptBookData, 'pt_g1', false);
+  assert.equal(ptBookData.entries[1].disable, true);
+  assert.equal(ptBookData.entries[2].disable, true);
+  assert.equal(ptBookData.extensions.stmEntryGroups, undefined, '开关 PT 组内条目绝不污染 stmEntryGroups');
+
+  renameWorldInfoEntryGroup(ptBookData, 'pt_g1', '核心世界观');
+  assert.equal(ptBookData.extensions.presetTransfer.worldbookEntryGrouping[1].name, '核心世界观');
+
+  // 3. UI 端到端渲染：快速跳选 <optgroup> + 全部书库折叠组 + 书内就地交错渲染
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const { doc } = createMiniDomHarness();
+  globalThis.document = doc;
+  globalThis.window = {
+    innerWidth: 1200,
+    innerHeight: 820,
+    document: doc,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+
+  try {
+    const wiSelect = doc.createElement('select');
+    wiSelect.id = 'world_editor_select';
+    for (const wName of worldNames) {
+      const opt = doc.createElement('option');
+      opt.value = wName;
+      opt.textContent = wName;
+      wiSelect.append(opt);
+    }
+    doc.body.append(wiSelect);
+
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+
+    ctx.loadWorldInfo = async () => ptBookData;
+    ctx.saveWorldInfo = async () => {};
+    const cwDock = createCharWorldDock({
+      getContext: () => ctx,
+      store,
+    });
+    cwDock.open('world');
+    await new Promise(r => setTimeout(r, 40));
+
+    const cwEl = doc.getElementById('stm-char-world-dock');
+    const jumpSelect = cwEl.querySelector('.stm-cw-book-jump-select');
+    const optgroups = (jumpSelect?.children || []).filter(n => n.tagName === 'OPTGROUP');
+    assert.ok(optgroups.length >= 2, '顶部快捷跳选世界书下拉应按 Preset Transfer 分组渲染 optgroup');
+
+    // 打开「全部书库」，验证预设转移分组折叠区与分组/平铺切换
+    const libBtn = cwEl
+      .querySelectorAll('button')
+      .find(b => /全部书库/.test([b.textContent, ...(b.children || []).map(c => c.textContent)].join('')));
+    assert.ok(libBtn);
+    libBtn.click();
+
+    const ptFolderHeads = cwEl.querySelectorAll('.stm-cw-pt-lib-group-head');
+    assert.equal(ptFolderHeads.length, 3, '全部书库应呈现「常用组合 / 已绑定角色 / 未绑定角色」3 个折叠分组');
+    assert.equal(cwEl.querySelectorAll('.stm-cw-pt-lib-group.is-open').length, 0, '书库折叠组默认清爽折叠');
+    ptFolderHeads[0].click();
+    assert.equal(cwEl.querySelectorAll('.stm-cw-pt-lib-group.is-open').length, 1, '点击分组头应展开组内世界书');
+
+    // 验证书内条目列表按真实顺序就地交错渲染：未分组序言 -> 世界观组 -> 夹心未分组 -> 人物组
+    const entryChildren = cwEl.querySelector('.stm-wi-entries-list')?.children || [];
+    const childKinds = entryChildren.map(node =>
+      node.classList.contains('stm-entry-group-section')
+        ? `group:${node.querySelector('.stm-entry-group-title')?.textContent}`
+        : `entry:${node.querySelector('.stm-wi-entry-title')?.textContent}`,
+    );
+    assert.deepEqual(
+      childKinds,
+      ['entry:序言条目', 'group:核心世界观', 'entry:夹心未分组', 'group:人物区'],
+      'Preset Transfer 书内条目分组应按真实顺序与未分组条目就地交错渲染',
+    );
+
+    // 点击展开 PT 书内分组不写入 stmEntryGroups
+    const firstGroupToggle = cwEl.querySelector('.stm-entry-group-toggle');
+    firstGroupToggle.click();
+    assert.equal(ptBookData.extensions.stmEntryGroups, undefined, '展开/收起 PT 书内分组仅存会话内存不污染 stmEntryGroups');
+
+    deleteWorldInfoEntryGroup(ptBookData, 'pt_g2');
+    assert.equal(ptBookData.extensions.presetTransfer.worldbookEntryGrouping.length, 1);
+
+    cwDock.destroy();
+    await new Promise(r => setTimeout(r, 15));
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});

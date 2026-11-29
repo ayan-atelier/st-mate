@@ -1,8 +1,15 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "0.9.26",
+  "latest": "0.9.27",
   "releases": [
+    {
+      "version": "0.9.27",
+      "branch": "release-0.9.27",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "全面兼容「预设转移工具 (Preset Transfer)」两层世界书分组：书本层级自动读取 extensionSettings.presetTransfer.worldbookGroupingState（及 localStorage 兜底，含自定义分组、v4 交错排序与已绑定/未绑定动态组），在伴侣世界书「全部书库」中自动呈现折叠分组视图（支持搜索自动展开与「分组视图 / 平铺视图」一键切换）并在顶部快捷跳选下拉中按分组归类；单本世界书内部同步兼容 extensions.presetTransfer.worldbookEntryGrouping 区间锚定条目分组，按真实条目顺序就地交错折叠、支持整组总开关与改名/解散双向同步，且不污染原插件数据。"
+    },
     {
       "version": "0.9.26",
       "branch": "release-0.9.26",
