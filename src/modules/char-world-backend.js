@@ -8,8 +8,8 @@
  * 5. 人话蓝绿灯切换、中英文逗号关键词解析、条目增删改搜与 300ms 锁死 `{ bookName, dataSnapshot }` 防串书自动落盘队列。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.27';
-import { saveExportBlob } from '../core/file-saver.js?v=0.9.27';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.28';
+import { saveExportBlob } from '../core/file-saver.js?v=0.9.28';
 import {
   captureCurrentPresetSnapshot,
   getEntityBindingKey,
@@ -19,7 +19,7 @@ import {
   saveHostPreset,
   syncHostPromptManagerAndSettings,
   togglePromptEntryEnabled,
-} from './preset-backend.js?v=0.9.27';
+} from './preset-backend.js?v=0.9.28';
 
 export const WORLD_INFO_AUTO_SAVE_MS = 300;
 export const CHAR_PROFILE_AUTO_SAVE_MS = 350;
@@ -3199,6 +3199,8 @@ export function readWorldInfoEntries(bookData) {
     const roleMeta = WI_DEPTH_ROLE_OPTIONS.find(r => r.value === role) || WI_DEPTH_ROLE_OPTIONS[0];
     const order = clampInt(raw.order, -9999, 99999, 100);
     const displayIndex = Number.isFinite(Number(raw.displayIndex)) ? Number(raw.displayIndex) : null;
+    const excludeRecursion = Boolean(raw.excludeRecursion);
+    const preventRecursion = Boolean(raw.preventRecursion);
 
     const triggerMode = constant ? 'constant' : vectorized ? 'vectorized' : 'keyword';
     const triggerLabel = constant
@@ -3240,6 +3242,8 @@ export function readWorldInfoEntries(bookData) {
       role,
       roleBadge: roleMeta.shortLabel,
       order,
+      excludeRecursion,
+      preventRecursion,
     });
   }
 
@@ -3258,8 +3262,12 @@ export function readWorldInfoEntries(bookData) {
   let constantCount = 0;
   let keywordCount = 0;
   let emptyKeyWarnCount = 0;
+  let bothRecursionProtectedCount = 0;
 
   for (const item of list) {
+    if (item.excludeRecursion && item.preventRecursion) {
+      bothRecursionProtectedCount += 1;
+    }
     if (item.enabled) {
       enabledCount += 1;
       if (item.constant) constantCount += 1;
@@ -3278,6 +3286,7 @@ export function readWorldInfoEntries(bookData) {
     keywordCount,
     disabledCount: list.length - enabledCount,
     emptyKeyWarnCount,
+    bothRecursionProtectedCount,
   };
 }
 
@@ -3467,8 +3476,33 @@ export function updateWorldInfoBookEntry(bookData, uid, patch = {}) {
   if (patch.disable !== undefined) {
     entry.disable = Boolean(patch.disable);
   }
+  if (patch.excludeRecursion !== undefined) {
+    entry.excludeRecursion = Boolean(patch.excludeRecursion);
+  }
+  if (patch.preventRecursion !== undefined) {
+    entry.preventRecursion = Boolean(patch.preventRecursion);
+  }
 
   return { ok: true, entry };
+}
+
+/**
+ * 批量为整本世界书的全部条目开启或关闭「双递归」（不可递归 excludeRecursion + 防止进一步递归 preventRecursion）。
+ */
+export function setAllWorldInfoEntriesDoubleRecursion(bookData, enabled) {
+  const rawEntries = bookData?.entries && typeof bookData.entries === 'object' ? bookData.entries : null;
+  if (!rawEntries) {
+    return { ok: false, enabled: Boolean(enabled), updatedCount: 0 };
+  }
+  const nextVal = Boolean(enabled);
+  let updatedCount = 0;
+  for (const entry of Object.values(rawEntries)) {
+    if (!entry || typeof entry !== 'object') continue;
+    entry.excludeRecursion = nextVal;
+    entry.preventRecursion = nextVal;
+    updatedCount += 1;
+  }
+  return { ok: true, enabled: nextVal, updatedCount };
 }
 
 /**

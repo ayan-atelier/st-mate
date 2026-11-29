@@ -6,8 +6,8 @@
  * 3. 严禁使用 display:contents 与 subtree:true 深度监听（彻底杜绝 iOS TauriTavern 多插件重排闪退），关闭开关时 100% 归位原始 DOM。
  */
 
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.27';
-import { closeAllNativeDrawers } from './host-actions.js?v=0.9.27';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.28';
+import { closeAllNativeDrawers } from './host-actions.js?v=0.9.28';
 
 export const LOW_FREQ_BUILTIN_CONTAINER_IDS = Object.freeze([
   'vectors_container',
@@ -47,13 +47,16 @@ const LOW_FREQ_SET = new Set(LOW_FREQ_BUILTIN_CONTAINER_IDS);
 function readEntryHeaderLabel(node) {
   if (!node) return '';
   if (typeof node.querySelector === 'function') {
-    const header =
-      node.querySelector('.inline-drawer-header b') ||
-      node.querySelector('.inline-drawer-header') ||
-      node.querySelector('h4') ||
-      node.querySelector('b');
-    if (header?.textContent) {
-      return String(header.textContent).trim();
+    const drawerHead = node.querySelector('.inline-drawer-header');
+    const candidates = [
+      drawerHead?.querySelector?.('b'),
+      drawerHead,
+      node.querySelector('h4'),
+      node.querySelector('b'),
+    ];
+    for (const cand of candidates) {
+      const text = String(cand?.textContent || '').trim();
+      if (text) return text;
     }
   }
   return String(node.textContent || '').trim().slice(0, 80);
@@ -99,6 +102,80 @@ export function classifyExtensionEntry(node) {
   }
 
   return { kind: 'third_party', tier: 4 };
+}
+
+/**
+ * 为拼图「扩展面板」内的单个扩展容器生成稳定持久键（优先节点 id，兜底标题文本）。
+ */
+export function getExtensionEntryKey(node) {
+  if (!node) return '';
+  const id = String(node.id || '').trim();
+  if (id) return `id:${id}`.slice(0, 120);
+  const firstNamedChild =
+    typeof node.querySelector === 'function'
+      ? node.querySelector('[id]')
+      : null;
+  const childId = String(firstNamedChild?.id || '').trim();
+  const label = readEntryHeaderLabel(node).replace(/\s+/g, ' ').trim();
+  if (label) return `label:${label}`.slice(0, 120);
+  if (childId) return `child:${childId}`.slice(0, 120);
+  return '';
+}
+
+/**
+ * 扫描拼图「扩展面板」(#extensions_settings / #extensions_settings2 及伴侣底部收纳夹) 中可逐项决定外露或收纳的扩展条目。
+ * 始终排除伴侣自身总台卡片、低频收纳夹外壳与已废弃 Extras 分割区，确保用户随时可进伴侣恢复。
+ */
+export function discoverExtensionPanelEntries(doc) {
+  const col1 = doc?.getElementById?.('extensions_settings') || null;
+  const col2 = doc?.getElementById?.('extensions_settings2') || null;
+  const lowFreqBody =
+    doc?.getElementById?.('stm-ext-lowfreq-drawer')?.querySelector?.('.stm-ext-lowfreq-body') ||
+    null;
+
+  const nodes = [];
+  const seenNodes = new Set();
+  const collectFrom = container => {
+    if (!container?.children) return;
+    for (const child of [...container.children]) {
+      if (!child || seenNodes.has(child)) continue;
+      seenNodes.add(child);
+      nodes.push(child);
+    }
+  };
+  collectFrom(col1);
+  collectFrom(col2);
+  collectFrom(lowFreqBody);
+
+  const results = [];
+  const seenKeys = new Set();
+  nodes.forEach((node, idx) => {
+    const info = classifyExtensionEntry(node);
+    if (info.kind === 'internal' || info.kind === 'ignore' || info.kind === 'deprecated_extra') {
+      return;
+    }
+    const key = getExtensionEntryKey(node);
+    if (!key || seenKeys.has(key)) return;
+    seenKeys.add(key);
+
+    const rawLabel = readEntryHeaderLabel(node).replace(/\s+/g, ' ').trim();
+    const label = (rawLabel || String(node.id || '').trim() || '未命名扩展').slice(0, 60);
+    results.push({
+      key,
+      label,
+      kind: info.kind,
+      tier: info.tier,
+      subOrder: info.subOrder ?? 999,
+      idx,
+      defaultVisible: info.kind !== 'low_freq_builtin',
+      element: node,
+    });
+  });
+
+  results.sort(
+    (a, b) => a.tier - b.tier || a.subOrder - b.subOrder || a.idx - b.idx,
+  );
+  return results;
 }
 
 /**
@@ -569,15 +646,28 @@ export function createExtensionsTidy({
         }
       }
 
+      const foldedSet = new Set(Array.isArray(s.tidy?.foldedExtensions) ? s.tidy.foldedExtensions : []);
+      const pinnedSet = new Set(Array.isArray(s.tidy?.pinnedExtensions) ? s.tidy.pinnedExtensions : []);
+
       const mainItems = [];
       const lowFreqItems = [];
       const deprecatedExtraItems = [];
+      let customFoldedCount = 0;
       candidatePool.forEach((node, idx) => {
         const info = classifyExtensionEntry(node);
         if (info.kind === 'internal' || info.kind === 'ignore') return;
         if (info.kind === 'deprecated_extra') {
           deprecatedExtraItems.push(node);
-        } else if (info.kind === 'low_freq_builtin') {
+          return;
+        }
+        const entryKey = getExtensionEntryKey(node);
+        const isDefaultLowFreq = info.kind === 'low_freq_builtin';
+        const shouldFold = isDefaultLowFreq
+          ? !(entryKey && pinnedSet.has(entryKey))
+          : Boolean(entryKey && foldedSet.has(entryKey));
+
+        if (shouldFold) {
+          if (!isDefaultLowFreq) customFoldedCount += 1;
           lowFreqItems.push({ node, info, idx });
         } else {
           mainItems.push({ node, info, idx });
@@ -590,15 +680,20 @@ export function createExtensionsTidy({
       }
 
       mainItems.sort((a, b) => a.info.tier - b.info.tier || a.idx - b.idx);
-      lowFreqItems.sort((a, b) => (a.info.subOrder ?? 999) - (b.info.subOrder ?? 999) || a.idx - b.idx);
+      lowFreqItems.sort(
+        (a, b) => a.info.tier - b.info.tier || (a.info.subOrder ?? 999) - (b.info.subOrder ?? 999) || a.idx - b.idx,
+      );
 
-      // 注意：应先把低频项移入底部收纳夹，再对 primaryCol 做最小位移校验，这样已在原位的主力项（如 #regex_container）全程 0 移动！
+      // 注意：应先把收纳项移入底部收纳夹，再对 primaryCol 做最小位移校验，这样已在原位的主力项（如 #regex_container）全程 0 移动！
       const totalLowFreqCount = lowFreqItems.length;
       if (totalLowFreqCount > 0 || deprecatedExtraItems.length > 0) {
         const hostForDrawer = extBlock || primaryCol;
         ensureLowFreqDrawer(doc, hostForDrawer);
         if (lowFreqCountSpan) {
-          lowFreqCountSpan.textContent = `更多酒馆内置低频模块（${totalLowFreqCount} 项 · 向量 / 总结 / 表情 / 语音等）`;
+          lowFreqCountSpan.textContent =
+            customFoldedCount > 0
+              ? `更多扩展设置（${totalLowFreqCount} 项 · 点击展开）`
+              : `更多扩展设置（${totalLowFreqCount} 项 · 向量 / 总结 / 表情 / 语音等）`;
         }
         appendOrderedChildren(lowFreqBodyEl, [
           ...lowFreqItems.map(entry => entry.node),

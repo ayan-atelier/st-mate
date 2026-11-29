@@ -187,6 +187,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
     tidyExtensionsPanel: true,
     hiddenWandEntries: Object.freeze([]),
     pinnedExtensions: Object.freeze([]),
+    foldedExtensions: Object.freeze([]),
   }),
   apiStudio: Object.freeze({
     activeStationId: '',
@@ -430,15 +431,8 @@ export function normalizeSettings(raw = {}) {
   const rawSuiteSync = src.suiteSync && typeof src.suiteSync === 'object' ? src.suiteSync : {};
 
   const hiddenWandEntries = cleanStringList(rawTidy.hiddenWandEntries, 80, 120);
-  const pinnedExtensions = Array.isArray(rawTidy.pinnedExtensions)
-    ? [
-        ...new Set(
-          rawTidy.pinnedExtensions
-            .filter(x => typeof x === 'string' && x.trim().length > 0 && x.length < 120)
-            .map(x => x.trim()),
-        ),
-      ].slice(0, 12)
-    : [];
+  const pinnedExtensions = cleanStringList(rawTidy.pinnedExtensions, 80, 120);
+  const foldedExtensions = cleanStringList(rawTidy.foldedExtensions, 120, 120);
 
   const backdropBlur = clampInt(rawVibe.backdropBlur, 0, 48, DEFAULT_SETTINGS.vibe.backdropBlur);
   const backdropDim = clampInt(rawVibe.backdropDim, 0, 88, DEFAULT_SETTINGS.vibe.backdropDim);
@@ -668,6 +662,7 @@ export function normalizeSettings(raw = {}) {
       tidyExtensionsPanel: pickBool(rawTidy.tidyExtensionsPanel, DEFAULT_SETTINGS.tidy.tidyExtensionsPanel),
       hiddenWandEntries,
       pinnedExtensions,
+      foldedExtensions,
     },
     apiStudio: {
       activeStationId,

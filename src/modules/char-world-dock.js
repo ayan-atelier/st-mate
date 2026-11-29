@@ -7,15 +7,15 @@
  * 4. Tab 2「清爽世界书」：四源生效聚合、未启用世界书强预警一键绑定、预设世界书槽位双关自检修复、人话蓝绿灯切换、绿灯空词预警、中英文逗号关键词解析与 300ms 防串书自动落盘。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.27';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.27';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.28';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.28';
 import {
   closeAllNativeDrawers,
   openNativeDrawer,
   resolveAssetHref,
   returnToHomeScreen,
   toastMessage,
-} from '../shell/host-actions.js?v=0.9.27';
+} from '../shell/host-actions.js?v=0.9.28';
 import {
   formatSubtleImportTime,
   getBoundPresetForEntity,
@@ -23,7 +23,7 @@ import {
   primeHostOpenAiModule,
   selectHostPresetByName,
   setBoundPresetForEntity,
-} from './preset-backend.js?v=0.9.27';
+} from './preset-backend.js?v=0.9.28';
 import {
   CHAR_PROFILE_AUTO_SAVE_MS,
   WI_DEPTH_ROLE_OPTIONS,
@@ -74,6 +74,7 @@ import {
   sanitizeHostWorldBookName,
   saveCharacterProfilePatch,
   saveHostWorldBook,
+  setAllWorldInfoEntriesDoubleRecursion,
   setAllWorldInfoEntryGroupsCollapsed,
   setGlobalWorldBookEnabled,
   setWorldInfoEntryGroupCollapsed,
@@ -82,7 +83,7 @@ import {
   updateWorldInfoBookEntry,
   uploadCharacterGalleryFiles,
   writeCharacterCoverGallery,
-} from './char-world-backend.js?v=0.9.27';
+} from './char-world-backend.js?v=0.9.28';
 
 const CORE_FIELD_DEFS = Object.freeze([
   {
@@ -2468,6 +2469,40 @@ export function createCharWorldDock({
         renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
       });
       filterBarContainer.append(groupTogglePill);
+
+      if (stats.totalCount > 0) {
+        const allDoubleRecOn = stats.bothRecursionProtectedCount === stats.totalCount;
+        const partialDoubleRec =
+          stats.bothRecursionProtectedCount > 0 && !allDoubleRecOn;
+        const doubleRecLabel = allDoubleRecOn
+          ? '已开双递归'
+          : partialDoubleRec
+            ? `双递归 ${stats.bothRecursionProtectedCount}/${stats.totalCount}`
+            : '一键开双递归';
+        const doubleRecBtn = el(
+          'button',
+          `stm-cw-filter-pill stm-wi-recursion-batch-btn${allDoubleRecOn ? ' is-active' : ''}`,
+          doubleRecLabel,
+        );
+        doubleRecBtn.type = 'button';
+        doubleRecBtn.title =
+          '一键批量开启或关闭本书全部条目的「不可递归 + 防止进一步递归」（防止世界书连环触发炸 Token）';
+        doubleRecBtn.addEventListener('click', () => {
+          const nextEnabled = !allDoubleRecOn;
+          const res = setAllWorldInfoEntriesDoubleRecursion(loadedBookData, nextEnabled);
+          if (res.ok) {
+            worldAutoSaver.schedule(bookName, loadedBookData);
+            toastMessage(
+              nextEnabled
+                ? `已为「${bookName}」全部 ${res.updatedCount} 条开启双递归（不可递归 + 防止进一步递归）`
+                : `已为「${bookName}」全部 ${res.updatedCount} 条关闭双递归`,
+              'success',
+            );
+            renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+          }
+        });
+        filterBarContainer.append(doubleRecBtn);
+      }
     }
 
     // 轻量世界书条目分组管理条（按需展开）
@@ -2894,6 +2929,44 @@ export function createCharWorldDock({
         orderField.append(orderInput);
         posRow.append(orderField);
         editor.append(posRow);
+
+        // 第三行半：单条双递归防连环触发开关（不可递归 + 防止进一步递归）
+        const recRow = el('div', 'stm-wi-recursion-row');
+        recRow.append(el('span', 'stm-cw-sublabel stm-wi-recursion-label', '防递归扫描'));
+        const makeRecChip = (fieldKey, labelText, tipText, checkedVal) => {
+          const chip = el(
+            'label',
+            `stm-wi-recursion-chip${checkedVal ? ' is-checked' : ''}`,
+          );
+          chip.title = tipText;
+          const cb = el('input', 'stm-wi-recursion-check');
+          cb.type = 'checkbox';
+          cb.checked = Boolean(checkedVal);
+          cb.dataset.stmWiRecField = fieldKey;
+          cb.addEventListener('change', () => {
+            updateWorldInfoBookEntry(loadedBookData, item.uid, { [fieldKey]: cb.checked });
+            worldAutoSaver.schedule(bookName, loadedBookData);
+            chip.classList.toggle('is-checked', cb.checked);
+            renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+          });
+          chip.append(cb, el('span', '', labelText));
+          return chip;
+        };
+        recRow.append(
+          makeRecChip(
+            'excludeRecursion',
+            '不可递归',
+            '开启后：其他世界书条目正文提到本条关键词时，不会连带触发本条',
+            item.excludeRecursion,
+          ),
+          makeRecChip(
+            'preventRecursion',
+            '防止进一步递归',
+            '开启后：本条被触发时，不会拿本条正文继续去触发别的世界书条目',
+            item.preventRecursion,
+          ),
+        );
+        editor.append(recRow);
 
         // 第四行：条目正文
         const contentField = el('div', 'stm-wi-field');

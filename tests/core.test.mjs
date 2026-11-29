@@ -13451,3 +13451,294 @@ test('preset-transfer worldbook grouping compat: 兼容预设转移工具书本�
     globalThis.window = prevWin;
   }
 });
+
+test('extensions-tidy custom fold/pin & settings dual-tab: 魔法棒与拼图扩展栏双切，自由选择哪些扩展留在外面、其余收进折叠夹', async () => {
+  const {
+    createExtensionsTidy,
+    discoverExtensionPanelEntries,
+    getExtensionEntryKey,
+  } = await import('../src/shell/extensions-tidy.js');
+  const { createSettingsDialog } = await import('../src/shell/settings-dialog.js');
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const { doc } = createMiniDomHarness();
+  globalThis.document = doc;
+  globalThis.window = {
+    innerWidth: 390,
+    innerHeight: 844,
+    document: doc,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+
+  try {
+    const rmBlock = doc.createElement('div');
+    rmBlock.id = 'rm_extensions_block';
+    const extBlock = doc.createElement('div');
+    extBlock.className = 'extensions_block';
+    const col1 = doc.createElement('div');
+    col1.id = 'extensions_settings';
+    const col2 = doc.createElement('div');
+    col2.id = 'extensions_settings2';
+
+    const makeExtNode = (id, title) => {
+      const box = doc.createElement('div');
+      if (id) box.id = id;
+      const head = doc.createElement('div');
+      head.className = 'inline-drawer-header';
+      const b = doc.createElement('b');
+      b.textContent = title;
+      head.append(b);
+      box.append(head);
+      return box;
+    };
+
+    const regexNode = makeExtNode('regex_container', '正则');
+    const helperNode = makeExtNode('TH-settings', '酒馆助手');
+    const qrNode = makeExtNode('qr_container', '快速回复');
+    const thirdPartyNode = makeExtNode('baibai_settings', '柏宝箱');
+    const translateNode = makeExtNode('translation_container', '翻译');
+    const ttsNode = makeExtNode('tts_container', '语音朗读');
+
+    col1.append(qrNode, thirdPartyNode, translateNode);
+    col2.append(regexNode, helperNode, ttsNode);
+    extBlock.append(col1, col2);
+    rmBlock.append(extBlock);
+    doc.body.append(rmBlock);
+
+    const ctx = {
+      extensionSettings: {
+        st_mate: {
+          shellEnabled: true,
+          tidy: { enabled: true, tidyExtensionsPanel: true },
+        },
+      },
+      saveSettingsDebounced() {},
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+
+    const extTidy = createExtensionsTidy({
+      root: { document: doc },
+      store,
+      stmVersion: '0.9.28',
+    });
+    extTidy.sync();
+
+    // 默认：正则 / 酒馆助手 / 快速回复 / 柏宝箱留在外面，翻译 / 语音朗读在折叠夹里
+    assert.deepEqual(
+      col1.children.map(n => n.id),
+      ['regex_container', 'TH-settings', 'qr_container', 'baibai_settings'],
+    );
+    const lowFreqBody = doc.getElementById('stm-ext-lowfreq-drawer')?.querySelector('.stm-ext-lowfreq-body');
+    assert.deepEqual(
+      lowFreqBody.children.map(n => n.id),
+      ['translation_container', 'tts_container'],
+    );
+
+    // 扫描器应完整识别全部 6 个扩展（包含折叠夹里的内置模块）
+    const discovered = discoverExtensionPanelEntries(doc);
+    assert.equal(discovered.length, 6);
+    assert.equal(getExtensionEntryKey(thirdPartyNode), 'id:baibai_settings');
+
+    // 通过伴侣设置双切界面：切到「拼图扩展栏」，关闭柏宝箱与快速回复、开启翻译
+    const dialog = createSettingsDialog({
+      getContext: () => ctx,
+      store,
+      stmVersion: '0.9.28',
+    });
+    dialog.open('tidy');
+    const dlgEl = doc.getElementById('stm-settings-dialog');
+    const extTabBtn = dlgEl
+      .querySelectorAll('.stm-tidy-subtab')
+      .find(b => b.dataset.stmTidyTab === 'extensions');
+    assert.ok(extTabBtn, '界面整理子页应提供「拼图扩展栏」双切页签');
+    extTabBtn.click();
+
+    const findAndToggle = (titleText, desired) => {
+      const freshRows = dlgEl.querySelectorAll('.stm-switch-card');
+      const row = freshRows.find(r => r.querySelector('.stm-switch-title')?.textContent === titleText);
+      assert.ok(row, `应列出扩展开关：${titleText}`);
+      const input = row.querySelector('.stm-switch-input');
+      assert.ok(input);
+      input.checked = desired;
+      input.dispatchEvent({ type: 'change', target: input });
+    };
+    findAndToggle('柏宝箱', false);
+    findAndToggle('快速回复', false);
+    findAndToggle('翻译', true);
+
+    extTidy.sync();
+    assert.deepEqual(
+      col1.children.map(n => n.id),
+      ['regex_container', 'TH-settings', 'translation_container'],
+      '只保留正则、酒馆助手与手动外露的翻译在外面，快速回复与柏宝箱应同步收进折叠夹',
+    );
+    assert.deepEqual(
+      lowFreqBody.children.map(n => n.id),
+      ['qr_container', 'baibai_settings', 'tts_container'],
+      '关闭开关的第三方扩展与快速回复应整齐收进底部「更多扩展设置」折叠夹',
+    );
+
+    dialog.destroy();
+    extTidy.destroy();
+
+    // 验证：兼容《天气预报·雪》等高权重强锁 #form_sheld 为 position:relative 的主题，绝不再给 #chat 底部双倍垫空白
+    const { createTapImmersive } = await import('../src/shell/tap-immersive.js');
+    const sheldEl = doc.createElement('div');
+    sheldEl.id = 'sheld';
+    const formEl = doc.createElement('div');
+    formEl.id = 'form_sheld';
+    formEl.offsetHeight = 98;
+    sheldEl.append(formEl);
+    doc.body.append(sheldEl);
+
+    const prevComputed = globalThis.getComputedStyle;
+    try {
+      globalThis.getComputedStyle = el =>
+        el === formEl ? { position: 'relative' } : { position: 'static' };
+      const tapImm = createTapImmersive({
+        getContext: () => ({ characterId: 0 }),
+        store,
+        isHomeCloaked: () => false,
+        shouldSuppressTap: () => false,
+      });
+      tapImm.refresh();
+      assert.equal(
+        sheldEl.style.getPropertyValue('--stm-composer-space'),
+        '0px',
+        '#form_sheld 被高权重美化锁在文档流（relative）时，#chat 底部补偿应自动归零杜绝多出一截空白',
+      );
+
+      globalThis.getComputedStyle = el =>
+        el === formEl ? { position: 'absolute' } : { position: 'static' };
+      tapImm.refresh();
+      assert.equal(
+        sheldEl.style.getPropertyValue('--stm-composer-space'),
+        '98px',
+        '#form_sheld 正常悬浮（absolute）时按实际高度精准预留底部留白',
+      );
+      tapImm.destroy();
+    } finally {
+      globalThis.getComputedStyle = prevComputed;
+    }
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});
+
+test('world-info double recursion controls: 单条防递归开关与整本世界书一键开关双递归（不可递归 + 防止进一步递归）', async () => {
+  const {
+    readWorldInfoEntries,
+    updateWorldInfoBookEntry,
+    setAllWorldInfoEntriesDoubleRecursion,
+  } = await import('../src/modules/char-world-backend.js');
+  const { createCharWorldDock } = await import('../src/modules/char-world-dock.js');
+
+  const bookData = {
+    entries: {
+      0: { uid: 0, displayIndex: 0, comment: '京城设定', key: ['京城'], content: '太傅府在京城', constant: false, disable: false },
+      1: { uid: 1, displayIndex: 1, comment: '太傅府', key: ['太傅府'], content: '老管家守门', constant: false, disable: false },
+    },
+  };
+
+  assert.equal(readWorldInfoEntries(bookData).bothRecursionProtectedCount, 0);
+  updateWorldInfoBookEntry(bookData, 0, { excludeRecursion: true, preventRecursion: true });
+  assert.equal(readWorldInfoEntries(bookData).bothRecursionProtectedCount, 1);
+
+  const batchOn = setAllWorldInfoEntriesDoubleRecursion(bookData, true);
+  assert.equal(batchOn.ok, true);
+  assert.equal(batchOn.updatedCount, 2);
+  assert.equal(readWorldInfoEntries(bookData).bothRecursionProtectedCount, 2);
+  assert.equal(bookData.entries[1].excludeRecursion, true);
+  assert.equal(bookData.entries[1].preventRecursion, true);
+
+  setAllWorldInfoEntriesDoubleRecursion(bookData, false);
+  assert.equal(readWorldInfoEntries(bookData).bothRecursionProtectedCount, 0);
+
+  // UI 端到端：筛选栏一键双递归胶囊 + 展开单条勾选框联动
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const { doc } = createMiniDomHarness();
+  globalThis.document = doc;
+  globalThis.window = {
+    innerWidth: 420,
+    innerHeight: 840,
+    document: doc,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+
+  try {
+    const wiSelect = doc.createElement('select');
+    wiSelect.id = 'world_editor_select';
+    const opt = doc.createElement('option');
+    opt.value = '0';
+    opt.textContent = '古风大世界书';
+    wiSelect.append(opt);
+    doc.body.append(wiSelect);
+
+    let savedBookSnapshot = null;
+    const ctx = {
+      characterId: 0,
+      characters: [{ name: '测试角色', avatar: 'c.png', data: { extensions: { world: '古风大世界书' } } }],
+      extensionSettings: {
+        st_mate: { shellEnabled: true, modules: { worldBook: true, charCard: true } },
+        world_info: { globalSelect: ['古风大世界书'] },
+      },
+      worldInfo: { globalSelect: ['古风大世界书'] },
+      loadWorldInfo: async () => bookData,
+      saveWorldInfo: async (_name, data) => {
+        savedBookSnapshot = data;
+      },
+      saveSettingsDebounced() {},
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+
+    const cwDock = createCharWorldDock({ getContext: () => ctx, store });
+    cwDock.open('world');
+    await new Promise(r => setTimeout(r, 40));
+
+    const cwEl = doc.getElementById('stm-char-world-dock');
+    const batchBtn = cwEl.querySelector('.stm-wi-recursion-batch-btn');
+    assert.ok(batchBtn, '世界书筛选栏应提供一键双递归按钮');
+    assert.equal(batchBtn.textContent, '一键开双递归');
+
+    // 点击一键开启整本双递归
+    batchBtn.click();
+    assert.equal(cwEl.querySelector('.stm-wi-recursion-batch-btn')?.textContent, '已开双递归');
+    await cwDock.flushPendingSave();
+    assert.equal(savedBookSnapshot.entries[0].excludeRecursion, true);
+    assert.equal(savedBookSnapshot.entries[0].preventRecursion, true);
+    assert.equal(savedBookSnapshot.entries[1].excludeRecursion, true);
+    assert.equal(savedBookSnapshot.entries[1].preventRecursion, true);
+
+    // 展开第一条并关闭其中一项递归，顶部按钮应即时反映部分状态
+    const firstCardHead = cwEl.querySelector('.stm-wi-entry-main');
+    firstCardHead.click();
+    const recChecks = cwEl.querySelectorAll('.stm-wi-recursion-check');
+    assert.equal(recChecks.length, 2, '展开条目应展示「不可递归」与「防止进一步递归」两个勾选框');
+    recChecks[0].checked = false;
+    recChecks[0].dispatchEvent({ type: 'change', target: recChecks[0] });
+    assert.equal(cwEl.querySelector('.stm-wi-recursion-batch-btn')?.textContent, '双递归 1/2');
+    await cwDock.flushPendingSave();
+    assert.equal(savedBookSnapshot.entries[0].excludeRecursion, false);
+
+    // 再次点击顶部按钮补齐整本全开，再点一次整本全关
+    cwEl.querySelector('.stm-wi-recursion-batch-btn').click();
+    assert.equal(cwEl.querySelector('.stm-wi-recursion-batch-btn')?.textContent, '已开双递归');
+    cwEl.querySelector('.stm-wi-recursion-batch-btn').click();
+    assert.equal(cwEl.querySelector('.stm-wi-recursion-batch-btn')?.textContent, '一键开双递归');
+    await cwDock.flushPendingSave();
+    assert.equal(savedBookSnapshot.entries[1].preventRecursion, false);
+
+    cwDock.destroy();
+    await new Promise(r => setTimeout(r, 15));
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});

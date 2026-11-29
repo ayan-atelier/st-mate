@@ -313,7 +313,7 @@ html body.stm-shell-active:not(.movingUI):not(.waifuMode):not(.stm-home-cloak) #
   bottom: 0 !important;
   margin-bottom: 0 !important;
   padding-top: calc(var(--stm-active-top-offset) + 6px) !important;
-  padding-bottom: calc(var(--stm-composer-space, 64px) + var(--stm-safe-bottom) + 10px) !important;
+  padding-bottom: calc(var(--stm-composer-space, 64px) + 10px) !important;
   scroll-padding-top: calc(var(--stm-active-top-offset) + 10px);
   scroll-padding-bottom: calc(var(--stm-composer-space, 64px) + 12px);
   touch-action: manipulation;
@@ -1377,6 +1377,88 @@ body.stm-turbo-mobile .popup {
   gap: 8px;
   padding: 6px 4px 1px;
   margin-top: 2px;
+}
+
+.stm-settings-subhead-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.stm-tidy-subtabs {
+  flex-shrink: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  padding: 4px;
+  margin-top: 6px;
+  border-radius: 12px;
+  border: 1px solid var(--stm-border);
+  background: color-mix(in srgb, var(--stm-surface-soft) 72%, transparent);
+}
+
+.stm-tidy-subtab {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--stm-muted);
+  border-radius: 9px;
+  min-height: 34px;
+  padding: 6px 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+}
+
+.stm-tidy-subtab:hover {
+  color: var(--stm-text);
+  background: color-mix(in srgb, var(--stm-accent) 8%, transparent);
+}
+
+.stm-tidy-subtab.is-active {
+  color: var(--stm-text);
+  background: color-mix(in srgb, var(--stm-accent) 16%, var(--stm-surface));
+  border-color: color-mix(in srgb, var(--stm-accent) 44%, var(--stm-border));
+}
+
+.stm-tidy-subtab-count {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--stm-border) 55%, transparent);
+  color: var(--stm-muted);
+}
+
+.stm-tidy-subtab.is-active .stm-tidy-subtab-count {
+  background: color-mix(in srgb, var(--stm-accent) 22%, transparent);
+  color: var(--stm-text);
+}
+
+.stm-tidy-ext-tip {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px dashed color-mix(in srgb, var(--stm-accent) 45%, var(--stm-border));
+  background: color-mix(in srgb, var(--stm-accent) 7%, transparent);
+  font-size: 12px;
+  color: var(--stm-muted);
+}
+
+.stm-tidy-ext-cat {
+  padding-top: 4px;
+  font-size: 11.5px;
+  opacity: 0.85;
 }
 
 .stm-settings-group {
@@ -7021,6 +7103,49 @@ body.stm-shell-active.stm-pure-reading .stm-preset-dock {
   gap: 4px;
   padding: 4px 6px 6px;
   border-top: 1px dashed color-mix(in srgb, var(--stm-border) 75%, transparent);
+}
+
+.stm-wi-recursion-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  padding: 2px 0;
+}
+
+.stm-wi-recursion-label {
+  margin: 0 !important;
+  flex-shrink: 0;
+}
+
+.stm-wi-recursion-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--stm-border);
+  background: color-mix(in srgb, var(--stm-surface-soft) 70%, transparent);
+  color: var(--stm-muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  user-select: none;
+  transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
+}
+
+.stm-wi-recursion-chip.is-checked {
+  border-color: color-mix(in srgb, var(--stm-accent) 55%, var(--stm-border));
+  background: color-mix(in srgb, var(--stm-accent) 14%, transparent);
+  color: var(--stm-text);
+}
+
+.stm-wi-recursion-check {
+  width: 13px;
+  height: 13px;
+  margin: 0;
+  accent-color: var(--stm-accent);
+  cursor: pointer;
 }
 
 .stm-prompt-card {

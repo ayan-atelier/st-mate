@@ -14,14 +14,14 @@ import {
   getActiveHostThemeName,
   importOrActivateYantaiPreset,
   isMoonNoteThemeName,
-} from '../core/companion-kit.js?v=0.9.27';
-import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.27';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.27';
-import { NATIVE_TOPBAR_DRAWER_ITEMS } from '../core/schema.js?v=0.9.27';
-import { createVersionManager } from '../core/version-manager.js?v=0.9.27';
-import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.27';
-import { discoverWandEntries } from './extensions-tidy.js?v=0.9.27';
-import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.27';
+} from '../core/companion-kit.js?v=0.9.28';
+import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.28';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.28';
+import { NATIVE_TOPBAR_DRAWER_ITEMS } from '../core/schema.js?v=0.9.28';
+import { createVersionManager } from '../core/version-manager.js?v=0.9.28';
+import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.28';
+import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.28';
+import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.28';
 
 const TABS = Object.freeze([
   { id: 'modules', icon: 'spark', label: '扩展功能' },
@@ -144,7 +144,7 @@ export function createSettingsDialog({
   moduleBridge,
   suiteCoordinator = null,
   versionManager = null,
-  stmVersion = '0.9.27',
+  stmVersion = '0.9.28',
   onToggleShell,
   onForcePruneTurbo = null,
   onOpenWelcomeGuide = null,
@@ -159,6 +159,8 @@ export function createSettingsDialog({
   let statusBadgeEl = null;
   let activeTab = 'modules';
   let activeSubView = ''; // '' | 'tidy' | 'bookshelf' | 'version'
+  let tidyListTab = 'wand'; // 'wand' | 'extensions'
+  let lastRenderViewKey = '';
   let expandedHelpKey = '';
   let nativeBarFoldOpen = false;
   let turboFoldOpen = false;
@@ -1116,49 +1118,191 @@ export function createSettingsDialog({
     container.append(autoGroup);
 
     const wandEntries = discoverWandEntries(doc);
+    const extEntries = discoverExtensionPanelEntries(doc);
     const hiddenSet = new Set(Array.isArray(tidyState.hiddenWandEntries) ? tidyState.hiddenWandEntries : []);
+    const foldedSet = new Set(Array.isArray(tidyState.foldedExtensions) ? tidyState.foldedExtensions : []);
+    const pinnedSet = new Set(Array.isArray(tidyState.pinnedExtensions) ? tidyState.pinnedExtensions : []);
 
-    const wandHeadRow = el('div', 'stm-settings-subhead-row');
-    wandHeadRow.append(el('span', 'stm-settings-subhead is-inline', '底栏「魔法棒」入口显示（开=显示 · 关=隐藏）'));
-    if (hiddenSet.size > 0) {
-      const showAllBtn = el('button', 'stm-text-btn', '全部显示');
-      showAllBtn.type = 'button';
-      showAllBtn.addEventListener('click', () => {
-        updateStoreFromDialog({ tidy: { hiddenWandEntries: [] } });
-      });
-      wandHeadRow.append(showAllBtn);
-    }
-    container.append(wandHeadRow);
-
-    const wandGroup = el('div', 'stm-settings-group');
-    if (wandEntries.length === 0) {
-      wandGroup.append(
-        el(
-          'div',
-          'stm-empty-hint-row',
-          '当前魔法棒菜单内暂无其他插件入口（后续安装带魔法棒按钮的扩展后将自动出现在此列表）。',
-        ),
+    // 双切分段条：在「魔法棒入口」与「拼图扩展栏」之间一键切换逐项显隐 / 外露收纳
+    const subTabs = el('div', 'stm-tidy-subtabs');
+    subTabs.setAttribute('role', 'tablist');
+    for (const [tabId, label, count] of [
+      ['wand', '魔法棒入口', wandEntries.length],
+      ['extensions', '拼图扩展栏', extEntries.length],
+    ]) {
+      const active = tidyListTab === tabId;
+      const tBtn = el('button', `stm-tidy-subtab${active ? ' is-active' : ''}`);
+      tBtn.type = 'button';
+      tBtn.dataset.stmTidyTab = tabId;
+      tBtn.setAttribute('role', 'tab');
+      tBtn.setAttribute('aria-selected', String(active));
+      tBtn.append(
+        el('span', 'stm-tidy-subtab-label', label),
+        el('span', 'stm-tidy-subtab-count', String(count)),
       );
-    } else {
-      for (const entry of wandEntries) {
-        const isVisible = !hiddenSet.has(entry.key);
+      tBtn.addEventListener('click', () => {
+        if (tidyListTab === tabId) return;
+        tidyListTab = tabId;
+        render();
+      });
+      subTabs.append(tBtn);
+    }
+    container.append(subTabs);
+
+    if (tidyListTab === 'wand') {
+      const wandHeadRow = el('div', 'stm-settings-subhead-row');
+      wandHeadRow.append(el('span', 'stm-settings-subhead is-inline', '开 = 显示在魔法棒 · 关 = 隐藏'));
+      if (hiddenSet.size > 0) {
+        const showAllBtn = el('button', 'stm-text-btn', '全部显示');
+        showAllBtn.type = 'button';
+        showAllBtn.addEventListener('click', () => {
+          updateStoreFromDialog({ tidy: { hiddenWandEntries: [] } });
+        });
+        wandHeadRow.append(showAllBtn);
+      }
+      container.append(wandHeadRow);
+
+      const wandGroup = el('div', 'stm-settings-group');
+      if (wandEntries.length === 0) {
         wandGroup.append(
-          makeSwitchRow({
-            helpKey: '',
-            icon: '',
-            title: entry.label,
-            checked: isVisible,
-            onChange: show => {
-              const next = new Set(store.get().tidy?.hiddenWandEntries || []);
-              if (show) next.delete(entry.key);
-              else next.add(entry.key);
-              updateStoreFromDialog({ tidy: { hiddenWandEntries: [...next] } });
-            },
-          }),
+          el(
+            'div',
+            'stm-empty-hint-row',
+            '当前魔法棒菜单内暂无其他插件入口（后续安装带魔法棒按钮的扩展后将自动出现在此列表）。',
+          ),
         );
+      } else {
+        for (const entry of wandEntries) {
+          const isVisible = !hiddenSet.has(entry.key);
+          wandGroup.append(
+            makeSwitchRow({
+              helpKey: '',
+              icon: '',
+              title: entry.label,
+              checked: isVisible,
+              onChange: show => {
+                const next = new Set(store.get().tidy?.hiddenWandEntries || []);
+                if (show) next.delete(entry.key);
+                else next.add(entry.key);
+                updateStoreFromDialog({ tidy: { hiddenWandEntries: [...next] } });
+              },
+            }),
+          );
+        }
+      }
+      container.append(wandGroup);
+    } else {
+      if (!tidyState.tidyExtensionsPanel) {
+        const tipRow = el('div', 'stm-tidy-ext-tip');
+        tipRow.append(
+          el('span', '', '请先开启上方「净化拼图扩展面板」，以下外露与收纳选择才会生效。'),
+        );
+        const enableBtn = el('button', 'stm-text-btn', '立即开启');
+        enableBtn.type = 'button';
+        enableBtn.addEventListener('click', () => {
+          updateStoreFromDialog({ tidy: { tidyExtensionsPanel: true } });
+        });
+        tipRow.append(enableBtn);
+        container.append(tipRow);
+      }
+
+      const extHeadRow = el('div', 'stm-settings-subhead-row');
+      extHeadRow.append(el('span', 'stm-settings-subhead is-inline', '开 = 留在外面 · 关 = 收进折叠夹'));
+      const extHeadActions = el('div', 'stm-settings-subhead-actions');
+      const isAnyCustom = foldedSet.size > 0 || pinnedSet.size > 0;
+      const isAllVisible =
+        extEntries.length > 0 &&
+        extEntries.every(e => (e.defaultVisible ? !foldedSet.has(e.key) : pinnedSet.has(e.key)));
+
+      if (isAnyCustom) {
+        const resetBtn = el('button', 'stm-text-btn', '默认推荐');
+        resetBtn.type = 'button';
+        resetBtn.addEventListener('click', () => {
+          updateStoreFromDialog({ tidy: { foldedExtensions: [], pinnedExtensions: [] } });
+        });
+        extHeadActions.append(resetBtn);
+      }
+      if (!isAllVisible && extEntries.length > 0) {
+        const showAllExtBtn = el('button', 'stm-text-btn', '全部外露');
+        showAllExtBtn.type = 'button';
+        showAllExtBtn.addEventListener('click', () => {
+          const allBuiltinKeys = extEntries
+            .filter(e => !e.defaultVisible)
+            .map(e => e.key);
+          updateStoreFromDialog({
+            tidy: { foldedExtensions: [], pinnedExtensions: allBuiltinKeys },
+          });
+        });
+        extHeadActions.append(showAllExtBtn);
+      }
+      if (extHeadActions.childNodes.length > 0) {
+        extHeadRow.append(extHeadActions);
+      }
+      container.append(extHeadRow);
+
+      if (extEntries.length === 0) {
+        const emptyGroup = el('div', 'stm-settings-group');
+        emptyGroup.append(
+          el(
+            'div',
+            'stm-empty-hint-row',
+            '暂未在拼图扩展面板中检测到其他扩展条目（请先打开一次酒馆拼图扩展面板或稍后刷新重试）。',
+          ),
+        );
+        container.append(emptyGroup);
+      } else {
+        const primaryExts = extEntries.filter(e => e.defaultVisible);
+        const builtinExts = extEntries.filter(e => !e.defaultVisible);
+
+        const appendExtSwitches = (list, targetGroup) => {
+          for (const entry of list) {
+            const isOutside = entry.defaultVisible
+              ? !foldedSet.has(entry.key)
+              : pinnedSet.has(entry.key);
+            targetGroup.append(
+              makeSwitchRow({
+                helpKey: '',
+                icon: '',
+                title: entry.label,
+                checked: isOutside,
+                onChange: keepOutside => {
+                  const latest = store.get().tidy || {};
+                  if (entry.defaultVisible) {
+                    const nextFolded = new Set(latest.foldedExtensions || []);
+                    if (keepOutside) nextFolded.delete(entry.key);
+                    else nextFolded.add(entry.key);
+                    updateStoreFromDialog({ tidy: { foldedExtensions: [...nextFolded] } });
+                  } else {
+                    const nextPinned = new Set(latest.pinnedExtensions || []);
+                    if (keepOutside) nextPinned.add(entry.key);
+                    else nextPinned.delete(entry.key);
+                    updateStoreFromDialog({ tidy: { pinnedExtensions: [...nextPinned] } });
+                  }
+                },
+              }),
+            );
+          }
+        };
+
+        if (primaryExts.length > 0) {
+          if (builtinExts.length > 0) {
+            container.append(el('div', 'stm-settings-subhead stm-tidy-ext-cat', '常用与第三方扩展'));
+          }
+          const primaryGroup = el('div', 'stm-settings-group');
+          appendExtSwitches(primaryExts, primaryGroup);
+          container.append(primaryGroup);
+        }
+
+        if (builtinExts.length > 0) {
+          if (primaryExts.length > 0) {
+            container.append(el('div', 'stm-settings-subhead stm-tidy-ext-cat', '酒馆内置低频模块（默认已收纳）'));
+          }
+          const builtinGroup = el('div', 'stm-settings-group');
+          appendExtSwitches(builtinExts, builtinGroup);
+          container.append(builtinGroup);
+        }
       }
     }
-    container.append(wandGroup);
   }
 
   function readBookshelfAppearance() {
@@ -2187,6 +2331,10 @@ export function createSettingsDialog({
       btn.setAttribute('aria-selected', String(selected));
     }
 
+    const nextViewKey = `${activeTab}:${activeSubView}`;
+    const prevScroll = nextViewKey === lastRenderViewKey ? bodyEl.scrollTop || 0 : 0;
+    lastRenderViewKey = nextViewKey;
+
     bodyEl.replaceChildren();
     if (activeSubView === 'tidy') {
       renderTidySubView(bodyEl, current);
@@ -2198,6 +2346,10 @@ export function createSettingsDialog({
       renderModulesTab(bodyEl, current);
     } else {
       renderNativeTab(bodyEl, current);
+    }
+
+    if (prevScroll > 0) {
+      bodyEl.scrollTop = prevScroll;
     }
   }
 

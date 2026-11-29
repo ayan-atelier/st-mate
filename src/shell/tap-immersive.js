@@ -6,8 +6,8 @@
  *   确保切换时文字 0 像素跳动、百楼长聊天与前端美化卡片 60fps 零重排！
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.27';
-import { shouldTogglePureReading } from '../core/tap-guard.js?v=0.9.27';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.28';
+import { shouldTogglePureReading } from '../core/tap-guard.js?v=0.9.28';
 
 export function createTapImmersive({ getContext, store, isHomeCloaked, shouldSuppressTap }) {
   let active = false;
@@ -37,6 +37,21 @@ export function createTapImmersive({ getContext, store, isHomeCloaked, shouldSup
       if (lastComposerHeight !== 0) {
         lastComposerHeight = 0;
         sheld.style.removeProperty('--stm-composer-space');
+      }
+      return;
+    }
+
+    const pos =
+      typeof globalThis.getComputedStyle === 'function'
+        ? String(globalThis.getComputedStyle(formSheld)?.position || '').toLowerCase()
+        : '';
+    // 兼容高权重美化主题（如《天气预报·雪》7-ID 强锁 #form_sheld 为 position:relative 留在文档流占位）：
+    // 此时底栏自身已在 #chat 下方占位，#chat 底部绝不再重复垫一整条输入栏高度的空白！
+    const isInFlowComposer = pos === 'relative' || pos === 'static';
+    if (isInFlowComposer) {
+      if (lastComposerHeight !== -1) {
+        lastComposerHeight = -1;
+        sheld.style.setProperty('--stm-composer-space', '0px');
       }
       return;
     }
