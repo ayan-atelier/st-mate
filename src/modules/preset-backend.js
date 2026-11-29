@@ -7,8 +7,8 @@
  * 4. 核心生成参数（上下文自动破除锁定上限 / 最大回复 / 温度）与提示词条目 (`prompts` + `prompt_order`) 开关、排序、增删改与防白改自动落盘。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.25';
-import { STM_NAMESPACE, normalizePresetStudio } from '../core/schema.js?v=0.9.25';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.26';
+import { STM_NAMESPACE, normalizePresetStudio } from '../core/schema.js?v=0.9.26';
 
 export const UNLOCKED_MAX_CONTEXT = 2000000;
 
@@ -2329,6 +2329,9 @@ export function readOrderedPromptEntries(
       injectionPosition,
       injectionDepth,
       injectionOrder,
+      injectionTrigger: Array.isArray(prompt.injection_trigger)
+        ? prompt.injection_trigger.map(v => String(v || '').toLowerCase().trim()).filter(Boolean)
+        : [],
     });
   }
 
@@ -2352,7 +2355,20 @@ function fastStringHash32(text) {
 }
 
 /**
- * 轻量本地词符数快估（中文/全角约 0.68 token/字，英文与符号约 1 token / 3.8 字符），
+ * 剔除酒馆发送前必求值为空的宏注释与无输出变量宏（零副作用，不执行真实 setvar），
+ * 防止 {{// 注释}} 与 {{setvar::...}} 虚高预设 Token 计数。
+ */
+export function stripNonOutputPresetMacros(text) {
+  return String(text || '')
+    .replace(/\{\{\/\/[\s\S]*?\}\}/g, '')
+    .replace(
+      /\{\{(?:setvar|setglobalvar|addvar|addglobalvar|incvar|decvar|trim)(?:::[\s\S]*?)?\}\}/gi,
+      '',
+    );
+}
+
+/**
+ * 轻量本地 Token 数快估（中文/全角约 0.68 token/字，英文与符号约 1 token / 3.8 字符），
  * 用于异步调用酒馆精确分词器前的 0ms 瞬时展示及离线兜底。
  */
 export function estimatePresetTokens(text) {
@@ -2374,32 +2390,137 @@ export function estimatePresetTokens(text) {
   return Math.max(1, Math.ceil(cjkCount * 0.68 + otherCount / 3.8));
 }
 
+function hasLiteralPromptText(cleanText) {
+  return String(cleanText || '')
+    .replace(/\{\{[\s\S]*?\}\}/g, '')
+    .trim().length > 0;
+}
+
 /**
- * 统计当前预设的条目数、启用/全预设总字符数与待分词文本签名（纯函数，不改动宿主状态）。
+ * 统计当前预设的条目数、Token 数（优先读取酒馆原生 promptManager.tokenHandler 精确计数，
+ * 自动拦截 resetCounts() 残留的 0 值与跨预设/跨卡过时缓存；未命中时剔除注释/无输出宏并跳过非正常触发条目后再交由酒馆分词器计算）与总字符数。
  */
 export function computePresetTextStats(
   oaiSettings,
-  { promptManager = cachedHostOpenAiMod?.promptManager ?? null } = {},
+  {
+    promptManager = cachedHostOpenAiMod?.promptManager ?? null,
+    allowNativeCounts = true,
+  } = {},
 ) {
   const ordered = readOrderedPromptEntries(oaiSettings, { promptManager });
+  const rawCounts =
+    allowNativeCounts && promptManager?.tokenHandler
+      ? typeof promptManager.tokenHandler.getCounts === 'function'
+        ? promptManager.tokenHandler.getCounts()
+        : promptManager.tokenHandler.counts || null
+      : null;
+  const rawTotal =
+    allowNativeCounts && promptManager
+      ? typeof promptManager?.tokenHandler?.getTotal === 'function'
+        ? Number(promptManager.tokenHandler.getTotal())
+        : Number(promptManager?.tokenUsage || 0)
+      : 0;
+
   let enabledChars = 0;
   let totalChars = 0;
   const enabledChunks = [];
+  const activeEntries = [];
+  const activeIdSet = new Set();
 
   for (const entry of ordered.entries) {
     if (!entry || entry.isMarker) continue;
     const text = typeof entry.content === 'string' ? entry.content : '';
     const len = text.length;
     totalChars += len;
-    if (entry.enabled) {
-      enabledChars += len;
-      if (len > 0) enabledChunks.push(text);
+    if (!entry.enabled) continue;
+    // 对齐酒馆 PromptManager.shouldTrigger(prompt, 'normal')：仅用于 continue/quiet 等特殊触发的条目不计入常规预设 Token
+    if (entry.injectionTrigger?.length > 0 && !entry.injectionTrigger.includes('normal')) {
+      continue;
+    }
+
+    enabledChars += len;
+    const cleanText = stripNonOutputPresetMacros(text).trim();
+    if (cleanText.length > 0) {
+      enabledChunks.push(cleanText);
+    }
+    const hasLiteral = hasLiteralPromptText(cleanText);
+    const isRelative = entry.injectionPosition !== 1;
+    activeIdSet.add(entry.identifier);
+    activeEntries.push({
+      identifier: entry.identifier,
+      cleanText,
+      hasLiteral,
+      isRelative,
+    });
+  }
+
+  // 新鲜度校验：SillyTavern 的 TokenHandler.resetCounts() 只把旧预设的键归零而不删除；
+  // 若当前预设的常规有字条目里一半以上在 rawCounts 中缺失或为 0，说明 tokenHandler 尚未完成当前预设的 dryRun（仍为旧预设或未初始化），整批忽略防闪烁错误值（如 85 / 33,239）
+  let relativeLiteralTotal = 0;
+  let relativeLiteralPositive = 0;
+  let anyActivePositive = false;
+  if (rawCounts && typeof rawCounts === 'object') {
+    for (const item of activeEntries) {
+      const c = rawCounts[item.identifier];
+      const isPositive = typeof c === 'number' && Number.isFinite(c) && c > 0;
+      if (isPositive) anyActivePositive = true;
+      if (item.isRelative && item.hasLiteral) {
+        relativeLiteralTotal += 1;
+        if (isPositive) relativeLiteralPositive += 1;
+      }
     }
   }
 
+  let nativeCountsFresh = false;
+  if (allowNativeCounts && rawCounts && typeof rawCounts === 'object' && activeEntries.length > 0) {
+    if (relativeLiteralTotal > 0) {
+      nativeCountsFresh =
+        relativeLiteralPositive > 0 && relativeLiteralPositive / relativeLiteralTotal >= 0.5;
+    } else {
+      nativeCountsFresh =
+        anyActivePositive ||
+        (Number.isFinite(rawTotal) &&
+          rawTotal > 0 &&
+          Object.keys(rawCounts).some(k => activeIdSet.has(k)));
+    }
+  }
+
+  let nativeCachedPresetTokens = 0;
+  let nativeMatchedEntries = 0;
+  const uncachedChunks = [];
+
+  if (nativeCountsFresh) {
+    for (const item of activeEntries) {
+      const rawVal = rawCounts[item.identifier];
+      const isFiniteNonNeg = typeof rawVal === 'number' && Number.isFinite(rawVal) && rawVal >= 0;
+      // 含实际字面正文的条目绝不采信 resetCounts() 残留的 0，交由分词器补算
+      const usableNative = item.hasLiteral ? isFiniteNonNeg && rawVal > 0 : isFiniteNonNeg;
+      if (usableNative) {
+        nativeCachedPresetTokens += Math.round(rawVal);
+        nativeMatchedEntries += 1;
+      } else if (item.cleanText.length > 0) {
+        uncachedChunks.push(item.cleanText);
+      }
+    }
+  } else {
+    for (const chunk of enabledChunks) {
+      uncachedChunks.push(chunk);
+    }
+  }
+
+  const nativeTotalTokens =
+    nativeCountsFresh && Number.isFinite(rawTotal) && rawTotal > 0 ? Math.round(rawTotal) : 0;
   const enabledCombinedText = enabledChunks.join('\n');
-  const estimatedEnabledTokens = estimatePresetTokens(enabledCombinedText);
-  const signature = `${ordered.enabledCount}:${ordered.totalCount}:${enabledChars}:${totalChars}:${fastStringHash32(enabledCombinedText)}`;
+  const uncachedCombinedText = uncachedChunks.join('\n');
+  const nativePresetTokens =
+    nativeCountsFresh && nativeMatchedEntries > 0 && uncachedChunks.length === 0
+      ? nativeCachedPresetTokens
+      : null;
+  const estimatedEnabledTokens =
+    nativePresetTokens !== null
+      ? nativePresetTokens
+      : nativeCachedPresetTokens + estimatePresetTokens(uncachedCombinedText);
+  const signature = `${ordered.enabledCount}:${ordered.totalCount}:${enabledChars}:${totalChars}:${nativeCountsFresh ? 1 : 0}:${nativeCachedPresetTokens}:${nativeTotalTokens}:${fastStringHash32(enabledCombinedText)}`;
 
   return {
     enabledCount: ordered.enabledCount,
@@ -2407,8 +2528,13 @@ export function computePresetTextStats(
     markerCount: ordered.markerCount,
     enabledChars,
     totalChars,
+    nativeCountsFresh,
+    nativePresetTokens,
+    partialNativePresetTokens: nativeCachedPresetTokens,
+    nativeTotalTokens,
     estimatedEnabledTokens,
     enabledCombinedText,
+    uncachedCombinedText,
     signature,
   };
 }

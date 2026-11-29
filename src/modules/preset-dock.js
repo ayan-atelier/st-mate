@@ -7,15 +7,15 @@
  * 4. 核心参数调节（上下文快捷档位自动解锁高上限 / 最大回复 / 温度）+ 提示词条目开关、上下微调与内联编辑，350ms 防抖自动落盘。
  */
 
-import { saveExportBlob } from '../core/file-saver.js?v=0.9.25';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.25';
+import { saveExportBlob } from '../core/file-saver.js?v=0.9.26';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.26';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,
   openNativeDrawer,
   toastMessage,
-} from '../shell/host-actions.js?v=0.9.25';
-import { createPresetAssistantPanel } from './preset-assistant.js?v=0.9.25';
+} from '../shell/host-actions.js?v=0.9.26';
+import { createPresetAssistantPanel } from './preset-assistant.js?v=0.9.26';
 import {
   CONTEXT_QUICK_TIERS,
   MAX_TOKENS_QUICK_TIERS,
@@ -63,7 +63,7 @@ import {
   toggleArchivePreset,
   togglePromptEntryEnabled,
   updatePromptEntryFields,
-} from './preset-backend.js?v=0.9.25';
+} from './preset-backend.js?v=0.9.26';
 
 const AUTO_SAVE_DEBOUNCE_MS = 350;
 
@@ -148,6 +148,36 @@ export function createPresetDock({
   const presetTokenCache = new Map();
   let presetTokenCalcSeq = 0;
   let presetTokenTimer = 0;
+  let nativeTokensPending = false;
+  let nativeTokensPendingTimer = 0;
+
+  function clearNativeTokensPending() {
+    nativeTokensPending = false;
+    if (nativeTokensPendingTimer) {
+      clearTimeout(nativeTokensPendingTimer);
+      nativeTokensPendingTimer = 0;
+    }
+  }
+
+  function markNativeTokensPending(timeoutMs = 2800) {
+    const ctx = getContext?.();
+    if (!getCurrentEntityMeta(ctx).active) {
+      clearNativeTokensPending();
+      return;
+    }
+    nativeTokensPending = true;
+    if (nativeTokensPendingTimer) {
+      clearTimeout(nativeTokensPendingTimer);
+    }
+    nativeTokensPendingTimer = setTimeout(() => {
+      nativeTokensPendingTimer = 0;
+      if (!nativeTokensPending) return;
+      nativeTokensPending = false;
+      if (isOpen) {
+        refreshPromptCounterHeader();
+      }
+    }, timeoutMs);
+  }
 
   function formatContextShort(tokens) {
     const n = Number(tokens) || 0;
@@ -323,6 +353,7 @@ export function createPresetDock({
       confirmDeletePresetName = '';
       confirmDeletePromptId = '';
       expandedPromptId = '';
+      markNativeTokensPending();
       setSaveState('ok', `已启用预设：${targetName}`);
       onPresetChanged?.();
       if (isOpen) renderBody();
@@ -345,7 +376,9 @@ export function createPresetDock({
     const boundPreset = entityKey ? getBoundPresetForEntity(ps, entityKey) : '';
     const oai = ctx?.chatCompletionSettings || {};
     const gp = readGenerationParams(oai);
-    const stats = computePresetTextStats(oai);
+    const stats = computePresetTextStats(oai, {
+      promptManager: ctx?.promptManager || undefined,
+    });
     const archived = Array.isArray(ps.archivedPresets) ? ps.archivedPresets.join('\u0002') : '';
     const bindingsSig =
       ps.charBindings && typeof ps.charBindings === 'object'
@@ -899,24 +932,54 @@ export function createPresetDock({
     return n.toLocaleString ? n.toLocaleString('en-US') : String(n);
   }
 
-  function formatPresetStatsText(stats, exactTokens = null) {
+  function formatPresetStatsText(stats, exactTokens = null, { syncingTotal = false } = {}) {
     const hasExact = Number.isFinite(exactTokens) && exactTokens >= 0;
     const tokNum = hasExact ? exactTokens : stats.estimatedEnabledTokens;
-    const tokLabel =
+    const presetVal =
       stats.enabledChars === 0
-        ? '0 词符'
-        : `${hasExact ? '' : '约 '}${formatStatNumber(tokNum)} 词符`;
-    const charLabel =
-      stats.enabledChars === stats.totalChars
-        ? `共 ${formatStatNumber(stats.totalChars)} 字符`
-        : `启用 ${formatStatNumber(stats.enabledChars)} / 总 ${formatStatNumber(stats.totalChars)} 字符`;
-    return `${tokLabel} · ${charLabel}`;
+        ? '0'
+        : `${hasExact ? '' : '约 '}${formatStatNumber(tokNum)}`;
+    if (stats.nativeTotalTokens > 0) {
+      return `预设 ${presetVal} / 总计 ${formatStatNumber(stats.nativeTotalTokens)} Token`;
+    }
+    if (syncingTotal) {
+      return `预设 ${presetVal} / 总计 同步中…`;
+    }
+    return `预设 ${presetVal} Token`;
+  }
+
+  function formatPresetStatsTitle(
+    stats,
+    exactTokens = null,
+    { inActiveChat = false, syncingTotal = false } = {},
+  ) {
+    const hasExact = Number.isFinite(exactTokens) && exactTokens >= 0;
+    const presetLine = hasExact
+      ? `当前已启用预设条目 ${formatStatNumber(exactTokens)} Token`
+      : `当前已启用预设条目约 ${formatStatNumber(stats.estimatedEnabledTokens)} Token（正在按酒馆分词器计算精确值）`;
+    let totalLine = '';
+    if (stats.nativeTotalTokens > 0) {
+      totalLine = ` · 当前对话上下文总计 ${formatStatNumber(stats.nativeTotalTokens)} Token（含角色卡/世界书/历史记录）`;
+    } else if (syncingTotal) {
+      totalLine = ' · 正在等待酒馆同步当前对话上下文与动态宏的精确 Token 统计';
+    } else if (!inActiveChat) {
+      totalLine = '（当前在首页，仅统计预设静态正文；进入角色卡后将同步实际预设与对话总计 Token）';
+    }
+    return `${presetLine}${totalLine} · 已启用 ${formatStatNumber(stats.enabledChars)} / 预设总计 ${formatStatNumber(stats.totalChars)} 字符`;
   }
 
   function syncPresetTextMetrics(oaiSettings) {
-    const stats = computePresetTextStats(oaiSettings || {});
+    const ctx = getContext?.();
+    const inActiveChat = Boolean(getCurrentEntityMeta(ctx).active);
+    const syncingTotal = Boolean(inActiveChat && nativeTokensPending);
+    const allowNativeCounts = Boolean(inActiveChat && !nativeTokensPending);
+    const stats = computePresetTextStats(oaiSettings || {}, {
+      promptManager: ctx?.promptManager || undefined,
+      allowNativeCounts,
+    });
+    const fmtOpts = { inActiveChat, syncingTotal };
     if (liveRefs.promptCountSpan) {
-      liveRefs.promptCountSpan.textContent = `已启用 ${stats.enabledCount} / 共 ${stats.totalCount} 条`;
+      liveRefs.promptCountSpan.textContent = `已启用 ${stats.enabledCount} / ${stats.totalCount} 条`;
     }
 
     const statsEl = liveRefs.promptStatsSpan;
@@ -928,55 +991,68 @@ export function createPresetDock({
     }
 
     if (stats.enabledChars === 0) {
-      statsEl.textContent = formatPresetStatsText(stats, 0);
-      statsEl.title = `已启用条目 0 词符 · 预设总字符 ${formatStatNumber(stats.totalChars)}`;
+      statsEl.textContent = formatPresetStatsText(stats, 0, fmtOpts);
+      statsEl.title = formatPresetStatsTitle(stats, 0, fmtOpts);
+      return stats;
+    }
+
+    // 优先直出酒馆原生 promptManager.tokenHandler 汇总的精确预设 Token（与原生面板及柏宝箱完全对齐）
+    if (stats.nativePresetTokens !== null) {
+      statsEl.textContent = formatPresetStatsText(stats, stats.nativePresetTokens, fmtOpts);
+      statsEl.title = formatPresetStatsTitle(stats, stats.nativePresetTokens, fmtOpts);
       return stats;
     }
 
     if (presetTokenCache.has(stats.signature)) {
       const cached = presetTokenCache.get(stats.signature);
-      statsEl.textContent = formatPresetStatsText(stats, cached);
-      statsEl.title = `当前已启用条目精确词符数 ${formatStatNumber(cached)} · 已启用 ${formatStatNumber(stats.enabledChars)} 字符 / 预设总计 ${formatStatNumber(stats.totalChars)} 字符`;
+      statsEl.textContent = formatPresetStatsText(stats, cached, fmtOpts);
+      statsEl.title = formatPresetStatsTitle(stats, cached, fmtOpts);
       return stats;
     }
 
-    statsEl.textContent = formatPresetStatsText(stats, null);
-    statsEl.title = `已启用条目约 ${formatStatNumber(stats.estimatedEnabledTokens)} 词符（正在按酒馆分词器计算精确值）· 已启用 ${formatStatNumber(stats.enabledChars)} / 预设总计 ${formatStatNumber(stats.totalChars)} 字符`;
+    statsEl.textContent = formatPresetStatsText(stats, null, fmtOpts);
+    statsEl.title = formatPresetStatsTitle(stats, null, fmtOpts);
 
-    const ctx = getContext?.();
     const asyncCounter = typeof ctx?.getTokenCountAsync === 'function' ? ctx.getTokenCountAsync : null;
     const syncCounter = typeof ctx?.getTokenCount === 'function' ? ctx.getTokenCount : null;
     if (!asyncCounter && !syncCounter) return stats;
 
     const seq = ++presetTokenCalcSeq;
     const targetSig = stats.signature;
-    const combinedText = stats.enabledCombinedText;
+    const textToCount = stats.uncachedCombinedText;
+    const baseCached = stats.partialNativePresetTokens;
 
     const applyExact = rawCount => {
       if (seq !== presetTokenCalcSeq) return;
       const num = Number(rawCount);
       if (!Number.isFinite(num) || num < 0) return;
+      const combined = Math.round(baseCached + num);
       if (presetTokenCache.size >= 32) {
         const oldestKey = presetTokenCache.keys().next().value;
         presetTokenCache.delete(oldestKey);
       }
-      presetTokenCache.set(targetSig, Math.round(num));
+      presetTokenCache.set(targetSig, combined);
       if (liveRefs.promptStatsSpan === statsEl && statsEl.isConnected !== false) {
-        statsEl.textContent = formatPresetStatsText(stats, Math.round(num));
-        statsEl.title = `当前已启用条目精确词符数 ${formatStatNumber(num)} · 已启用 ${formatStatNumber(stats.enabledChars)} 字符 / 预设总计 ${formatStatNumber(stats.totalChars)} 字符`;
+        statsEl.textContent = formatPresetStatsText(stats, combined, fmtOpts);
+        statsEl.title = formatPresetStatsTitle(stats, combined, fmtOpts);
       }
     };
+
+    if (!textToCount) {
+      applyExact(0);
+      return stats;
+    }
 
     presetTokenTimer = setTimeout(() => {
       presetTokenTimer = 0;
       if (seq !== presetTokenCalcSeq) return;
       try {
         if (asyncCounter) {
-          Promise.resolve(asyncCounter(combinedText))
+          Promise.resolve(asyncCounter(textToCount))
             .then(applyExact)
             .catch(() => {});
         } else if (syncCounter) {
-          applyExact(syncCounter(combinedText));
+          applyExact(syncCounter(textToCount));
         }
       } catch {
         // 忽略宿主分词器异常，保留快估值
@@ -1112,6 +1188,7 @@ export function createPresetDock({
         'div',
         `stm-prompt-card${entry.enabled ? '' : ' is-disabled'}${isExpanded ? ' is-expanded' : ''}`,
       );
+      itemBox.dataset.promptId = entry.identifier;
 
       const bar = el('div', 'stm-prompt-bar');
 
@@ -1165,8 +1242,42 @@ export function createPresetDock({
         renderPromptListOnly();
       });
 
-      // 3) 右侧一键复制 + 上下移动微调按钮 + 展开箭头
+      // 3) 右侧一键复制 + 上下移动微调按钮 + 展开时快捷删除 + 展开箭头
       const rightCtrl = el('div', 'stm-prompt-right-ctrl');
+
+      if (isExpanded && entry.canDelete) {
+        const isConfirmBarDel = confirmDeletePromptId === entry.identifier;
+        const barDelBtn = el(
+          'button',
+          `stm-prompt-order-btn stm-prompt-bar-del-btn${isConfirmBarDel ? ' is-danger-confirm' : ''}`,
+        );
+        barDelBtn.type = 'button';
+        barDelBtn.title = isConfirmBarDel ? '再次点击确认删除此条目' : '删除此条目';
+        barDelBtn.innerHTML = svgMarkup('trash');
+        barDelBtn.addEventListener('click', evt => {
+          evt.stopPropagation();
+          if (confirmDeletePromptId !== entry.identifier) {
+            confirmDeletePromptId = entry.identifier;
+            toastMessage('再次点击垃圾桶图标或下方「确认删除」即可删除此条目', 'info');
+            renderPromptListOnly();
+            return;
+          }
+          const res = deleteCustomPromptEntry(oai, entry.identifier);
+          if (res.ok) {
+            expandedPromptId = '';
+            confirmDeletePromptId = '';
+            void syncHostPromptManagerAndSettings({
+              getContext,
+              immediateRender: true,
+              structuralChange: true,
+            });
+            scheduleAutoPersist();
+            toastMessage(`已删除条目：${entry.name}`, 'info');
+            renderPromptListOnly();
+          }
+        });
+        rightCtrl.append(barDelBtn);
+      }
 
       const copyBtn = el('button', 'stm-prompt-order-btn stm-prompt-copy-btn');
       copyBtn.type = 'button';
@@ -2049,41 +2160,32 @@ export function createPresetDock({
     bodyEl.append(secVault);
 
     // =========================================================================
-    // 下半区（当前预设内部内容）：明确分区承接 + 弱化单行生成参数 + 提示词条目列表
+    // 下半区（当前预设内部内容）：精简三行头（标题+生成设置 / 条数+Token / 搜索+筛选分组新增）
     // =========================================================================
     const secPrompts = el('section', 'stm-dock-section stm-preset-detail-zone');
 
+    const genParams = readGenerationParams(ctx);
     const promptHead = el('div', 'stm-sec-head stm-preset-detail-head');
     promptHead.append(el('span', 'stm-sec-title stm-preset-detail-title', '当前预设内容 · 提示词条目'));
 
-    const addPromptBtn = el('button', 'stm-station-add-btn stm-prompt-add-btn');
-    addPromptBtn.type = 'button';
-    addPromptBtn.append(createIconNode(doc, 'plus', 'stm-inline-svg'), el('span', '', '新增条目'));
-    addPromptBtn.addEventListener('click', () => {
-      const oai = getContext?.()?.chatCompletionSettings;
-      if (!oai) return;
-      const created = createCustomPromptEntry(oai, {
-        name: '自定义提示词',
-        role: 'system',
-        enabled: true,
-        content: '',
-      });
-      if (created) {
-        promptFilterMode = 'all';
-        promptSearchQuery = '';
-        expandedPromptId = created.identifier;
-        void syncHostPromptManagerAndSettings({
-          getContext,
-          changedPromptId: created.identifier,
-          immediateRender: true,
-          structuralChange: true,
-        });
-        scheduleAutoPersist();
-        renderBody();
-      }
+    // 生成设置收合按钮（原「新增条目」位置）：展开即调节上下文、回复长度、温度与流式开关
+    const paramToggleBar = el(
+      'button',
+      `stm-param-summary-bar stm-param-head-btn${paramsExpanded ? ' is-open' : ''}`,
+    );
+    paramToggleBar.type = 'button';
+    paramToggleBar.setAttribute('aria-expanded', String(paramsExpanded));
+    paramToggleBar.title = `${formatGenParamsSummary(genParams)}（点击${paramsExpanded ? '收起' : '展开'}调节）`;
+    paramToggleBar.append(
+      createIconNode(doc, 'sliders', 'stm-inline-svg'),
+      el('span', '', paramsExpanded ? '收起设置 ▴' : '生成设置 ▾'),
+    );
+    paramToggleBar.addEventListener('click', () => {
+      paramsExpanded = !paramsExpanded;
+      renderBodyPreservingVaultScroll();
     });
 
-    promptHead.append(addPromptBtn);
+    promptHead.append(paramToggleBar);
     secPrompts.append(promptHead);
 
     const metricsBar = el('div', 'stm-preset-metrics-bar');
@@ -2094,37 +2196,19 @@ export function createPresetDock({
     metricsBar.append(countBadge, statsLine);
     secPrompts.append(metricsBar);
 
-    // 融合在「当前预设内容」标题正下方的无外框淡色单行生成参数（不抢戏，点「微调 ▾」按需展开滑杆）
-    const genParams = readGenerationParams(ctx);
-    const paramToggleBar = el(
-      'button',
-      `stm-param-summary-bar is-inline-subtle${paramsExpanded ? ' is-open' : ''}`,
-    );
-    paramToggleBar.type = 'button';
-    paramToggleBar.setAttribute('aria-expanded', String(paramsExpanded));
-
-    const paramLeft = el('span', 'stm-param-summary-left');
-    paramLeft.append(el('span', 'stm-param-inline-prefix', '生成参数：'));
-    const paramSummarySpan = el(
-      'span',
-      'stm-param-summary-text',
-      formatGenParamsSummary(genParams),
-    );
-    liveRefs.paramSummaryEl = paramSummarySpan;
-    paramLeft.append(paramSummarySpan);
-
-    paramToggleBar.append(
-      paramLeft,
-      el('span', 'stm-param-summary-cta', paramsExpanded ? '收起 ▴' : '微调 ▾'),
-    );
-    paramToggleBar.addEventListener('click', () => {
-      paramsExpanded = !paramsExpanded;
-      renderBodyPreservingVaultScroll();
-    });
-    secPrompts.append(paramToggleBar);
+    const syncParamSummaryDisplay = updated => {
+      const text = formatGenParamsSummary(updated);
+      paramToggleBar.title = `${text}（点击${paramsExpanded ? '收起' : '展开'}调节）`;
+      if (liveRefs.paramSummaryEl) {
+        liveRefs.paramSummaryEl.textContent = text;
+      }
+    };
 
     if (paramsExpanded) {
       const paramCard = el('div', 'stm-preset-param-card');
+      const cardSummary = el('div', 'stm-param-card-summary', formatGenParamsSummary(genParams));
+      liveRefs.paramSummaryEl = cardSummary;
+      paramCard.append(cardSummary);
 
       // 3.1 上下文长度（滑杆 + 快捷档位胶囊 + 精确数字框）
       const ctxBlock = el('div', 'stm-param-row-block');
@@ -2168,9 +2252,7 @@ export function createPresetDock({
         ctxNumInput.value = String(updated.maxContext);
         ctxRange.value = String(Math.min(UNLOCKED_MAX_CONTEXT, Math.max(4096, updated.maxContext)));
         unlockBadge.textContent = updated.maxContextUnlocked ? '高上限已解锁' : '标准上限';
-        if (liveRefs.paramSummaryEl) {
-          liveRefs.paramSummaryEl.textContent = formatGenParamsSummary(updated);
-        }
+        syncParamSummaryDisplay(updated);
         syncContextTierHighlights(updated.maxContext);
         scheduleAutoPersist();
       };
@@ -2227,9 +2309,7 @@ export function createPresetDock({
         const updated = applyGenerationParams({ maxTokens: nextVal }, { getContext, doc });
         tokNumInput.value = String(updated.maxTokens);
         tokRange.value = String(Math.min(65535, Math.max(256, updated.maxTokens)));
-        if (liveRefs.paramSummaryEl) {
-          liveRefs.paramSummaryEl.textContent = formatGenParamsSummary(updated);
-        }
+        syncParamSummaryDisplay(updated);
         syncTokTierHighlights(updated.maxTokens);
         scheduleAutoPersist();
       };
@@ -2278,9 +2358,7 @@ export function createPresetDock({
         const updated = applyGenerationParams({ temperature: nextVal }, { getContext, doc });
         tempNumInput.value = updated.temperature.toFixed(2);
         tempRange.value = String(updated.temperature);
-        if (liveRefs.paramSummaryEl) {
-          liveRefs.paramSummaryEl.textContent = formatGenParamsSummary(updated);
-        }
+        syncParamSummaryDisplay(updated);
         syncTempHighlights(updated.temperature);
         scheduleAutoPersist();
       };
@@ -2318,9 +2396,7 @@ export function createPresetDock({
       streamLabel.append(streamInput, streamTrack);
       streamInput.addEventListener('change', () => {
         const updated = applyGenerationParams({ streaming: streamInput.checked }, { getContext, doc });
-        if (liveRefs.paramSummaryEl) {
-          liveRefs.paramSummaryEl.textContent = formatGenParamsSummary(updated);
-        }
+        syncParamSummaryDisplay(updated);
         scheduleAutoPersist();
       });
       streamRow.append(streamCopy, streamLabel);
@@ -2329,7 +2405,7 @@ export function createPresetDock({
       secPrompts.append(paramCard);
     }
 
-    // 搜索框 + 全部/仅看已开/隐藏系统槽过滤胶囊
+    // 搜索框 + 全部 / 仅看已开 / 分组 / + 新增条目
     const promptFilterBar = el('div', 'stm-preset-vault-bar');
 
     const pSearchBox = el('div', 'stm-model-search-box stm-flex-grow');
@@ -2344,11 +2420,10 @@ export function createPresetDock({
     });
     pSearchBox.append(pSearchInput);
 
-    const filterPills = el('div', 'stm-preset-filter-pills');
+    const filterPills = el('div', 'stm-preset-filter-pills stm-prompt-tools-row');
     for (const [modeId, label] of [
       ['all', '全部'],
       ['enabled', '仅看已开'],
-      ['hide_markers', '隐藏系统槽'],
     ]) {
       const fBtn = el('button', `stm-mini-pill${promptFilterMode === modeId ? ' is-active' : ''}`, label);
       fBtn.type = 'button';
@@ -2375,6 +2450,48 @@ export function createPresetDock({
     });
     liveRefs.promptGroupBtn = groupBtn;
     filterPills.append(groupBtn);
+
+    const addPromptBtn = el('button', 'stm-mini-pill stm-prompt-add-pill stm-prompt-add-btn');
+    addPromptBtn.type = 'button';
+    addPromptBtn.title = '在当前预设末尾新增一条自定义提示词';
+    addPromptBtn.append(createIconNode(doc, 'plus', 'stm-inline-svg'), el('span', '', '新增条目'));
+    addPromptBtn.addEventListener('click', () => {
+      const oai = getContext?.()?.chatCompletionSettings;
+      if (!oai) return;
+      const created = createCustomPromptEntry(oai, {
+        name: '自定义提示词',
+        role: 'system',
+        enabled: true,
+        content: '',
+      });
+      if (created) {
+        promptFilterMode = 'all';
+        promptSearchQuery = '';
+        expandedPromptId = created.identifier;
+        void syncHostPromptManagerAndSettings({
+          getContext,
+          changedPromptId: created.identifier,
+          immediateRender: true,
+          structuralChange: true,
+        });
+        scheduleAutoPersist();
+        toastMessage('已在列表末尾新增「自定义提示词」，可直接编辑或删除', 'info');
+        renderBody();
+        const createdCard = liveRefs.promptListWrap
+          ?.querySelectorAll?.('.stm-prompt-card')
+          ? Array.from(liveRefs.promptListWrap.querySelectorAll('.stm-prompt-card')).find(
+              n => n.dataset?.promptId === created.identifier,
+            )
+          : null;
+        if (createdCard) {
+          createdCard.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+          const nameInput = createdCard.querySelector?.('.stm-api-input');
+          nameInput?.focus?.();
+          nameInput?.select?.();
+        }
+      }
+    });
+    filterPills.append(addPromptBtn);
 
     promptFilterBar.append(pSearchBox, filterPills);
     secPrompts.append(promptFilterBar);
@@ -2658,7 +2775,22 @@ export function createPresetDock({
     renderBodyPreservingVaultScroll();
   }
 
+  function markTokensStale() {
+    markNativeTokensPending();
+    if (isOpen) {
+      refreshPromptCounterHeader();
+    }
+  }
+
+  function handlePromptTokensReady() {
+    clearNativeTokensPending();
+    if (isOpen) {
+      refreshPromptCounterHeader();
+    }
+  }
+
   function destroy() {
+    clearNativeTokensPending();
     if (presetTokenTimer) {
       clearTimeout(presetTokenTimer);
       presetTokenTimer = 0;
@@ -2697,6 +2829,8 @@ export function createPresetDock({
     close,
     toggle,
     refresh,
+    markTokensStale,
+    handlePromptTokensReady,
     flushPendingSave: flushPendingPersistIfAny,
     destroy,
   };

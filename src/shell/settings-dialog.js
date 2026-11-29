@@ -14,14 +14,14 @@ import {
   getActiveHostThemeName,
   importOrActivateYantaiPreset,
   isMoonNoteThemeName,
-} from '../core/companion-kit.js?v=0.9.25';
-import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.25';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.25';
-import { NATIVE_TOPBAR_DRAWER_ITEMS } from '../core/schema.js?v=0.9.25';
-import { createVersionManager } from '../core/version-manager.js?v=0.9.25';
-import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.25';
-import { discoverWandEntries } from './extensions-tidy.js?v=0.9.25';
-import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.25';
+} from '../core/companion-kit.js?v=0.9.26';
+import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.26';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.26';
+import { NATIVE_TOPBAR_DRAWER_ITEMS } from '../core/schema.js?v=0.9.26';
+import { createVersionManager } from '../core/version-manager.js?v=0.9.26';
+import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.26';
+import { discoverWandEntries } from './extensions-tidy.js?v=0.9.26';
+import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.26';
 
 const TABS = Object.freeze([
   { id: 'modules', icon: 'spark', label: '扩展功能' },
@@ -144,7 +144,7 @@ export function createSettingsDialog({
   moduleBridge,
   suiteCoordinator = null,
   versionManager = null,
-  stmVersion = '0.9.25',
+  stmVersion = '0.9.26',
   onToggleShell,
   onForcePruneTurbo = null,
   onOpenWelcomeGuide = null,
@@ -537,7 +537,7 @@ export function createSettingsDialog({
           el(
             'div',
             'stm-native-bar-fold-hint',
-            '默认保留全部原生顶栏图标（含「背景图」），取消勾选即可在原版顶栏中收起不常用的入口。',
+            '默认保留全部 10 个顶栏图标（原生「高级格式」完整保留，独立「Aa」管页面排版与背景），取消勾选即可收起不常用的入口。',
           ),
         );
         const iconGrid = el('div', 'stm-native-icon-grid');

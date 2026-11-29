@@ -173,6 +173,51 @@ html body.stm-shell-active.stm-native-topbar #top-settings-holder > .drawer > .d
   opacity: 1 !important;
 }
 
+/* 原版顶栏独立「排版与背景 (Aa)」图标：复用原生 .drawer 槽位并自动继承当前主题顶栏图标颜色，绝不被 font-size:0 压扁 */
+html body.stm-shell-active.stm-native-topbar #top-settings-holder > #stm-native-reader-button.stm-native-reader-drawer > .stm-native-reader-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+html body.stm-shell-active.stm-native-topbar #top-settings-holder > #stm-native-reader-button.stm-native-reader-drawer > .stm-native-reader-toggle > .stm-native-reader-icon {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  line-height: 1;
+}
+
+html body.stm-shell-active.stm-native-topbar #top-settings-holder > #stm-native-reader-button.stm-native-reader-drawer > .stm-native-reader-toggle > .stm-native-reader-icon svg {
+  width: 19px;
+  height: 19px;
+  flex: 0 0 auto;
+  display: block;
+}
+
+/* 10 个顶栏图标同时开启时，窄屏适度收紧间距并等比微缩 10%（不触碰 .drawer-icon font-size，100% 兼容观月札记等 mask 主题） */
+html body.stm-shell-active.stm-native-topbar.stm-native-topbar-10 #top-settings-holder > .drawer {
+  min-width: 0 !important;
+  flex: 1 1 0 !important;
+}
+
+html body.stm-shell-active.stm-native-topbar.stm-native-topbar-10 #top-settings-holder > .drawer > .drawer-toggle {
+  min-width: 0 !important;
+  padding-left: 2px;
+  padding-right: 2px;
+}
+
+@media (max-width: 640px) {
+  html body.stm-shell-active.stm-native-topbar.stm-native-topbar-10 #top-settings-holder > .drawer > .drawer-toggle {
+    padding-left: 1px !important;
+    padding-right: 1px !important;
+    transform: scale(0.9);
+    transform-origin: center;
+  }
+}
+
 /* 展开的原生抽屉（含全部 9 个顶栏抽屉双 ID 高权重锁死）统一紧贴新顶栏下方 */
 html body.stm-shell-active:not(.movingUI) #top-settings-holder > .drawer > .drawer-content,
 html body.stm-shell-active:not(.movingUI) #top-settings-holder#top-settings-holder :is(#left-nav-panel, #rm_api_block, #AdvancedFormatting, #WorldInfo, #user-settings-block, #Backgrounds, #rm_extensions_block, #PersonaManagement, #right-nav-panel).drawer-content {
@@ -6472,6 +6517,31 @@ body.stm-shell-active.stm-pure-reading .stm-preset-dock {
   text-align: left;
 }
 
+.stm-param-summary-bar.stm-param-head-btn {
+  width: auto;
+  min-height: 28px;
+  padding: 4px 10px;
+  gap: 5px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--stm-ink);
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.stm-param-summary-bar.stm-param-head-btn.is-open {
+  color: var(--stm-accent);
+  background: color-mix(in srgb, var(--stm-accent) 12%, transparent);
+}
+
+.stm-param-card-summary {
+  font-size: 11.5px;
+  color: var(--stm-muted);
+  padding-bottom: 6px;
+  border-bottom: 1px dashed rgba(128, 128, 128, 0.2);
+}
+
 .stm-param-summary-bar.is-inline-subtle {
   min-height: 28px;
   padding: 2px 2px 4px;
@@ -6697,6 +6767,26 @@ body.stm-shell-active.stm-pure-reading .stm-preset-dock {
   align-items: center;
   flex-wrap: wrap;
   gap: 5px;
+}
+
+.stm-prompt-tools-row {
+  flex: 1 1 auto;
+}
+
+.stm-prompt-add-pill {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 3px 10px;
+  border-style: dashed;
+  color: var(--stm-ink);
+}
+
+.stm-prompt-add-pill:hover {
+  border-color: var(--stm-accent);
+  color: var(--stm-accent);
 }
 
 .stm-prompt-list {
@@ -7029,6 +7119,16 @@ body.stm-shell-active.stm-pure-reading .stm-preset-dock {
 .stm-prompt-order-btn:disabled {
   opacity: 0.3;
   cursor: not-allowed;
+}
+
+.stm-prompt-bar-del-btn {
+  color: color-mix(in srgb, #e06c75 82%, var(--stm-ink));
+}
+
+.stm-prompt-bar-del-btn.is-danger-confirm {
+  color: #fff;
+  background: #d9534f;
+  border-color: #d9534f;
 }
 
 .stm-prompt-expand-btn.is-open svg {

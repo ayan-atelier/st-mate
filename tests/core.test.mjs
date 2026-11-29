@@ -5837,13 +5837,14 @@ test('suite UI declutter v0.7.4: 设置微透分组与常用置顶、预设馆�
       '核心生成参数默认折叠为单行摘要不占屏',
     );
     const paramBar = pDock.querySelector('.stm-param-summary-bar');
-    assert.ok(paramBar && paramBar.classList.contains('is-inline-subtle'), '生成参数融合于下半区标题下方，做无外框淡色单行展示');
+    assert.ok(paramBar && paramBar.classList.contains('stm-param-head-btn'), '生成设置按钮稳居标题行右侧，不额外占行');
+    assert.match(paramBar.title, /上下文 2M · 回复 65535 · 温度 1\.0/);
+    paramBar.click();
+    assert.ok(pDock.querySelector('.stm-preset-param-card'), '点击生成设置按钮后展开微调滑杆');
     assert.match(
-      paramBar.querySelector('.stm-param-summary-text').textContent,
+      pDock.querySelector('.stm-param-card-summary')?.textContent || '',
       /上下文 2M · 回复 65535 · 温度 1\.0/,
     );
-    paramBar.click();
-    assert.ok(pDock.querySelector('.stm-preset-param-card'), '点击参数摘要条后展开微调滑杆');
     presetDock.close();
 
     // 3. 角色档案无外框画册舞台：3:4 大幅立绘 + 角色名下 Tag 行 + 二合一导出 + 按需世界书 + 开场白默认收起
@@ -6629,13 +6630,21 @@ test('v0.7.8: 原版顶栏模式 (T键变Aa/齿轮保原版/角色页回书架) 
       '54px',
       '精准测量原版胶囊顶栏底边坐标供四大下拉面板贴边展开',
     );
-    assert.equal(fmtDr.icon.title, '页面排版与背景 (Aa)', '原版 T 图标提示升级为 Aa 页面排版');
+    assert.equal(fmtDr.icon.title, 'Advanced Formatting', '原版高级格式图标保持原生标题与功能归还原版');
 
-    // 点击原版第 3 个 T 键 (#advanced-formatting-button) -> 打开伴侣 Aa 页面排版抽屉而非原生高级格式！
+    // 点击原版第 3 个图标 (#advanced-formatting-button) -> 直接放行原生高级格式（推理格式化/自动解析）！
     fmtDr.toggle.click();
-    assert.equal(readerDock.isOpen(), true, '点击原版 T 键直接呼出 Aa 页面排版面板');
-    assert.equal(fmtDr.content.classList.contains('openDrawer'), false, '不误开灰置的原生高级格式面板');
-    assert.equal(fmtDr.toggle.classList.contains('stm-native-icon-active'), true);
+    assert.equal(readerDock.isOpen(), false, '点原生高级格式不劫持到排版面板');
+    assert.equal(fmtDr.content.classList.contains('openDrawer'), true, '完整保留原生高级格式面板可直达');
+    fmtDr.toggle.click();
+
+    // 独立挂载在「背景图」与「扩展管理」之间的伴侣 Aa 图标 (#stm-native-reader-button) -> 打开排版与背景抽屉！
+    const readerBtnDr = doc.getElementById('stm-native-reader-button');
+    assert.ok(readerBtnDr, '原版顶栏模式下在顶栏中注入独立 Aa 排版与背景按钮');
+    const readerToggle = readerBtnDr.querySelector('.drawer-toggle');
+    readerToggle.click();
+    assert.equal(readerDock.isOpen(), true, '点击独立 Aa 图标直接呼出页面排版与背景面板');
+    assert.equal(readerToggle.classList.contains('stm-native-icon-active'), true);
 
     // 点击原版插头 (#sys-settings-button) -> 收起 Aa 并打开伴侣 API 工作台
     apiDr.toggle.click();
@@ -8692,7 +8701,27 @@ test('v0.8.8: 原版顶栏模式默认保留原生背景图图标，并支持在
 
     const openedFold = doc.querySelector('.stm-native-bar-fold');
     const pills = openedFold.querySelectorAll('.stm-native-icon-pill');
-    assert.equal(pills.length, 9, '展示全部 9 枚原生顶栏抽屉开关');
+    assert.equal(pills.length, 10, '展示全部 10 枚原版顶栏图标开关（含原生高级格式与独立 Aa）');
+    assert.equal(
+      pills.find(p => p.dataset.drawerId === 'advanced-formatting-button')?.querySelector('.stm-native-icon-pill-label')?.textContent,
+      '高级格式',
+    );
+    const readerPill = pills.find(p => p.dataset.drawerId === 'stm-native-reader-button');
+    assert.ok(readerPill, '10/10 清单包含独立「排版与背景」图标开关');
+    assert.equal(
+      readerPill.querySelector('.stm-native-icon-pill-label')?.textContent,
+      '排版与背景',
+      '左侧已有 Aa 图标，文字保持简洁「排版与背景」不重复',
+    );
+
+    // 验证独立 Aa 节点精准插入在「背景图」与「扩展管理」之间
+    const readerDrawer = doc.getElementById('stm-native-reader-button');
+    assert.ok(readerDrawer, '顶栏自动挂载 #stm-native-reader-button');
+    assert.deepEqual(
+      holder.children.map(n => n.id),
+      ['backgrounds-button', 'stm-native-reader-button', 'extensions-settings-button'],
+      '独立 Aa 图标应落在背景图与扩展管理之间',
+    );
 
     const bgPill = pills.find(p => p.dataset.drawerId === 'backgrounds-button');
     assert.ok(bgPill);
@@ -8702,6 +8731,11 @@ test('v0.8.8: 原版顶栏模式默认保留原生背景图图标，并支持在
     assert.deepEqual(store.get().nativeTopbarHiddenIcons, ['backgrounds-button']);
     assert.equal(bgDrawer.getAttribute('data-stm-native-hidden'), '1', '取消勾选后精确收起对应图标');
     assert.equal(extDrawer.getAttribute('data-stm-native-hidden'), null, '其余图标不受影响');
+
+    // 取消勾选独立 Aa 也可自由隐藏
+    readerPill.dispatchEvent({ type: 'click' });
+    topbar.refresh();
+    assert.equal(readerDrawer.getAttribute('data-stm-native-hidden'), '1', '独立 Aa 同样支持 10/10 自选隐藏');
 
     topbar.destroy();
     settingsDlg.destroy?.();
@@ -10993,15 +11027,15 @@ test('preset stream toggle + assistant SSE streaming & fallback + chat lorebook 
     presetDock.open();
     const pDockEl = doc.getElementById('stm-preset-dock');
     const paramBar = pDockEl.querySelector('.stm-param-summary-bar');
-    assert.match(paramBar.querySelector('.stm-param-summary-text').textContent, /流式/);
+    assert.match(paramBar.title, /流式/);
     paramBar.click();
     const streamInput = pDockEl.querySelector('.stm-param-stream-input');
-    assert.ok(streamInput, '展开生成参数卡后必须呈现流式传输开关');
+    assert.ok(streamInput, '展开生成设置卡后必须呈现流式传输开关');
     assert.equal(streamInput.checked, true);
     streamInput.checked = false;
     streamInput.dispatchEvent(new Event('change'));
     assert.equal(ctx.chatCompletionSettings.stream_openai, false);
-    assert.match(pDockEl.querySelector('.stm-param-summary-text').textContent, /非流式/);
+    assert.match(pDockEl.querySelector('.stm-param-card-summary')?.textContent || '', /非流式/);
     presetDock.destroy();
 
     // 2. 验证伴侣助手多渠道 SSE 分片提取器
@@ -11849,7 +11883,7 @@ test('v0.9.16 float-capsule Shadow Host / html FAB + click-to-tuck & preset toke
     assert.equal(wangOpened, 1, '点收纳仓里的点选球应精准触发被点中的内层按钮');
     capsule.destroy();
 
-    // 4. 验证预设总词符数 & 预设总字符数统计（纯函数 + 预设馆实时刷新与异步精确分词回填）
+    // 4. 验证预设 Token 数 & 预设总字符数统计（纯函数 + 宏注释剔除 + 原生 tokenHandler 对齐与异步分词回填）
     const textStats = computePresetTextStats(ctx.chatCompletionSettings);
     assert.equal(textStats.enabledChars, '你好世界，请用细腻文笔续写剧情。'.length);
     assert.equal(
@@ -11861,14 +11895,144 @@ test('v0.9.16 float-capsule Shadow Host / html FAB + click-to-tuck & preset toke
     const presetDock = createPresetDock({ getContext: () => ctx, store });
     presetDock.open();
     const statsSpan = doc.getElementById('stm-preset-dock')?.querySelector('.stm-preset-stats-line');
-    assert.ok(statsSpan, '预设馆应展示总词符数与预设总字符数轻信息条');
-    assert.match(statsSpan.textContent, /词符/, '首帧 0ms 即展示估算词符数');
-    assert.match(statsSpan.textContent, /启用 16 \/ 总 32 字符/, '同时清晰展示已启用与全预设总字符数');
+    assert.ok(statsSpan, '预设馆应展示简洁 Token 统计轻信息条');
+    assert.match(statsSpan.textContent, /Token/, '统一使用 Token 计数标签（不再显示易混淆的词符）');
+    assert.match(statsSpan.title, /已启用 16 \/ 预设总计 32 字符/, '悬停提示保留完整字符数统计');
 
-    // 等待 80ms 防抖异步 getTokenCountAsync 回填精确词符数 (16 * 2 = 32)
+    // 等待 80ms 防抖异步 getTokenCountAsync 回填精确 Token 数 (16 * 2 = 32)
     await new Promise(r => setTimeout(r, 120));
-    assert.match(statsSpan.textContent, /^32 词符 · 启用 16 \/ 总 32 字符$/, '异步分词完成后无缝替换为精确词符数');
+    assert.equal(statsSpan.textContent, '预设 32 Token', '异步分词完成后无缝替换为简洁精确预设 Token 数');
     presetDock.destroy();
+
+    // 验证：宏注释 {{// ...}} 与 {{setvar::...}} 不虚高 Token，且优先读取酒馆原生 tokenHandler 精确预设与上下文总 Token
+    const macroOai = {
+      prompts: [
+        {
+          identifier: 'p_macro',
+          name: '含注释条目',
+          content: '{{// 这里是一大段不会发给模型的作者注释}}{{setvar::mode::1}}正文十个字测试内容呀',
+        },
+        {
+          identifier: 'p_quiet_only',
+          name: '仅静默触发',
+          content: '这段仅 quiet 触发不应计入常规预设 Token',
+          injection_trigger: ['quiet'],
+        },
+      ],
+      prompt_order: [
+        {
+          character_id: 100001,
+          order: [
+            { identifier: 'p_macro', enabled: true },
+            { identifier: 'p_quiet_only', enabled: true },
+          ],
+        },
+      ],
+    };
+    const macroStats = computePresetTextStats(macroOai);
+    assert.equal(macroStats.enabledCombinedText, '正文十个字测试内容呀', '计算预设 Token 前应剥离 {{//}} 注释与 setvar 并跳过非 normal 触发条目');
+
+    const nativePm = {
+      tokenHandler: {
+        getCounts: () => ({ p_macro: 28686, charDescription: 3200, chatHistory: 2324 }),
+        getTotal: () => 34210,
+      },
+    };
+    const nativeStats = computePresetTextStats(macroOai, { promptManager: nativePm });
+    assert.equal(nativeStats.nativePresetTokens, 28686, '命中原生 tokenHandler 时 1:1 对齐酒馆原生预设 Token');
+    assert.equal(nativeStats.nativeTotalTokens, 34210, '同步读取酒馆当前对话上下文总 Token');
+
+    const ctxWithPm = { ...ctx, chatCompletionSettings: macroOai, promptManager: nativePm };
+    const nativePresetDock = createPresetDock({ getContext: () => ctxWithPm, store });
+    nativePresetDock.open();
+    const nativeStatsSpan = doc.getElementById('stm-preset-dock')?.querySelector('.stm-preset-stats-line');
+    assert.equal(
+      nativeStatsSpan.textContent,
+      '预设 28,686 / 总计 34,210 Token',
+      '预设馆简洁单行展示精确的「预设 / 总计 Token」',
+    );
+
+    // 验证：切卡/切预设瞬间 markTokensStale 不闪旧总计，收到 CHAT_COMPLETION_PROMPT_READY 后无感回填精确值
+    nativePresetDock.markTokensStale();
+    assert.match(
+      nativeStatsSpan.textContent,
+      /总计 同步中…/,
+      '切卡或切预设尚未完成酒馆 dryRun 时应提示同步中而非闪现旧卡/旧预设的过时总计',
+    );
+    nativePresetDock.handlePromptTokensReady();
+    assert.equal(
+      nativeStatsSpan.textContent,
+      '预设 28,686 / 总计 34,210 Token',
+      '收到酒馆 CHAT_COMPLETION_PROMPT_READY 后原地无感刷新为精确预设与总计 Token',
+    );
+    nativePresetDock.destroy();
+
+    // 验证：拦截酒馆 TokenHandler.resetCounts() 残留的 0 值与跨预设过时总计（防止 85 / 33,239 错乱跳变）
+    const multiEntryOai = {
+      prompts: [
+        { identifier: 'wx_1', name: '相对条目一', role: 'system', content: '这是万象合鸣第一段核心设定正文' },
+        { identifier: 'wx_2', name: '相对条目二', role: 'system', content: '这是万象合鸣第二段文风要求正文' },
+        { identifier: 'wx_3', name: '相对条目三', role: 'system', content: '这是万象合鸣第三段叙事约束正文' },
+        {
+          identifier: 'wx_depth',
+          name: '深度注入条目',
+          role: 'system',
+          injection_position: 1,
+          injection_depth: 1,
+          content: '复述模式承接短句',
+        },
+      ],
+      prompt_order: [
+        {
+          character_id: 100001,
+          order: [
+            { identifier: 'wx_1', enabled: true },
+            { identifier: 'wx_2', enabled: true },
+            { identifier: 'wx_3', enabled: true },
+            { identifier: 'wx_depth', enabled: true },
+          ],
+        },
+      ],
+    };
+    const staleOtherPresetPm = {
+      tokenHandler: {
+        // 模拟 resetCounts() 把万象三条相对条目归零，仅保留上一套预设的旧总计 33239
+        getCounts: () => ({ wx_1: 0, wx_2: 0, wx_3: 0, chatHistory: 33239 }),
+        getTotal: () => 33239,
+      },
+    };
+    const staleStats = computePresetTextStats(multiEntryOai, { promptManager: staleOtherPresetPm });
+    assert.equal(staleStats.nativeCountsFresh, false, '有字相对条目全为 0 时必须识别为过时缓存');
+    assert.equal(staleStats.nativePresetTokens, null, '过时缓存绝不产出错误的小数值（如仅剩深度条目的 85）');
+    assert.equal(staleStats.nativeTotalTokens, 0, '过时缓存绝不混入旧预设的 33239 总计');
+    assert.ok(
+      staleStats.uncachedCombinedText.includes('万象合鸣第一段') &&
+        staleStats.uncachedCombinedText.includes('复述模式承接短句'),
+      '过时缓存时自动回退为统计全部已启用条目正文',
+    );
+
+    // 验证：同预设下若单条刚重新打开且 tokenHandler 残留 0，不得按 0 计而应交由分词器补算
+    const partialZeroPm = {
+      tokenHandler: {
+        getCounts: () => ({ wx_1: 1200, wx_2: 1800, wx_3: 0, chatHistory: 10000 }),
+        getTotal: () => 13000,
+      },
+    };
+    const partialZeroStats = computePresetTextStats(multiEntryOai, { promptManager: partialZeroPm });
+    assert.equal(partialZeroStats.nativeCountsFresh, true, '2/3 相对有字条目命中正数时认定为当前预设缓存');
+    assert.equal(partialZeroStats.partialNativePresetTokens, 3000);
+    assert.ok(
+      partialZeroStats.uncachedCombinedText.includes('万象合鸣第三段'),
+      '单条残留 0 的有字条目应归入补算队列而不是当作 0 Token',
+    );
+
+    // 验证：首页未进卡时绝不复用上一张已退出角色卡的旧总计 Token
+    const homeCtx = { ...ctxWithPm, characterId: undefined, groupId: undefined };
+    const homePresetDock = createPresetDock({ getContext: () => homeCtx, store });
+    homePresetDock.open();
+    const homeStatsSpan = doc.getElementById('stm-preset-dock')?.querySelector('.stm-preset-stats-line');
+    assert.doesNotMatch(homeStatsSpan.textContent, /总计/, '首页未进入对话时不应显示上张卡残留的总计 Token');
+    homePresetDock.destroy();
   } finally {
     globalThis.document = prevDoc;
     globalThis.window = prevWin;
@@ -11985,8 +12149,15 @@ test('v0.9.17 UX polish: 预设两行排版、收纳仓滚动位记忆不弹顶�
     assert.ok(detailHead, '应渲染独立的提示词标题行');
     assert.ok(metricsBar, '应渲染独立的词符/字符统计第二行');
     assert.equal(detailHead.querySelector('.stm-preset-stats-line'), null, '统计条不再与标题挤在同一行');
-    assert.ok(metricsBar.querySelector('.stm-preset-stats-line'), '词符/字符统计位于独立第二行');
-    assert.ok(detailHead.querySelector('.stm-prompt-add-btn'), '新增条目按钮稳居第一行右侧');
+    assert.ok(metricsBar.querySelector('.stm-preset-stats-line'), 'Token 统计位于独立第二行');
+    assert.ok(detailHead.querySelector('.stm-param-head-btn'), '生成设置按钮稳居第一行右侧');
+    const toolsRow = doc.querySelector('.stm-prompt-tools-row');
+    assert.ok(toolsRow?.querySelector('.stm-prompt-add-btn'), '新增条目按钮位于筛选与分组操作行最右侧');
+    assert.equal(
+      toolsRow.querySelectorAll('.stm-mini-pill').some(btn => btn.textContent === '隐藏系统槽'),
+      false,
+      '已移除冗余的隐藏系统槽按钮',
+    );
     presetDock.destroy();
 
     // 3. 验证悬浮收纳仓滚动记忆：无变化巡检不重建 DOM、点击吸收按钮后保持 scrollTop 不弹顶

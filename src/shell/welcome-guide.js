@@ -7,7 +7,7 @@
  * 4. 任何时候都可在「伴侣设置中心」右上角点击「上手导览」或输入 /stmate guide 重新打开。
  */
 
-import { createIconNode } from '../core/icons.js?v=0.9.25';
+import { createIconNode } from '../core/icons.js?v=0.9.26';
 
 const GUIDE_TABS = Object.freeze([
   { id: 'quick', label: '快速上手', icon: 'zap' },
@@ -34,7 +34,7 @@ const GUIDE_SECTIONS = Object.freeze({
     items: [
       {
         icon: 'typography',
-        title: '点顶栏「T」（简化顶栏「Aa」），随手调排版、背景与对话样式',
+        title: '点顶栏「Aa」，随手调排版、背景与对话样式',
         desc: '实时调字号、页宽、首行缩进、行距与无框书页；一键把当前角色立绘设为背景并调亮度清晰度；还能给对话和内心换配色、加荧光笔或虚线重点，内置多套「经典搭配」直接套用。',
       },
       {

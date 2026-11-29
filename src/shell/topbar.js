@@ -6,14 +6,14 @@
  * - 性能铁律：窄屏（<= 1000px）跳过 #sheld 几何观察器，桌面宽屏采用 rAF 合批读取，杜绝强制同步回流。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.25';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.26';
 import {
   isQuietRoomActive,
   isQuietRoomSidebarOpen,
   toggleQuietRoomSidebar,
-} from '../core/compat-bridges.js?v=0.9.25';
-import { svgMarkup } from '../core/icons.js?v=0.9.25';
-import { NATIVE_TOPBAR_DRAWER_ITEMS } from '../core/schema.js?v=0.9.25';
+} from '../core/compat-bridges.js?v=0.9.26';
+import { svgMarkup } from '../core/icons.js?v=0.9.26';
+import { NATIVE_TOPBAR_DRAWER_ITEMS } from '../core/schema.js?v=0.9.26';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,
@@ -22,7 +22,7 @@ import {
   openNativeDrawer,
   returnToHomeScreen,
   toastMessage,
-} from './host-actions.js?v=0.9.25';
+} from './host-actions.js?v=0.9.26';
 
 const PRESET_WATCH_IDS = new Set([
   'main_api',
@@ -458,6 +458,80 @@ export function createTopbar({
     doc?.documentElement?.style?.removeProperty?.('--stm-native-drawer-top');
   }
 
+  function ensureNativeReaderButton(doc, current) {
+    if (!doc) return null;
+    const holder = doc.getElementById?.('top-settings-holder');
+    const existing = doc.getElementById?.('stm-native-reader-button');
+    const shouldMount = Boolean(
+      current?.shellEnabled && current?.topbarMode === 'native' && current?.modules?.reader && holder,
+    );
+
+    if (!shouldMount) {
+      existing?.remove?.();
+      return null;
+    }
+
+    let drawer = existing;
+    if (!drawer) {
+      drawer = doc.createElement('div');
+      drawer.id = 'stm-native-reader-button';
+      drawer.className = 'drawer stm-native-reader-drawer';
+
+      const toggle = doc.createElement('div');
+      toggle.className = 'drawer-toggle stm-native-reader-toggle';
+      toggle.setAttribute('role', 'button');
+      toggle.setAttribute('tabindex', '0');
+      toggle.title = '页面排版与背景 (Aa)';
+      toggle.setAttribute('aria-label', '页面排版与背景 (Aa)');
+
+      const icon = doc.createElement('div');
+      icon.className = 'drawer-icon closedIcon interactable stm-native-reader-icon';
+      icon.title = '页面排版与背景 (Aa)';
+      icon.innerHTML = svgMarkup('typography');
+
+      toggle.addEventListener('keydown', evt => {
+        if (evt.key === 'Enter' || evt.key === ' ') {
+          evt.preventDefault?.();
+          toggle.click?.();
+        }
+      });
+
+      toggle.append(icon);
+      drawer.append(toggle);
+    }
+
+    // 稳妥安放在「背景图」与「扩展管理」之间（紧邻界面主题/背景图，逻辑归位自然）
+    const isAlreadyRightBefore = (parent, node, ref) => {
+      if (node.parentNode !== parent) return false;
+      if (ref && node.nextSibling === ref) return true;
+      const kids = parent.children;
+      if (kids && typeof kids.length === 'number') {
+        for (let i = 0; i < kids.length; i += 1) {
+          if (kids[i] === node) {
+            return ref ? kids[i + 1] === ref : i === kids.length - 1;
+          }
+        }
+      }
+      return false;
+    };
+    const extBtn = doc.getElementById?.('extensions-settings-button');
+    const bgBtn = doc.getElementById?.('backgrounds-button');
+    if (extBtn && extBtn.parentNode === holder) {
+      if (!isAlreadyRightBefore(holder, drawer, extBtn)) {
+        holder.insertBefore(drawer, extBtn);
+      }
+    } else if (bgBtn && bgBtn.parentNode === holder) {
+      const targetRef = bgBtn.nextSibling || null;
+      if (!isAlreadyRightBefore(holder, drawer, targetRef)) {
+        holder.insertBefore(drawer, targetRef);
+      }
+    } else if (drawer.parentNode !== holder) {
+      holder.append(drawer);
+    }
+
+    return drawer;
+  }
+
   function syncNativeTopbarHiddenDrawers(doc, current) {
     if (!doc) return;
     const isNativeBar = Boolean(current?.shellEnabled && current?.topbarMode === 'native');
@@ -466,6 +540,7 @@ export function createTopbar({
         ? current.nativeTopbarHiddenIcons
         : [],
     );
+    let visibleCount = 0;
     for (const item of NATIVE_TOPBAR_DRAWER_ITEMS) {
       const drawerEl = doc.getElementById?.(item.id);
       if (!drawerEl) continue;
@@ -475,20 +550,25 @@ export function createTopbar({
       } else {
         if (drawerEl.dataset) delete drawerEl.dataset.stmNativeHidden;
         drawerEl.removeAttribute?.('data-stm-native-hidden');
+        visibleCount += 1;
       }
     }
+    const readerMountedAndVisible = Boolean(
+      isNativeBar &&
+        current?.modules?.reader &&
+        doc.getElementById?.('stm-native-reader-button') &&
+        !hiddenSet.has('stm-native-reader-button'),
+    );
+    doc.body?.classList?.toggle?.(
+      'stm-native-topbar-10',
+      Boolean(readerMountedAndVisible && visibleCount >= 10),
+    );
   }
 
-  function syncNativeFormatIconTitle(doc, useReaderTitle) {
+  function syncNativeFormatIconTitle(doc) {
     const icon = doc?.getElementById?.('advanced-formatting-button')?.querySelector?.('.drawer-icon');
     if (!icon) return;
-    if (useReaderTitle) {
-      if (icon.dataset && !Object.prototype.hasOwnProperty.call(icon.dataset, 'stmOrigTitle')) {
-        icon.dataset.stmOrigTitle = icon.getAttribute?.('title') || icon.title || '';
-      }
-      icon.title = '页面排版与背景 (Aa)';
-      icon.setAttribute?.('title', '页面排版与背景 (Aa)');
-    } else if (icon.dataset && Object.prototype.hasOwnProperty.call(icon.dataset, 'stmOrigTitle')) {
+    if (icon.dataset && Object.prototype.hasOwnProperty.call(icon.dataset, 'stmOrigTitle')) {
       const orig = icon.dataset.stmOrigTitle || '';
       icon.title = orig;
       if (orig) icon.setAttribute?.('title', orig);
@@ -509,7 +589,7 @@ export function createTopbar({
     const map = [
       ['ai-config-button', activeNativeMode && Boolean(current.modules?.presets && isPresetDockOpen?.())],
       ['sys-settings-button', activeNativeMode && Boolean(apiEnabled && isApiDockOpen?.())],
-      ['advanced-formatting-button', activeNativeMode && Boolean(current.modules?.reader && isReaderDockOpen?.())],
+      ['stm-native-reader-button', activeNativeMode && Boolean(current.modules?.reader && isReaderDockOpen?.())],
       [
         'WI-SP-button',
         activeNativeMode &&
@@ -585,7 +665,7 @@ export function createTopbar({
       return;
     }
 
-    if (drawerId === 'advanced-formatting-button' && current.modules.reader && typeof onToggleReaderDock === 'function') {
+    if (drawerId === 'stm-native-reader-button' && current.modules.reader && typeof onToggleReaderDock === 'function') {
       consume();
       closeAllNativeDrawers();
       if (hasActiveChatSelection(getContext?.())) {
@@ -933,10 +1013,11 @@ export function createTopbar({
     doc.body.classList.toggle('stm-native-topbar', isNativeBar);
 
     if (!current.shellEnabled) {
-      doc.body.classList.remove('stm-native-drawer-open', 'stm-native-topbar');
+      doc.body.classList.remove('stm-native-drawer-open', 'stm-native-topbar', 'stm-native-topbar-10');
       clearNativeBarOffset(doc);
+      ensureNativeReaderButton(doc, current);
       syncNativeTopbarHiddenDrawers(doc, current);
-      syncNativeFormatIconTitle(doc, false);
+      syncNativeFormatIconTitle(doc);
       syncNativeTopbarIconHighlights(doc, current);
       syncPersonaTakeoverChrome(doc, false);
       syncOpenDrawerGeometry(doc, false);
@@ -949,8 +1030,9 @@ export function createTopbar({
     }
 
     syncPersonaTakeoverChrome(doc, Boolean(current.modules.persona));
+    ensureNativeReaderButton(doc, current);
     syncNativeTopbarHiddenDrawers(doc, current);
-    syncNativeFormatIconTitle(doc, Boolean(isNativeBar && current.modules.reader));
+    syncNativeFormatIconTitle(doc);
 
     mountDom();
     if (isNativeBar) {
@@ -1026,12 +1108,13 @@ export function createTopbar({
     }
     const doc = globalThis.document;
     clearNativeBarOffset(doc);
+    ensureNativeReaderButton(doc, { shellEnabled: false });
     syncNativeTopbarHiddenDrawers(doc, { shellEnabled: false });
-    syncNativeFormatIconTitle(doc, false);
+    syncNativeFormatIconTitle(doc);
     syncNativeTopbarIconHighlights(doc, { shellEnabled: false });
     syncPersonaTakeoverChrome(doc, false);
     syncOpenDrawerGeometry(doc, false);
-    doc?.body.classList.remove('stm-shell-active', 'stm-native-drawer-open', 'stm-native-topbar');
+    doc?.body.classList.remove('stm-shell-active', 'stm-native-drawer-open', 'stm-native-topbar', 'stm-native-topbar-10');
     rootEl?.remove();
     rootEl = null;
   }

@@ -13,10 +13,11 @@ export const FLOAT_CAPSULE_SIDES = Object.freeze(['left', 'right']);
 export const NATIVE_TOPBAR_DRAWER_ITEMS = Object.freeze([
   { id: 'ai-config-button', label: '预设与参数', icon: 'sliders' },
   { id: 'sys-settings-button', label: 'API 连接', icon: 'plug' },
-  { id: 'advanced-formatting-button', label: '排版格式', icon: 'typography' },
+  { id: 'advanced-formatting-button', label: '高级格式', icon: 'code' },
   { id: 'WI-SP-button', label: '世界书', icon: 'globe' },
   { id: 'user-settings-button', label: '界面主题', icon: 'settings' },
   { id: 'backgrounds-button', label: '背景图', icon: 'image' },
+  { id: 'stm-native-reader-button', label: '排版与背景', icon: 'typography' },
   { id: 'extensions-settings-button', label: '扩展管理', icon: 'grid' },
   { id: 'persona-management-button', label: '人设管理', icon: 'user' },
   { id: 'rightNavHolder', label: '角色管理', icon: 'idcard' },
