@@ -12,8 +12,8 @@
  *    - 酒馆助手脚本 (TavernHelper 全局脚本 JSON)
  */
 
-import { applySmartThemeVarsImmediate } from '../core/companion-kit.js?v=0.9.33';
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.33';
+import { applySmartThemeVarsImmediate } from '../core/companion-kit.js?v=0.9.34';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.34';
 import {
   cleanWorldBookName,
   primeHostCoreModule,
@@ -21,9 +21,9 @@ import {
   primeHostWorldInfoModule,
   refreshHostWorldInfoList,
   sanitizeHostWorldBookName,
-} from './char-world-backend.js?v=0.9.33';
-import { importPresetItems } from './preset-backend.js?v=0.9.33';
-import { toastMessage } from '../shell/host-actions.js?v=0.9.33';
+} from './char-world-backend.js?v=0.9.34';
+import { importPresetItems } from './preset-backend.js?v=0.9.34';
+import { toastMessage } from '../shell/host-actions.js?v=0.9.34';
 
 const PNG_SIGNATURE = [137, 80, 78, 71, 13, 10, 26, 10];
 
@@ -488,7 +488,7 @@ export async function importThemeObjectToHost(
   return { ok: true, name: cleanName, activated: Boolean(activate) };
 }
 
-async function importWorldBookFileToHost(
+export async function importWorldBookFileToHost(
   file,
   { getContext, fetchImpl = globalThis.fetch, doc = globalThis.document, worldInfoModule = null } = {},
 ) {

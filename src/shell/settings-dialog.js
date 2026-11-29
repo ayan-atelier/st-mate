@@ -14,14 +14,14 @@ import {
   getActiveHostThemeName,
   importOrActivateYantaiPreset,
   isMoonNoteThemeName,
-} from '../core/companion-kit.js?v=0.9.33';
-import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.33';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.33';
-import { NATIVE_TOPBAR_DRAWER_ITEMS } from '../core/schema.js?v=0.9.33';
-import { createVersionManager } from '../core/version-manager.js?v=0.9.33';
-import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.33';
-import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.33';
-import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.33';
+} from '../core/companion-kit.js?v=0.9.34';
+import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.34';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.34';
+import { NATIVE_TOPBAR_DRAWER_ITEMS } from '../core/schema.js?v=0.9.34';
+import { createVersionManager } from '../core/version-manager.js?v=0.9.34';
+import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.34';
+import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.34';
+import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.34';
 
 const TABS = Object.freeze([
   { id: 'modules', icon: 'spark', label: '扩展功能' },
@@ -144,12 +144,13 @@ export function createSettingsDialog({
   moduleBridge,
   suiteCoordinator = null,
   versionManager = null,
-  stmVersion = '0.9.33',
+  stmVersion = '0.9.34',
   onToggleShell,
   onForcePruneTurbo = null,
   onOpenWelcomeGuide = null,
   onBeforeVersionChange = null,
   onOpenPersonaStudio,
+  onOpenReaderDock = null,
   onOpenStateChange,
   onAfterOpenNativeDrawer,
 }) {
@@ -540,7 +541,7 @@ export function createSettingsDialog({
           el(
             'div',
             'stm-native-bar-fold-hint',
-            '默认保留全部 10 个顶栏图标（原生「高级格式」完整保留，独立「Aa」管页面排版与背景），取消勾选即可收起不常用的入口。',
+            '默认保留全部 10 个顶栏图标；若部分美化未适配「排版与背景」调色盘，取消勾选隐藏后仍可从底栏「魔法棒 → 排版与背景」随时打开。',
           ),
         );
         const iconGrid = el('div', 'stm-native-icon-grid');
@@ -2524,20 +2525,70 @@ export function createSettingsDialog({
     if (!doc) return;
 
     const wandMenu = doc.getElementById('extensionsMenu');
-    if (wandMenu && !doc.getElementById('stm-wand-entry')) {
-      const item = el('div', 'list-group-item flex-container flexGap5 interactable');
-      item.id = 'stm-wand-entry';
-      item.tabIndex = 0;
-      item.setAttribute('role', 'button');
-      item.innerHTML = `<span class="stm-inline-svg" aria-hidden="true">${svgMarkup('settings')}</span><span>SillyTavern 伴侣设置</span>`;
-      item.addEventListener('click', () => open());
-      item.addEventListener('keydown', event => {
-        if (event.key === 'Enter' || event.key === ' ') {
-          event.preventDefault();
+    if (wandMenu) {
+      let settingsEntry = doc.getElementById('stm-wand-entry');
+      if (!settingsEntry) {
+        settingsEntry = el('div', 'list-group-item flex-container flexGap5 interactable');
+        settingsEntry.id = 'stm-wand-entry';
+        settingsEntry.tabIndex = 0;
+        settingsEntry.setAttribute('role', 'button');
+        settingsEntry.append(
+          createIconNode(doc, 'settings', 'stm-inline-svg'),
+          el('span', '', 'SillyTavern 伴侣设置'),
+        );
+        const openSettingsFromWand = () => {
+          if (wandMenu.style) wandMenu.style.display = 'none';
           open();
+        };
+        settingsEntry.addEventListener('click', openSettingsFromWand);
+        settingsEntry.addEventListener('keydown', event => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            openSettingsFromWand();
+          }
+        });
+        wandMenu.prepend(settingsEntry);
+      }
+
+      const currentState = store.get();
+      const shouldMountReaderWand = Boolean(
+        currentState.shellEnabled &&
+          currentState.modules?.reader !== false &&
+          typeof onOpenReaderDock === 'function',
+      );
+      if (shouldMountReaderWand) {
+        let readerEntry = doc.getElementById('stm-wand-reader-entry');
+        if (!readerEntry) {
+          readerEntry = el('div', 'list-group-item flex-container flexGap5 interactable');
+          readerEntry.id = 'stm-wand-reader-entry';
+          readerEntry.tabIndex = 0;
+          readerEntry.setAttribute('role', 'button');
+          readerEntry.append(
+            createIconNode(doc, 'palette', 'stm-inline-svg'),
+            el('span', '', '排版与背景'),
+          );
+          const openReaderFromWand = () => {
+            if (wandMenu.style) wandMenu.style.display = 'none';
+            onOpenReaderDock();
+          };
+          readerEntry.addEventListener('click', openReaderFromWand);
+          readerEntry.addEventListener('keydown', event => {
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault();
+              openReaderFromWand();
+            }
+          });
+          if (typeof settingsEntry.after === 'function') {
+            settingsEntry.after(readerEntry);
+          } else if (typeof wandMenu.insertBefore === 'function') {
+            wandMenu.insertBefore(readerEntry, settingsEntry.nextSibling || null);
+          } else {
+            wandMenu.appendChild(readerEntry);
+          }
         }
-      });
-      wandMenu.prepend(item);
+      } else {
+        doc.getElementById('stm-wand-reader-entry')?.remove();
+      }
     }
 
     // 扩展面板顶部的专属大横幅卡片统一由 extensions-tidy.js (#stm-ext-hero-card) 接管，清理旧折叠条防重复
@@ -2555,6 +2606,7 @@ export function createSettingsDialog({
     statusBadgeEl = null;
     const doc = globalThis.document;
     doc?.getElementById('stm-wand-entry')?.remove();
+    doc?.getElementById('stm-wand-reader-entry')?.remove();
     doc?.getElementById('stm-ext-inline-drawer')?.remove();
   }
 

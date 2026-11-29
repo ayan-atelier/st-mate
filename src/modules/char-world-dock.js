@@ -7,15 +7,15 @@
  * 4. Tab 2「清爽世界书」：四源生效聚合、未启用世界书强预警一键绑定、预设世界书槽位双关自检修复、人话蓝绿灯切换、绿灯空词预警、中英文逗号关键词解析与 300ms 防串书自动落盘。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.33';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.33';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.34';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.34';
 import {
   closeAllNativeDrawers,
   openNativeDrawer,
   resolveAssetHref,
   returnToHomeScreen,
   toastMessage,
-} from '../shell/host-actions.js?v=0.9.33';
+} from '../shell/host-actions.js?v=0.9.34';
 import {
   formatSubtleImportTime,
   getBoundPresetForEntity,
@@ -23,12 +23,13 @@ import {
   primeHostOpenAiModule,
   selectHostPresetByName,
   setBoundPresetForEntity,
-} from './preset-backend.js?v=0.9.33';
+} from './preset-backend.js?v=0.9.34';
 import {
   getAppearanceBindingForEntity,
   getHostThemeState,
   setBoundThemeForEntity,
-} from './theme-binding.js?v=0.9.33';
+} from './theme-binding.js?v=0.9.34';
+import { importWorldBookFileToHost } from './smart-importer.js?v=0.9.34';
 import {
   CHAR_PROFILE_AUTO_SAVE_MS,
   WI_DEPTH_ROLE_OPTIONS,
@@ -89,7 +90,7 @@ import {
   updateWorldInfoBookEntry,
   uploadCharacterGalleryFiles,
   writeCharacterCoverGallery,
-} from './char-world-backend.js?v=0.9.33';
+} from './char-world-backend.js?v=0.9.34';
 
 const CORE_FIELD_DEFS = Object.freeze([
   {
@@ -188,6 +189,7 @@ export function createCharWorldDock({
   let confirmDeleteBookName = '';
   let confirmBatchDeleteBooks = false;
   let deletingBooksBusy = false;
+  let importingBooksBusy = false;
   let creatingBookOpen = false;
   let newBookNameDraft = '';
   let reimportBookOpen = false;
@@ -3658,6 +3660,70 @@ export function createCharWorldDock({
       renderBodyPreservingScroll();
     });
 
+    const importBookBtn = el('button', 'stm-cw-mini-btn stm-cw-import-book-btn');
+    importBookBtn.type = 'button';
+    importBookBtn.disabled = importingBooksBusy;
+    importBookBtn.title = '从本地导入世界书 JSON 文件（支持一次多选）';
+    importBookBtn.append(
+      createIconNode(doc, 'upload', 'stm-inline-svg'),
+      el('span', '', importingBooksBusy ? '导入中…' : '导入'),
+    );
+    importBookBtn.addEventListener('click', () => {
+      if (importingBooksBusy) return;
+      doc.getElementById?.('stm-cw-world-import-input')?.remove?.();
+      const picker = doc.createElement('input');
+      picker.id = 'stm-cw-world-import-input';
+      picker.type = 'file';
+      picker.accept = '.json,application/json';
+      picker.multiple = true;
+      picker.style.display = 'none';
+      picker.addEventListener('change', async () => {
+        const files = picker.files ? [...picker.files] : [];
+        picker.remove?.();
+        if (files.length === 0) return;
+        importingBooksBusy = true;
+        renderBodyPreservingScroll();
+        const importedNames = [];
+        const errors = [];
+        try {
+          for (const file of files) {
+            try {
+              const res = await importWorldBookFileToHost(file, { getContext, doc });
+              if (res?.ok && res.name) {
+                importedNames.push(res.name);
+              }
+            } catch (err) {
+              errors.push(`${file?.name || '世界书'}（${err?.message || '导入失败'}）`);
+            }
+          }
+          if (importedNames.length > 0) {
+            await refreshHostWorldInfoList({ getContext, doc });
+            const latestName = importedNames[importedNames.length - 1];
+            selectedWorldBook = latestName;
+            loadedBookName = '';
+            loadedBookData = null;
+            toastMessage(
+              importedNames.length === 1
+                ? `已导入世界书「${latestName}」`
+                : `已导入 ${importedNames.length} 本世界书`,
+              'success',
+            );
+            void selectWorldBookAndLoad(latestName);
+          } else if (errors.length === 0) {
+            toastMessage('未导入新的世界书（已取消或同名跳过）', 'info');
+          }
+          if (errors.length > 0) {
+            toastMessage(`部分世界书导入失败：${errors.join('；')}`, 'warning');
+          }
+        } finally {
+          importingBooksBusy = false;
+          renderBodyPreservingScroll();
+        }
+      });
+      doc.body?.append(picker);
+      picker.click?.();
+    });
+
     const newBookBtn = el(
       'button',
       `stm-cw-mini-btn${creatingBookOpen ? ' is-accent' : ''}`,
@@ -3678,7 +3744,7 @@ export function createCharWorldDock({
       renderBodyPreservingScroll();
     });
 
-    headRight.append(libBtn, newBookBtn);
+    headRight.append(libBtn, importBookBtn, newBookBtn);
 
     if (embeddedInfo.hasEmbedded) {
       const reimportBtn = el(

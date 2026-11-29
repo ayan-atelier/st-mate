@@ -13526,7 +13526,7 @@ test('extensions-tidy custom fold/pin & settings dual-tab: 魔法棒与拼图扩
     const extTidy = createExtensionsTidy({
       root: { document: doc },
       store,
-      stmVersion: '0.9.33',
+      stmVersion: '0.9.34',
     });
     extTidy.sync();
 
@@ -13550,7 +13550,7 @@ test('extensions-tidy custom fold/pin & settings dual-tab: 魔法棒与拼图扩
     const dialog = createSettingsDialog({
       getContext: () => ctx,
       store,
-      stmVersion: '0.9.33',
+      stmVersion: '0.9.34',
     });
     dialog.open('tidy');
     const dlgEl = doc.getElementById('stm-settings-dialog');
@@ -14820,6 +14820,90 @@ test('v0.9.33 floor catalog & auto-scroll: 三横菜单楼层目录（零API标�
     assert.equal(doc.getElementById('stm-option-catalog'), null, '关闭伴侣时三横目录项必须无痕清除');
     readerDock.destroy();
     tools.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});
+
+test('v0.9.34 wand reader entry & worldbook direct import button: 魔法棒提供排版与背景直达入口，世界书面板顶部支持直接导入世界书', async () => {
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const { doc, win } = createMiniDomHarness();
+  globalThis.document = doc;
+  globalThis.window = win;
+
+  try {
+    const wandMenu = doc.createElement('div');
+    wandMenu.id = 'extensionsMenu';
+    wandMenu.style.display = 'flex';
+    doc.body.append(wandMenu);
+
+    const ctx = {
+      characterId: 0,
+      characters: [{ name: '沈清河', avatar: 'shen.png', data: {} }],
+      worldInfo: { world_names: ['旧世界书'], selected_world_info: [] },
+      extensionSettings: {
+        st_mate: {
+          shellEnabled: true,
+          topbarMode: 'native',
+          nativeTopbarHiddenIcons: ['stm-native-reader-button'],
+          modules: { reader: true, charCard: true, worldBook: true },
+        },
+      },
+      saveSettingsDebounced() {},
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+
+    let readerOpened = 0;
+    const dlg = createSettingsDialog({
+      getContext: () => ctx,
+      store,
+      moduleBridge: createModuleBridge({ root: win, getContext: () => ctx, store }),
+      onToggleShell() {},
+      onOpenReaderDock() {
+        readerOpened += 1;
+      },
+    });
+    dlg.installFallbackEntries();
+
+    const wandReaderItem = doc.getElementById('stm-wand-reader-entry');
+    assert.ok(wandReaderItem, '魔法棒中应紧跟伴侣设置挂载「排版与背景」入口');
+    assert.equal(
+      wandReaderItem.children.some(c => c.textContent === '排版与背景'),
+      true,
+    );
+    wandReaderItem.click();
+    assert.equal(readerOpened, 1, '点击魔法棒「排版与背景」应打开 Aa 抽屉');
+    assert.equal(wandMenu.style.display, 'none', '点击后应顺手收起魔法棒菜单');
+
+    // 关闭排版模块后自动卸载魔法棒入口
+    store.update({ modules: { reader: false } });
+    dlg.installFallbackEntries();
+    assert.equal(doc.getElementById('stm-wand-reader-entry'), null);
+
+    // 恢复开启后再销毁应彻底清理
+    store.update({ modules: { reader: true } });
+    dlg.installFallbackEntries();
+    assert.ok(doc.getElementById('stm-wand-reader-entry'));
+    dlg.destroy();
+    assert.equal(doc.getElementById('stm-wand-reader-entry'), null);
+
+    // 伴侣世界书顶部栏应直接提供「导入」按钮
+    const cwDock = createCharWorldDock({
+      getContext: () => ctx,
+      store,
+    });
+    cwDock.open('world');
+    const cwEl = doc.getElementById('stm-char-world-dock');
+    const importBtn = cwEl?.querySelector('.stm-cw-import-book-btn');
+    assert.ok(importBtn, '伴侣世界书顶部工具栏应直接提供「导入」按钮');
+    assert.equal(
+      importBtn.children.some(c => c.textContent === '导入'),
+      true,
+    );
+    cwDock.destroy();
   } finally {
     globalThis.document = prevDoc;
     globalThis.window = prevWin;
