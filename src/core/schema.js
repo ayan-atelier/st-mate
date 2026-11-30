@@ -189,6 +189,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
     foldOptionsMenu: true,
     tidyExtensionsPanel: true,
     foldUserSettings: true,
+    foldedOptions: Object.freeze([]),
+    pinnedOptions: Object.freeze([]),
     hiddenWandEntries: Object.freeze([]),
     pinnedExtensions: Object.freeze([]),
     foldedExtensions: Object.freeze([]),
@@ -569,6 +571,8 @@ export function normalizeSettings(raw = {}) {
     src.appearanceStudio && typeof src.appearanceStudio === 'object' ? src.appearanceStudio : {};
   const rawSuiteSync = src.suiteSync && typeof src.suiteSync === 'object' ? src.suiteSync : {};
 
+  const foldedOptions = cleanStringList(rawTidy.foldedOptions, 80, 120);
+  const pinnedOptions = cleanStringList(rawTidy.pinnedOptions, 80, 120);
   const hiddenWandEntries = cleanStringList(rawTidy.hiddenWandEntries, 80, 120);
   const pinnedExtensions = cleanStringList(rawTidy.pinnedExtensions, 80, 120);
   const foldedExtensions = cleanStringList(rawTidy.foldedExtensions, 120, 120);
@@ -744,6 +748,8 @@ export function normalizeSettings(raw = {}) {
       foldOptionsMenu: pickBool(rawTidy.foldOptionsMenu, DEFAULT_SETTINGS.tidy.foldOptionsMenu),
       tidyExtensionsPanel: pickBool(rawTidy.tidyExtensionsPanel, DEFAULT_SETTINGS.tidy.tidyExtensionsPanel),
       foldUserSettings: pickBool(rawTidy.foldUserSettings, DEFAULT_SETTINGS.tidy.foldUserSettings),
+      foldedOptions,
+      pinnedOptions,
       hiddenWandEntries,
       pinnedExtensions,
       foldedExtensions,

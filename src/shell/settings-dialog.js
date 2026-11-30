@@ -14,14 +14,17 @@ import {
   getActiveHostThemeName,
   importOrActivateYantaiPreset,
   isMoonNoteThemeName,
-} from '../core/companion-kit.js?v=0.9.36';
-import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.36';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.36';
-import { NATIVE_TOPBAR_DRAWER_ITEMS } from '../core/schema.js?v=0.9.36';
-import { createVersionManager } from '../core/version-manager.js?v=0.9.36';
-import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.36';
-import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.36';
-import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.36';
+  listSavedMoonNoteThemes,
+  removeSavedMoonNoteThemes,
+} from '../core/companion-kit.js?v=0.9.37';
+import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.37';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.37';
+import { NATIVE_TOPBAR_DRAWER_ITEMS } from '../core/schema.js?v=0.9.37';
+import { createVersionManager } from '../core/version-manager.js?v=0.9.37';
+import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.37';
+import { discoverOptionsMenuEntries } from './atmosphere.js?v=0.9.37';
+import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.37';
+import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.37';
 
 const TABS = Object.freeze([
   { id: 'modules', icon: 'spark', label: '扩展功能' },
@@ -144,7 +147,7 @@ export function createSettingsDialog({
   moduleBridge,
   suiteCoordinator = null,
   versionManager = null,
-  stmVersion = '0.9.36',
+  stmVersion = '0.9.37',
   onToggleShell,
   onForcePruneTurbo = null,
   onOpenWelcomeGuide = null,
@@ -160,7 +163,7 @@ export function createSettingsDialog({
   let statusBadgeEl = null;
   let activeTab = 'modules';
   let activeSubView = ''; // '' | 'tidy' | 'bookshelf' | 'version'
-  let tidyListTab = 'wand'; // 'wand' | 'extensions'
+  let tidyListTab = ''; // '' -> 自动优先 'options'（检测到三横菜单时），否则回退 'wand'
   let lastRenderViewKey = '';
   let expandedHelpKey = '';
   let nativeBarFoldOpen = false;
@@ -168,6 +171,7 @@ export function createSettingsDialog({
   let turboFoldOpen = false;
   let themePickerOpen = false;
   let applyingThemeBusy = false;
+  let confirmRemoveMoonNote = false;
   let importingPresetBusy = false;
   let internalUpdating = false;
   let ownedVersionManager = null;
@@ -1165,7 +1169,7 @@ export function createSettingsDialog({
         helpKey: 'tidy_sub_options',
         icon: 'fold',
         title: '收纳底栏「☰ 三横」低频原生项',
-        desc: '保留常用对话操作，仅将作者注释、CFG、Token 概率等低频原生项收进底部「更多原生工具」。',
+        desc: '将作者注释、CFG、Token 概率等低频原生项，以及你在下方「三横菜单」中关闭的任意条目收进底部「更多原生工具」。',
         checked: Boolean(tidyState.foldOptionsMenu),
         onChange: val => {
           updateStoreFromDialog({ tidy: { foldOptionsMenu: val } });
@@ -1194,20 +1198,26 @@ export function createSettingsDialog({
     );
     container.append(autoGroup);
 
+    const optionEntries = discoverOptionsMenuEntries(doc);
     const wandEntries = discoverWandEntries(doc);
     const extEntries = discoverExtensionPanelEntries(doc);
+    const activeTidyListTab =
+      tidyListTab || (optionEntries.length > 0 ? 'options' : 'wand');
+    const foldedOptSet = new Set(Array.isArray(tidyState.foldedOptions) ? tidyState.foldedOptions : []);
+    const pinnedOptSet = new Set(Array.isArray(tidyState.pinnedOptions) ? tidyState.pinnedOptions : []);
     const hiddenSet = new Set(Array.isArray(tidyState.hiddenWandEntries) ? tidyState.hiddenWandEntries : []);
     const foldedSet = new Set(Array.isArray(tidyState.foldedExtensions) ? tidyState.foldedExtensions : []);
     const pinnedSet = new Set(Array.isArray(tidyState.pinnedExtensions) ? tidyState.pinnedExtensions : []);
 
-    // 双切分段条：在「魔法棒入口」与「拼图扩展栏」之间一键切换逐项显隐 / 外露收纳
+    // 三切分段条：在「三横菜单」「魔法棒」「扩展栏」之间一键切换逐项显隐 / 外露收纳
     const subTabs = el('div', 'stm-tidy-subtabs');
     subTabs.setAttribute('role', 'tablist');
     for (const [tabId, label, count] of [
-      ['wand', '魔法棒入口', wandEntries.length],
-      ['extensions', '拼图扩展栏', extEntries.length],
+      ['options', '三横菜单', optionEntries.length],
+      ['wand', '魔法棒', wandEntries.length],
+      ['extensions', '扩展栏', extEntries.length],
     ]) {
-      const active = tidyListTab === tabId;
+      const active = activeTidyListTab === tabId;
       const tBtn = el('button', `stm-tidy-subtab${active ? ' is-active' : ''}`);
       tBtn.type = 'button';
       tBtn.dataset.stmTidyTab = tabId;
@@ -1218,7 +1228,7 @@ export function createSettingsDialog({
         el('span', 'stm-tidy-subtab-count', String(count)),
       );
       tBtn.addEventListener('click', () => {
-        if (tidyListTab === tabId) return;
+        if (activeTidyListTab === tabId) return;
         tidyListTab = tabId;
         render();
       });
@@ -1226,7 +1236,116 @@ export function createSettingsDialog({
     }
     container.append(subTabs);
 
-    if (tidyListTab === 'wand') {
+    if (activeTidyListTab === 'options') {
+      if (!tidyState.foldOptionsMenu) {
+        const tipRow = el('div', 'stm-tidy-ext-tip');
+        tipRow.append(
+          el('span', '', '请先开启上方「收纳底栏「☰ 三横」低频原生项」，以下逐项收纳才会生效。'),
+        );
+        const enableBtn = el('button', 'stm-text-btn', '立即开启');
+        enableBtn.type = 'button';
+        enableBtn.addEventListener('click', () => {
+          updateStoreFromDialog({ tidy: { foldOptionsMenu: true } });
+        });
+        tipRow.append(enableBtn);
+        container.append(tipRow);
+      }
+
+      const optHeadRow = el('div', 'stm-settings-subhead-row');
+      optHeadRow.append(el('span', 'stm-settings-subhead is-inline', '开 = 留在主列表 · 关 = 收进折叠夹'));
+      const optHeadActions = el('div', 'stm-settings-subhead-actions');
+      const isAnyOptCustom = foldedOptSet.size > 0 || pinnedOptSet.size > 0;
+      const isAllOptVisible =
+        optionEntries.length > 0 &&
+        optionEntries.every(e => (e.defaultVisible ? !foldedOptSet.has(e.key) : pinnedOptSet.has(e.key)));
+
+      if (isAnyOptCustom) {
+        const resetBtn = el('button', 'stm-text-btn', '默认推荐');
+        resetBtn.type = 'button';
+        resetBtn.addEventListener('click', () => {
+          updateStoreFromDialog({ tidy: { foldedOptions: [], pinnedOptions: [] } });
+        });
+        optHeadActions.append(resetBtn);
+      }
+      if (!isAllOptVisible && optionEntries.length > 0) {
+        const showAllOptBtn = el('button', 'stm-text-btn', '全部外露');
+        showAllOptBtn.type = 'button';
+        showAllOptBtn.addEventListener('click', () => {
+          const allLowFreqKeys = optionEntries.filter(e => !e.defaultVisible).map(e => e.key);
+          updateStoreFromDialog({
+            tidy: { foldedOptions: [], pinnedOptions: allLowFreqKeys },
+          });
+        });
+        optHeadActions.append(showAllOptBtn);
+      }
+      if (optHeadActions.childNodes.length > 0) {
+        optHeadRow.append(optHeadActions);
+      }
+      container.append(optHeadRow);
+
+      if (optionEntries.length === 0) {
+        const emptyGroup = el('div', 'stm-settings-group');
+        emptyGroup.append(
+          el(
+            'div',
+            'stm-empty-hint-row',
+            '暂未检测到「☰ 三横」菜单条目（请进入聊天页或稍后重试）。',
+          ),
+        );
+        container.append(emptyGroup);
+      } else {
+        const primaryOpts = optionEntries.filter(e => e.defaultVisible);
+        const lowFreqOpts = optionEntries.filter(e => !e.defaultVisible);
+
+        const appendOptSwitches = (list, targetGroup) => {
+          for (const entry of list) {
+            const isOutside = entry.defaultVisible
+              ? !foldedOptSet.has(entry.key)
+              : pinnedOptSet.has(entry.key);
+            targetGroup.append(
+              makeSwitchRow({
+                helpKey: '',
+                icon: '',
+                title: entry.label,
+                checked: isOutside,
+                onChange: keepOutside => {
+                  const latest = store.get().tidy || {};
+                  if (entry.defaultVisible) {
+                    const nextFolded = new Set(latest.foldedOptions || []);
+                    if (keepOutside) nextFolded.delete(entry.key);
+                    else nextFolded.add(entry.key);
+                    updateStoreFromDialog({ tidy: { foldedOptions: [...nextFolded] } });
+                  } else {
+                    const nextPinned = new Set(latest.pinnedOptions || []);
+                    if (keepOutside) nextPinned.add(entry.key);
+                    else nextPinned.delete(entry.key);
+                    updateStoreFromDialog({ tidy: { pinnedOptions: [...nextPinned] } });
+                  }
+                },
+              }),
+            );
+          }
+        };
+
+        if (primaryOpts.length > 0) {
+          if (lowFreqOpts.length > 0) {
+            container.append(el('div', 'stm-settings-subhead stm-tidy-ext-cat', '主列表与扩展菜单项'));
+          }
+          const primaryGroup = el('div', 'stm-settings-group');
+          appendOptSwitches(primaryOpts, primaryGroup);
+          container.append(primaryGroup);
+        }
+
+        if (lowFreqOpts.length > 0) {
+          if (primaryOpts.length > 0) {
+            container.append(el('div', 'stm-settings-subhead stm-tidy-ext-cat', '默认低频原生项（默认已收纳）'));
+          }
+          const lowFreqGroup = el('div', 'stm-settings-group');
+          appendOptSwitches(lowFreqOpts, lowFreqGroup);
+          container.append(lowFreqGroup);
+        }
+      }
+    } else if (activeTidyListTab === 'wand') {
       const wandHeadRow = el('div', 'stm-settings-subhead-row');
       wandHeadRow.append(el('span', 'stm-settings-subhead is-inline', '开 = 显示在魔法棒 · 关 = 隐藏'));
       if (hiddenSet.size > 0) {
@@ -1959,23 +2078,27 @@ export function createSettingsDialog({
     // 1. 正版授权内置美化《观月札记 V1.1.3》（原作者：WWW · 日间/夜间/跟随系统）触发钮与展开栏
     const activeThemeName = getActiveHostThemeName({ getContext, doc });
     const isUsingMoonNote = isMoonNoteThemeName(activeThemeName);
+    const savedMoonNoteThemes = listSavedMoonNoteThemes({ doc, getContext });
 
     const companionThemeBtn = el(
       'button',
       'stm-row-inline-btn stm-companion-theme-btn',
       applyingThemeBusy
-        ? '应用中…'
+        ? '处理中…'
         : isUsingMoonNote
           ? '切换观月札记'
-          : '启用观月札记',
+          : savedMoonNoteThemes.length > 0
+            ? '管理观月札记'
+            : '启用观月札记',
     );
     companionThemeBtn.type = 'button';
-    companionThemeBtn.title = `一键启用 ${MOON_NOTE_THEME_META.author} 老师正版授权的《${MOON_NOTE_THEME_META.title}》日/夜双模美化`;
+    companionThemeBtn.title = `一键启用或管理 ${MOON_NOTE_THEME_META.author} 老师正版授权的《${MOON_NOTE_THEME_META.title}》日/夜双模美化`;
     companionThemeBtn.disabled = applyingThemeBusy;
     companionThemeBtn.addEventListener('click', evt => {
       evt.preventDefault();
       evt.stopPropagation();
       themePickerOpen = !themePickerOpen;
+      confirmRemoveMoonNote = false;
       render();
     });
 
@@ -2024,6 +2147,7 @@ export function createSettingsDialog({
           evt.stopPropagation();
           if (applyingThemeBusy) return;
           applyingThemeBusy = true;
+          confirmRemoveMoonNote = false;
           render();
           try {
             const res = await applyMoonNoteTheme(mode.id, { getContext, doc });
@@ -2039,6 +2163,71 @@ export function createSettingsDialog({
         modeGrid.append(optBtn);
       }
       themePickerNode.append(modeGrid);
+
+      if (savedMoonNoteThemes.length > 0) {
+        const cleanupBar = el('div', 'stm-theme-cleanup-bar');
+        cleanupBar.append(
+          el(
+            'span',
+            'stm-theme-cleanup-note',
+            `酒馆主题库已存 ${savedMoonNoteThemes.length} 个观月札记版本（安全清理，绝不误删其他美化）`,
+          ),
+        );
+        const cleanupBtns = el('div', 'stm-theme-cleanup-actions');
+        if (confirmRemoveMoonNote) {
+          const confirmBtn = el(
+            'button',
+            'stm-theme-cleanup-btn is-danger stm-moon-note-remove-confirm',
+            applyingThemeBusy ? '移除中…' : '确认移除?',
+          );
+          confirmBtn.type = 'button';
+          confirmBtn.disabled = applyingThemeBusy;
+          confirmBtn.addEventListener('click', async evt => {
+            evt.preventDefault();
+            evt.stopPropagation();
+            if (applyingThemeBusy) return;
+            applyingThemeBusy = true;
+            confirmRemoveMoonNote = false;
+            render();
+            try {
+              const res = await removeSavedMoonNoteThemes({ getContext, doc });
+              toastMessage(res.message, res.ok ? 'success' : 'warning');
+            } catch (err) {
+              toastMessage(err?.message || '移除观月札记主题失败', 'error');
+            } finally {
+              applyingThemeBusy = false;
+              render();
+            }
+          });
+          const cancelBtn = el('button', 'stm-theme-cleanup-btn', '取消');
+          cancelBtn.type = 'button';
+          cancelBtn.disabled = applyingThemeBusy;
+          cancelBtn.addEventListener('click', evt => {
+            evt.preventDefault();
+            evt.stopPropagation();
+            confirmRemoveMoonNote = false;
+            render();
+          });
+          cleanupBtns.append(confirmBtn, cancelBtn);
+        } else {
+          const rmBtn = el(
+            'button',
+            'stm-theme-cleanup-btn is-danger stm-moon-note-remove-btn',
+            '移除已存观月札记',
+          );
+          rmBtn.type = 'button';
+          rmBtn.disabled = applyingThemeBusy;
+          rmBtn.addEventListener('click', evt => {
+            evt.preventDefault();
+            evt.stopPropagation();
+            confirmRemoveMoonNote = true;
+            render();
+          });
+          cleanupBtns.append(rmBtn);
+        }
+        cleanupBar.append(cleanupBtns);
+        themePickerNode.append(cleanupBar);
+      }
     }
 
     let helperActionBtn = null;

@@ -7,8 +7,8 @@
  * 4. 核心生成参数（上下文自动破除锁定上限 / 最大回复 / 温度）与提示词条目 (`prompts` + `prompt_order`) 开关、排序、增删改与防白改自动落盘。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.36';
-import { STM_NAMESPACE, normalizePresetStudio } from '../core/schema.js?v=0.9.36';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.37';
+import { STM_NAMESPACE, normalizePresetStudio } from '../core/schema.js?v=0.9.37';
 
 export const UNLOCKED_MAX_CONTEXT = 2000000;
 
@@ -2640,6 +2640,7 @@ export function togglePromptEntryEnabled(
 
 /**
  * 调整提示词条目在发送序列中的先后顺序（支持 `'up'`、`'down'` 或目标索引）。
+ * 上下步进时自动跳过 `prompt_order` 中已被删去正文的残留孤儿 ID，避免点箭头原地不动。
  */
 export function movePromptEntryOrder(
   oaiSettings,
@@ -2653,11 +2654,43 @@ export function movePromptEntryOrder(
   const fromIdx = bucket.order.findIndex(item => item && item.identifier === identifier);
   if (fromIdx < 0) return false;
 
+  const validPromptIds = new Set(
+    (Array.isArray(oaiSettings?.prompts) ? oaiSettings.prompts : [])
+      .filter(p => p && typeof p.identifier === 'string')
+      .map(p => p.identifier),
+  );
+
   let toIdx = fromIdx;
   if (directionOrTargetIndex === 'up') {
-    toIdx = fromIdx - 1;
+    if (validPromptIds.size > 0) {
+      let target = -1;
+      for (let i = fromIdx - 1; i >= 0; i -= 1) {
+        const ref = bucket.order[i];
+        if (ref && validPromptIds.has(ref.identifier)) {
+          target = i;
+          break;
+        }
+      }
+      if (target < 0) return false;
+      toIdx = target;
+    } else {
+      toIdx = fromIdx - 1;
+    }
   } else if (directionOrTargetIndex === 'down') {
-    toIdx = fromIdx + 1;
+    if (validPromptIds.size > 0) {
+      let target = -1;
+      for (let i = fromIdx + 1; i < bucket.order.length; i += 1) {
+        const ref = bucket.order[i];
+        if (ref && validPromptIds.has(ref.identifier)) {
+          target = i;
+          break;
+        }
+      }
+      if (target < 0) return false;
+      toIdx = target;
+    } else {
+      toIdx = fromIdx + 1;
+    }
   } else if (typeof directionOrTargetIndex === 'number' && Number.isFinite(directionOrTargetIndex)) {
     toIdx = Math.max(0, Math.min(bucket.order.length - 1, Math.round(directionOrTargetIndex)));
   }
@@ -2668,6 +2701,157 @@ export function movePromptEntryOrder(
 
   const [moved] = bucket.order.splice(fromIdx, 1);
   bucket.order.splice(toIdx, 0, moved);
+  return true;
+}
+
+function getMutableEntryGroupingList(oaiSettings, fallbackPreset = null) {
+  if (!oaiSettings || typeof oaiSettings !== 'object') return null;
+  let raw = oaiSettings.extensions?.entryGrouping ?? null;
+  if (!raw && fallbackPreset?.extensions?.entryGrouping) {
+    if (!oaiSettings.extensions || typeof oaiSettings.extensions !== 'object') {
+      oaiSettings.extensions = {};
+    }
+    oaiSettings.extensions.entryGrouping = structuredClone(fallbackPreset.extensions.entryGrouping);
+    raw = oaiSettings.extensions.entryGrouping;
+  }
+  if (!raw) return null;
+  if (Array.isArray(raw)) return raw;
+  if (typeof raw === 'object') {
+    for (const k of ['groups', 'entries', 'entryGroups', 'items']) {
+      if (Array.isArray(raw[k])) return raw[k];
+    }
+  }
+  return null;
+}
+
+/**
+ * 面向分组视图的一键所见即所得调序：
+ * 1. 分组内条目：直接与同组视觉紧邻的上一条/下一条在 `prompt_order` 中对调（自动跨过夹杂的孤儿 ID 或其他分组条目），
+ *    并在首末位止步防串组；若预设使用区间锚定型 `entryGrouping`，同步更新起止锚点防条目脱组；
+ * 2. 未分组顶层条目：相邻为单条则直接跨孤儿对调，相邻为整个分组则一键跃过整组（告别连点几十次跨不过大分组）。
+ */
+export function movePromptEntryVisualOrder(
+  oaiSettings,
+  identifier,
+  direction = 'up',
+  { fallbackPreset = null, promptManager = cachedHostOpenAiMod?.promptManager ?? null } = {},
+) {
+  const dir = direction === 'down' ? 'down' : 'up';
+  const ordered = readOrderedPromptEntries(oaiSettings, { promptManager });
+  const groupState = readPresetPromptGroups(oaiSettings, { fallbackPreset, promptManager });
+
+  if (!groupState.groups.length) {
+    return movePromptEntryOrder(oaiSettings, identifier, dir, { promptManager });
+  }
+
+  const bucket = resolveActivePromptOrderBucket(oaiSettings, { promptManager, ensureIfMissing: true });
+  if (!bucket || bucket.order.length <= 1) return false;
+
+  const fromIdx = bucket.order.findIndex(item => item && item.identifier === identifier);
+  if (fromIdx < 0) return false;
+
+  const groupById = new Map(groupState.groups.map(g => [g.id, g]));
+  const gid = groupState.prompts[identifier]?.groupId || '';
+
+  // 情况 A：位于某个分组内 —— 与同组视觉相邻条目精准一步对调
+  if (gid && groupById.has(gid)) {
+    const members = ordered.entries.filter(
+      e => (groupState.prompts[e.identifier]?.groupId || '') === gid,
+    );
+    const pos = members.findIndex(e => e.identifier === identifier);
+    if (pos < 0) return false;
+    const neighbor = dir === 'up' ? members[pos - 1] : members[pos + 1];
+    if (!neighbor) return false;
+
+    const neighborExists = bucket.order.some(item => item && item.identifier === neighbor.identifier);
+    if (!neighborExists) return false;
+
+    const [moved] = bucket.order.splice(fromIdx, 1);
+    const nIdx = bucket.order.findIndex(item => item && item.identifier === neighbor.identifier);
+    if (nIdx < 0) {
+      bucket.order.splice(fromIdx, 0, moved);
+      return false;
+    }
+    bucket.order.splice(dir === 'up' ? nIdx : nIdx + 1, 0, moved);
+
+    // 同步保护第三方区间/成员型 entryGrouping 的边界锚点，防止调换组首/组尾时把条目甩出分组
+    if (groupState.source === 'entryGrouping') {
+      const egList = getMutableEntryGroupingList(oaiSettings, fallbackPreset);
+      if (Array.isArray(egList)) {
+        for (const item of egList) {
+          if (!item || typeof item !== 'object') continue;
+          if (Array.isArray(item.memberIdentifiers)) {
+            const a = item.memberIdentifiers.indexOf(identifier);
+            const b = item.memberIdentifiers.indexOf(neighbor.identifier);
+            if (a >= 0 && b >= 0) {
+              const tmp = item.memberIdentifiers[a];
+              item.memberIdentifiers[a] = item.memberIdentifiers[b];
+              item.memberIdentifiers[b] = tmp;
+            }
+            continue;
+          }
+          const isExclusive = String(item.mode || 'inclusive').toLowerCase() === 'exclusive';
+          if (isExclusive) continue;
+          if (item.startIdentifier === identifier && pos === 0 && dir === 'down') {
+            item.startIdentifier = neighbor.identifier;
+          } else if (item.startIdentifier === neighbor.identifier && pos === 1 && dir === 'up') {
+            item.startIdentifier = identifier;
+          }
+          if (item.endIdentifier === identifier && pos === members.length - 1 && dir === 'up') {
+            item.endIdentifier = neighbor.identifier;
+          } else if (
+            item.endIdentifier === neighbor.identifier &&
+            pos === members.length - 2 &&
+            dir === 'down'
+          ) {
+            item.endIdentifier = identifier;
+          }
+        }
+      }
+    }
+    return true;
+  }
+
+  // 情况 B：顶层未分组条目 —— 与相邻视觉块（单条或整组）一步跨越
+  const seenGroups = new Set();
+  const topBlocks = [];
+  for (const e of ordered.entries) {
+    const egid = groupState.prompts[e.identifier]?.groupId || '';
+    if (egid && groupById.has(egid)) {
+      if (seenGroups.has(egid)) continue;
+      seenGroups.add(egid);
+      const mIds = ordered.entries
+        .filter(x => (groupState.prompts[x.identifier]?.groupId || '') === egid)
+        .map(x => x.identifier);
+      topBlocks.push({ type: 'group', groupId: egid, ids: mIds });
+    } else {
+      topBlocks.push({ type: 'entry', ids: [e.identifier] });
+    }
+  }
+
+  const blockPos = topBlocks.findIndex(b => b.type === 'entry' && b.ids[0] === identifier);
+  if (blockPos < 0) return false;
+  const targetBlock = dir === 'up' ? topBlocks[blockPos - 1] : topBlocks[blockPos + 1];
+  if (!targetBlock || !targetBlock.ids.length) return false;
+
+  const targetIdSet = new Set(targetBlock.ids);
+  const [moved] = bucket.order.splice(fromIdx, 1);
+
+  let minIdx = -1;
+  let maxIdx = -1;
+  for (let i = 0; i < bucket.order.length; i += 1) {
+    const ref = bucket.order[i];
+    if (ref && targetIdSet.has(ref.identifier)) {
+      if (minIdx < 0) minIdx = i;
+      maxIdx = i;
+    }
+  }
+  if (minIdx < 0) {
+    bucket.order.splice(fromIdx, 0, moved);
+    return false;
+  }
+
+  bucket.order.splice(dir === 'up' ? minIdx : maxIdx + 1, 0, moved);
   return true;
 }
 

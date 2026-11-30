@@ -15393,3 +15393,660 @@ test('v0.9.36 TT reliable copy fallback, duplicate ellipsis CSS guard, <br> soft
     globalThis.window = prevWin;
   }
 });
+
+
+test('v0.9.37 prompt visual reorder skips ghost IDs, swaps interleaved group members in 1 click, hops collapsed groups & protects entryGrouping anchors', async () => {
+  const {
+    movePromptEntryOrder,
+    movePromptEntryVisualOrder,
+    readOrderedPromptEntries,
+    readPresetPromptGroups,
+  } = await import('../src/modules/preset-backend.js');
+  const { createPresetDock } = await import('../src/modules/preset-dock.js');
+  const { createSettingsStore } = await import('../src/core/schema.js');
+
+  // 1. 无分组但 prompt_order 夹杂残留孤儿 ID：点一次上移直接跨过全部孤儿与上一条可见条目对调
+  const ghostOai = {
+    prompts: [
+      { identifier: 'a', name: '甲', role: 'system', content: 'A' },
+      { identifier: 'b', name: '乙', role: 'system', content: 'B' },
+    ],
+    prompt_order: [
+      {
+        character_id: 100001,
+        order: [
+          { identifier: 'a', enabled: true },
+          { identifier: 'deleted_ghost_1', enabled: true },
+          { identifier: 'deleted_ghost_2', enabled: false },
+          { identifier: 'b', enabled: true },
+        ],
+      },
+    ],
+  };
+  assert.equal(movePromptEntryOrder(ghostOai, 'b', 'up'), true);
+  assert.deepEqual(
+    readOrderedPromptEntries(ghostOai).entries.map(e => e.identifier),
+    ['b', 'a'],
+    '应一步跳过残留孤儿 ID 直接与「甲」对调',
+  );
+
+  // 2. 分组内成员在 prompt_order 中与外组交错 + 未分组条目跨越整组
+  const groupedOai = {
+    prompts: [
+      { identifier: 'g1_a', name: '结尾断点3.0', role: 'system', content: '1' },
+      { identifier: 'g2_1', name: '文风1', role: 'system', content: 'w1' },
+      { identifier: 'g2_2', name: '文风2', role: 'system', content: 'w2' },
+      { identifier: 'g1_b', name: 'char中心', role: 'system', content: '2' },
+      { identifier: 'free_tail', name: '未分组尾条', role: 'system', content: 'f' },
+    ],
+    prompt_order: [
+      {
+        character_id: 100001,
+        order: [
+          { identifier: 'g1_a', enabled: true },
+          { identifier: 'g2_1', enabled: true },
+          { identifier: 'g2_2', enabled: true },
+          { identifier: 'g1_b', enabled: true },
+          { identifier: 'free_tail', enabled: true },
+        ],
+      },
+    ],
+    extensions: {
+      baibaiToolkit: {
+        presetPromptGroups: {
+          groups: [
+            { id: 'grp_1', name: '防八股', order: 0, collapsed: false },
+            { id: 'grp_2', name: '文风', order: 1, collapsed: true },
+          ],
+          prompts: {
+            g1_a: { groupId: 'grp_1' },
+            g1_b: { groupId: 'grp_1' },
+            g2_1: { groupId: 'grp_2' },
+            g2_2: { groupId: 'grp_2' },
+          },
+        },
+      },
+    },
+  };
+
+  // g1_b 虽被 g2_1/g2_2 隔开，点一次上移必须立刻排到 g1_a 前面（组内所见即所得一步对调）
+  assert.equal(movePromptEntryVisualOrder(groupedOai, 'g1_b', 'up'), true);
+  const g1OrderAfterUp = readOrderedPromptEntries(groupedOai)
+    .entries.filter(e => ['g1_a', 'g1_b'].includes(e.identifier))
+    .map(e => e.identifier);
+  assert.deepEqual(g1OrderAfterUp, ['g1_b', 'g1_a'], '交错分布的组内条目应 1 步视觉上移');
+
+  // 已在组首的 g1_b 不可继续上移串组；组尾的 g1_a 不可继续下移串组
+  assert.equal(movePromptEntryVisualOrder(groupedOai, 'g1_b', 'up'), false);
+  assert.equal(movePromptEntryVisualOrder(groupedOai, 'g1_a', 'down'), false);
+
+  // 未分组尾条 free_tail 点一次上移，应一步跨越整组 grp_2 (2条)，而不是陷进 grp_2 里
+  assert.equal(movePromptEntryVisualOrder(groupedOai, 'free_tail', 'up'), true);
+  const idsAfterHop = readOrderedPromptEntries(groupedOai).entries.map(e => e.identifier);
+  assert.ok(
+    idsAfterHop.indexOf('free_tail') < idsAfterHop.indexOf('g2_1'),
+    '未分组条目上移应一步跨越紧邻的整个折叠分组',
+  );
+
+  // 3. 区间锚定型 entryGrouping：组内首末条目对调时自动更新 startIdentifier / endIdentifier，绝不丢出分组
+  const rangeOai = {
+    prompts: [
+      { identifier: 'r1', name: '组首', role: 'system', content: '1' },
+      { identifier: 'r2', name: '组中', role: 'system', content: '2' },
+      { identifier: 'r3', name: '组尾', role: 'system', content: '3' },
+    ],
+    prompt_order: [
+      {
+        character_id: 100001,
+        order: [
+          { identifier: 'r1', enabled: true },
+          { identifier: 'r2', enabled: true },
+          { identifier: 'r3', enabled: true },
+        ],
+      },
+    ],
+    extensions: {
+      entryGrouping: [
+        { id: 'eg1', name: '区间组', startIdentifier: 'r1', endIdentifier: 'r3', mode: 'inclusive', collapsed: false },
+      ],
+    },
+  };
+  assert.equal(movePromptEntryVisualOrder(rangeOai, 'r3', 'up'), true);
+  assert.equal(rangeOai.extensions.entryGrouping[0].endIdentifier, 'r2', '组尾上移后应同步更新 endIdentifier 保持整组完整');
+  const rangeGroupsAfter = readPresetPromptGroups(rangeOai);
+  assert.deepEqual(
+    Object.keys(rangeGroupsAfter.prompts).sort(),
+    ['r1', 'r2', 'r3'],
+    '对调区间组首尾条目后，全部 3 条仍归属原分组不得丢失',
+  );
+
+  // 4. UI 层校验：分组首条上移按钮与分组末条下移按钮准确置灰，防止误导玩家
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const { doc, win } = createMiniDomHarness();
+  globalThis.document = doc;
+  globalThis.window = win;
+  try {
+    const presetSel = doc.createElement('select');
+    presetSel.id = 'settings_preset_openai';
+    const pOpt = doc.createElement('option');
+    pOpt.value = '0';
+    pOpt.textContent = '分组测试预设';
+    presetSel.append(pOpt);
+    presetSel.value = '0';
+    doc.body.append(presetSel);
+
+    const ctx = {
+      chatCompletionSettings: groupedOai,
+      extensionSettings: {},
+      saveSettingsDebounced() {},
+      getPresetManager: () => ({
+        getSelectedPresetName: () => '分组测试预设',
+        getPresetList: () => ({ presets: [groupedOai], preset_names: { 分组测试预设: 0 } }),
+      }),
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    const dock = createPresetDock({ getContext: () => ctx, store });
+    dock.open();
+
+    const dockEl = doc.getElementById('stm-preset-dock');
+    const cards = dockEl.querySelectorAll('.stm-prompt-card');
+    const firstInGrp = cards.find(c => c.dataset.promptId === 'g1_b');
+    const lastInGrp = cards.find(c => c.dataset.promptId === 'g1_a');
+    assert.ok(firstInGrp && lastInGrp);
+    const firstOrderBtns = firstInGrp.querySelectorAll('.stm-prompt-order-btn');
+    const lastOrderBtns = lastInGrp.querySelectorAll('.stm-prompt-order-btn');
+    // 顺序为 [copyBtn, upBtn, downBtn]
+    assert.equal(firstOrderBtns[1].disabled, true, '分组内第一条的上移箭头应置灰');
+    assert.equal(firstOrderBtns[2].disabled, false, '分组内第一条的下移箭头应可点');
+    assert.equal(lastOrderBtns[1].disabled, false, '分组内最后一条的上移箭头应可点');
+    assert.equal(lastOrderBtns[2].disabled, true, '分组内最后一条的下移箭头应置灰');
+    dock.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});
+
+
+test('v0.9.37 tidy three-tab options menu: 三横菜单/魔法棒/扩展栏三切面板，支持三横项逐条外露与收纳、含无ID扩展项与楼层目录', async () => {
+  const { createAtmosphere, discoverOptionsMenuEntries } = await import(
+    '../src/shell/atmosphere.js'
+  );
+  const { createSettingsDialog } = await import('../src/shell/settings-dialog.js');
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const { doc, win } = createMiniDomHarness();
+  globalThis.document = doc;
+  globalThis.window = win;
+
+  try {
+    const optionsWrap = doc.createElement('div');
+    optionsWrap.id = 'options';
+    const optionsContent = doc.createElement('div');
+    optionsContent.className = 'options-content';
+
+    const makeOpt = (id, text, cls = '') => {
+      const a = doc.createElement('a');
+      if (id) a.id = id;
+      if (cls) a.className = cls;
+      const sp = doc.createElement('span');
+      sp.textContent = text;
+      a.append(sp);
+      return a;
+    };
+
+    // 模拟酒馆原生重复隐藏项（.displayNone）+ 常规项 + 默认低频项 + 第三方无 ID 项（如 TT 切换全屏）
+    const hiddenDupClose = makeOpt('option_close_chat', '关闭聊天', 'displayNone');
+    const hiddenSettings = makeOpt('option_settings', '切换面板', 'displayNone');
+    const optAn = makeOpt('option_toggle_AN', '作者注释');
+    const optCfg = makeOpt('option_toggle_CFG', 'CFG缩放');
+    const optRegen = makeOpt('option_regenerate', '重新生成');
+    const optSelect = makeOpt('option_select_chat', '管理聊天文件');
+    const optDel = makeOpt('option_delete_mes', '删除消息');
+    const optClose = makeOpt('option_close_chat', '关闭聊天');
+    const optFullscreen = makeOpt('', '切换全屏');
+
+    optionsContent.append(
+      hiddenDupClose,
+      hiddenSettings,
+      optAn,
+      optCfg,
+      optRegen,
+      optSelect,
+      optDel,
+      optClose,
+      optFullscreen,
+    );
+    optionsWrap.append(optionsContent);
+    doc.body.append(optionsWrap);
+
+    const ctx = {
+      extensionSettings: {},
+      powerUserSettings: { theme: '默认主题' },
+      mainApi: 'openai',
+      characterId: 0,
+      groupId: null,
+      characters: [{ avatar: 'a.png', name: '沈清河' }],
+      chat: [{ name: '沈清河', is_user: false, mes: '你好' }],
+      saveSettingsDebounced() {},
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+
+    const atmosphere = createAtmosphere({
+      getContext: () => ctx,
+      store,
+      isHomeCloaked: () => false,
+      onOpenCatalog: () => {},
+    });
+    atmosphere.refresh();
+
+    // 默认：作者注释/CFG 在折叠夹，楼层目录/批量删除/切换全屏在主列表，且跳过 .displayNone 占位
+    const discovered = discoverOptionsMenuEntries(doc);
+    const keys = discovered.map(e => e.key);
+    assert.ok(keys.includes('option_regenerate'));
+    assert.ok(keys.includes('stm-option-catalog'), '应自动发现伴侣追加的「楼层目录」');
+    assert.ok(keys.includes('txt:切换全屏'), '应自动发现无 ID 的第三方三横项（如切换全屏）');
+    assert.equal(keys.includes('option_settings'), false, '应过滤 .displayNone 隐藏占位项');
+    assert.equal(
+      keys.filter(k => k === 'option_close_chat').length,
+      1,
+      '重复的 #option_close_chat 只应出现一次',
+    );
+
+    // 打开设置中心 -> 界面整理子页：应渲染 3 个分段页签（三横菜单 | 魔法棒 | 扩展栏），且自动默认停在「三横菜单」
+    const dialog = createSettingsDialog({
+      getContext: () => ctx,
+      store,
+      stmVersion: '0.9.37',
+    });
+    dialog.open('tidy');
+    const dlgEl = doc.getElementById('stm-settings-dialog');
+    const tabs = dlgEl.querySelectorAll('.stm-tidy-subtab');
+    assert.deepEqual(
+      tabs.map(b => b.dataset.stmTidyTab),
+      ['options', 'wand', 'extensions'],
+      '界面整理应升级为「三横菜单 | 魔法棒 | 扩展栏」三切分段条',
+    );
+    assert.equal(tabs[0].classList.contains('is-active'), true, '存在三横菜单项时默认选中三横菜单页签');
+
+    const toggleOptRow = (titleText, desired) => {
+      const row = dlgEl
+        .querySelectorAll('.stm-switch-card')
+        .find(r => r.querySelector('.stm-switch-title')?.textContent === titleText);
+      assert.ok(row, `三横菜单页签应列出开关：${titleText}`);
+      const input = row.querySelector('.stm-switch-input');
+      input.checked = desired;
+      input.dispatchEvent({ type: 'change', target: input });
+    };
+
+    // 收纳「批量删除」「切换全屏」「楼层目录」，并将默认低频「作者注释」外露
+    toggleOptRow('批量删除', false);
+    toggleOptRow('切换全屏', false);
+    toggleOptRow('楼层目录', false);
+    toggleOptRow('作者注释', true);
+
+    atmosphere.refresh();
+    const morePanel = optionsContent.querySelector('.stm-options-more-panel');
+    assert.ok(morePanel, '应存在底部折叠夹 .stm-options-more-panel');
+    assert.equal(optDel.parentNode, morePanel, '手动关闭「批量删除」应收入折叠夹');
+    assert.equal(optFullscreen.parentNode, morePanel, '手动关闭无 ID 的「切换全屏」应收入折叠夹');
+    assert.ok(
+      morePanel.children.some(n => n.id === 'stm-option-catalog'),
+      '手动关闭「楼层目录」应留在折叠夹，不得被强行拉出',
+    );
+    assert.equal(optAn.parentNode, optionsContent, '手动开启「作者注释」应外露回三横主列表');
+    assert.equal(optCfg.parentNode, morePanel, '未改动的「CFG缩放」继续保持在折叠夹');
+
+    // 点「全部外露」后折叠夹自动清空卸除
+    const showAllBtn = dlgEl
+      .querySelectorAll('.stm-text-btn')
+      .find(b => b.textContent === '全部外露');
+    assert.ok(showAllBtn, '应提供「全部外露」一键重置按钮');
+    showAllBtn.click();
+    atmosphere.refresh();
+    assert.equal(optionsContent.querySelector('.stm-options-more'), null, '全部外露时不应残留空折叠夹');
+    assert.equal(optDel.parentNode, optionsContent);
+    assert.equal(optCfg.parentNode, optionsContent);
+
+    dialog.destroy();
+    atmosphere.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});
+
+test('v0.9.37 Moon Note theme desync fix & safe removal: 启用观月札记不触发原生导入弹窗、#themes 去重且支持一键安全移除不误删其他美化', async () => {
+  const {
+    MOON_NOTE_THEME_DAY_NAME,
+    MOON_NOTE_THEME_NIGHT_NAME,
+    applyMoonNoteTheme,
+    listSavedMoonNoteThemes,
+    removeSavedMoonNoteThemes,
+  } = await import('../src/core/companion-kit.js');
+  const { createSettingsDialog } = await import('../src/shell/settings-dialog.js');
+  const fs = await import('node:fs');
+  const moonBase = JSON.parse(
+    fs.readFileSync(
+      new URL('../assets/themes/观月札记V1.1.3.json', import.meta.url),
+      'utf8',
+    ),
+  );
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const { doc, win } = createMiniDomHarness();
+  globalThis.document = doc;
+  globalThis.window = win;
+
+  try {
+    const themeSelect = doc.createElement('select');
+    themeSelect.id = 'themes';
+    const userOpt = doc.createElement('option');
+    userOpt.value = '我的心头好美化';
+    userOpt.textContent = '我的心头好美化';
+    userOpt.selected = true;
+    themeSelect.append(userOpt);
+    themeSelect.value = '我的心头好美化';
+    doc.body.append(themeSelect);
+
+    let selectChangeCount = 0;
+    themeSelect.addEventListener('change', () => {
+      selectChangeCount += 1;
+    });
+
+    // 放置原生 #ui_preset_import_file，验证启用观月札记绝不再派发其 change 事件（彻底消除 @import 阻塞弹窗）
+    const importInput = doc.createElement('input');
+    importInput.id = 'ui_preset_import_file';
+    importInput.files = null;
+    let importTriggered = 0;
+    importInput.addEventListener('change', () => {
+      importTriggered += 1;
+    });
+    doc.body.append(importInput);
+
+    // 放置原生 #ui-preset-update-button，验证仅在 power_user.theme 确认为观月札记时才触发一次内存同步
+    const updateBtn = doc.createElement('div');
+    updateBtn.id = 'ui-preset-update-button';
+    let updateClicks = 0;
+    updateBtn.addEventListener('click', () => {
+      updateClicks += 1;
+    });
+    doc.body.append(updateBtn);
+
+    const savedNames = [];
+    const deletedNames = [];
+    const ctx = {
+      powerUserSettings: { theme: '我的心头好美化' },
+      extensionSettings: {},
+      getRequestHeaders: () => ({ 'Content-Type': 'application/json' }),
+      saveSettingsDebounced() {},
+    };
+    const fakePu = {
+      power_user: ctx.powerUserSettings,
+      applyPowerUserSettings() {},
+    };
+    const mockFetch = async (url, init = {}) => {
+      const href = String(url);
+      if (href.includes('api/themes/save')) {
+        const body = JSON.parse(init.body || '{}');
+        savedNames.push(body.name);
+        return { ok: true, status: 200 };
+      }
+      if (href.includes('api/themes/delete')) {
+        const body = JSON.parse(init.body || '{}');
+        deletedNames.push(body.name);
+        // 模拟其中一个旧幽灵项返回 404，依然应干净移除其下拉框项
+        if (body.name === MOON_NOTE_THEME_NIGHT_NAME) {
+          return { ok: false, status: 404 };
+        }
+        return { ok: true, status: 200 };
+      }
+      return { ok: false, status: 404 };
+    };
+
+    // 先人为塞入一个重复的观月札记项和一个幽灵静夜项，验证自动去重与全部识别
+    const dupDay = doc.createElement('option');
+    dupDay.value = MOON_NOTE_THEME_DAY_NAME;
+    dupDay.textContent = MOON_NOTE_THEME_DAY_NAME;
+    const ghostNight = doc.createElement('option');
+    ghostNight.value = MOON_NOTE_THEME_NIGHT_NAME;
+    ghostNight.textContent = MOON_NOTE_THEME_NIGHT_NAME;
+    themeSelect.append(dupDay, ghostNight);
+
+    await applyMoonNoteTheme('day', {
+      getContext: () => ctx,
+      fetchImpl: mockFetch,
+      doc,
+      powerUserModule: fakePu,
+      rawThemeData: moonBase,
+    });
+    assert.equal(importTriggered, 0, '严禁再触发 #ui_preset_import_file 导致 @import 拦截弹窗');
+    assert.equal(savedNames[0], MOON_NOTE_THEME_DAY_NAME);
+    assert.equal(
+      themeSelect.children.filter(o => o.value === MOON_NOTE_THEME_DAY_NAME).length,
+      1,
+      '#themes 下拉框不得产生重复的观月札记选项',
+    );
+    assert.deepEqual(
+      listSavedMoonNoteThemes({ doc, getContext: () => ctx }),
+      [MOON_NOTE_THEME_DAY_NAME, MOON_NOTE_THEME_NIGHT_NAME],
+    );
+
+    // 验证「原生与设置」弹窗展示「切换观月札记」与二次确认「移除已存观月札记」按钮
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+    const dlg = createSettingsDialog({ getContext: () => ctx, store, stmVersion: '0.9.37' });
+    dlg.open('native');
+    const dlgEl = doc.getElementById('stm-settings-dialog');
+    const openPickerBtn = dlgEl.querySelector('.stm-companion-theme-btn');
+    assert.ok(openPickerBtn);
+    openPickerBtn.click();
+    const rmBtn = dlgEl.querySelector('.stm-moon-note-remove-btn');
+    assert.ok(rmBtn, '主题库存在观月札记时应在展开栏展示安全移除按钮');
+    rmBtn.click();
+    assert.ok(dlgEl.querySelector('.stm-moon-note-remove-confirm'), '点击移除后先进入二次确认防误点');
+    dlg.destroy();
+
+    // 调用 removeSavedMoonNoteThemes：严格仅删除观月札记（含 404 幽灵项），绝不删「我的心头好美化」，并自动切回原美化
+    const rmRes = await removeSavedMoonNoteThemes({
+      getContext: () => ctx,
+      fetchImpl: mockFetch,
+      doc,
+      powerUserModule: fakePu,
+    });
+    assert.equal(rmRes.ok, true);
+    assert.deepEqual(deletedNames, [MOON_NOTE_THEME_DAY_NAME, MOON_NOTE_THEME_NIGHT_NAME]);
+    assert.equal(
+      deletedNames.includes('我的心头好美化'),
+      false,
+      '绝不得向服务端请求删除任何非观月札记的用户主题',
+    );
+    assert.deepEqual(
+      themeSelect.children.map(o => o.value),
+      ['我的心头好美化'],
+      '移除后 #themes 仅保留用户原美化',
+    );
+    assert.equal(rmRes.switchedTo, '我的心头好美化');
+    assert.equal(ctx.powerUserSettings.theme, '我的心头好美化');
+    assert.ok(selectChangeCount >= 1, '切回原美化时应触发 #themes change 以通知宿主重载主题');
+
+    // 验证若用户新启用未存在过的模式，会在 power_user.theme 匹配时触发 #ui-preset-update-button 同步进宿主内存数组
+    await applyMoonNoteTheme('night', {
+      getContext: () => ctx,
+      fetchImpl: mockFetch,
+      doc,
+      powerUserModule: fakePu,
+      rawThemeData: moonBase,
+    });
+    assert.equal(updateClicks, 1, '首次写入新观月札记模式应安全触发 #ui-preset-update-button 同步内存列表');
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});
+
+test('v0.9.37 preset batch organize & batch delete: 预设批量整理支持多选收进仓库/移回常用与二次确认批量删除，自动锁定当前预设', async () => {
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevFetch = globalThis.fetch;
+  const { doc, win } = createMiniDomHarness();
+  globalThis.document = doc;
+  globalThis.window = win;
+
+  try {
+    const presetNamesObj = {
+      当前主力预设: 0,
+      旧测试预设A: 1,
+      旧测试预设B: 2,
+      备用古风预设: 3,
+    };
+    const presetsArr = [
+      { prompts: [], prompt_order: [] },
+      { prompts: [], prompt_order: [] },
+      { prompts: [], prompt_order: [] },
+      { prompts: [], prompt_order: [] },
+    ];
+    let activePresetName = '当前主力预设';
+
+    const selectEl = doc.createElement('select');
+    selectEl.id = 'settings_preset_openai';
+    const syncSelectOptions = () => {
+      selectEl.replaceChildren();
+      for (const [name, idx] of Object.entries(presetNamesObj)) {
+        const opt = doc.createElement('option');
+        opt.value = String(idx);
+        opt.textContent = name;
+        opt.selected = name === activePresetName;
+        selectEl.append(opt);
+      }
+      selectEl.value = String(presetNamesObj[activePresetName] ?? 0);
+    };
+    syncSelectOptions();
+    doc.body.append(selectEl);
+
+    const deletedApiNames = [];
+    globalThis.fetch = async (url, init = {}) => {
+      const href = String(url);
+      if (href.includes('api/presets/delete')) {
+        const body = JSON.parse(init.body || '{}');
+        deletedApiNames.push(body.name);
+        delete presetNamesObj[body.name];
+        syncSelectOptions();
+        return { ok: true, status: 200, json: async () => ({ ok: true }) };
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    };
+
+    const ctx = {
+      mainApi: 'openai',
+      characterId: 0,
+      groupId: null,
+      characters: [{ avatar: 'charA.png', name: '沈清河' }],
+      chat: [{ name: '沈清河', is_user: false, mes: '开场白' }],
+      chatCompletionSettings: presetsArr[0],
+      extensionSettings: {
+        st_mate: {
+          presetStudio: {
+            charBindings: { 'char:charA.png': '旧测试预设A' },
+            archivedPresets: [],
+          },
+        },
+      },
+      getRequestHeaders: () => ({ 'Content-Type': 'application/json' }),
+      saveSettingsDebounced() {},
+      getPresetManager: () => ({
+        getSelectedPresetName: () => activePresetName,
+        getPresetList: () => ({ presets: presetsArr, preset_names: presetNamesObj }),
+        deletePreset: async name => {
+          deletedApiNames.push(name);
+          delete presetNamesObj[name];
+          syncSelectOptions();
+          return true;
+        },
+      }),
+    };
+
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+    const dock = createPresetDock({ getContext: () => ctx, store });
+    dock.open();
+
+    const dockEl = doc.getElementById('stm-preset-dock');
+    const batchToggleBtn = dockEl.querySelector('.stm-preset-batch-toggle');
+    assert.ok(batchToggleBtn, '多套预设时应在预设工具栏展示「批量整理」按钮');
+    batchToggleBtn.click();
+
+    // 批量模式下，当前使用预设的按钮必须禁用锁定，不得被全选
+    const activeCard = dockEl
+      .querySelectorAll('.stm-preset-item-wrap')
+      .find(c => c.classList.contains('is-active'));
+    const activePickBtn = activeCard?.querySelector('.stm-preset-pick-btn');
+    assert.ok(activePickBtn, '应能定位当前使用中的预设行按钮');
+    assert.equal(activePickBtn.disabled, true, '批量整理时当前使用中的预设必须自动锁定禁止勾选');
+
+    const selectAllBtn = dockEl.querySelector('.stm-preset-batch-select-all');
+    assert.ok(selectAllBtn);
+    selectAllBtn.click();
+    assert.match(
+      dockEl.querySelector('.stm-preset-batch-count').textContent,
+      /已选 3 套/,
+      '全选可整理项应选中除当前使用预设外的全部 3 套预设',
+    );
+
+    // 1. 批量收进仓库
+    dockEl.querySelector('.stm-preset-batch-archive-btn').click();
+    assert.deepEqual(
+      [...store.get().presetStudio.archivedPresets].sort(),
+      ['备用古风预设', '旧测试预设A', '旧测试预设B'].sort(),
+      '批量收进仓库应一次性归档全部勾选预设',
+    );
+
+    // 切至「预设仓库」页签，勾选「旧测试预设A」「旧测试预设B」执行二次确认批量删除
+    const archiveTabBtn = dockEl
+      .querySelectorAll('.stm-vault-tab')
+      .find(b => [b.textContent, ...(b.children || []).map(c => c.textContent)].join('').includes('预设仓库'));
+    assert.ok(archiveTabBtn, '应能找到「预设仓库」页签按钮');
+    archiveTabBtn.click();
+    const pickByName = targetName => {
+      const btn = dockEl
+        .querySelectorAll('.stm-preset-pick-btn')
+        .find(b => b.querySelector('.stm-preset-item-name')?.textContent === targetName);
+      assert.ok(btn, `应能找到预设行：${targetName}`);
+      btn.click();
+    };
+    pickByName('旧测试预设A');
+    pickByName('旧测试预设B');
+
+    const batchDelBtn = dockEl.querySelector('.stm-preset-batch-del-btn');
+    assert.ok(batchDelBtn && !batchDelBtn.disabled);
+    batchDelBtn.click();
+    const confirmDelBtn = dockEl.querySelector('.stm-preset-batch-confirm-btn');
+    assert.ok(confirmDelBtn, '批量删除前必须经过二次确认');
+    confirmDelBtn.click();
+    await new Promise(r => setTimeout(r, 30));
+
+    assert.deepEqual(deletedApiNames, ['旧测试预设A', '旧测试预设B']);
+    assert.equal(presetNamesObj['当前主力预设'], 0, '当前激活预设完好保留');
+    assert.equal(presetNamesObj['备用古风预设'], 3, '未勾选的预设完好保留');
+    assert.equal(
+      store.get().presetStudio.charBindings['char:charA.png'],
+      undefined,
+      '批量删除后自动清理残留角色卡绑定死链',
+    );
+
+    // 剩余的「备用古风预设」可批量移回常用
+    pickByName('备用古风预设');
+    dockEl.querySelector('.stm-preset-batch-archive-btn').click();
+    assert.deepEqual(store.get().presetStudio.archivedPresets, [], '批量移回常用应清空仓库归档标记');
+
+    dock.destroy();
+  } finally {
+    globalThis.fetch = prevFetch;
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});

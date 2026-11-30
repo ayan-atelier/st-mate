@@ -6,22 +6,123 @@
  * 3. 动态高优先级覆盖表 (#stm-page-overrides) 驻留于 document.head 末尾，未调项零覆盖，已调项破除主题锁定即刻生效。
  */
 
-import { clarityToBlurPx, createBackdropCache } from '../core/backdrop-cache.js?v=0.9.36';
+import { clarityToBlurPx, createBackdropCache } from '../core/backdrop-cache.js?v=0.9.37';
 import {
   EM_ITALIC_MODES,
   TEXT_DECO_STYLES,
   hexLuminance,
   sanitizeHexColor,
-} from '../core/schema.js?v=0.9.36';
-import { getCurrentEntityMeta, resolveAssetHref } from './host-actions.js?v=0.9.36';
+} from '../core/schema.js?v=0.9.37';
+import { getCurrentEntityMeta, resolveAssetHref } from './host-actions.js?v=0.9.37';
 
-const LOW_FREQ_OPTION_IDS = Object.freeze([
+export const LOW_FREQ_OPTION_IDS = Object.freeze([
   'option_toggle_AN',
   'option_toggle_CFG',
   'option_toggle_logprobs',
   'option_convert_to_group',
   'option_impersonate',
 ]);
+
+const LOW_FREQ_OPTION_ID_SET = new Set(LOW_FREQ_OPTION_IDS);
+
+function getOptionsContentEl(doc) {
+  return (
+    doc?.getElementById?.('options')?.querySelector?.('.options-content') ||
+    doc?.querySelector?.('#options .options-content') ||
+    null
+  );
+}
+
+function isSkippableOptionChild(node) {
+  if (!node || typeof node !== 'object') return true;
+  const tag = String(node.tagName || '').toUpperCase();
+  if (!tag || tag === 'HR' || tag === 'SCRIPT' || tag === 'STYLE') return true;
+  if (
+    node.id === 'yt-interface-more' ||
+    node.classList?.contains?.('stm-options-more') ||
+    node.classList?.contains?.('stm-options-more-toggle') ||
+    node.classList?.contains?.('stm-options-more-panel') ||
+    node.classList?.contains?.('stm-options-divider') ||
+    node.classList?.contains?.('displayNone')
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function getOptionMenuEntryLabel(node) {
+  if (!node) return '';
+  const span =
+    typeof node.querySelector === 'function'
+      ? node.querySelector('span')
+      : node.children?.find?.(c => String(c?.tagName || '').toUpperCase() === 'SPAN');
+  const rawText = (span?.textContent || node.textContent || '').replace(/\s+/g, ' ').trim();
+  if (rawText) return rawText;
+  const titleAttr = typeof node.getAttribute === 'function' ? node.getAttribute('title') : '';
+  return String(titleAttr || node.id || '').trim();
+}
+
+function getOptionMenuEntryKey(node) {
+  if (!node) return '';
+  const id = typeof node.id === 'string' ? node.id.trim() : '';
+  if (id) return id;
+  const label = getOptionMenuEntryLabel(node);
+  return label ? `txt:${label.slice(0, 60)}` : '';
+}
+
+export function isOptionEntryFolded(key, tidy = {}) {
+  const k = typeof key === 'string' ? key.trim() : '';
+  if (!k) return false;
+  const defaultFolded = LOW_FREQ_OPTION_ID_SET.has(k);
+  const foldedArr = Array.isArray(tidy?.foldedOptions) ? tidy.foldedOptions : [];
+  const pinnedArr = Array.isArray(tidy?.pinnedOptions) ? tidy.pinnedOptions : [];
+  if (defaultFolded) {
+    return !pinnedArr.includes(k);
+  }
+  return foldedArr.includes(k);
+}
+
+/**
+ * 扫描底栏「☰ 三横」菜单内所有可管理条目（涵盖原生项、伴侣「楼层目录」及第三方扩展追加项，包含已收进折叠夹的条目）。
+ */
+export function discoverOptionsMenuEntries(doc = globalThis.document) {
+  const container = getOptionsContentEl(doc);
+  if (!container) return [];
+  const results = [];
+  const seenKeys = new Set();
+
+  const visitNodes = list => {
+    for (const node of list) {
+      if (isSkippableOptionChild(node)) continue;
+      const key = getOptionMenuEntryKey(node);
+      if (!key || seenKeys.has(key)) continue;
+      seenKeys.add(key);
+      const label = getOptionMenuEntryLabel(node) || key;
+      const defaultVisible = !LOW_FREQ_OPTION_ID_SET.has(key);
+      results.push({
+        key,
+        label,
+        defaultVisible,
+        isLowFreq: !defaultVisible,
+      });
+    }
+  };
+
+  const directKids = container.children ? [...container.children] : [];
+  visitNodes(directKids);
+
+  const morePanel =
+    typeof container.querySelector === 'function'
+      ? container.querySelector('.stm-options-more-panel')
+      : directKids
+          .find(c => c?.classList?.contains?.('stm-options-more'))
+          ?.children?.find?.(c => c?.classList?.contains?.('stm-options-more-panel'));
+  if (morePanel?.children) {
+    visitNodes([...morePanel.children]);
+  }
+
+  return results;
+}
 
 export const OPTIONS_MENU_PRIMARY_ORDER = Object.freeze([
   { id: 'option_regenerate', label: '重新生成', group: 'gen' },
@@ -612,6 +713,10 @@ export function createAtmosphere({ getContext, store, isHomeCloaked, onOpenCatal
   let menuExtraPanel = null;
   let menuDividerEl = null;
   let catalogOptionItem = null;
+  let boundOptionsBtn = null;
+  const onOptionsBtnClick = () => {
+    applyOptionsMenuFold();
+  };
   const movedMenuNodes = new Map();
   let originalOptionOrder = null; // Array<Node> 初始节点顺序快照
   const originalSpanMeta = new WeakMap(); // span -> { text, i18n }
@@ -945,12 +1050,16 @@ export function createAtmosphere({ getContext, store, isHomeCloaked, onOpenCatal
     syncBrIndentLifecycle(doc, Boolean(inChatReaderActive && vibe.paragraphIndent === 'indent'));
   }
 
-  function getOptionsContentEl(doc) {
-    return (
-      doc?.getElementById?.('options')?.querySelector?.('.options-content') ||
-      doc?.querySelector?.('#options .options-content') ||
-      null
-    );
+  function syncOptionsBtnListener(doc, active) {
+    const btn = active ? doc?.getElementById?.('options_button') || null : null;
+    if (boundOptionsBtn && boundOptionsBtn !== btn) {
+      boundOptionsBtn.removeEventListener?.('click', onOptionsBtnClick);
+      boundOptionsBtn = null;
+    }
+    if (btn && btn !== boundOptionsBtn && typeof btn.addEventListener === 'function') {
+      btn.addEventListener('click', onOptionsBtnClick);
+      boundOptionsBtn = btn;
+    }
   }
 
   function restoreOptionsMenuNamesAndOrder(doc) {
@@ -960,7 +1069,10 @@ export function createAtmosphere({ getContext, store, isHomeCloaked, onOpenCatal
 
     if (!container) return;
 
-    const allKids = container.children ? [...container.children] : [];
+    const allKids = [
+      ...(container.children ? [...container.children] : []),
+      ...(menuExtraPanel?.children ? [...menuExtraPanel.children] : []),
+    ];
     for (const child of allKids) {
       if (String(child?.tagName || '').toUpperCase() === 'HR') {
         child.classList?.remove?.('stm-options-hr-hidden');
@@ -988,7 +1100,7 @@ export function createAtmosphere({ getContext, store, isHomeCloaked, onOpenCatal
           node !== menuExtraWrap &&
           node !== menuDividerEl &&
           node !== catalogOptionItem &&
-          container.contains?.(node)
+          node.parentNode === container
         ) {
           container.appendChild(node);
         }
@@ -1000,25 +1112,38 @@ export function createAtmosphere({ getContext, store, isHomeCloaked, onOpenCatal
   }
 
   function removeCatalogOptionItem(doc = globalThis.document) {
+    if (catalogOptionItem) {
+      movedMenuNodes.delete(catalogOptionItem);
+    }
     catalogOptionItem?.remove?.();
     catalogOptionItem = null;
     doc?.getElementById?.('stm-option-catalog')?.remove?.();
   }
 
-  function syncCatalogOptionItem(doc, container, shellEnabled) {
+  function isNodeAttached(node) {
+    if (!node) return false;
+    if (typeof node.isConnected === 'boolean') return node.isConnected;
+    return Boolean(node.parentNode);
+  }
+
+  function ensureCatalogOptionItem(doc, container, shellEnabled) {
     if (!shellEnabled || typeof onOpenCatalog !== 'function' || !container) {
       removeCatalogOptionItem(doc);
-      return;
+      return null;
     }
-    if (!catalogOptionItem || !catalogOptionItem.isConnected) {
+    if (!catalogOptionItem || !isNodeAttached(catalogOptionItem)) {
       doc.getElementById?.('stm-option-catalog')?.remove?.();
       catalogOptionItem = doc.createElement('a');
       catalogOptionItem.id = 'stm-option-catalog';
       catalogOptionItem.className = 'interactable stm-option-catalog-item';
       catalogOptionItem.tabIndex = 0;
       catalogOptionItem.setAttribute('role', 'button');
-      catalogOptionItem.innerHTML =
-        '<i class="fa-lg fa-solid fa-list-ul" aria-hidden="true"></i><span>楼层目录</span>';
+      const iconEl = doc.createElement('i');
+      iconEl.className = 'fa-lg fa-solid fa-list-ul';
+      iconEl.setAttribute('aria-hidden', 'true');
+      const labelSpan = doc.createElement('span');
+      labelSpan.textContent = '楼层目录';
+      catalogOptionItem.append(iconEl, labelSpan);
       const triggerOpen = event => {
         event.preventDefault();
         event.stopPropagation();
@@ -1035,6 +1160,16 @@ export function createAtmosphere({ getContext, store, isHomeCloaked, onOpenCatal
         }
       });
     }
+    return catalogOptionItem;
+  }
+
+  function syncCatalogOptionItem(doc, container, shellEnabled) {
+    const item = ensureCatalogOptionItem(doc, container, shellEnabled);
+    if (!item) return;
+    // 若用户已在「三横菜单」里手动收纳了「楼层目录」，保持留在折叠夹内不强行拉出
+    if (menuExtraPanel && item.parentNode === menuExtraPanel) {
+      return;
+    }
 
     const selectChatEl = doc.getElementById?.('option_select_chat');
     if (
@@ -1043,36 +1178,40 @@ export function createAtmosphere({ getContext, store, isHomeCloaked, onOpenCatal
       !menuExtraPanel?.contains?.(selectChatEl)
     ) {
       const nextSib = selectChatEl.nextSibling || null;
-      if (nextSib !== catalogOptionItem) {
+      if (nextSib !== item) {
         if (typeof container.insertBefore === 'function') {
-          container.insertBefore(catalogOptionItem, nextSib);
+          container.insertBefore(item, nextSib);
         } else {
-          container.appendChild(catalogOptionItem);
+          container.appendChild(item);
         }
       }
     } else if (menuExtraWrap && menuExtraWrap.parentNode === container) {
-      if (catalogOptionItem.nextSibling !== menuExtraWrap) {
+      if (item.nextSibling !== menuExtraWrap) {
         if (typeof container.insertBefore === 'function') {
-          container.insertBefore(catalogOptionItem, menuExtraWrap);
+          container.insertBefore(item, menuExtraWrap);
         } else {
-          container.appendChild(catalogOptionItem);
+          container.appendChild(item);
         }
       }
-    } else if (catalogOptionItem.parentNode !== container) {
-      container.appendChild(catalogOptionItem);
+    } else if (item.parentNode !== container) {
+      container.appendChild(item);
+    }
+  }
+
+  function restoreSingleMovedOption(node, placeholder, container) {
+    if (placeholder && placeholder.isConnected && typeof placeholder.replaceWith === 'function') {
+      placeholder.replaceWith(node);
+    } else if (menuExtraWrap?.isConnected && typeof menuExtraWrap.before === 'function') {
+      menuExtraWrap.before(node);
+    } else if (container) {
+      container.appendChild(node);
     }
   }
 
   function restoreOptionsMenuFold() {
     const container = getOptionsContentEl(globalThis.document);
     for (const [node, placeholder] of movedMenuNodes) {
-      if (placeholder && placeholder.isConnected && typeof placeholder.replaceWith === 'function') {
-        placeholder.replaceWith(node);
-      } else if (menuExtraWrap?.isConnected && typeof menuExtraWrap.before === 'function') {
-        menuExtraWrap.before(node);
-      } else if (container) {
-        container.appendChild(node);
-      }
+      restoreSingleMovedOption(node, placeholder, container);
     }
     movedMenuNodes.clear();
     menuExtraWrap?.remove();
@@ -1112,31 +1251,40 @@ export function createAtmosphere({ getContext, store, isHomeCloaked, onOpenCatal
 
     const genNodes = [];
     const chatNodes = [];
+    const renameOptionSpan = (anchor, label) => {
+      const span =
+        typeof anchor.querySelector === 'function'
+          ? anchor.querySelector('span')
+          : anchor.children?.find?.(c => String(c?.tagName || '').toUpperCase() === 'SPAN');
+      if (!span) return;
+      if (!originalSpanMeta.has(span)) {
+        originalSpanMeta.set(span, {
+          text: span.textContent || '',
+          i18n: span.getAttribute?.('data-i18n') ?? null,
+        });
+      }
+      if (span.hasAttribute?.('data-i18n')) {
+        span.removeAttribute('data-i18n');
+      }
+      if (span.textContent !== label) {
+        span.textContent = label;
+      }
+    };
+
     for (const spec of OPTIONS_MENU_PRIMARY_ORDER) {
       const currentKids = container.children ? [...container.children] : [];
       const matched = currentKids.filter(k => k?.id === spec.id);
       for (const anchor of matched) {
         if (!anchor || menuExtraPanel?.contains?.(anchor)) continue;
-        const span =
-          typeof anchor.querySelector === 'function'
-            ? anchor.querySelector('span')
-            : anchor.children?.find?.(c => String(c?.tagName || '').toUpperCase() === 'SPAN');
-        if (span) {
-          if (!originalSpanMeta.has(span)) {
-            originalSpanMeta.set(span, {
-              text: span.textContent || '',
-              i18n: span.getAttribute?.('data-i18n') ?? null,
-            });
-          }
-          if (span.hasAttribute?.('data-i18n')) {
-            span.removeAttribute('data-i18n');
-          }
-          if (span.textContent !== spec.label) {
-            span.textContent = spec.label;
-          }
-        }
+        renameOptionSpan(anchor, spec.label);
         if (spec.group === 'gen') genNodes.push(anchor);
         else chatNodes.push(anchor);
+      }
+      const foldedKids = menuExtraPanel?.children ? [...menuExtraPanel.children] : [];
+      for (const foldedAnchor of foldedKids) {
+        if (foldedAnchor?.id === spec.id) {
+          renameOptionSpan(foldedAnchor, spec.label);
+        }
       }
     }
 
@@ -1184,6 +1332,8 @@ export function createAtmosphere({ getContext, store, isHomeCloaked, onOpenCatal
         !doc.getElementById('yt-interface-more'),
     );
 
+    syncOptionsBtnListener(doc, tidyActive);
+
     if (!tidyActive) {
       restoreOptionsMenu();
       syncCatalogOptionItem(doc, container, Boolean(current.shellEnabled));
@@ -1199,13 +1349,42 @@ export function createAtmosphere({ getContext, store, isHomeCloaked, onOpenCatal
       );
     }
 
-    // 2. 低频项折叠进底部「更多原生工具」
+    // 1.5 确保「楼层目录」先就位，使其同样支持在「三横菜单」列表中按需收纳/外露
+    const catalogNode = ensureCatalogOptionItem(doc, container, Boolean(current.shellEnabled));
+    if (catalogNode && !catalogNode.parentNode) {
+      container.appendChild(catalogNode);
+    }
+
+    // 2. 低频项及用户自定义项动态收纳进底部「更多原生工具」（支持随时单条外露/收回）
     if (current.tidy?.foldOptionsMenu) {
-      if (!menuExtraWrap?.isConnected) {
-        const targets = LOW_FREQ_OPTION_IDS.map(id => doc.getElementById(id)).filter(
-          el => el && container.contains(el),
-        );
-        if (targets.length > 0) {
+      const candidateNodes = [
+        ...(container.children ? [...container.children] : []),
+        ...(menuExtraPanel?.children ? [...menuExtraPanel.children] : []),
+      ].filter(node => !isSkippableOptionChild(node));
+
+      const wantFoldNodes = [];
+      const wantFoldSet = new Set();
+      for (const node of candidateNodes) {
+        const key = getOptionMenuEntryKey(node);
+        if (!key) continue;
+        if (isOptionEntryFolded(key, current.tidy)) {
+          wantFoldNodes.push(node);
+          wantFoldSet.add(node);
+        }
+      }
+
+      // 将此前已收进折叠夹、但现在被用户切回「外露」的条目原位恢复
+      for (const [node, placeholder] of [...movedMenuNodes.entries()]) {
+        if (!wantFoldSet.has(node)) {
+          restoreSingleMovedOption(node, placeholder, container);
+          movedMenuNodes.delete(node);
+        }
+      }
+
+      if (wantFoldNodes.length === 0) {
+        restoreOptionsMenuFold();
+      } else {
+        if (!isNodeAttached(menuExtraWrap)) {
           menuExtraWrap = doc.createElement('div');
           menuExtraWrap.className = 'stm-options-more';
 
@@ -1231,10 +1410,17 @@ export function createAtmosphere({ getContext, store, isHomeCloaked, onOpenCatal
 
           menuExtraWrap.append(menuToggleBtn, menuExtraPanel);
           container.append(menuExtraWrap);
+        }
 
-          for (const item of targets) {
-            let marker = null;
-            if (typeof doc.createComment === 'function' && typeof item.before === 'function') {
+        for (const item of wantFoldNodes) {
+          if (item.parentNode !== menuExtraPanel) {
+            let marker = movedMenuNodes.get(item) || null;
+            if (
+              !marker &&
+              item !== catalogOptionItem &&
+              typeof doc.createComment === 'function' &&
+              typeof item.before === 'function'
+            ) {
               marker = doc.createComment('stm-original-option');
               item.before(marker);
             }
@@ -1242,8 +1428,8 @@ export function createAtmosphere({ getContext, store, isHomeCloaked, onOpenCatal
             menuExtraPanel.append(item);
           }
         }
+        syncMenuFoldState();
       }
-      syncMenuFoldState();
     } else {
       restoreOptionsMenuFold();
     }
@@ -1275,6 +1461,7 @@ export function createAtmosphere({ getContext, store, isHomeCloaked, onOpenCatal
   }
 
   function destroy() {
+    syncOptionsBtnListener(globalThis.document, false);
     disconnectBrIndentObserver();
     stripSoftBreakIndents(globalThis.document?.getElementById?.('chat'));
     customFontAbort?.abort?.();

@@ -11,7 +11,7 @@ import {
   getHostPresetState,
   importPresetItems,
   selectHostPresetByName,
-} from '../modules/preset-backend.js?v=0.9.36';
+} from '../modules/preset-backend.js?v=0.9.37';
 
 export const COMPANION_THEME_NIGHT_NAME = '伴侣主题 · 静夜';
 export const COMPANION_THEME_DAY_NAME = '伴侣主题 · 浅昼';
@@ -1255,6 +1255,178 @@ export function applySmartThemeVarsImmediate(doc, themeObj) {
   }
 }
 
+function getThemeSelectOptions(themeSelect) {
+  if (!themeSelect) return [];
+  return themeSelect.options ? [...themeSelect.options] : [...(themeSelect.children || [])];
+}
+
+function dedupeThemeSelectOptions(themeSelect, selectedName = '') {
+  if (!themeSelect) return false;
+  const opts = getThemeSelectOptions(themeSelect);
+  const seen = new Set();
+  let matchedOpt = null;
+  for (const opt of opts) {
+    const val = String(opt?.value ?? '');
+    if (seen.has(val)) {
+      opt.remove?.();
+      continue;
+    }
+    seen.add(val);
+    if (selectedName && val === selectedName) {
+      matchedOpt = opt;
+    }
+  }
+  if (matchedOpt) {
+    matchedOpt.selected = true;
+    themeSelect.value = selectedName;
+  }
+  return Boolean(matchedOpt);
+}
+
+/**
+ * 列出当前酒馆主题库（#themes 下拉框与当前生效主题）中已保存的《观月札记》主题名称。
+ */
+export function listSavedMoonNoteThemes({ doc = globalThis.document, getContext } = {}) {
+  const found = [];
+  const seen = new Set();
+  const pushIfMoon = raw => {
+    const name = typeof raw === 'string' ? raw.trim() : '';
+    if (!name || seen.has(name) || !isMoonNoteThemeName(name)) return;
+    seen.add(name);
+    found.push(name);
+  };
+
+  const themeSelect = doc?.getElementById?.('themes');
+  for (const opt of getThemeSelectOptions(themeSelect)) {
+    pushIfMoon(opt?.value || opt?.textContent || '');
+  }
+  pushIfMoon(getActiveHostThemeName({ getContext, doc }));
+  return found;
+}
+
+/**
+ * 安全移除酒馆主题库中所有已保存的《观月札记》主题（严格只匹配观月札记名称，绝不误删用户其他美化）。
+ * 若当前正使用观月札记，移除后自动平滑切回主题库中首个其他可用主题。
+ */
+export async function removeSavedMoonNoteThemes({
+  getContext,
+  fetchImpl = globalThis.fetch,
+  doc = globalThis.document,
+  powerUserModule = null,
+} = {}) {
+  const ctx = getContext?.();
+  const targets = listSavedMoonNoteThemes({ doc, getContext }).filter(name =>
+    isMoonNoteThemeName(name),
+  );
+  if (targets.length === 0) {
+    return {
+      ok: true,
+      removedNames: [],
+      failedNames: [],
+      switchedTo: '',
+      message: '酒馆主题库中没有已保存的观月札记主题',
+    };
+  }
+
+  const base = doc?.baseURI || globalThis.location?.origin || 'http://localhost/';
+  const headers = {
+    'Content-Type': 'application/json',
+    ...(typeof ctx?.getRequestHeaders === 'function' ? ctx.getRequestHeaders() : {}),
+  };
+
+  const activeBefore = getActiveHostThemeName({ getContext, doc });
+  const removedNames = [];
+  const failedNames = [];
+
+  for (const name of targets) {
+    let deletedOnDisk = true;
+    if (typeof fetchImpl === 'function') {
+      try {
+        const res = await fetchImpl(new URL('api/themes/delete', base).href, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ name }),
+        });
+        // 404 代表磁盘文件早已被删除（仅剩下拉框幽灵项），同样允许继续清理 #themes 选项
+        deletedOnDisk = Boolean(res?.ok || res?.status === 404);
+      } catch {
+        deletedOnDisk = false;
+      }
+    }
+    if (deletedOnDisk) {
+      removedNames.push(name);
+    } else {
+      failedNames.push(name);
+    }
+  }
+
+  const removedSet = new Set(removedNames);
+  const themeSelect = doc?.getElementById?.('themes');
+  if (themeSelect && removedSet.size > 0) {
+    for (const opt of getThemeSelectOptions(themeSelect)) {
+      const val = String(opt?.value || opt?.textContent || '').trim();
+      if (removedSet.has(val)) {
+        opt.remove?.();
+      }
+    }
+  }
+
+  let switchedTo = '';
+  const wasActiveRemoved = Boolean(activeBefore && removedSet.has(activeBefore));
+  if (wasActiveRemoved) {
+    const remainingOpts = getThemeSelectOptions(themeSelect).filter(opt => {
+      const val = String(opt?.value || '').trim();
+      return val && !isMoonNoteThemeName(val);
+    });
+    const fallbackOpt = remainingOpts[0] || null;
+    switchedTo = fallbackOpt ? String(fallbackOpt.value).trim() : '';
+
+    if (themeSelect) {
+      if (fallbackOpt) {
+        fallbackOpt.selected = true;
+        themeSelect.value = switchedTo;
+        if (typeof globalThis.Event === 'function') {
+          themeSelect.dispatchEvent?.(new globalThis.Event('change', { bubbles: true }));
+        }
+      } else {
+        themeSelect.value = '';
+      }
+    }
+
+    if (ctx?.powerUserSettings && typeof ctx.powerUserSettings === 'object') {
+      ctx.powerUserSettings.theme = switchedTo;
+    }
+    try {
+      const puBase = doc?.baseURI || globalThis.location?.origin || '';
+      const puMod =
+        powerUserModule ||
+        (puBase ? await import(new URL('scripts/power-user.js', puBase).href) : null);
+      if (puMod?.power_user && typeof puMod.power_user === 'object') {
+        puMod.power_user.theme = switchedTo;
+      }
+    } catch {
+      // 忽略单测或离线导入异常
+    }
+    ctx?.saveSettingsDebounced?.();
+  }
+
+  const ok = removedNames.length > 0 && failedNames.length === 0;
+  const message =
+    removedNames.length === 0
+      ? '移除观月札记主题失败，请刷新后重试'
+      : switchedTo
+        ? `已安全移除 ${removedNames.length} 个观月札记主题，并切回「${switchedTo}」`
+        : `已安全移除 ${removedNames.length} 个观月札记主题（未影响其他美化）`;
+
+  return {
+    ok,
+    removedNames,
+    failedNames,
+    switchedTo,
+    message,
+  };
+}
+
 async function persistAndActivateHostTheme(
   themePayload,
   {
@@ -1285,36 +1457,15 @@ async function persistAndActivateHostTheme(
   const themeSelect = doc?.getElementById?.('themes');
   let existedInSelect = false;
   if (themeSelect) {
-    const opts = themeSelect.options ? [...themeSelect.options] : [...(themeSelect.children || [])];
-    let opt = opts.find(o => o.value === themePayload.name);
-    if (opt) {
-      existedInSelect = true;
-    } else if (doc?.createElement) {
-      opt = doc.createElement('option');
+    existedInSelect = dedupeThemeSelectOptions(themeSelect, themePayload.name);
+    if (!existedInSelect && doc?.createElement) {
+      const opt = doc.createElement('option');
       opt.value = themePayload.name;
       opt.textContent = themePayload.name;
+      opt.selected = true;
       themeSelect.appendChild?.(opt) || themeSelect.append?.(opt);
     }
-    if (opt) opt.selected = true;
     themeSelect.value = themePayload.name;
-  }
-
-  if (!existedInSelect && typeof globalThis.File === 'function' && typeof globalThis.DataTransfer === 'function') {
-    const importInput = doc?.getElementById?.('ui_preset_import_file');
-    if (importInput && 'files' in importInput) {
-      try {
-        const dt = new globalThis.DataTransfer();
-        dt.items.add(
-          new globalThis.File([JSON.stringify(themePayload)], `${themePayload.name}.json`, {
-            type: 'application/json',
-          }),
-        );
-        importInput.files = dt.files;
-        importInput.dispatchEvent?.(new globalThis.Event('change', { bubbles: true }));
-      } catch {
-        // ignore
-      }
-    }
   }
 
   if (ctx?.powerUserSettings && typeof ctx.powerUserSettings === 'object') {
@@ -1322,9 +1473,10 @@ async function persistAndActivateHostTheme(
     Object.assign(ctx.powerUserSettings, restFields, { theme: name });
   }
 
+  let puMod = null;
   try {
     const base = doc?.baseURI || globalThis.location?.origin || '';
-    const puMod =
+    puMod =
       powerUserModule ||
       (base ? await import(new URL('scripts/power-user.js', base).href) : null);
     if (puMod?.power_user && typeof puMod.power_user === 'object') {
@@ -1336,6 +1488,26 @@ async function persistAndActivateHostTheme(
     }
   } catch {
     // 忽略单测或离线导入异常
+  }
+
+  // 安全同步进宿主 power-user.js 的内存 themes[] 数组（不走 #ui_preset_import_file，彻底避免 @import 阻塞弹窗与原生删除错位）
+  if (!existedInSelect && puMod?.power_user?.theme === themePayload.name) {
+    const updateBtn = doc?.getElementById?.('ui-preset-update-button');
+    if (updateBtn && typeof updateBtn.click === 'function') {
+      try {
+        updateBtn.click();
+        if (themeSelect && typeof setTimeout === 'function') {
+          const sweepDupes = () => {
+            const keepSelected = themeSelect.value === themePayload.name ? themePayload.name : '';
+            dedupeThemeSelectOptions(themeSelect, keepSelected);
+          };
+          setTimeout(sweepDupes, 350);
+          setTimeout(sweepDupes, 1200);
+        }
+      } catch {
+        // ignore
+      }
+    }
   }
 
   // 关键修复：power-user.js 的 applyPowerUserSettings() 调用无参 applyThemeColor() 不会覆盖 SmartTheme 变量，
