@@ -7,15 +7,16 @@
  * 4. 核心参数调节（上下文快捷档位自动解锁高上限 / 最大回复 / 温度）+ 提示词条目开关、上下微调与内联编辑，350ms 防抖自动落盘。
  */
 
-import { saveExportBlob } from '../core/file-saver.js?v=0.9.35';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.35';
+import { saveExportBlob } from '../core/file-saver.js?v=0.9.36';
+import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.36';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.36';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,
   openNativeDrawer,
   toastMessage,
-} from '../shell/host-actions.js?v=0.9.35';
-import { createPresetAssistantPanel } from './preset-assistant.js?v=0.9.35';
+} from '../shell/host-actions.js?v=0.9.36';
+import { createPresetAssistantPanel } from './preset-assistant.js?v=0.9.36';
 import {
   CONTEXT_QUICK_TIERS,
   MAX_TOKENS_QUICK_TIERS,
@@ -67,7 +68,7 @@ import {
   togglePromptEntryEnabled,
   toggleTtPresetGroupFavorite,
   updatePromptEntryFields,
-} from './preset-backend.js?v=0.9.35';
+} from './preset-backend.js?v=0.9.36';
 
 const AUTO_SAVE_DEBOUNCE_MS = 350;
 
@@ -1843,15 +1844,25 @@ export function createPresetDock({
           }
           editor.append(posRow);
 
-          // 第三行：多行自适应提示词正文
+          // 第三行：多行提示词正文（原位高度受限防页面过长，右上角支持一键全屏阅读/编辑）
           const contentField = el('div', 'stm-api-field');
           const contentHead = el('div', 'stm-cell-head');
           contentHead.append(el('span', 'stm-cell-label', '提示词正文 (支持 {{char}} / {{user}} 等酒馆宏)'));
+          const contentTools = el('div', 'stm-wi-content-tools');
           const charLenSpan = el('span', 'stm-cell-label', `${entry.content.length} 字符`);
-          contentHead.append(charLenSpan);
+          const expandPromptBtn = el('button', 'stm-cw-mini-btn stm-fs-expand-btn');
+          expandPromptBtn.type = 'button';
+          expandPromptBtn.title = '全屏查看与编辑提示词正文';
+          expandPromptBtn.setAttribute('aria-label', '全屏查看与编辑提示词正文');
+          expandPromptBtn.append(
+            createIconNode(doc, 'maximize', 'stm-inline-svg'),
+            el('span', '', '全屏'),
+          );
+          contentTools.append(charLenSpan, expandPromptBtn);
+          contentHead.append(contentTools);
 
           const textarea = el('textarea', 'stm-prompt-textarea');
-          textarea.rows = Math.min(12, Math.max(5, entry.content.split('\n').length + 1));
+          textarea.rows = Math.min(10, Math.max(5, entry.content.split('\n').length + 1));
           textarea.placeholder = '在此输入提示词内容…';
           textarea.value = entry.content;
           let contentComposing = false;
@@ -1881,6 +1892,29 @@ export function createPresetDock({
           textarea.addEventListener('blur', () => {
             commitContentEdit();
             flushTypingSync({ immediateRender: false });
+          });
+          expandPromptBtn.addEventListener('click', evt => {
+            evt.preventDefault();
+            evt.stopPropagation();
+            openFullscreenTextEditor({
+              doc,
+              title: String(nameInput.value || entry.name || '提示词条目').trim(),
+              subtitle: `预设「${activePresetName || '当前预设'}」`,
+              value: textarea.value,
+              placeholder: textarea.placeholder,
+              unitLabel: '字符',
+              onInput: nextVal => {
+                textarea.value = nextVal;
+                commitContentEdit();
+              },
+              onCommit: nextVal => {
+                if (textarea.value !== nextVal) {
+                  textarea.value = nextVal;
+                  commitContentEdit();
+                }
+                flushTypingSync({ immediateRender: false });
+              },
+            });
           });
 
           contentField.append(contentHead, textarea);

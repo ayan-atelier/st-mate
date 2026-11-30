@@ -1,0 +1,145 @@
+/**
+ * SillyTavern 伴侣 (st-mate) · 通用长文本全屏阅读/编辑弹窗 (fullscreen-text-modal.js)
+ * 用途：
+ * - 保持世界书条目正文与预设提示词正文在列表内的原位输入框固定高度（避免拉得过长滑回顶部痛苦）；
+ * - 点击右上角「全屏」按钮弹出高专注大屏编辑浮层，实时双向同步回原位输入框与自动落盘队列；
+ * - 兼容中文输入法组合态 (IME composition)、Esc 快捷退出、点击遮罩安全关闭。
+ */
+
+import { createIconNode } from './icons.js?v=0.9.36';
+
+function countChars(text) {
+  return [...String(text ?? '')].length;
+}
+
+/**
+ * 打开全屏文本编辑弹窗，返回 `{ overlay, textarea, close }` 句柄。
+ */
+export function openFullscreenTextEditor({
+  doc = globalThis.document,
+  title = '全屏编辑',
+  subtitle = '',
+  value = '',
+  placeholder = '',
+  unitLabel = '字',
+  onInput = null,
+  onCommit = null,
+  onClose = null,
+} = {}) {
+  if (!doc?.body) return null;
+
+  const existing = doc.getElementById?.('stm-fs-editor-overlay');
+  if (existing) {
+    existing.remove();
+  }
+
+  const el = (tag, className = '', text = '') => {
+    const node = doc.createElement(tag);
+    if (className) node.className = className;
+    if (text) node.textContent = text;
+    return node;
+  };
+
+  const overlay = el('div', 'stm-fs-editor-overlay');
+  overlay.id = 'stm-fs-editor-overlay';
+  overlay.setAttribute('role', 'dialog');
+  overlay.setAttribute('aria-modal', 'true');
+  overlay.setAttribute('aria-label', title || '全屏编辑');
+
+  const sheet = el('div', 'stm-fs-editor-sheet');
+
+  const head = el('header', 'stm-fs-editor-head');
+  const titleBox = el('div', 'stm-fs-editor-title-box');
+  titleBox.append(el('strong', 'stm-fs-editor-title', title || '全屏编辑'));
+  if (subtitle) {
+    titleBox.append(el('span', 'stm-fs-editor-sub', subtitle));
+  }
+
+  const headRight = el('div', 'stm-fs-editor-head-right');
+  const countSpan = el('span', 'stm-fs-editor-count', `${countChars(value)} ${unitLabel}`);
+  const doneBtn = el('button', 'stm-fs-editor-done-btn');
+  doneBtn.type = 'button';
+  doneBtn.append(
+    createIconNode(doc, 'check', 'stm-inline-svg'),
+    el('span', '', '完成'),
+  );
+  headRight.append(countSpan, doneBtn);
+  head.append(titleBox, headRight);
+
+  const textarea = el('textarea', 'stm-fs-editor-textarea');
+  textarea.value = String(value ?? '');
+  if (placeholder) textarea.placeholder = placeholder;
+  textarea.setAttribute('aria-label', title || '正文内容');
+
+  let composing = false;
+  let closed = false;
+
+  const updateCount = () => {
+    countSpan.textContent = `${countChars(textarea.value)} ${unitLabel}`;
+  };
+
+  const emitInput = ({ force = false } = {}) => {
+    updateCount();
+    if (!force && composing) return;
+    onInput?.(textarea.value);
+  };
+
+  textarea.addEventListener('compositionstart', () => {
+    composing = true;
+  });
+  textarea.addEventListener('compositionend', () => {
+    composing = false;
+    emitInput({ force: true });
+  });
+  textarea.addEventListener('input', () => {
+    emitInput({ force: false });
+  });
+
+  const onKeyDown = evt => {
+    if (evt.key === 'Escape') {
+      evt.preventDefault();
+      evt.stopPropagation();
+      close();
+    }
+  };
+
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    doc.removeEventListener?.('keydown', onKeyDown, true);
+    emitInput({ force: true });
+    onCommit?.(textarea.value);
+    overlay.remove();
+    onClose?.(textarea.value);
+  };
+
+  doneBtn.addEventListener('click', evt => {
+    evt.preventDefault();
+    evt.stopPropagation();
+    close();
+  });
+
+  overlay.addEventListener?.('touchstart', evt => evt.stopPropagation(), { passive: true });
+  overlay.addEventListener?.('mousedown', evt => evt.stopPropagation());
+  overlay.addEventListener?.('pointerdown', evt => evt.stopPropagation());
+  overlay.addEventListener('click', evt => {
+    evt.stopPropagation();
+    if (evt.target === overlay) {
+      close();
+    }
+  });
+
+  doc.addEventListener?.('keydown', onKeyDown, true);
+
+  sheet.append(head, textarea);
+  overlay.append(sheet);
+  doc.body.append(overlay);
+
+  try {
+    textarea.focus?.();
+  } catch {
+    // ignore focus errors in headless DOM
+  }
+
+  return { overlay, textarea, close };
+}

@@ -6,14 +6,14 @@
  * 3. 动态高优先级覆盖表 (#stm-page-overrides) 驻留于 document.head 末尾，未调项零覆盖，已调项破除主题锁定即刻生效。
  */
 
-import { clarityToBlurPx, createBackdropCache } from '../core/backdrop-cache.js?v=0.9.35';
+import { clarityToBlurPx, createBackdropCache } from '../core/backdrop-cache.js?v=0.9.36';
 import {
   EM_ITALIC_MODES,
   TEXT_DECO_STYLES,
   hexLuminance,
   sanitizeHexColor,
-} from '../core/schema.js?v=0.9.35';
-import { getCurrentEntityMeta, resolveAssetHref } from './host-actions.js?v=0.9.35';
+} from '../core/schema.js?v=0.9.36';
+import { getCurrentEntityMeta, resolveAssetHref } from './host-actions.js?v=0.9.36';
 
 const LOW_FREQ_OPTION_IDS = Object.freeze([
   'option_toggle_AN',
@@ -213,6 +213,16 @@ ${CHAT_OVERRIDE_SCOPE} > .mes:not(.smallSysMes) .mes_text p {
     rules.push(`
 ${CHAT_OVERRIDE_SCOPE} > .mes:not(.smallSysMes) .mes_text p:not(:is(blockquote p, details p, li p, td p, th p)) {
   text-indent: ${indentEm}em !important;
+}
+${CHAT_OVERRIDE_SCOPE} > .mes:not(.smallSysMes) .mes_text .stm-br-indent {
+  display: inline-block !important;
+  width: ${indentEm}em !important;
+  height: 0 !important;
+  line-height: 0 !important;
+  vertical-align: baseline !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
+  pointer-events: none !important;
 }`);
   } else if (vibe.paragraphIndent === 'flush') {
     rules.push(`
@@ -412,6 +422,168 @@ ${CHAT_OVERRIDE_SCOPE} > .mes:not(.smallSysMes) .mes_text :is(em, i):not(q *):no
   return rules.join('\n');
 }
 
+const BR_INDENT_SKIP_ANCESTOR_TAGS = new Set([
+  'BLOCKQUOTE',
+  'DETAILS',
+  'LI',
+  'TD',
+  'TH',
+  'PRE',
+  'CODE',
+  'KBD',
+  'SAMP',
+  'TABLE',
+  'FORM',
+  'BUTTON',
+  'SCRIPT',
+  'STYLE',
+]);
+
+const BR_INDENT_BLOCK_NEXT_TAGS = new Set([
+  'BR',
+  'DIV',
+  'P',
+  'HR',
+  'UL',
+  'OL',
+  'LI',
+  'TABLE',
+  'BLOCKQUOTE',
+  'DETAILS',
+  'PRE',
+  'H1',
+  'H2',
+  'H3',
+  'H4',
+  'H5',
+  'H6',
+  'IMG',
+  'FIGURE',
+  'IFRAME',
+  'STYLE',
+  'SCRIPT',
+  'SVG',
+  'CANVAS',
+  'VIDEO',
+  'AUDIO',
+]);
+
+function hasSkippedBrIndentAncestor(node, boundaryEl) {
+  let cur = node?.parentNode || null;
+  while (cur && cur !== boundaryEl) {
+    const tag = String(cur.tagName || '').toUpperCase();
+    if (BR_INDENT_SKIP_ANCESTOR_TAGS.has(tag)) return true;
+    if (cur.classList?.contains?.('stm-no-indent')) return true;
+    cur = cur.parentNode || null;
+  }
+  return false;
+}
+
+function isBrIndentElement(node) {
+  return Boolean(node && node.nodeType === 1 && node.classList?.contains?.('stm-br-indent'));
+}
+
+function isPureAsciiBlankText(node) {
+  if (!node || node.nodeType !== 3) return false;
+  return /^[ \t\r\n]*$/.test(String(node.textContent || ''));
+}
+
+function shouldSkipIndentForNextText(rawText) {
+  const cleaned = String(rawText || '').replace(/^[\r\n]+/, '');
+  if (!cleaned || /^[ \t]*$/.test(cleaned)) return true;
+  // 跳过已手打全角空格 / 多重不间断空格的段落，防止双倍缩进
+  if (/^[ \t]*\u3000/.test(cleaned) || /^\u00a0{2,}/.test(cleaned)) return true;
+  // 跳过纯分割线（如 --- / *** / ───）
+  const firstLine = cleaned.split(/\r?\n/, 1)[0].trim();
+  if (/^[-_=*~·•─━═]{3,}$/.test(firstLine)) return true;
+  return false;
+}
+
+/**
+ * 清理指定容器内全部单换行缩进占位节点（无损还原 DOM）。
+ */
+export function stripSoftBreakIndents(rootEl) {
+  if (!rootEl || typeof rootEl.querySelectorAll !== 'function') return 0;
+  const spans = [...rootEl.querySelectorAll('.stm-br-indent')];
+  for (const span of spans) {
+    span.remove?.();
+  }
+  return spans.length;
+}
+
+/**
+ * 为单换行卡片（同一 `<p>` 内使用 `<br>` 软分段）补齐视觉首行缩进：
+ * - 插入零文本的 `<span class="stm-br-indent" aria-hidden="true"></span>`（复制/选中零污染）；
+ * - 严格跳过双 `<br>` 中间行、尾部 `<br>`、已手打全角空格的段落、代码块/引用/表格/居中文本；
+ * - 关闭缩进时立即一键清理全部占位节点。
+ */
+export function syncSoftBreakIndentsInRoot(
+  rootEl,
+  { active = false, doc = globalThis.document } = {},
+) {
+  if (!rootEl) return 0;
+  if (!active) {
+    stripSoftBreakIndents(rootEl);
+    return 0;
+  }
+  if (!doc?.createElement || typeof rootEl.querySelectorAll !== 'function') return 0;
+
+  let inserted = 0;
+  const isSingleMes = Boolean(rootEl.classList?.contains?.('mes'));
+  const mesList = isSingleMes
+    ? [rootEl]
+    : [...rootEl.querySelectorAll(':scope > .mes:not(.smallSysMes)')];
+
+  for (const mesEl of mesList) {
+    if (!mesEl || mesEl.classList?.contains?.('smallSysMes')) continue;
+    const mesText = mesEl.querySelector?.('.mes_text');
+    if (!mesText || typeof mesText.querySelectorAll !== 'function') continue;
+
+    // 清理已被宿主重绘/正则剥离原 <br> 的孤儿占位节点
+    const existingSpans = [...mesText.querySelectorAll('.stm-br-indent')];
+    for (const span of existingSpans) {
+      const prevTag = String(span.previousSibling?.tagName || '').toUpperCase();
+      if (prevTag !== 'BR') {
+        span.remove?.();
+      }
+    }
+
+    const paragraphs = [...mesText.querySelectorAll('p')];
+    for (const p of paragraphs) {
+      if (!p || hasSkippedBrIndentAncestor(p, mesText)) continue;
+      if (p.hasAttribute?.('align')) continue;
+      const inlineAlign = String(p.style?.textAlign || '').trim().toLowerCase();
+      if (inlineAlign === 'center' || inlineAlign === 'right') continue;
+
+      const brs = typeof p.querySelectorAll === 'function' ? [...p.querySelectorAll('br')] : [];
+      if (brs.length === 0) continue;
+
+      for (const br of brs) {
+        if (!br?.parentNode || hasSkippedBrIndentAncestor(br, p)) continue;
+        if (isBrIndentElement(br.nextSibling)) continue;
+
+        let next = br.nextSibling;
+        while (next && isPureAsciiBlankText(next)) {
+          next = next.nextSibling;
+        }
+        if (!next) continue;
+        if (next.nodeType === 1) {
+          const nextTag = String(next.tagName || '').toUpperCase();
+          if (BR_INDENT_BLOCK_NEXT_TAGS.has(nextTag) || isBrIndentElement(next)) continue;
+        }
+        if (shouldSkipIndentForNextText(next.textContent || '')) continue;
+
+        const spacer = doc.createElement('span');
+        spacer.className = 'stm-br-indent';
+        spacer.setAttribute('aria-hidden', 'true');
+        br.parentNode.insertBefore(spacer, br.nextSibling);
+        inserted += 1;
+      }
+    }
+  }
+  return inserted;
+}
+
 export function createAtmosphere({ getContext, store, isHomeCloaked, onOpenCatalog = null }) {
   const backdropCache = createBackdropCache({ root: globalThis });
 
@@ -427,6 +599,12 @@ export function createAtmosphere({ getContext, store, isHomeCloaked, onOpenCatal
   let fontStyleEl = null;
   let loadedCustomFontUrl = '';
   let customFontAbort = null;
+
+  let brIndentObserver = null;
+  let brIndentObservedChat = null;
+  let brIndentTimer = null;
+  let brIndentFullScanPending = false;
+  const brIndentPendingMes = new Set();
 
   let menuExpanded = false;
   let menuExtraWrap = null;
@@ -627,6 +805,88 @@ export function createAtmosphere({ getContext, store, isHomeCloaked, onOpenCatal
     }
   }
 
+  function disconnectBrIndentObserver() {
+    if (brIndentTimer) {
+      clearTimeout(brIndentTimer);
+      brIndentTimer = null;
+    }
+    brIndentObserver?.disconnect?.();
+    brIndentObserver = null;
+    brIndentObservedChat = null;
+    brIndentFullScanPending = false;
+    brIndentPendingMes.clear();
+  }
+
+  function scheduleBrIndentFlush(doc) {
+    if (brIndentTimer) return;
+    brIndentTimer = setTimeout(() => {
+      brIndentTimer = null;
+      const cur = store.get();
+      const activeNow = Boolean(
+        cur?.shellEnabled && cur?.modules?.reader && cur?.vibe?.paragraphIndent === 'indent' && !isHomeCloaked?.(),
+      );
+      if (!activeNow) {
+        disconnectBrIndentObserver();
+        return;
+      }
+      const chatEl = doc?.getElementById?.('chat');
+      if (!chatEl) return;
+      if (brIndentFullScanPending) {
+        brIndentFullScanPending = false;
+        brIndentPendingMes.clear();
+        syncSoftBreakIndentsInRoot(chatEl, { active: true, doc });
+        return;
+      }
+      const targets = [...brIndentPendingMes];
+      brIndentPendingMes.clear();
+      for (const mesEl of targets) {
+        if (mesEl?.isConnected) {
+          syncSoftBreakIndentsInRoot(mesEl, { active: true, doc });
+        }
+      }
+    }, 80);
+  }
+
+  function syncBrIndentLifecycle(doc, active) {
+    const chatEl = doc?.getElementById?.('chat');
+    if (!active) {
+      disconnectBrIndentObserver();
+      if (chatEl) stripSoftBreakIndents(chatEl);
+      return;
+    }
+    if (!chatEl) return;
+    syncSoftBreakIndentsInRoot(chatEl, { active: true, doc });
+
+    if (typeof globalThis.MutationObserver !== 'function') return;
+    if (brIndentObserver && brIndentObservedChat === chatEl) return;
+
+    disconnectBrIndentObserver();
+    brIndentObservedChat = chatEl;
+    brIndentObserver = new globalThis.MutationObserver(records => {
+      let hasRealChange = false;
+      for (const rec of records) {
+        if (rec.type !== 'childList') continue;
+        const added = rec.addedNodes ? [...rec.addedNodes] : [];
+        const removed = rec.removedNodes ? [...rec.removedNodes] : [];
+        const allSpacers =
+          added.every(isBrIndentElement) && removed.every(isBrIndentElement);
+        if (allSpacers) continue;
+        hasRealChange = true;
+        const targetEl = rec.target?.nodeType === 1 ? rec.target : rec.target?.parentElement;
+        const mesEl = targetEl?.closest?.('.mes');
+        if (mesEl) {
+          brIndentPendingMes.add(mesEl);
+        } else {
+          brIndentFullScanPending = true;
+        }
+      }
+      if (hasRealChange) {
+        scheduleBrIndentFlush(doc);
+      }
+    });
+    brIndentObserver.observe(chatEl, { childList: true, subtree: true });
+  }
+
   function applyBackdropAndTypography() {
     const doc = globalThis.document;
     if (!doc) return;
@@ -682,6 +942,7 @@ export function createAtmosphere({ getContext, store, isHomeCloaked, onOpenCatal
       isLightSurface,
     });
     syncOverrideStyleSheet(doc, overrideCss);
+    syncBrIndentLifecycle(doc, Boolean(inChatReaderActive && vibe.paragraphIndent === 'indent'));
   }
 
   function getOptionsContentEl(doc) {
@@ -1014,6 +1275,8 @@ export function createAtmosphere({ getContext, store, isHomeCloaked, onOpenCatal
   }
 
   function destroy() {
+    disconnectBrIndentObserver();
+    stripSoftBreakIndents(globalThis.document?.getElementById?.('chat'));
     customFontAbort?.abort?.();
     customFontAbort = null;
     fontStyleEl?.remove();

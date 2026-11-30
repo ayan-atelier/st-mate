@@ -7,8 +7,9 @@
  * 4. 100% 代理触发酒馆原生按钮事件与官方 `deleteMessage`，零 DOM 破坏、关闭开关即瞬间无损退回原版布局。
  */
 
-import { createIconNode } from '../core/icons.js?v=0.9.35';
-import { primeHostCoreModule } from '../modules/char-world-backend.js?v=0.9.35';
+import { createIconNode } from '../core/icons.js?v=0.9.36';
+import { primeHostCoreModule } from '../modules/char-world-backend.js?v=0.9.36';
+import { toastMessage } from './host-actions.js?v=0.9.36';
 
 const BODY_ACTIVE_CLASS = 'stm-floor-actions-bottom';
 
@@ -115,6 +116,85 @@ export function triggerNativeFloorButton(targetEl, eventType = 'click', win = gl
     return true;
   }
   return false;
+}
+
+/**
+ * 读取楼层待复制的原始正文（优先与酒馆原生 `.mes_copy` 保持一致取 `chat[mesid].mes`，回退读取 `.mes_text`）。
+ */
+export function extractFloorCopyText(mesEl, getContext = null) {
+  if (!mesEl) return '';
+  const rawMesId = mesEl.getAttribute?.('mesid');
+  if (rawMesId !== null && rawMesId !== undefined && String(rawMesId).trim() !== '') {
+    const mesId = Number(rawMesId);
+    const ctx = typeof getContext === 'function' ? getContext() : null;
+    if (Number.isInteger(mesId) && mesId >= 0 && Array.isArray(ctx?.chat)) {
+      const msg = ctx.chat[mesId];
+      if (msg && typeof msg.mes === 'string') {
+        return msg.mes;
+      }
+    }
+  }
+  const textNode = mesEl.querySelector?.('.mes_text');
+  if (!textNode) return '';
+  return String(textNode.innerText ?? textNode.textContent ?? '');
+}
+
+/**
+ * 面向桌面浏览器、局域网非 HTTPS 与 TauriTavern (TT) 安卓 WebView 的双通道可靠复制：
+ * - 先尝试 `navigator.clipboard.writeText`；
+ * - 若 WebView / TT 权限拒绝或抛错（酒馆原生 `copyText` 在此处未做 catch 回退导致静默失败），
+ *   立即无感回退到只读离屏 `<textarea>` + `setSelectionRange` + `document.execCommand('copy')`；
+ * - 仅在确认写入成功时返回 `true`。
+ */
+export async function copyFloorTextReliably(
+  text,
+  { root = globalThis, doc = globalThis.document } = {},
+) {
+  const payload = String(text ?? '');
+  if (!payload) return false;
+
+  const clip = root?.navigator?.clipboard;
+  if (clip && typeof clip.writeText === 'function') {
+    try {
+      await clip.writeText(payload);
+      return true;
+    } catch {
+      // fall through to execCommand fallback (critical for TauriTavern / Android WebView)
+    }
+  }
+
+  if (!doc?.createElement || !doc?.body) return false;
+  let ta = null;
+  try {
+    const hostParent = doc.querySelector?.('dialog[open]:last-of-type') || doc.body;
+    ta = doc.createElement('textarea');
+    ta.value = payload;
+    ta.setAttribute?.('readonly', '');
+    ta.setAttribute?.('aria-hidden', 'true');
+    if (ta.style) {
+      ta.style.position = 'fixed';
+      ta.style.left = '-9999px';
+      ta.style.top = '0';
+      ta.style.opacity = '0';
+      ta.style.fontSize = '16px';
+      ta.style.pointerEvents = 'none';
+    }
+    hostParent.appendChild(ta);
+    if (typeof ta.focus === 'function') {
+      try {
+        ta.focus({ preventScroll: true });
+      } catch {
+        ta.focus();
+      }
+    }
+    ta.select?.();
+    ta.setSelectionRange?.(0, payload.length);
+    return Boolean(typeof doc.execCommand === 'function' && doc.execCommand('copy'));
+  } catch {
+    return false;
+  } finally {
+    ta?.remove?.();
+  }
 }
 
 /**
@@ -591,21 +671,43 @@ export function createFloorActions({
         evt.preventDefault();
         evt.stopPropagation();
         closeMenu();
-        const nativeCopy = mesEl.querySelector?.('.mes_copy');
-        if (nativeCopy) {
-          triggerNativeFloorButton(nativeCopy, 'pointerup', root);
+
+        const flashCopied = () => {
+          const prevTimer = copyFlashTimers.get(copyBtn);
+          if (prevTimer) clearTimeout(prevTimer);
+          copyBtn.classList.add('is-copied');
+          copyBtn.replaceChildren(createIconNode(doc, 'check', 'stm-floor-svg'));
+          const tid = setTimeout(() => {
+            copyBtn.classList.remove('is-copied');
+            copyBtn.replaceChildren(createIconNode(doc, 'copy', 'stm-floor-svg'));
+            copyFlashTimers.delete(copyBtn);
+          }, 1100);
+          copyFlashTimers.set(copyBtn, tid);
+        };
+
+        const rawText = extractFloorCopyText(mesEl, getContext);
+        const canDirectCopy =
+          Boolean(rawText) &&
+          (typeof root?.navigator?.clipboard?.writeText === 'function' ||
+            typeof doc?.execCommand === 'function');
+
+        if (!canDirectCopy) {
+          const nativeCopy = mesEl.querySelector?.('.mes_copy');
+          if (nativeCopy && triggerNativeFloorButton(nativeCopy, 'pointerup', root)) {
+            flashCopied();
+          } else {
+            toastMessage('当前楼层没有可复制的正文内容', 'info');
+          }
+          return;
         }
-        // 给一个克制的 1 秒勾选反馈
-        const prevTimer = copyFlashTimers.get(copyBtn);
-        if (prevTimer) clearTimeout(prevTimer);
-        copyBtn.classList.add('is-copied');
-        copyBtn.replaceChildren(createIconNode(doc, 'check', 'stm-floor-svg'));
-        const tid = setTimeout(() => {
-          copyBtn.classList.remove('is-copied');
-          copyBtn.replaceChildren(createIconNode(doc, 'copy', 'stm-floor-svg'));
-          copyFlashTimers.delete(copyBtn);
-        }, 1100);
-        copyFlashTimers.set(copyBtn, tid);
+
+        void copyFloorTextReliably(rawText, { root, doc }).then(copied => {
+          if (copied) {
+            flashCopied();
+            return;
+          }
+          toastMessage('当前环境禁止自动写入剪贴板，请长按正文手动复制', 'warning');
+        });
       });
 
       const editBtn = el('button', 'stm-floor-btn stm-floor-edit-btn');

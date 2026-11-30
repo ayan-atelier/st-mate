@@ -8,8 +8,8 @@
  * 5. 人话蓝绿灯切换、中英文逗号关键词解析、条目增删改搜与 300ms 锁死 `{ bookName, dataSnapshot }` 防串书自动落盘队列。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.35';
-import { saveExportBlob } from '../core/file-saver.js?v=0.9.35';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.36';
+import { saveExportBlob } from '../core/file-saver.js?v=0.9.36';
 import {
   captureCurrentPresetSnapshot,
   getEntityBindingKey,
@@ -19,7 +19,7 @@ import {
   saveHostPreset,
   syncHostPromptManagerAndSettings,
   togglePromptEntryEnabled,
-} from './preset-backend.js?v=0.9.35';
+} from './preset-backend.js?v=0.9.36';
 
 export const WORLD_INFO_AUTO_SAVE_MS = 300;
 export const CHAR_PROFILE_AUTO_SAVE_MS = 350;
@@ -3782,7 +3782,386 @@ export function readPresetTransferWorldbookGroups({
     available: true,
     items,
     groups,
+    metaByBook: {},
     source: 'presetTransfer',
+    sourceLabel: '预设转移分组',
+  };
+}
+
+// =============================================================================
+// 兼容「世界书使用优化插件 (Mio-Ame/worldbook-organizer)」书本层级分组、别名/备注与条目分组
+// - 书本分组读取 `extensionSettings.worldbook_organizer`
+// - 条目分组读取 `extensionSettings.worldbook_entry_groups.books[bookName]`
+// =============================================================================
+
+const WBO_MODULE_NAME = 'worldbook_organizer';
+const WBO_ENTRY_GROUPS_MODULE_NAME = 'worldbook_entry_groups';
+const WBO_SPECIAL_CHAR = '__char__';
+const WBO_SPECIAL_UNGROUPED = '__ungrouped__';
+const WBO_VALID_ENTRY_MODES = new Set(['normal', 'if_line', 'radio', 'scene']);
+
+function sanitizeCssHexColor(raw) {
+  const clean = String(raw ?? '').trim();
+  return /^#[0-9a-fA-F]{3,8}$/.test(clean) ? clean : '';
+}
+
+function orderBooksByCustomList(books, customOrder) {
+  if (!Array.isArray(customOrder) || customOrder.length === 0) return [...books];
+  const rank = new Map();
+  customOrder.forEach((name, idx) => {
+    const clean = String(name ?? '').trim();
+    if (clean && !rank.has(clean)) rank.set(clean, idx);
+  });
+  return [...books].sort((a, b) => {
+    const ra = rank.has(a) ? rank.get(a) : Number.MAX_SAFE_INTEGER;
+    const rb = rank.has(b) ? rank.get(b) : Number.MAX_SAFE_INTEGER;
+    if (ra !== rb) return ra - rb;
+    return 0;
+  });
+}
+
+/**
+ * 读取并解析「世界书使用优化插件 (worldbook-organizer)」的书本分组、置顶、别名与备注。
+ * 未安装或无有效分组数据时返回 `{ available: false, items: [], groups: [], metaByBook: {}, source: 'none' }`。
+ */
+export function readWorldbookOrganizerGroups({
+  getContext,
+  worldNames = [],
+} = {}) {
+  const empty = {
+    available: false,
+    items: [],
+    groups: [],
+    metaByBook: {},
+    source: 'none',
+    sourceLabel: '',
+  };
+  const cleanWorldNames = (Array.isArray(worldNames) ? worldNames : [])
+    .map(n => String(n ?? '').trim())
+    .filter(Boolean);
+  if (cleanWorldNames.length === 0) return empty;
+
+  const ctx = typeof getContext === 'function' ? getContext() : null;
+  const raw =
+    ctx?.extensionSettings?.[WBO_MODULE_NAME] ||
+    ctx?.extension_settings?.[WBO_MODULE_NAME] ||
+    null;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return empty;
+
+  const rawGroups = Array.isArray(raw.groups) ? raw.groups : [];
+  const rawAssignments =
+    raw.assignments && typeof raw.assignments === 'object' && !Array.isArray(raw.assignments)
+      ? raw.assignments
+      : {};
+  const rawAliases =
+    raw.aliases && typeof raw.aliases === 'object' && !Array.isArray(raw.aliases)
+      ? raw.aliases
+      : {};
+  const rawNotes =
+    raw.notes && typeof raw.notes === 'object' && !Array.isArray(raw.notes)
+      ? raw.notes
+      : {};
+  const rawPinned = Array.isArray(raw.pinnedBooks) ? raw.pinnedBooks : [];
+  const rawBookOrders =
+    raw.bookOrders && typeof raw.bookOrders === 'object' && !Array.isArray(raw.bookOrders)
+      ? raw.bookOrders
+      : {};
+  const rawCachedCharBindings =
+    raw.cachedCharBindings &&
+    typeof raw.cachedCharBindings === 'object' &&
+    !Array.isArray(raw.cachedCharBindings)
+      ? raw.cachedCharBindings
+      : {};
+  const rawCharOverrides =
+    raw.charBookOverrides &&
+    typeof raw.charBookOverrides === 'object' &&
+    !Array.isArray(raw.charBookOverrides)
+      ? raw.charBookOverrides
+      : {};
+
+  const hasOrganizerData =
+    rawGroups.length > 0 ||
+    rawPinned.length > 0 ||
+    Object.keys(rawAssignments).length > 0 ||
+    Object.keys(rawAliases).length > 0 ||
+    Object.keys(rawNotes).length > 0 ||
+    Object.keys(rawCachedCharBindings).length > 0 ||
+    Object.keys(rawCharOverrides).length > 0;
+  if (!hasOrganizerData) return empty;
+
+  const worldSet = new Set(cleanWorldNames);
+  const pinnedList = [];
+  const pinnedSet = new Set();
+  for (const rawName of rawPinned) {
+    const clean = String(rawName ?? '').trim();
+    if (clean && worldSet.has(clean) && !pinnedSet.has(clean)) {
+      pinnedSet.add(clean);
+      pinnedList.push(clean);
+    }
+  }
+
+  const metaByBook = {};
+  for (const wName of cleanWorldNames) {
+    const alias = String(rawAliases[wName] ?? '').trim();
+    const note = String(rawNotes[wName] ?? '').trim();
+    const pinned = pinnedSet.has(wName);
+    if (alias || note || pinned) {
+      metaByBook[wName] = { alias, note, pinned };
+    }
+  }
+
+  const customGroups = [];
+  const customGroupById = new Map();
+  for (const g of rawGroups) {
+    if (!g || typeof g !== 'object') continue;
+    const id = String(g.id ?? '').trim();
+    const name = String(g.name ?? '').trim();
+    if (!id || !name || customGroupById.has(id)) continue;
+    const norm = {
+      id,
+      name: name.slice(0, 60),
+      color: sanitizeCssHexColor(g.color),
+      collapsed: Boolean(g.collapsed),
+    };
+    customGroups.push(norm);
+    customGroupById.set(id, norm);
+  }
+
+  // 合并酒馆内存角色绑定 + worldbook_organizer 懒加载缓存 + 手动覆写
+  const charBoundSet = collectCharacterLinkedWorldbookSet(ctx);
+  for (const entry of Object.values(rawCachedCharBindings)) {
+    if (!entry || typeof entry !== 'object') continue;
+    const p = String(entry.primary ?? '').trim();
+    const emb = String(entry.embedded ?? '').trim();
+    if (p) charBoundSet.add(p);
+    if (emb) charBoundSet.add(emb);
+  }
+  for (const [bookName, flag] of Object.entries(rawCharOverrides)) {
+    const clean = String(bookName ?? '').trim();
+    if (!clean) continue;
+    if (flag === true) charBoundSet.add(clean);
+    else if (flag === false) charBoundSet.delete(clean);
+  }
+
+  const membersByGroupId = new Map();
+  for (const g of customGroups) membersByGroupId.set(g.id, []);
+  const assignedBooks = new Set();
+
+  for (const wName of cleanWorldNames) {
+    const gid = String(rawAssignments[wName] ?? '').trim();
+    if (gid && membersByGroupId.has(gid)) {
+      membersByGroupId.get(gid).push(wName);
+      assignedBooks.add(wName);
+    }
+  }
+
+  const charMembers = orderBooksByCustomList(
+    cleanWorldNames.filter(n => !assignedBooks.has(n) && charBoundSet.has(n)),
+    rawBookOrders[WBO_SPECIAL_CHAR],
+  );
+  const ungroupedMembers = orderBooksByCustomList(
+    cleanWorldNames.filter(n => !assignedBooks.has(n) && !charBoundSet.has(n)),
+    rawBookOrders[WBO_SPECIAL_UNGROUPED],
+  );
+
+  const items = [];
+  if (pinnedList.length > 0) {
+    items.push({
+      type: 'group',
+      key: '__wbo_pinned__',
+      name: '置顶世界书',
+      books: pinnedList,
+      isAuto: true,
+      isPinned: true,
+    });
+  }
+
+  const sectionOrder = Array.isArray(raw.sectionOrder) ? raw.sectionOrder : [];
+  const emittedSections = new Set();
+
+  const emitSection = sectionId => {
+    const cleanId = String(sectionId ?? '').trim();
+    if (!cleanId || emittedSections.has(cleanId)) return;
+    emittedSections.add(cleanId);
+
+    if (cleanId === WBO_SPECIAL_CHAR) {
+      if (charMembers.length > 0) {
+        items.push({
+          type: 'group',
+          key: WBO_SPECIAL_CHAR,
+          name: '角色世界书',
+          books: charMembers,
+          isAuto: true,
+        });
+      }
+      return;
+    }
+
+    if (cleanId === WBO_SPECIAL_UNGROUPED) {
+      if (ungroupedMembers.length > 0) {
+        items.push({
+          type: 'group',
+          key: WBO_SPECIAL_UNGROUPED,
+          name: '未分组',
+          books: ungroupedMembers,
+          isAuto: true,
+        });
+      }
+      return;
+    }
+
+    const grp = customGroupById.get(cleanId);
+    if (!grp) return;
+    const members = orderBooksByCustomList(
+      membersByGroupId.get(grp.id) || [],
+      rawBookOrders[grp.id],
+    );
+    if (members.length === 0) return;
+    items.push({
+      type: 'group',
+      key: grp.id,
+      name: grp.name,
+      color: grp.color,
+      books: members,
+      isAuto: false,
+    });
+  };
+
+  for (const sid of sectionOrder) {
+    emitSection(sid);
+  }
+  for (const g of customGroups) {
+    emitSection(g.id);
+  }
+  emitSection(WBO_SPECIAL_CHAR);
+  emitSection(WBO_SPECIAL_UNGROUPED);
+
+  const groups = items.filter(it => it.type === 'group');
+  const hasRealGrouping =
+    groups.some(g => !g.isAuto || g.isPinned || g.key === WBO_SPECIAL_CHAR) ||
+    Object.keys(metaByBook).length > 0;
+  if (!hasRealGrouping || groups.length === 0) {
+    return empty;
+  }
+
+  return {
+    available: true,
+    items,
+    groups,
+    metaByBook,
+    source: 'worldbookOrganizer',
+    sourceLabel: '世界书优化分组',
+  };
+}
+
+/**
+ * 统一探测外部世界书书库分组来源：优先读取「世界书使用优化插件 (worldbook-organizer)」，
+ * 未安装或无分组时自动回退兼容「预设转移工具 (Preset Transfer)」。
+ */
+export function readExternalWorldbookLibraryGroups({
+  getContext,
+  worldNames = [],
+  storage = null,
+} = {}) {
+  const wbo = readWorldbookOrganizerGroups({ getContext, worldNames });
+  if (wbo.available) return wbo;
+  const pt = readPresetTransferWorldbookGroups({ getContext, worldNames, storage });
+  if (pt.available) return pt;
+  return {
+    available: false,
+    items: [],
+    groups: [],
+    metaByBook: {},
+    source: 'none',
+    sourceLabel: '',
+  };
+}
+
+function readWorldbookOrganizerEntryGroups({ getContext = null, bookName = '', validUids = null } = {}) {
+  const cleanBook = String(bookName ?? '').trim();
+  if (!cleanBook || typeof getContext !== 'function') return null;
+  const ctx = getContext();
+  const root =
+    ctx?.extensionSettings?.[WBO_ENTRY_GROUPS_MODULE_NAME] ||
+    ctx?.extension_settings?.[WBO_ENTRY_GROUPS_MODULE_NAME] ||
+    null;
+  const rawBook =
+    root?.books && typeof root.books === 'object' && !Array.isArray(root.books)
+      ? root.books[cleanBook]
+      : null;
+  if (!rawBook || typeof rawBook !== 'object' || !Array.isArray(rawBook.groups)) return null;
+
+  const pinnedGroupIds = Array.isArray(rawBook.pinnedGroupIds)
+    ? rawBook.pinnedGroupIds.map(id => String(id ?? '').trim()).filter(Boolean)
+    : [];
+  const pinnedRank = new Map();
+  pinnedGroupIds.forEach((id, idx) => {
+    if (!pinnedRank.has(id)) pinnedRank.set(id, idx);
+  });
+
+  const seenIds = new Set();
+  const parsedGroups = [];
+  for (let i = 0; i < rawBook.groups.length; i += 1) {
+    const g = rawBook.groups[i];
+    if (!g || typeof g !== 'object') continue;
+    const id = String(g.id ?? '').trim();
+    const name = String(g.name ?? '').trim().slice(0, 60);
+    if (!id || !name || id === WBO_SPECIAL_UNGROUPED || seenIds.has(id)) continue;
+    seenIds.add(id);
+    const rawMode = String(g.mode ?? 'normal').trim();
+    const mode = WBO_VALID_ENTRY_MODES.has(rawMode) ? rawMode : 'normal';
+    parsedGroups.push({
+      id,
+      name,
+      mode,
+      collapsed: Boolean(g.collapsed),
+      pinned: pinnedRank.has(id),
+      rawOrder: i,
+    });
+  }
+  if (parsedGroups.length === 0) return null;
+
+  parsedGroups.sort((a, b) => {
+    const pa = pinnedRank.has(a.id) ? pinnedRank.get(a.id) : Number.MAX_SAFE_INTEGER;
+    const pb = pinnedRank.has(b.id) ? pinnedRank.get(b.id) : Number.MAX_SAFE_INTEGER;
+    if (pa !== pb) return pa - pb;
+    return a.rawOrder - b.rawOrder;
+  });
+
+  const groups = parsedGroups.map((g, idx) => ({
+    id: g.id,
+    name: g.name,
+    mode: g.mode,
+    order: idx,
+    collapsed: g.collapsed,
+    pinned: g.pinned,
+  }));
+
+  const entries = {};
+  const rawAssign =
+    rawBook.assignments && typeof rawBook.assignments === 'object' && !Array.isArray(rawBook.assignments)
+      ? rawBook.assignments
+      : {};
+  for (const [rawUid, rawGid] of Object.entries(rawAssign)) {
+    const uidKey = String(rawUid ?? '').trim();
+    const gid = String(rawGid ?? '').trim();
+    if (!uidKey || !gid || !seenIds.has(gid)) continue;
+    if (validUids instanceof Set && !validUids.has(uidKey)) continue;
+    entries[uidKey] = { groupId: gid };
+  }
+
+  const pinnedEntryUids = Array.isArray(rawBook.pinnedEntryUids)
+    ? rawBook.pinnedEntryUids
+        .map(u => String(u ?? '').trim())
+        .filter(u => u && (!(validUids instanceof Set) || validUids.has(u)))
+    : [];
+
+  return {
+    groups,
+    entries,
+    pinnedEntryUids,
+    ungroupedCollapsed: Boolean(rawBook.ungroupedCollapsed),
+    source: 'worldbookOrganizer',
   };
 }
 
@@ -3892,7 +4271,7 @@ function parsePresetTransferWorldEntryGroups(rawList, orderedUids = []) {
   return { groups, entries, source: 'presetTransfer' };
 }
 
-export function readWorldInfoEntryGroups(bookData) {
+export function readWorldInfoEntryGroups(bookData, { getContext = null, bookName = '' } = {}) {
   const orderedUids = readWorldInfoEntries(bookData).entries.map(item => String(item.uid));
   const validUids = new Set(orderedUids);
 
@@ -3902,6 +4281,15 @@ export function readWorldInfoEntryGroups(bookData) {
     if (norm.groups.length > 0) {
       return { ...norm, source: 'stm' };
     }
+  }
+
+  const wboEntryGroups = readWorldbookOrganizerEntryGroups({
+    getContext,
+    bookName,
+    validUids,
+  });
+  if (wboEntryGroups && wboEntryGroups.groups.length > 0) {
+    return wboEntryGroups;
   }
 
   const ptRaw = bookData?.extensions?.presetTransfer?.worldbookEntryGrouping ?? null;
@@ -4088,8 +4476,13 @@ export function setAllWorldInfoEntryGroupsCollapsed(bookData, collapsed) {
   return { ok: true, state: saved };
 }
 
-export function setWorldInfoEntryGroupEnabled(bookData, groupId, enabled) {
-  const state = readWorldInfoEntryGroups(bookData);
+export function setWorldInfoEntryGroupEnabled(
+  bookData,
+  groupId,
+  enabled,
+  { getContext = null, bookName = '' } = {},
+) {
+  const state = readWorldInfoEntryGroups(bookData, { getContext, bookName });
   if (!state.groups.some(g => g.id === groupId)) {
     return { ok: false, reason: 'not_found' };
   }

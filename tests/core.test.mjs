@@ -15047,3 +15047,349 @@ test('v0.9.35 preset editor in-place expand/typing debounce & grouped entry togg
     globalThis.window = prevWin;
   }
 });
+
+
+test('v0.9.36 TT reliable copy fallback, duplicate ellipsis CSS guard, <br> soft indent, fullscreen editor & worldbook-organizer compat', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { createFloorActions, copyFloorTextReliably, extractFloorCopyText } = await import(
+    '../src/shell/floor-actions.js'
+  );
+  const { buildPageOverrideCss, syncSoftBreakIndentsInRoot, stripSoftBreakIndents } = await import(
+    '../src/shell/atmosphere.js'
+  );
+  const { openFullscreenTextEditor } = await import('../src/core/fullscreen-text-modal.js');
+  const {
+    readWorldbookOrganizerGroups,
+    readExternalWorldbookLibraryGroups,
+    readWorldInfoEntryGroups,
+    setWorldInfoEntryGroupEnabled,
+  } = await import('../src/modules/char-world-backend.js');
+  const { createSettingsStore } = await import('../src/core/schema.js');
+
+  // 1. CSS 防回退校验：隐藏原生 .extraMesButtonsHint 防双「···」、手机大字号防顶栏与示意框重叠
+  const cssText = readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  assert.ok(
+    cssText.includes('.mes_buttons > .extraMesButtonsHint'),
+    '开启楼层底部操作时必须隐藏酒馆原生 .extraMesButtonsHint，杜绝出现两个「···」',
+  );
+  assert.ok(
+    cssText.includes('.stm-cw-header') &&
+      cssText.includes('flex-wrap: wrap;') &&
+      cssText.includes('.stm-wf-preset') &&
+      cssText.includes('white-space: nowrap;'),
+    '设置中心顶栏、伴侣顶栏示意框与世界书顶栏必须具备防挤压换行/防截断样式',
+  );
+
+  // 2. TT / WebView 双通道可靠复制：navigator.clipboard.writeText 被拒时自动无感回退 execCommand('copy')
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const { doc } = createMiniDomHarness();
+  globalThis.document = doc;
+
+  let lastCopiedTextareaValue = '';
+  let execCopyResult = true;
+  doc.execCommand = cmd => {
+    if (cmd !== 'copy') return false;
+    const ta = doc.body.findAll(n => n.tagName === 'TEXTAREA').at(-1);
+    if (ta) lastCopiedTextareaValue = ta.value;
+    return execCopyResult;
+  };
+  const ttWin = {
+    navigator: {
+      clipboard: {
+        writeText: async () => {
+          throw new Error('NotAllowedError: Write permission denied.');
+        },
+      },
+    },
+    innerWidth: 390,
+    innerHeight: 844,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  globalThis.window = ttWin;
+
+  try {
+    const okFallback = await copyFloorTextReliably('来自 TT 的楼层原文', { root: ttWin, doc });
+    assert.equal(okFallback, true, 'writeText 抛错时应自动回退 execCommand 复制成功');
+    assert.equal(lastCopiedTextareaValue, '来自 TT 的楼层原文');
+
+    // 验证当双通道全部失败时，绝不伪造勾选对号 (is-copied)
+    execCopyResult = false;
+    const failedCopy = await copyFloorTextReliably('失败场景', { root: ttWin, doc });
+    assert.equal(failedCopy, false, '双通道全失败必须返回 false');
+
+    const chatEl = doc.createElement('div');
+    chatEl.id = 'chat';
+    const mes = doc.createElement('div');
+    mes.className = 'mes';
+    mes.setAttribute('mesid', '1');
+    const mesBlock = doc.createElement('div');
+    mesBlock.className = 'mes_block';
+    const mesText = doc.createElement('div');
+    mesText.className = 'mes_text';
+    mesText.textContent = '渲染文本';
+    mesBlock.append(mesText);
+    mes.append(mesBlock);
+    chatEl.append(mes);
+    doc.body.append(chatEl);
+
+    const ctx = {
+      extensionSettings: {},
+      chat: [{ mes: '0楼' }, { mes: '1楼完整原始Markdown正文' }],
+    };
+    assert.equal(
+      extractFloorCopyText(mes, () => ctx),
+      '1楼完整原始Markdown正文',
+      '应优先提取 chat[mesid].mes 原始正文',
+    );
+
+    const store = createSettingsStore({ getContext: () => ctx });
+    const fa = createFloorActions({ root: ttWin, getContext: () => ctx, store });
+    fa.refresh();
+    const copyBtn = mesBlock.querySelector('.stm-floor-copy-btn');
+    assert.ok(copyBtn);
+
+    // 双通道失败 -> 不得变对号
+    execCopyResult = false;
+    copyBtn.click();
+    await new Promise(r => setTimeout(r, 10));
+    assert.equal(copyBtn.classList.contains('is-copied'), false, '复制失败时绝不能假冒对号');
+
+    // execCommand 成功 -> 变对号且剪贴板拿到完整原文
+    execCopyResult = true;
+    copyBtn.click();
+    await new Promise(r => setTimeout(r, 10));
+    assert.equal(copyBtn.classList.contains('is-copied'), true, '回退复制成功后才显示对号');
+    assert.equal(lastCopiedTextareaValue, '1楼完整原始Markdown正文');
+    fa.destroy();
+
+    // 3. 单换行 (<br>) 软分段首行缩进兼容 + 零污染清理
+    const indentCss = buildPageOverrideCss(
+      { ...store.get().vibe, paragraphIndent: 'indent', paragraphIndentEm: 2 },
+      { readerActive: true },
+    );
+    assert.ok(
+      indentCss.includes('.stm-br-indent') && indentCss.includes('width: 2em !important;'),
+      '开启缩进时应输出 .stm-br-indent 宽度规则',
+    );
+
+    const makeDomNode = (nodeType, tagName, text = '') => {
+      const node = {
+        nodeType,
+        tagName,
+        textContent: text,
+        parentNode: null,
+        childNodes: [],
+        style: {},
+        attrs: {},
+        classList: {
+          _set: new Set(),
+          add(...cls) { cls.forEach(c => this._set.add(c)); },
+          contains(c) { return this._set.has(c); },
+        },
+        get className() { return [...this.classList._set].join(' '); },
+        set className(v) { this.classList._set = new Set(String(v || '').split(/\s+/).filter(Boolean)); },
+        setAttribute(k, v) { this.attrs[k] = String(v); },
+        hasAttribute(k) { return k in this.attrs; },
+        get nextSibling() {
+          if (!this.parentNode) return null;
+          const idx = this.parentNode.childNodes.indexOf(this);
+          return idx >= 0 ? this.parentNode.childNodes[idx + 1] || null : null;
+        },
+        get previousSibling() {
+          if (!this.parentNode) return null;
+          const idx = this.parentNode.childNodes.indexOf(this);
+          return idx > 0 ? this.parentNode.childNodes[idx - 1] || null : null;
+        },
+        append(...kids) {
+          for (const k of kids) {
+            k.parentNode = this;
+            this.childNodes.push(k);
+          }
+        },
+        insertBefore(newNode, refNode) {
+          newNode.parentNode = this;
+          const idx = refNode ? this.childNodes.indexOf(refNode) : -1;
+          if (idx >= 0) this.childNodes.splice(idx, 0, newNode);
+          else this.childNodes.push(newNode);
+        },
+        remove() {
+          if (!this.parentNode) return;
+          const idx = this.parentNode.childNodes.indexOf(this);
+          if (idx >= 0) this.parentNode.childNodes.splice(idx, 1);
+          this.parentNode = null;
+        },
+        querySelectorAll(sel) {
+          const out = [];
+          const walk = n => {
+            for (const c of n.childNodes || []) {
+              if (c.nodeType === 1) {
+                if (
+                  (sel === 'p' && c.tagName === 'P') ||
+                  (sel === 'br' && c.tagName === 'BR') ||
+                  (sel === '.stm-br-indent' && c.classList.contains('stm-br-indent'))
+                ) {
+                  out.push(c);
+                }
+                walk(c);
+              }
+            }
+          };
+          walk(this);
+          return out;
+        },
+        querySelector(sel) {
+          if (sel === '.mes_text') return this.childNodes.find(c => c.classList?.contains('mes_text')) || null;
+          return this.querySelectorAll(sel)[0] || null;
+        },
+      };
+      return node;
+    };
+
+    const fakeDoc = { createElement: tag => makeDomNode(1, tag.toUpperCase()) };
+    const fakeMes = makeDomNode(1, 'DIV');
+    fakeMes.className = 'mes';
+    const fakeMesText = makeDomNode(1, 'DIV');
+    fakeMesText.className = 'mes_text';
+    const pNormal = makeDomNode(1, 'P');
+    pNormal.append(
+      makeDomNode(3, '', '第一段正文。'),
+      makeDomNode(1, 'BR'),
+      makeDomNode(3, '', '第二段单换行正文。'),
+      makeDomNode(1, 'BR'),
+      makeDomNode(1, 'BR'),
+      makeDomNode(3, '', '第三段双换行后正文。'),
+      makeDomNode(1, 'BR'),
+      makeDomNode(3, '', '　　已有全角空格不重复缩进。'),
+      makeDomNode(1, 'BR'),
+      makeDomNode(3, '', '---'),
+      makeDomNode(1, 'BR'),
+    );
+    const pCentered = makeDomNode(1, 'P');
+    pCentered.style.textAlign = 'center';
+    pCentered.append(makeDomNode(3, '', '居中标题'), makeDomNode(1, 'BR'), makeDomNode(3, '', '居中副标题'));
+    fakeMesText.append(pNormal, pCentered);
+    fakeMes.append(fakeMesText);
+
+    const insertedCount = syncSoftBreakIndentsInRoot(fakeMes, { active: true, doc: fakeDoc });
+    assert.equal(insertedCount, 2, '应只为「第二段」和「第三段」各插 1 枚占位，跳过双<br>首枚/已缩进/分割线/尾<br>/居中段');
+    assert.equal(syncSoftBreakIndentsInRoot(fakeMes, { active: true, doc: fakeDoc }), 0, '重复同步保持幂等不重复插入');
+    const spacers = fakeMesText.querySelectorAll('.stm-br-indent');
+    assert.equal(spacers.length, 2);
+    assert.equal(spacers.every(s => s.textContent === ''), true, '占位节点零文本，绝不污染复制与选中');
+    assert.equal(stripSoftBreakIndents(fakeMes), 2, '关闭缩进后应一键清空全部占位节点');
+
+    // 4. 全屏文本编辑器弹窗：实时同步文本、更新字数、点完成/Esc安全关闭
+    let syncedVal = '初始正文';
+    let committedVal = '';
+    const modal = openFullscreenTextEditor({
+      doc,
+      title: '测试条目',
+      subtitle: '世界书「测试书」',
+      value: syncedVal,
+      onInput: v => { syncedVal = v; },
+      onCommit: v => { committedVal = v; },
+    });
+    assert.ok(modal && doc.getElementById('stm-fs-editor-overlay'), '应挂载全屏编辑弹窗');
+    modal.textarea.value = '修改后的长篇正文设定';
+    modal.textarea.dispatchEvent({ type: 'input', target: modal.textarea });
+    assert.equal(syncedVal, '修改后的长篇正文设定');
+    modal.overlay.querySelector('.stm-fs-editor-done-btn').click();
+    assert.equal(committedVal, '修改后的长篇正文设定');
+    assert.equal(doc.getElementById('stm-fs-editor-overlay'), null, '点完成后应关闭并卸载浮层');
+
+    // 5. 世界书使用优化插件 (Mio-Ame/worldbook-organizer) 书本分组 + 条目分组双向兼容
+    const wboCtx = {
+      characters: [
+        { name: '沈清河', avatar: 'shen.png', data: { extensions: { world: '沈清河专属书' } } },
+      ],
+      extensionSettings: {
+        worldbook_organizer: {
+          groups: [
+            { id: 'grp_style', name: '文风增强', color: '#5b8def' },
+            { id: 'grp_world', name: '世界观设定', color: '#4caf84' },
+          ],
+          assignments: {
+            '古风文风库': 'grp_style',
+            '九州地理志': 'grp_world',
+          },
+          aliases: {
+            '古风文风库': '古风润色主库',
+          },
+          notes: {
+            '九州地理志': '大明架空地理设定',
+          },
+          pinnedBooks: ['古风文风库'],
+          sectionOrder: ['grp_style', 'grp_world', '__char__', '__ungrouped__'],
+        },
+        worldbook_entry_groups: {
+          books: {
+            '九州地理志': {
+              groups: [
+                { id: 'eg_if', name: '京城支线', mode: 'if_line', collapsed: false },
+                { id: 'eg_base', name: '基础地理', mode: 'normal', collapsed: true },
+              ],
+              assignments: { '1': 'eg_if', '2': 'eg_if', '3': 'eg_base' },
+              pinnedGroupIds: ['eg_base'],
+            },
+          },
+        },
+      },
+    };
+    const wboLib = readWorldbookOrganizerGroups({
+      getContext: () => wboCtx,
+      worldNames: ['古风文风库', '九州地理志', '沈清河专属书', '杂项书'],
+    });
+    assert.equal(wboLib.available, true);
+    assert.equal(wboLib.source, 'worldbookOrganizer');
+    assert.equal(wboLib.items[0].name, '置顶世界书');
+    assert.deepEqual(wboLib.items[0].books, ['古风文风库']);
+    assert.equal(wboLib.items[1].name, '文风增强');
+    assert.equal(wboLib.items[1].color, '#5b8def');
+    assert.equal(wboLib.metaByBook['古风文风库'].alias, '古风润色主库');
+    assert.equal(wboLib.metaByBook['九州地理志'].note, '大明架空地理设定');
+    assert.ok(wboLib.groups.some(g => g.name === '角色世界书' && g.books.includes('沈清河专属书')));
+
+    const unifiedExt = readExternalWorldbookLibraryGroups({
+      getContext: () => wboCtx,
+      worldNames: ['古风文风库', '九州地理志', '沈清河专属书', '杂项书'],
+    });
+    assert.equal(unifiedExt.source, 'worldbookOrganizer');
+    assert.equal(unifiedExt.sourceLabel, '世界书优化分组');
+
+    const mockBook = {
+      entries: {
+        1: { uid: 1, comment: 'IF1', content: 'A', disable: false },
+        2: { uid: 2, comment: 'IF2', content: 'B', disable: true },
+        3: { uid: 3, comment: '地理', content: 'C', disable: false },
+      },
+    };
+    const entryGrps = readWorldInfoEntryGroups(mockBook, {
+      getContext: () => wboCtx,
+      bookName: '九州地理志',
+    });
+    assert.equal(entryGrps.source, 'worldbookOrganizer');
+    assert.equal(entryGrps.groups[0].id, 'eg_base', '置顶分组应排在首位');
+    assert.equal(entryGrps.groups[1].mode, 'if_line', '应保留 IF 线模式徽标');
+
+    const offRes = setWorldInfoEntryGroupEnabled(mockBook, 'eg_if', false, {
+      getContext: () => wboCtx,
+      bookName: '九州地理志',
+    });
+    assert.equal(offRes.ok, true);
+    assert.equal(mockBook.entries[1].disable, true);
+    assert.equal(mockBook.entries[2].disable, true);
+    const onRes = setWorldInfoEntryGroupEnabled(mockBook, 'eg_if', true, {
+      getContext: () => wboCtx,
+      bookName: '九州地理志',
+    });
+    assert.equal(onRes.ok, true);
+    assert.equal(onRes.restoredFromMemory, true);
+    assert.equal(mockBook.entries[1].disable, false, '应精准恢复之前开启的 #1');
+    assert.equal(mockBook.entries[2].disable, true, '原来关闭的 #2 保持关闭');
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});

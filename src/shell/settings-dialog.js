@@ -14,14 +14,14 @@ import {
   getActiveHostThemeName,
   importOrActivateYantaiPreset,
   isMoonNoteThemeName,
-} from '../core/companion-kit.js?v=0.9.35';
-import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.35';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.35';
-import { NATIVE_TOPBAR_DRAWER_ITEMS } from '../core/schema.js?v=0.9.35';
-import { createVersionManager } from '../core/version-manager.js?v=0.9.35';
-import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.35';
-import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.35';
-import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.35';
+} from '../core/companion-kit.js?v=0.9.36';
+import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.36';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.36';
+import { NATIVE_TOPBAR_DRAWER_ITEMS } from '../core/schema.js?v=0.9.36';
+import { createVersionManager } from '../core/version-manager.js?v=0.9.36';
+import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.36';
+import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.36';
+import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.36';
 
 const TABS = Object.freeze([
   { id: 'modules', icon: 'spark', label: '扩展功能' },
@@ -144,7 +144,7 @@ export function createSettingsDialog({
   moduleBridge,
   suiteCoordinator = null,
   versionManager = null,
-  stmVersion = '0.9.35',
+  stmVersion = '0.9.36',
   onToggleShell,
   onForcePruneTurbo = null,
   onOpenWelcomeGuide = null,
