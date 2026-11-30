@@ -6871,7 +6871,7 @@ test('v0.8.0 settings overhaul: SillyTavern 伴侣权威命名 + 双卡顶栏选
     const diskExtensions = new Map([
       ['third-party/st-mate', { type: 'local', version: '0.8.0' }],
       ['third-party/yantai-bookshelf', { type: 'local', version: '1.5.5', isUpToDate: false }],
-      ['third-party/yantai-persona-studio', { type: 'local', version: '1.1.9', isUpToDate: true }],
+      ['third-party/yantai-persona-studio', { type: 'local', version: '1.1.13', isUpToDate: true }],
       ['third-party/yantai-echoes', { type: 'local', version: '1.0.4', isUpToDate: true }],
       ['third-party/yantai-memory', { type: 'local', version: '0.4.3', isUpToDate: true }],
     ]);
@@ -16049,4 +16049,106 @@ test('v0.9.37 preset batch organize & batch delete: 预设批量整理支持多�
     globalThis.document = prevDoc;
     globalThis.window = prevWin;
   }
+});
+
+
+test('v0.9.38 diagnostics include TavernHelper scripts (global/preset/char, zero privacy) & persona minVersion 1.1.13', async () => {
+  const {
+    COMPANION_PLUGINS,
+    buildEnvironmentDiagnosticReport,
+    collectTavernHelperScriptsSummary,
+  } = await import('../src/core/suite-guard.js');
+
+  const personaSpec = COMPANION_PLUGINS.find(p => p.registryId === 'yantai-persona-studio');
+  assert.equal(personaSpec?.minVersion, '1.1.13', '砚台·人设馆自动同步水位线应升至 1.1.13');
+
+  const ctx = {
+    characterId: 0,
+    characters: [
+      {
+        avatar: 'secret_char_avatar.png',
+        name: '机密角色卡名',
+        data: {
+          extensions: {
+            tavern_helper: [
+              [
+                'scripts',
+                [
+                  { type: 'script', name: '古风状态栏脚本', enabled: true, content: 'sk-secret-do-not-leak' },
+                  { type: 'script', name: '未启用彩蛋脚本', enabled: false },
+                ],
+              ],
+            ],
+          },
+        },
+      },
+    ],
+    chatCompletionSettings: {
+      preset_settings_openai: '测试预设甲',
+      extensions: {
+        tavern_helper: {
+          scripts: [
+            { type: 'script', name: '预设排版助手', enabled: true },
+            { type: 'script', name: '预设旧版脚本', enabled: false },
+          ],
+        },
+      },
+    },
+    extensionSettings: {
+      tavern_helper: {
+        script: {
+          enabled: {
+            global: true,
+            presets: ['测试预设甲'],
+            characters: ['secret_char_avatar.png'],
+          },
+          scripts: [
+            { type: 'script', name: '美化助手 v1.5', enabled: true, content: 'secret_code()' },
+            { type: 'script', name: '联机脚本-v3.1.8', enabled: false },
+            {
+              type: 'folder',
+              name: '世界书合集',
+              enabled: true,
+              scripts: [
+                { type: 'script', name: '世界书优化脚本', enabled: true },
+                { type: 'script', name: '文件夹内停用项', enabled: false },
+              ],
+            },
+            {
+              type: 'folder',
+              name: '已关闭文件夹',
+              enabled: false,
+              scripts: [{ type: 'script', name: '不应算启用的子脚本', enabled: true }],
+            },
+          ],
+        },
+      },
+    },
+    powerUserSettings: { theme: '江湖·昼夜' },
+    saveSettingsDebounced() {},
+  };
+
+  const summary = collectTavernHelperScriptsSummary({ getContext: () => ctx });
+  assert.equal(summary.detected, true);
+  assert.deepEqual(summary.globalActive, ['美化助手 v1.5', '世界书优化脚本']);
+  assert.equal(summary.globalDisabledCount, 3, '停用脚本与关闭文件夹内的子脚本均记为停用');
+  assert.deepEqual(summary.presetActive, ['预设排版助手']);
+  assert.deepEqual(summary.charActive, ['古风状态栏脚本']);
+
+  const store = createSettingsStore({ getContext: () => ctx });
+  store.hydrate();
+  const report = buildEnvironmentDiagnosticReport({
+    getContext: () => ctx,
+    store,
+    stmVersion: '0.9.38',
+  });
+  assert.match(report, /顶栏=原版顶栏/);
+  assert.match(report, /酒馆助手全局脚本 \(总开关=开 · 2 启用 \/ 3 停用\): 美化助手 v1\.5, 世界书优化脚本/);
+  assert.match(report, /当前预设脚本 \(允许 · 1 启用 \/ 1 停用\): 预设排版助手/);
+  assert.match(report, /当前角色卡脚本 \(允许 · 1 启用 \/ 1 停用\): 古风状态栏脚本/);
+  // 零隐私硬性校验：绝不泄露角色名、头像名、脚本源码或密钥
+  assert.equal(report.includes('机密角色卡名'), false);
+  assert.equal(report.includes('secret_char_avatar'), false);
+  assert.equal(report.includes('sk-secret-do-not-leak'), false);
+  assert.equal(report.includes('secret_code'), false);
 });

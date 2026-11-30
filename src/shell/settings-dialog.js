@@ -16,15 +16,15 @@ import {
   isMoonNoteThemeName,
   listSavedMoonNoteThemes,
   removeSavedMoonNoteThemes,
-} from '../core/companion-kit.js?v=0.9.37';
-import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.37';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.37';
-import { NATIVE_TOPBAR_DRAWER_ITEMS } from '../core/schema.js?v=0.9.37';
-import { createVersionManager } from '../core/version-manager.js?v=0.9.37';
-import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.37';
-import { discoverOptionsMenuEntries } from './atmosphere.js?v=0.9.37';
-import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.37';
-import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.37';
+} from '../core/companion-kit.js?v=0.9.38';
+import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.38';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.38';
+import { NATIVE_TOPBAR_DRAWER_ITEMS } from '../core/schema.js?v=0.9.38';
+import { createVersionManager } from '../core/version-manager.js?v=0.9.38';
+import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.38';
+import { discoverOptionsMenuEntries } from './atmosphere.js?v=0.9.38';
+import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.38';
+import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.38';
 
 const TABS = Object.freeze([
   { id: 'modules', icon: 'spark', label: '扩展功能' },
@@ -147,7 +147,7 @@ export function createSettingsDialog({
   moduleBridge,
   suiteCoordinator = null,
   versionManager = null,
-  stmVersion = '0.9.37',
+  stmVersion = '0.9.38',
   onToggleShell,
   onForcePruneTurbo = null,
   onOpenWelcomeGuide = null,
@@ -2391,7 +2391,7 @@ export function createSettingsDialog({
         el(
           'div',
           'stm-switch-help-pop',
-          '一键复制当前设备容器、主题、砚台套件状态与已装第三方扩展名单（不含任何 API 密钥与聊天隐私）。遇到使用疑问、插件或美化不兼容时，复制体检单联系作者即可逐个帮你调好适配；极端冲突无法进页可在网址末尾加 ?stm_safe=1 安全启动。',
+          '一键复制当前设备容器、顶栏样式、主题、砚台套件状态、已装第三方扩展与酒馆助手脚本名单（不含任何 API 密钥、角色名与聊天隐私）。遇到使用疑问、插件/脚本或美化不兼容时，复制体检单联系作者即可快速定位；极端冲突无法进页可在网址末尾加 ?stm_safe=1 安全启动。',
         ),
       );
     }

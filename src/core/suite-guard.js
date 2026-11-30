@@ -7,7 +7,7 @@
  * 4. 养蛊排障逃生舱：支持 ?stm_safe=1 URL 安全模式挂起启动，以及零隐私泄漏的「一键复制环境排障体检单」。
  */
 
-import { detectPlatform } from './env.js?v=0.9.37';
+import { detectPlatform } from './env.js?v=0.9.38';
 
 export const TAVERN_HELPER_SPEC = Object.freeze({
   folderName: 'JS-Slash-Runner',
@@ -33,7 +33,7 @@ export const COMPANION_PLUGINS = Object.freeze([
     folderName: 'yantai-persona-studio',
     displayName: '砚台 · 人设馆',
     repoUrl: 'https://github.com/ayan-atelier/yantai-persona-studio',
-    minVersion: '1.1.9',
+    minVersion: '1.1.13',
     defaultEnabled: true,
     legacyDomSelector: '#yt-persona-native-workspace',
   },
@@ -323,6 +323,150 @@ export function retireRedundantLegacyPlugins({ root = globalThis, getContext, di
   };
 }
 
+function cleanDiagnosticScriptName(raw, fallback = '未命名脚本') {
+  const s = String(raw ?? '')
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return (s || fallback).slice(0, 48);
+}
+
+function walkTavernHelperScriptTrees(trees, { parentEnabled = true, enabledNames, disabledNames, seenEnabled, seenDisabled }) {
+  if (!Array.isArray(trees)) return;
+  for (const node of trees) {
+    if (!node || typeof node !== 'object') continue;
+    const nodeType = String(node.type || '').toLowerCase();
+    const isFolder = nodeType === 'folder' || Array.isArray(node.scripts);
+    if (isFolder) {
+      const folderOn = parentEnabled && node.enabled !== false;
+      walkTavernHelperScriptTrees(node.scripts, {
+        parentEnabled: folderOn,
+        enabledNames,
+        disabledNames,
+        seenEnabled,
+        seenDisabled,
+      });
+      continue;
+    }
+    const label = cleanDiagnosticScriptName(node.name || node.id || '未命名脚本');
+    const isOn = Boolean(parentEnabled && node.enabled === true);
+    if (isOn) {
+      if (!seenEnabled.has(label) && enabledNames.length < 40) {
+        seenEnabled.add(label);
+        enabledNames.push(label);
+      }
+    } else if (!seenDisabled.has(label) && disabledNames.length < 60) {
+      seenDisabled.add(label);
+      disabledNames.push(label);
+    }
+  }
+}
+
+function extractScriptsArray(rawContainer) {
+  if (!rawContainer) return [];
+  if (Array.isArray(rawContainer)) {
+    // 兼容旧版角色卡/预设把 tavern_helper 存成 [ ['scripts', [...]] ] 键值元组数组
+    const pair = rawContainer.find(
+      item => Array.isArray(item) && item[0] === 'scripts' && Array.isArray(item[1]),
+    );
+    if (pair) return pair[1];
+    return rawContainer;
+  }
+  if (typeof rawContainer === 'object' && Array.isArray(rawContainer.scripts)) {
+    return rawContainer.scripts;
+  }
+  return [];
+}
+
+/**
+ * 零隐私汇总《酒馆助手 (TavernHelper / JS-Slash-Runner)》中的脚本清单（仅读取脚本名称与开关态，绝不输出脚本内容、角色名、头像名或密钥）。
+ */
+export function collectTavernHelperScriptsSummary({ getContext } = {}) {
+  const ctx = getContext?.();
+  const thSettings = ctx?.extensionSettings?.tavern_helper;
+  const scriptBlock = thSettings?.script && typeof thSettings.script === 'object' ? thSettings.script : null;
+  const enabledCfg =
+    scriptBlock?.enabled && typeof scriptBlock.enabled === 'object' ? scriptBlock.enabled : null;
+
+  const globalToggle = enabledCfg ? enabledCfg.global !== false : true;
+  const globalActive = [];
+  const globalDisabled = [];
+  if (Array.isArray(scriptBlock?.scripts)) {
+    walkTavernHelperScriptTrees(scriptBlock.scripts, {
+      parentEnabled: globalToggle,
+      enabledNames: globalActive,
+      disabledNames: globalDisabled,
+      seenEnabled: new Set(),
+      seenDisabled: new Set(),
+    });
+  }
+
+  // 当前预设自带脚本
+  const oai = ctx?.chatCompletionSettings;
+  const presetName =
+    typeof oai?.preset_settings_openai === 'string'
+      ? oai.preset_settings_openai.trim()
+      : typeof ctx?.getPresetManager === 'function'
+        ? String(ctx.getPresetManager()?.getSelectedPresetName?.() || '').trim()
+        : '';
+  const presetAllowList = Array.isArray(enabledCfg?.presets) ? enabledCfg.presets : null;
+  const presetAllowed =
+    !presetAllowList || !presetName ? true : presetAllowList.includes(presetName);
+  const presetTrees = extractScriptsArray(oai?.extensions?.tavern_helper);
+  const presetActive = [];
+  const presetDisabled = [];
+  if (presetTrees.length > 0) {
+    walkTavernHelperScriptTrees(presetTrees, {
+      parentEnabled: presetAllowed,
+      enabledNames: presetActive,
+      disabledNames: presetDisabled,
+      seenEnabled: new Set(),
+      seenDisabled: new Set(),
+    });
+  }
+
+  // 当前角色卡自带脚本（严禁输出角色卡名称或头像文件名，仅列脚本名）
+  const charIdx = ctx?.characterId;
+  const activeChar =
+    charIdx !== undefined && charIdx !== null && Array.isArray(ctx?.characters)
+      ? ctx.characters[Number(charIdx)]
+      : null;
+  const charAvatar = typeof activeChar?.avatar === 'string' ? activeChar.avatar : '';
+  const charAllowList = Array.isArray(enabledCfg?.characters) ? enabledCfg.characters : null;
+  const charAllowed =
+    !charAllowList || !charAvatar ? true : charAllowList.includes(charAvatar);
+  const charRawTh =
+    activeChar?.data?.extensions?.tavern_helper ?? activeChar?.extensions?.tavern_helper;
+  const charTrees = extractScriptsArray(charRawTh);
+  const charActive = [];
+  const charDisabled = [];
+  if (charTrees.length > 0) {
+    walkTavernHelperScriptTrees(charTrees, {
+      parentEnabled: charAllowed,
+      enabledNames: charActive,
+      disabledNames: charDisabled,
+      seenEnabled: new Set(),
+      seenDisabled: new Set(),
+    });
+  }
+
+  const detected = Boolean(
+    scriptBlock || presetTrees.length > 0 || charTrees.length > 0,
+  );
+  return {
+    detected,
+    globalToggle,
+    globalActive,
+    globalDisabledCount: globalDisabled.length,
+    presetAllowed,
+    presetActive,
+    presetDisabledCount: presetDisabled.length,
+    charAllowed,
+    charActive,
+    charDisabledCount: charDisabled.length,
+  };
+}
+
 /**
  * 构建零密钥、零聊天隐私的环境排障体检文本。
  */
@@ -331,7 +475,7 @@ export function buildEnvironmentDiagnosticReport({
   getContext,
   store,
   auditState = null,
-  stmVersion = '0.8.4',
+  stmVersion = '0.9.38',
 } = {}) {
   const ctx = getContext?.();
   const s = store?.get?.() || {};
@@ -353,16 +497,45 @@ export function buildEnvironmentDiagnosticReport({
         themeSelect?.value ||
         '默认主题',
     ).trim() || '默认主题';
+  const topbarLabel = s.topbarMode === 'rp' ? '伴侣顶栏' : '原版顶栏';
 
   const lines = [
     `[砚台 · SillyTavern 伴侣 环境体检单 v${stmVersion}]`,
     `- 运行容器: ${osTag} · ${containerTag} (${vw}x${vh})`,
-    `- 伴侣状态: 总开关=${s.shellEnabled ? '开启' : '挂起'} | 安全模式=${isSafeModeRequested(root) ? '是' : '否'} | 加速引擎=${s.modules?.turbo ? '开启' : '关闭'}`,
+    `- 伴侣状态: 总开关=${s.shellEnabled ? '开启' : '挂起'} | 顶栏=${topbarLabel} | 安全模式=${isSafeModeRequested(root) ? '是' : '否'} | 加速引擎=${s.modules?.turbo ? '开启' : '关闭'}`,
     `- 酒馆界面: 主题="${activeTheme}" | MovingUI=${Boolean(pu.movingUI || doc?.body?.classList?.contains?.('movingUI'))} | 模糊=${pu.blur_strength ?? '默认'}`,
   ];
 
   if (auditState?.tavernHelper?.status && auditState.tavernHelper.status !== 'unknown') {
     lines.push(`- 酒馆助手状态: ${auditState.tavernHelper.status}`);
+  }
+
+  const thScripts = collectTavernHelperScriptsSummary({ getContext });
+  if (thScripts.detected) {
+    const globalTotal = thScripts.globalActive.length + thScripts.globalDisabledCount;
+    if (globalTotal > 0 || !thScripts.globalToggle) {
+      lines.push(
+        `- 酒馆助手全局脚本 (总开关=${thScripts.globalToggle ? '开' : '关'} · ${thScripts.globalActive.length} 启用 / ${thScripts.globalDisabledCount} 停用): ${
+          thScripts.globalActive.length > 0 ? thScripts.globalActive.join(', ') : '无启用项'
+        }`,
+      );
+    } else {
+      lines.push('- 酒馆助手全局脚本: 0 项');
+    }
+    if (thScripts.presetActive.length > 0 || thScripts.presetDisabledCount > 0) {
+      lines.push(
+        `- 当前预设脚本 (${thScripts.presetAllowed ? '允许' : '未授权'} · ${thScripts.presetActive.length} 启用 / ${thScripts.presetDisabledCount} 停用): ${
+          thScripts.presetActive.length > 0 ? thScripts.presetActive.join(', ') : '无启用项'
+        }`,
+      );
+    }
+    if (thScripts.charActive.length > 0 || thScripts.charDisabledCount > 0) {
+      lines.push(
+        `- 当前角色卡脚本 (${thScripts.charAllowed ? '允许' : '未授权'} · ${thScripts.charActive.length} 启用 / ${thScripts.charDisabledCount} 停用): ${
+          thScripts.charActive.length > 0 ? thScripts.charActive.join(', ') : '无启用项'
+        }`,
+      );
+    }
   }
 
   const companions = auditState?.companions || [];

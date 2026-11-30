@@ -7,16 +7,16 @@
  * 4. Tab 2「清爽世界书」：四源生效聚合、未启用世界书强预警一键绑定、预设世界书槽位双关自检修复、人话蓝绿灯切换、绿灯空词预警、中英文逗号关键词解析与 300ms 防串书自动落盘。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.37';
-import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.37';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.37';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.38';
+import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.38';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.38';
 import {
   closeAllNativeDrawers,
   openNativeDrawer,
   resolveAssetHref,
   returnToHomeScreen,
   toastMessage,
-} from '../shell/host-actions.js?v=0.9.37';
+} from '../shell/host-actions.js?v=0.9.38';
 import {
   formatSubtleImportTime,
   getBoundPresetForEntity,
@@ -24,13 +24,13 @@ import {
   primeHostOpenAiModule,
   selectHostPresetByName,
   setBoundPresetForEntity,
-} from './preset-backend.js?v=0.9.37';
+} from './preset-backend.js?v=0.9.38';
 import {
   getAppearanceBindingForEntity,
   getHostThemeState,
   setBoundThemeForEntity,
-} from './theme-binding.js?v=0.9.37';
-import { importWorldBookFileToHost } from './smart-importer.js?v=0.9.37';
+} from './theme-binding.js?v=0.9.38';
+import { importWorldBookFileToHost } from './smart-importer.js?v=0.9.38';
 import {
   CHAR_PROFILE_AUTO_SAVE_MS,
   WI_DEPTH_ROLE_OPTIONS,
@@ -91,7 +91,7 @@ import {
   updateWorldInfoBookEntry,
   uploadCharacterGalleryFiles,
   writeCharacterCoverGallery,
-} from './char-world-backend.js?v=0.9.37';
+} from './char-world-backend.js?v=0.9.38';
 
 const CORE_FIELD_DEFS = Object.freeze([
   {
