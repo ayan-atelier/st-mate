@@ -1,8 +1,15 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "0.9.38",
+  "latest": "0.9.39",
   "releases": [
+    {
+      "version": "0.9.39",
+      "branch": "release-0.9.39",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "对话内「角色档案 / 群聊档案」顶部新增原地「切换角色 / 群聊」快切栏：不退回书架即可展开带封面缩略图、按最近聊过排前且支持搜名字/标签/备注的角色与群聊名录，高亮标注当前对话、点任意其他角色自动先存草稿并一步直切，平时零扫描开销；新增宿主 <body> 块级防污染护盾，防止对话楼层里未隔离的状态栏或正则 <style>body{display:flex;align-items:center}</style> 将手机端原版顶栏纵向居中扯到屏幕正中。"
+    },
     {
       "version": "0.9.38",
       "branch": "release-0.9.38",

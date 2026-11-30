@@ -34,6 +34,12 @@ html body.stm-shell-active:not(.movingUI) {
   overscroll-behavior: none;
 }
 
+/* 防止对话内正则/状态栏/开场白未隔离的 `<style>body{display:flex;align-items:center}</style>` 污染宿主 <body>，
+   导致酒馆原生 mobile-styles.css 未写 top:0 的 #top-bar / #top-settings-holder 被纵向居中拖到屏幕正中 */
+html body.stm-shell-active {
+  display: block !important;
+}
+
 body.stm-shell-active:not(.stm-native-topbar) {
   --topBarBlockSize: 0px !important;
 }
@@ -8510,11 +8516,116 @@ body.stm-shell-active.stm-pure-reading .stm-char-world-dock {
   flex-shrink: 0;
 }
 
-/* 未进入角色卡时的「角色与群聊名录」(.stm-cw-dir-*) */
+/* 对话态角色/群聊档案顶部单行快切条 (.stm-cw-switcher-bar) */
+.stm-cw-switcher-bar {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 11px;
+  margin: 0 0 2px;
+  border-radius: 9px;
+  border: 1px solid var(--stm-border);
+  background: rgba(128, 128, 128, 0.06);
+  color: var(--stm-ink);
+  font-size: 12.5px;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.stm-cw-switcher-bar:hover {
+  border-color: var(--stm-accent);
+  background: color-mix(in srgb, var(--stm-accent) 10%, transparent);
+}
+
+.stm-cw-switcher-left,
+.stm-cw-switcher-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.stm-cw-switcher-label {
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.stm-cw-switcher-count {
+  flex-shrink: 0;
+  font-size: 11px;
+  line-height: 1.25;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--stm-border);
+  color: var(--stm-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.stm-cw-switcher-hint {
+  font-size: 11.5px;
+  color: var(--stm-muted);
+  white-space: nowrap;
+}
+
+.stm-cw-switcher-chevron {
+  width: 14px;
+  height: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--stm-muted);
+  flex-shrink: 0;
+}
+
+.stm-cw-switcher-chevron > svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.stm-cw-switcher-bar:hover .stm-cw-switcher-hint,
+.stm-cw-switcher-bar:hover .stm-cw-switcher-chevron {
+  color: var(--stm-ink);
+}
+
+/* 未进入角色卡 / 对话内快切共用的「角色与群聊名录」(.stm-cw-dir-*) */
 .stm-cw-dir-card {
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+.stm-cw-dir-back-btn {
+  padding: 4px 9px;
+  font-size: 12px;
+}
+
+.stm-cw-dir-row.is-current {
+  border-color: var(--stm-accent);
+  border-color: color-mix(in srgb, var(--stm-accent) 55%, var(--stm-border));
+  background: rgba(128, 128, 128, 0.14);
+  background: color-mix(in srgb, var(--stm-accent) 11%, transparent);
+}
+
+.stm-cw-dir-current-pill {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.25;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--stm-border);
+  border-color: color-mix(in srgb, var(--stm-accent) 45%, var(--stm-border));
+  background: rgba(128, 128, 128, 0.16);
+  background: color-mix(in srgb, var(--stm-accent) 16%, transparent);
+  color: var(--stm-ink);
 }
 
 .stm-cw-dir-head {

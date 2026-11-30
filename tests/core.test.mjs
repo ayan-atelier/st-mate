@@ -16152,3 +16152,126 @@ test('v0.9.38 diagnostics include TavernHelper scripts (global/preset/char, zero
   assert.equal(report.includes('sk-secret-do-not-leak'), false);
   assert.equal(report.includes('secret_code'), false);
 });
+
+test('in-chat character profile quick switcher & body display:block anti-leak topbar shield', async () => {
+  // 1. style.css 必须锁定 html body.stm-shell-active { display: block !important; } 防止对话内未隔离正则把原生顶栏居中扯到屏幕正中
+  const { readFileSync } = await import('node:fs');
+  const cssRaw = readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  assert.match(
+    cssRaw,
+    /html body\.stm-shell-active\s*\{\s*display:\s*block\s*!important;\s*\}/,
+    'style.css 应具备 body display:block !important 防污染护盾',
+  );
+
+  // 2. 对话中「角色档案 / 群聊档案」顶部快切条：点击展开可搜索名录、标出当前角色、点击当前返回档案、点击其他角色一步直切并收起抽屉
+  const prevDoc = globalThis.document;
+  const { doc } = createMiniDomHarness();
+  globalThis.document = doc;
+
+  try {
+    const { createCharWorldDock } = await import('../src/modules/char-world-dock.js');
+    const selectedCalls = [];
+    const ctx = {
+      characterId: 0,
+      groupId: null,
+      characters: [
+        {
+          name: '祁冷',
+          avatar: 'qileng.png',
+          description: '当前正在聊天的角色',
+          date_last_chat: 3000,
+          data: { tags: ['现代'] },
+        },
+        {
+          name: '张嘉宁',
+          avatar: 'zhangjianing.png',
+          description: '另一位角色卡',
+          date_last_chat: 2000,
+          data: { tags: ['校园'] },
+        },
+      ],
+      groups: [
+        {
+          id: 'grp-1',
+          name: '夜雨茶馆群',
+          members: ['qileng.png', 'zhangjianing.png'],
+          date_last_chat: 1000,
+        },
+      ],
+      extensionSettings: {},
+      saveSettingsDebounced() {},
+      async selectCharacterById(chid, opts) {
+        selectedCalls.push({ chid, opts });
+        ctx.characterId = chid;
+      },
+    };
+
+    const store = createSettingsStore({ getContext: () => ctx });
+    const dock = createCharWorldDock({
+      getContext: () => ctx,
+      store,
+    });
+
+    dock.open('char');
+    const dockNode = doc.getElementById('stm-char-world-dock');
+    const readDeepText = node =>
+      [node?.textContent || '', ...((node?.children || []).map(readDeepText))].join('');
+
+    // 默认在角色档案页顶部展示快切条（共 3 位：2 单卡 + 1 群聊）
+    const switcherBar = dockNode.querySelector('.stm-cw-switcher-bar');
+    assert.ok(switcherBar, '对话内角色档案顶部应显示快切条');
+    assert.ok(readDeepText(switcherBar).includes('切换角色 / 群聊'));
+    assert.ok(readDeepText(switcherBar).includes('3'));
+
+    // 点击快切条原地展开可搜索带头像名录
+    await switcherBar.click();
+    await new Promise(r => setTimeout(r, 10));
+
+    const dirCard = dockNode.querySelector('.stm-cw-dir-card.is-in-chat-switcher');
+    assert.ok(dirCard, '点击快切条后原地展开对话内切换名录');
+    assert.ok(dirCard.querySelector('.stm-cw-dir-back-btn'), '顶部提供「返回档案」按钮');
+
+    const rows = dirCard.querySelector('.stm-cw-dir-list').querySelectorAll('.stm-cw-dir-row');
+    assert.equal(rows.length, 3, '名录同时包含单人角色卡与群聊');
+    assert.equal(rows[0].classList.contains('is-current'), true, '当前对话角色高亮标出');
+    assert.ok(readDeepText(rows[0]).includes('当前'), '当前对话角色右侧显示「当前」徽章');
+    assert.ok(readDeepText(rows[1]).includes('切换 ›'), '其他角色右侧提示「切换 ›」');
+
+    // 点当前角色：只返回档案，不重复触发 selectCharacterById
+    await rows[0].click();
+    await new Promise(r => setTimeout(r, 10));
+    assert.equal(selectedCalls.length, 0, '点击当前角色不触发重载');
+    assert.ok(dockNode.querySelector('.stm-cw-switcher-bar'), '点击当前角色回到角色档案页');
+
+    // 再次展开并测试搜索过滤 + 点击另一角色直接秒切并收起面板
+    await dockNode.querySelector('.stm-cw-switcher-bar').click();
+    await new Promise(r => setTimeout(r, 10));
+    const searchInput = dockNode.querySelector('.stm-cw-dir-search');
+    searchInput.value = '校园';
+    searchInput.dispatchEvent({ type: 'input' });
+    const filteredRows = dockNode.querySelector('.stm-cw-dir-list').querySelectorAll('.stm-cw-dir-row');
+    assert.equal(filteredRows.length, 1, '支持按标签实时搜索过滤');
+    assert.ok(readDeepText(filteredRows[0]).includes('张嘉宁'));
+
+    await filteredRows[0].click();
+    await new Promise(r => setTimeout(r, 10));
+    assert.equal(selectedCalls.length, 1, '点击目标角色立即触发切卡');
+    assert.equal(selectedCalls[0].chid, 1);
+    assert.equal(dock.isOpen(), false, '切换角色后自动收起抽屉');
+
+    // 重新打开抽屉应默认回到新角色档案页，而非滞留在切换列表或残留旧搜索词
+    dock.open('char');
+    assert.ok(dockNode.querySelector('.stm-cw-switcher-bar'), '重开抽屉默认显示新角色档案页');
+    assert.equal(dockNode.querySelector('.stm-cw-dir-card'), null, '重开抽屉不滞留在名录页');
+
+    // 群聊档案页同样显示快切条
+    ctx.characterId = undefined;
+    ctx.groupId = 'grp-1';
+    await dock.handleChatChanged();
+    assert.ok(dockNode.querySelector('.stm-cw-switcher-bar'), '群聊档案页顶部同样显示快切条');
+
+    dock.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
