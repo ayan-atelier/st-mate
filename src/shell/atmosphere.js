@@ -6,14 +6,14 @@
  * 3. 动态高优先级覆盖表 (#stm-page-overrides) 驻留于 document.head 末尾，未调项零覆盖，已调项破除主题锁定即刻生效。
  */
 
-import { clarityToBlurPx, createBackdropCache } from '../core/backdrop-cache.js?v=0.9.41';
+import { clarityToBlurPx, createBackdropCache } from '../core/backdrop-cache.js?v=0.9.42';
 import {
   EM_ITALIC_MODES,
   TEXT_DECO_STYLES,
   hexLuminance,
   sanitizeHexColor,
-} from '../core/schema.js?v=0.9.41';
-import { getCurrentEntityMeta, resolveAssetHref } from './host-actions.js?v=0.9.41';
+} from '../core/schema.js?v=0.9.42';
+import { getCurrentEntityMeta, resolveAssetHref } from './host-actions.js?v=0.9.42';
 
 export const LOW_FREQ_OPTION_IDS = Object.freeze([
   'option_toggle_AN',
@@ -136,17 +136,68 @@ export const OPTIONS_MENU_PRIMARY_ORDER = Object.freeze([
   { id: 'option_close_chat', label: '退出', group: 'chat' },
 ]);
 
-export const HUIWEN_FONT_FACE_CSS =
-  '@font-face{font-family:"StmHuiwenMincho";src:local("Huiwen-mincho"),local("汇文明朝体"),local("汇文明朝"),url("https://cdn.jsdelivr.net/npm/webfont-2@1.0.0/huiwen-mincho.woff") format("woff"),url("https://unpkg.com/webfont-2@1.0.0/huiwen-mincho.woff") format("woff");font-weight:400;font-style:normal;font-display:swap;}';
+export const BUILTIN_FONT_CDN_ORIGIN = 'https://fontsapi.zeoseven.com';
+
+// 采用 ZeoSeven 按字分片 woff2 字体源（每片约 7~41KB，按屏幕当前出现的汉字按需加载，告别 9.9MB 整包慢加载；
+// 同时让 iOS / 安卓手机在缺少系统宋体、楷体时也能秒切正版思源宋体与霞鹜文楷）
+export const BUILTIN_FONT_STYLESHEETS = Object.freeze({
+  huiwen: 'https://fontsapi.zeoseven.com/256/main/result.css',
+  serif: 'https://fontsapi.zeoseven.com/285/main/result.css',
+  kai: 'https://fontsapi.zeoseven.com/292/main/result.css',
+});
+
+export const HUIWEN_FONT_FACE_CSS = `@import url("${BUILTIN_FONT_STYLESHEETS.huiwen}");`;
 
 export const FONT_STACKS = Object.freeze({
   huiwen:
-    '"StmHuiwenMincho", "Huiwen-mincho", "汇文明朝体", "Songti SC", "STSong", "Noto Serif SC", serif',
-  serif: '"Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", "SimSun", serif',
+    '"Huiwen-mincho", "汇文明朝体", "StmHuiwenMincho", "Songti SC", "STSong", "Noto Serif CJK", "Noto Serif SC", serif',
+  serif:
+    '"Noto Serif CJK", "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", "SimSun", serif',
   sans: 'system-ui, -apple-system, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", sans-serif',
-  kai: '"LXGW WenKai", "Kaiti SC", "STKaiti", "KaiTi", serif',
-  custom: '"StmReaderCustomFont", "Noto Serif SC", serif',
+  kai: '"LXGW WenKai", "霞鹜文楷", "Kaiti SC", "STKaiti", "KaiTi", serif',
+  custom: '"StmReaderCustomFont", "Noto Serif CJK", "Noto Serif SC", serif',
 });
+
+/**
+ * 将远程字体 CSS（如 ZeoSeven result.css）里的相对地址 url("./xxx.woff2") 解析为绝对地址，
+ * 避免注入内联 <style> 后相对路径按酒馆本地端口解析而全部 404。
+ */
+export function resolveCssRelativeUrls(cssText, baseUrl) {
+  const raw = String(cssText || '');
+  if (!raw || !baseUrl) return raw;
+  return raw.replace(/url\(\s*(['"]?)([^)'"\s]+)\1\s*\)/gi, (full, _quote, href) => {
+    const trimmed = String(href || '').trim();
+    if (
+      !trimmed ||
+      /^(?:data:|blob:|https?:|\/\/|#)/i.test(trimmed)
+    ) {
+      return full;
+    }
+    try {
+      const resolved = new URL(trimmed, baseUrl).href.replace(/["\\]/g, '\\$&');
+      return `url("${resolved}")`;
+    } catch {
+      return full;
+    }
+  });
+}
+
+/**
+ * 在玩家点开字体选单或启用内置云端字体时预热 ZeoSeven TLS 连接，零首屏打扰。
+ */
+export function warmBuiltinFontPreconnect(doc = globalThis.document) {
+  if (!doc?.head || typeof doc.createElement !== 'function') return null;
+  const id = 'stm-font-preconnect-zeoseven';
+  let link = doc.getElementById?.(id);
+  if (link && link.isConnected) return link;
+  link = doc.createElement('link');
+  link.id = id;
+  link.rel = 'preconnect';
+  link.href = BUILTIN_FONT_CDN_ORIGIN;
+  link.crossOrigin = 'anonymous';
+  doc.head.append(link);
+  return link;
+}
 
 const CHAT_OVERRIDE_SCOPE = 'html body:not(.stm-home-cloak) #chat#chat:not(.jd-bookshelf-home)';
 
@@ -700,6 +751,7 @@ export function createAtmosphere({ getContext, store, isHomeCloaked, onOpenCatal
   let fontStyleEl = null;
   let loadedCustomFontUrl = '';
   let customFontAbort = null;
+  const builtinFontLinks = new Map();
 
   let brIndentObserver = null;
   let brIndentObservedChat = null;
@@ -841,23 +893,57 @@ export function createAtmosphere({ getContext, store, isHomeCloaked, onOpenCatal
     });
   }
 
-  async function syncCustomFontFace(doc, readerActive, vibe) {
-    const wantHuiwen = Boolean(readerActive && vibe.fontChoice === 'huiwen');
-    if (wantHuiwen) {
+  function ensureBuiltinFontStylesheet(doc, choiceId) {
+    const href = BUILTIN_FONT_STYLESHEETS[choiceId];
+    if (!href || !doc?.head) return null;
+    warmBuiltinFontPreconnect(doc);
+
+    const linkId = `stm-builtin-font-${choiceId}`;
+    let linkEl = builtinFontLinks.get(choiceId) || doc.getElementById?.(linkId) || null;
+    if (!linkEl || !linkEl.isConnected) {
+      linkEl = doc.createElement('link');
+      linkEl.id = linkId;
+      linkEl.rel = 'stylesheet';
+      linkEl.crossOrigin = 'anonymous';
+      linkEl.href = href;
+      linkEl.dataset.stmBuiltinFont = choiceId;
+      doc.head.append(linkEl);
+    } else if (linkEl.href !== href && linkEl.getAttribute?.('href') !== href) {
+      linkEl.href = href;
+    }
+    builtinFontLinks.set(choiceId, linkEl);
+    return linkEl;
+  }
+
+  function clearBuiltinFontStylesheets(doc) {
+    for (const linkEl of builtinFontLinks.values()) {
+      linkEl?.remove?.();
+    }
+    builtinFontLinks.clear();
+    if (doc?.getElementById) {
+      for (const choiceId of Object.keys(BUILTIN_FONT_STYLESHEETS)) {
+        doc.getElementById(`stm-builtin-font-${choiceId}`)?.remove?.();
+      }
+      doc.getElementById('stm-font-preconnect-zeoseven')?.remove?.();
+    }
+  }
+
+  async function syncCustomFontFace(doc, readerActive, vibe, { allowCustom = readerActive } = {}) {
+    const builtinHref = readerActive ? BUILTIN_FONT_STYLESHEETS[vibe.fontChoice] : '';
+    if (builtinHref) {
       customFontAbort?.abort?.();
       customFontAbort = null;
-      if (loadedCustomFontUrl === 'builtin:huiwen' && fontStyleEl?.isConnected) return;
-      loadedCustomFontUrl = 'builtin:huiwen';
-      if (!fontStyleEl || !fontStyleEl.isConnected) {
-        fontStyleEl = doc.getElementById('stm-reader-fontface') || doc.createElement('style');
-        fontStyleEl.id = 'stm-reader-fontface';
-        doc.head.append(fontStyleEl);
+      if (loadedCustomFontUrl) {
+        loadedCustomFontUrl = '';
+        fontStyleEl?.remove();
+        fontStyleEl = null;
       }
-      fontStyleEl.textContent = HUIWEN_FONT_FACE_CSS;
+      // 保留已挂载的内置分片字体 <link> 在 <head> 缓存，反复在汇文/宋体/楷体之间切换实现 0ms 秒切
+      ensureBuiltinFontStylesheet(doc, vibe.fontChoice);
       return;
     }
 
-    const wantCustom = Boolean(readerActive && vibe.fontChoice === 'custom' && vibe.customFontUrl);
+    const wantCustom = Boolean(allowCustom && vibe.fontChoice === 'custom' && vibe.customFontUrl);
     if (!wantCustom) {
       customFontAbort?.abort?.();
       customFontAbort = null;
@@ -896,14 +982,17 @@ export function createAtmosphere({ getContext, store, isHomeCloaked, onOpenCatal
       const cssText = await res.text();
       if (loadedCustomFontUrl !== url || !fontStyleEl) return;
 
-      const familyMatch = cssText.match(/font-family\s*:\s*(['"]?)([^;'"\}]+)\1/i);
+      const absCssText = resolveCssRelativeUrls(cssText, url);
+      const familyMatch = absCssText.match(/font-family\s*:\s*(['"]?)([^;'"\}]+)\1/i);
       if (familyMatch?.[2]) {
         const escapedOrig = familyMatch[2].trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        const rewritten = cssText.replace(
+        const rewritten = absCssText.replace(
           new RegExp(`font-family\\s*:\\s*(['"]?)${escapedOrig}\\1`, 'gi'),
           'font-family:"StmReaderCustomFont"',
         );
         fontStyleEl.textContent = rewritten;
+      } else {
+        fontStyleEl.textContent = absCssText;
       }
     } catch {
       // 网络离线或被取消时静默回退
@@ -1035,7 +1124,12 @@ export function createAtmosphere({ getContext, store, isHomeCloaked, onOpenCatal
     }
 
     const inChatReaderActive = Boolean(readerActive && inChat);
-    void syncCustomFontFace(doc, inChatReaderActive, vibe);
+    if (!current.shellEnabled) {
+      clearBuiltinFontStylesheets(doc);
+    }
+    // 对已选定的内置分片云端字体（汇文/宋体/楷体）在伴侣就绪时提前挂载 <link>，
+    // 浏览器仅在正文出现对应汉字时按片拉取（约 7~41KB/片），进聊天第 0 帧即就绪不迟滞
+    void syncCustomFontFace(doc, readerActive, vibe, { allowCustom: inChatReaderActive });
     const isNotionTheme = inChatReaderActive ? detectNotionTheme(doc) : false;
     const isLightTheme = inChatReaderActive ? detectLightInkTheme(doc) : false;
     const isLightSurface =
@@ -1468,6 +1562,7 @@ export function createAtmosphere({ getContext, store, isHomeCloaked, onOpenCatal
     customFontAbort = null;
     fontStyleEl?.remove();
     fontStyleEl = null;
+    clearBuiltinFontStylesheets(globalThis.document);
     pageOverrideStyleEl?.remove();
     pageOverrideStyleEl = null;
     loadedCustomFontUrl = '';

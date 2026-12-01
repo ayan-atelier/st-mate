@@ -1,8 +1,15 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "0.9.41",
+  "latest": "0.9.42",
   "releases": [
+    {
+      "version": "0.9.42",
+      "branch": "release-0.9.42",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "全面升级「页面排版与背景 (Aa) → 字体」云端分片秒切引擎：将「汇文明朝」由 9.9MB 整包替换为 ZeoSeven 按字分片 woff2（每片约 41KB，按当前正文用字秒级按需加载），同时为「书卷宋体（思源宋体）」「温润楷体（霞鹜文楷）」补全云端按字分片字体，彻底解决 iOS / 安卓手机（含 TauriTavern）因系统未预装宋体/楷体导致切字体无变化的问题；点开字体选单即自动预热 CDN 连接，已挂载字体样式表持久缓存在页面不重复卸载，反复切换 0ms 秒换；同步修复粘贴自定义远程字体 CSS（如 ZeoSeven result.css）时内部相对路径 url(\"./xxx.woff2\") 未解析绝对地址导致的 404 问题。"
+    },
     {
       "version": "0.9.41",
       "branch": "release-0.9.41",

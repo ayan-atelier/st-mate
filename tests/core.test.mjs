@@ -8887,7 +8887,11 @@ test('v0.8.8: 新增「汇文明朝」阅读字体（本地优先 + 双 CDN woff
 
   try {
     const { FONT_CHOICES } = await import('../src/core/schema.js');
-    const { HUIWEN_FONT_FACE_CSS } = await import('../src/shell/atmosphere.js');
+    const {
+      BUILTIN_FONT_STYLESHEETS,
+      HUIWEN_FONT_FACE_CSS,
+      resolveCssRelativeUrls,
+    } = await import('../src/shell/atmosphere.js');
     const { createReaderDock } = await import('../src/shell/reader-dock.js');
     const { formatSubtleImportTime, recordPresetImportedAt } = await import(
       '../src/modules/preset-backend.js'
@@ -8896,16 +8900,35 @@ test('v0.8.8: 新增「汇文明朝」阅读字体（本地优先 + 双 CDN woff
     const { createCharWorldDock } = await import('../src/modules/char-world-dock.js');
     const { createPresetDock } = await import('../src/modules/preset-dock.js');
 
-    // 1. 汇文明朝枚举、@font-face 注入与排版抽屉按钮验证
+    // 1. 汇文明朝 / 思源宋体 / 霞鹜文楷 ZeoSeven 分片 woff2 注入、缓存复用与相对 URL 解析验证
     assert.equal(FONT_CHOICES.includes('huiwen'), true, 'FONT_CHOICES 支持 huiwen');
-    assert.match(HUIWEN_FONT_FACE_CSS, /StmHuiwenMincho/);
-    assert.match(HUIWEN_FONT_FACE_CSS, /cdn\.jsdelivr\.net\/npm\/webfont-2@1\.0\.0\/huiwen-mincho\.woff/);
-    assert.match(HUIWEN_FONT_FACE_CSS, /unpkg\.com\/webfont-2@1\.0\.0\/huiwen-mincho\.woff/);
+    assert.match(HUIWEN_FONT_FACE_CSS, /fontsapi\.zeoseven\.com\/256\/main\/result\.css/);
+    assert.equal(BUILTIN_FONT_STYLESHEETS.huiwen, 'https://fontsapi.zeoseven.com/256/main/result.css');
+    assert.equal(BUILTIN_FONT_STYLESHEETS.serif, 'https://fontsapi.zeoseven.com/285/main/result.css');
+    assert.equal(BUILTIN_FONT_STYLESHEETS.kai, 'https://fontsapi.zeoseven.com/292/main/result.css');
+    assert.equal(
+      resolveCssRelativeUrls(
+        '@font-face{src:local("X"),url("./a1.woff2") format("woff2"),url("data:font/woff2;base64,AA")}',
+        'https://fontsapi.zeoseven.com/79/main/result.css',
+      ),
+      '@font-face{src:local("X"),url("https://fontsapi.zeoseven.com/79/main/a1.woff2") format("woff2"),url("data:font/woff2;base64,AA")}',
+      '自定义远程字体 CSS 内的相对 url("./xxx.woff2") 必须解析为绝对地址防 404',
+    );
 
     const norm = normalizeSettings({ vibe: { fontChoice: 'huiwen' } });
     assert.equal(norm.vibe.fontChoice, 'huiwen');
     const overrideCss = buildPageOverrideCss(norm.vibe, { readerActive: true });
-    assert.match(overrideCss, /StmHuiwenMincho/, '正文覆盖层应用汇文明朝字体栈');
+    assert.match(overrideCss, /"Huiwen-mincho"/, '正文覆盖层应用汇文明朝分片字体栈');
+    assert.match(
+      buildPageOverrideCss({ ...norm.vibe, fontChoice: 'serif' }, { readerActive: true }),
+      /"Noto Serif CJK"/,
+      '书卷宋体优先命中思源宋体分片栈',
+    );
+    assert.match(
+      buildPageOverrideCss({ ...norm.vibe, fontChoice: 'kai' }, { readerActive: true }),
+      /"LXGW WenKai"/,
+      '温润楷体优先命中霞鹜文楷分片栈',
+    );
 
     const sheld = doc.createElement('div');
     sheld.id = 'sheld';
@@ -8953,9 +8976,19 @@ test('v0.8.8: 新增「汇文明朝」阅读字体（本地优先 + 双 CDN woff
       isHomeCloaked: () => false,
     });
     atmosphere.refresh();
-    const fontFaceEl = doc.getElementById('stm-reader-fontface');
-    assert.ok(fontFaceEl, '进入对话且选汇文明朝时挂载 #stm-reader-fontface');
-    assert.match(fontFaceEl.textContent, /huiwen-mincho\.woff/);
+    const huiwenLink = doc.getElementById('stm-builtin-font-huiwen');
+    assert.ok(huiwenLink, '选汇文明朝时挂载 #stm-builtin-font-huiwen 分片样式表');
+    assert.equal(huiwenLink.href, 'https://fontsapi.zeoseven.com/256/main/result.css');
+    assert.ok(doc.getElementById('stm-font-preconnect-zeoseven'), '同时预热 ZeoSeven preconnect');
+
+    // 切到温润楷体再切回汇文明朝：两个分片 <link> 均保留在 <head> 缓存不销毁，确保反复切换 0ms 秒切
+    store.update({ vibe: { fontChoice: 'kai' } });
+    atmosphere.refresh();
+    const kaiLink = doc.getElementById('stm-builtin-font-kai');
+    assert.ok(kaiLink && kaiLink.href === 'https://fontsapi.zeoseven.com/292/main/result.css');
+    assert.ok(doc.getElementById('stm-builtin-font-huiwen'), '切走后旧分片字体 link 留在 head 缓存不重复卸载');
+    store.update({ vibe: { fontChoice: 'huiwen' } });
+    atmosphere.refresh();
 
     const readerDock = createReaderDock({ getContext: () => activeCtx, store });
     readerDock.open();
