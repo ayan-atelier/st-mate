@@ -506,15 +506,18 @@ export function syncTauriSafeAreaGuard(root = globalThis) {
   }
 
   const rootStyle = root?.getComputedStyle?.(docEl);
-  const rawTtInsetVar = String(rootStyle?.getPropertyValue?.('--tt-inset-top') || '').trim();
+  const rawTtInsetTop = String(rootStyle?.getPropertyValue?.('--tt-inset-top') || '').trim();
+  const rawTtInsetBottom = String(rootStyle?.getPropertyValue?.('--tt-inset-bottom') || '').trim();
   const bg1El = doc.getElementById?.('bg1');
   const hasTtWindowBg = Boolean(bg1El?.classList?.contains?.('tt-window-background'));
   const hasTtShellHints = Boolean(
-    hasTtWindowBg || (rawTtInsetVar && Number.parseFloat(rawTtInsetVar) > 0),
+    hasTtWindowBg ||
+      (rawTtInsetTop && Number.parseFloat(rawTtInsetTop) > 0) ||
+      (rawTtInsetBottom && Number.parseFloat(rawTtInsetBottom) > 0),
   );
 
   if (!platform.isTauri && !isStandaloneShell && !platform.isAndroid && !hasTtShellHints) {
-    return { applied: false, safeTop: 0, hostOffsetTop: 0 };
+    return { applied: false, bottomApplied: false, safeTop: 0, safeBottom: 0, hostOffsetTop: 0 };
   }
 
   const probe = doc.createElement('div');
@@ -543,65 +546,116 @@ export function syncTauriSafeAreaGuard(root = globalThis) {
   const docRectTop = Number(docEl.getBoundingClientRect?.()?.top ?? 0) || 0;
   const hostOffsetTop = Math.max(screenTopVal, vvOffsetTop, docRectTop);
 
-  let reason = '';
+  const innerH = Number(root?.innerHeight || 0);
+  const maxNonKeyboardDeficit = Math.max(180, safeTop + safeBottom + 60);
+  const rawScreenH = Number(root?.screen?.height || 0);
+  const dpr = Number(root?.devicePixelRatio || 1);
+  const screenH =
+    rawScreenH > 0
+      ? rawScreenH > innerH * 1.45 && dpr > 1.2
+        ? Math.round(rawScreenH / dpr)
+        : rawScreenH
+      : 0;
+
+  let topReason = '';
   if (safeTop > 0) {
     if (hostOffsetTop > 16) {
-      reason = 'host-offset';
+      topReason = 'host-offset';
     }
 
-    if (!reason && hasTtWindowBg && bg1El) {
+    if (!topReason && hasTtWindowBg && bg1El) {
       const bgTop = Number.parseFloat(root?.getComputedStyle?.(bg1El)?.top || '0') || 0;
       if (bgTop < -12) {
-        reason = 'tt-window-bg-pullup';
+        topReason = 'tt-window-bg-pullup';
       }
     }
 
-    const innerH = Number(root?.innerHeight || 0);
-    const maxNonKeyboardDeficit = Math.max(180, safeTop + safeBottom + 60);
-
-    if (!reason && ttWindowHeight > 0 && innerH > 0) {
+    if (!topReason && ttWindowHeight > 0 && innerH > 0) {
       const ttDeficit = ttWindowHeight - innerH;
       if (
         innerH >= ttWindowHeight * 0.72 &&
         ttDeficit >= safeTop - 4 &&
         ttDeficit <= maxNonKeyboardDeficit
       ) {
-        reason = 'tt-window-height-deficit';
+        topReason = 'tt-window-height-deficit';
       }
     }
 
-    if (!reason && (platform.isAndroid || platform.isTauri || hasTtShellHints) && innerH > 0) {
-      const rawScreenH = Number(root?.screen?.height || 0);
-      const dpr = Number(root?.devicePixelRatio || 1);
-      if (rawScreenH > 0) {
-        const screenH =
-          rawScreenH > innerH * 1.45 && dpr > 1.2 ? Math.round(rawScreenH / dpr) : rawScreenH;
-        const deficit = screenH - innerH;
-        const minExpectedInset = Math.max(safeTop - 4, safeTop + safeBottom - 8);
-        if (
-          innerH >= screenH * 0.72 &&
-          deficit >= minExpectedInset &&
-          deficit <= maxNonKeyboardDeficit
-        ) {
-          reason = 'android-screen-deficit';
-        }
+    if (!topReason && (platform.isAndroid || platform.isTauri || hasTtShellHints) && innerH > 0 && screenH > 0) {
+      const deficit = screenH - innerH;
+      const minExpectedInset = Math.max(safeTop - 4, safeTop + safeBottom - 8);
+      if (
+        innerH >= screenH * 0.72 &&
+        deficit >= minExpectedInset &&
+        deficit <= maxNonKeyboardDeficit
+      ) {
+        topReason = 'android-screen-deficit';
       }
     }
   }
 
-  if (reason) {
+  // 底部安全区去重：当安卓黑底三大金刚导航栏或非沉浸 TT 壳已缩短视口高度时，
+  // 消除 #form_sheld 重复叠加的 padding-bottom（避免输入框悬空露出底下楼层）；
+  // 严格豁免 iPhone 全面屏小白条与真正 edge-to-edge 沉浸式安卓视口（deficit === 0）。
+  let bottomReason = '';
+  if (safeBottom > 0 && !platform.isIOS && (platform.isAndroid || platform.isTauri || hasTtShellHints)) {
+    const requiredDeficit =
+      safeTop > 0 && topReason ? safeTop + safeBottom - 8 : safeBottom - 4;
+
+    if (ttWindowHeight > 0 && innerH > 0) {
+      const ttDeficit = ttWindowHeight - innerH;
+      if (
+        innerH >= ttWindowHeight * 0.72 &&
+        ttDeficit >= requiredDeficit &&
+        ttDeficit <= maxNonKeyboardDeficit
+      ) {
+        bottomReason = 'tt-window-height-deficit';
+      }
+    }
+
+    if (!bottomReason && innerH > 0 && screenH > 0) {
+      const deficit = screenH - innerH;
+      if (
+        innerH >= screenH * 0.72 &&
+        deficit >= requiredDeficit &&
+        deficit <= maxNonKeyboardDeficit
+      ) {
+        bottomReason = 'android-screen-deficit';
+      }
+    }
+  }
+
+  if (topReason) {
     docEl.style?.setProperty?.('--stm-safe-top', '0px');
     if (docEl.dataset) {
       docEl.dataset.stmSafeTopGuarded = '1';
     }
-    return { applied: true, safeTop, hostOffsetTop, reason };
-  }
-
-  if (docEl.dataset?.stmSafeTopGuarded === '1') {
+  } else if (docEl.dataset?.stmSafeTopGuarded === '1') {
     docEl.style?.removeProperty?.('--stm-safe-top');
     delete docEl.dataset.stmSafeTopGuarded;
   }
-  return { applied: false, safeTop, hostOffsetTop, reason: '' };
+
+  if (bottomReason) {
+    docEl.style?.setProperty?.('--stm-safe-bottom', '0px');
+    if (docEl.dataset) {
+      docEl.dataset.stmSafeBottomGuarded = '1';
+    }
+  } else if (docEl.dataset?.stmSafeBottomGuarded === '1') {
+    docEl.style?.removeProperty?.('--stm-safe-bottom');
+    delete docEl.dataset.stmSafeBottomGuarded;
+  }
+
+  const applied = Boolean(topReason || bottomReason);
+  return {
+    applied,
+    topApplied: Boolean(topReason),
+    bottomApplied: Boolean(bottomReason),
+    safeTop,
+    safeBottom,
+    hostOffsetTop,
+    reason: topReason || bottomReason,
+    bottomReason,
+  };
 }
 
 /**
@@ -611,8 +665,10 @@ export function clearTauriSafeAreaGuard(root = globalThis) {
   const docEl = root?.document?.documentElement;
   if (!docEl) return;
   docEl.style?.removeProperty?.('--stm-safe-top');
+  docEl.style?.removeProperty?.('--stm-safe-bottom');
   if (docEl.dataset) {
     delete docEl.dataset.stmSafeTopGuarded;
+    delete docEl.dataset.stmSafeBottomGuarded;
   }
 }
 

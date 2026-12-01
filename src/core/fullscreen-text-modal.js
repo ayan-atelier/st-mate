@@ -6,7 +6,7 @@
  * - 兼容中文输入法组合态 (IME composition)、Esc 快捷退出、点击遮罩安全关闭。
  */
 
-import { createIconNode } from './icons.js?v=0.9.39';
+import { createIconNode } from './icons.js?v=0.9.40';
 
 function countChars(text) {
   return [...String(text ?? '')].length;
@@ -22,6 +22,7 @@ export function openFullscreenTextEditor({
   value = '',
   placeholder = '',
   unitLabel = '字',
+  autoFocus = false,
   onInput = null,
   onCommit = null,
   onClose = null,
@@ -107,6 +108,11 @@ export function openFullscreenTextEditor({
     if (closed) return;
     closed = true;
     doc.removeEventListener?.('keydown', onKeyDown, true);
+    try {
+      textarea.blur?.();
+    } catch {
+      // ignore blur errors in headless DOM
+    }
     emitInput({ force: true });
     onCommit?.(textarea.value);
     overlay.remove();
@@ -135,10 +141,12 @@ export function openFullscreenTextEditor({
   overlay.append(sheet);
   doc.body.append(overlay);
 
-  try {
-    textarea.focus?.();
-  } catch {
-    // ignore focus errors in headless DOM
+  if (autoFocus) {
+    try {
+      textarea.focus?.();
+    } catch {
+      // ignore focus errors in headless DOM
+    }
   }
 
   return { overlay, textarea, close };

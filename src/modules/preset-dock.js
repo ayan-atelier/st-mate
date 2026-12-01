@@ -7,16 +7,16 @@
  * 4. 核心参数调节（上下文快捷档位自动解锁高上限 / 最大回复 / 温度）+ 提示词条目开关、上下微调与内联编辑，350ms 防抖自动落盘。
  */
 
-import { saveExportBlob } from '../core/file-saver.js?v=0.9.39';
-import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.39';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.39';
+import { saveExportBlob } from '../core/file-saver.js?v=0.9.40';
+import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.40';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.40';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,
   openNativeDrawer,
   toastMessage,
-} from '../shell/host-actions.js?v=0.9.39';
-import { createPresetAssistantPanel } from './preset-assistant.js?v=0.9.39';
+} from '../shell/host-actions.js?v=0.9.40';
+import { createPresetAssistantPanel } from './preset-assistant.js?v=0.9.40';
 import {
   CONTEXT_QUICK_TIERS,
   MAX_TOKENS_QUICK_TIERS,
@@ -69,7 +69,7 @@ import {
   togglePromptEntryEnabled,
   toggleTtPresetGroupFavorite,
   updatePromptEntryFields,
-} from './preset-backend.js?v=0.9.39';
+} from './preset-backend.js?v=0.9.40';
 
 const AUTO_SAVE_DEBOUNCE_MS = 350;
 
@@ -3496,7 +3496,11 @@ export function createPresetDock({
         }
         if (Date.now() - lastOpenedAt < 120) return;
         if (!elTarget || typeof elTarget.closest !== 'function') return;
-        if (elTarget.closest('.stm-topbar-preset, #ai-config-button > .drawer-toggle')) {
+        if (
+          elTarget.closest(
+            '.stm-topbar-preset, #ai-config-button > .drawer-toggle, .stm-fs-editor-overlay',
+          )
+        ) {
           return;
         }
         close();
@@ -3515,6 +3519,9 @@ export function createPresetDock({
       };
       const onDocKeyDown = evt => {
         if (isOpen && evt.key === 'Escape') {
+          if (doc.getElementById?.('stm-fs-editor-overlay')) {
+            return;
+          }
           if (renamingPresetName) {
             renamingPresetName = '';
             renderPresetListOnly();

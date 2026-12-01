@@ -8203,9 +8203,9 @@ test('v0.8.5: 清爽世界书「单本删除 + 搜索筛选批量删除 + 从角
     const reimportTopBtn = dockRoot.querySelector('.stm-cw-reimport-btn');
     assert.ok(reimportTopBtn, '检测到角色卡内嵌 character_book 时应展示「重导卡内书」快捷钮');
 
-    // 打开「全部书库 (4)」
+    // 打开「全部 (4)」书库
     const allButtons = () => [...dockRoot.querySelectorAll('button')];
-    const libOpenBtn = allButtons().find(b => readText(b).includes('全部书库'));
+    const libOpenBtn = allButtons().find(b => b.classList?.contains?.('stm-cw-lib-btn') || /全部\s*\(/.test(readText(b)));
     assert.ok(libOpenBtn);
     libOpenBtn.click();
 
@@ -11626,8 +11626,8 @@ test('preset BaiBai-compat grouping & worldbook grouping: 柏宝箱双向兼容�
     const cwEl = doc.getElementById('stm-char-world-dock');
     const libBtn = cwEl
       .querySelectorAll('button')
-      .find(b => /全部书库/.test([b.textContent, ...(b.children || []).map(c => c.textContent)].join('')));
-    assert.ok(libBtn, '世界书页签应存在「全部书库」展开按钮');
+      .find(b => b.classList?.contains?.('stm-cw-lib-btn') || /全部\s*\(/.test([b.textContent, ...(b.children || []).map(c => c.textContent)].join('')));
+    assert.ok(libBtn, '世界书页签应存在「全部」书库展开按钮');
     libBtn.click();
     const libHeads = cwEl.querySelectorAll('.stm-cw-lib-section-head').map(n => n.textContent);
     assert.equal(libHeads.length, 2, '全部书库存在生效与未生效书时自动分为「当前生效中」与「其他世界书」两节');
@@ -13414,10 +13414,10 @@ test('preset-transfer worldbook grouping compat: 兼容预设转移工具书本�
     const optgroups = (jumpSelect?.children || []).filter(n => n.tagName === 'OPTGROUP');
     assert.ok(optgroups.length >= 2, '顶部快捷跳选世界书下拉应按 Preset Transfer 分组渲染 optgroup');
 
-    // 打开「全部书库」，验证预设转移分组折叠区与分组/平铺切换
+    // 打开「全部」书库，验证预设转移分组折叠区与分组/平铺切换
     const libBtn = cwEl
       .querySelectorAll('button')
-      .find(b => /全部书库/.test([b.textContent, ...(b.children || []).map(c => c.textContent)].join('')));
+      .find(b => b.classList?.contains?.('stm-cw-lib-btn') || /全部\s*\(/.test([b.textContent, ...(b.children || []).map(c => c.textContent)].join('')));
     assert.ok(libBtn);
     libBtn.click();
 
@@ -16269,6 +16269,188 @@ test('in-chat character profile quick switcher & body display:block anti-leak to
     ctx.groupId = 'grp-1';
     await dock.handleChatChanged();
     assert.ok(dockNode.querySelector('.stm-cw-switcher-bar'), '群聊档案页顶部同样显示快切条');
+
+    dock.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test('v0.9.40 fixes: fullscreen modal keeps parent dock open & no auto-keyboard, bottom safe-area dedup, and character replace button', async () => {
+  // 1. 底部安全区去重：安卓三键黑条同时缩短顶/底视口或仅缩短底视口时归零 --stm-safe-bottom，真沉浸与 iOS 严格保留
+  const { doc: docAnd } = createMiniDomHarness();
+  const androidThreeBtnRoot = {
+    document: docAnd,
+    innerHeight: 756,
+    screen: { height: 851 },
+    devicePixelRatio: 3,
+    navigator: { userAgent: 'Mozilla/5.0 (Linux; Android 14; Xiaomi) AppleWebKit/537.36' },
+    getComputedStyle(node) {
+      if (node === docAnd.documentElement) {
+        return {
+          getPropertyValue: k => (k === '--tt-inset-bottom' ? '48px' : k === '--tt-inset-top' ? '47px' : ''),
+        };
+      }
+      return { paddingTop: '47px', paddingBottom: '48px', height: '851px' };
+    },
+  };
+  const resBoth = syncTauriSafeAreaGuard(androidThreeBtnRoot);
+  assert.equal(resBoth.applied, true);
+  assert.equal(resBoth.topApplied, true);
+  assert.equal(resBoth.bottomApplied, true, '顶底双黑条已缩短视口时应同时去重底部安全区');
+  assert.equal(docAnd.documentElement.style.getPropertyValue('--stm-safe-top'), '0px');
+  assert.equal(docAnd.documentElement.style.getPropertyValue('--stm-safe-bottom'), '0px');
+
+  // 仅底部黑条（顶部 safeTop=0）也应去重 --stm-safe-bottom
+  const bottomOnlyRoot = {
+    document: docAnd,
+    innerHeight: 803,
+    screen: { height: 851 },
+    devicePixelRatio: 3,
+    navigator: { userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel) AppleWebKit/537.36' },
+    getComputedStyle(node) {
+      if (node === docAnd.documentElement) {
+        return { getPropertyValue: k => (k === '--tt-inset-bottom' ? '48px' : '') };
+      }
+      return { paddingTop: '0px', paddingBottom: '48px', height: '851px' };
+    },
+  };
+  const resBottomOnly = syncTauriSafeAreaGuard(bottomOnlyRoot);
+  assert.equal(resBottomOnly.topApplied, false);
+  assert.equal(resBottomOnly.bottomApplied, true, '仅底部系统黑条缩视口时应归零 --stm-safe-bottom');
+  assert.equal(docAnd.documentElement.style.getPropertyValue('--stm-safe-top'), '');
+  assert.equal(docAnd.documentElement.style.getPropertyValue('--stm-safe-bottom'), '0px');
+
+  // 真正 edge-to-edge 沉浸屏（innerHeight === screen.height）必须保留 --stm-safe-bottom
+  const immersiveBottomRoot = {
+    document: docAnd,
+    innerHeight: 851,
+    screen: { height: 851 },
+    devicePixelRatio: 3,
+    navigator: { userAgent: 'Mozilla/5.0 (Linux; Android 14; Tauri)' },
+    __TAURI__: {},
+    getComputedStyle(node) {
+      if (node === docAnd.documentElement) return { getPropertyValue: () => '' };
+      return { paddingTop: '47px', paddingBottom: '24px', height: '851px' };
+    },
+  };
+  const resImmBottom = syncTauriSafeAreaGuard(immersiveBottomRoot);
+  assert.equal(resImmBottom.bottomApplied, false, '真正沉浸屏必须保留底部安全区');
+  assert.equal(docAnd.documentElement.style.getPropertyValue('--stm-safe-bottom'), '');
+  clearTauriSafeAreaGuard(immersiveBottomRoot);
+
+  // 2. 全屏文本弹窗：默认不自动 focus 弹键盘；弹窗内按下与点「完成」绝不误关背后抽屉；Escape 不误关背后抽屉
+  const prevDoc = globalThis.document;
+  const { doc } = createMiniDomHarness();
+  globalThis.document = doc;
+  try {
+    const { openFullscreenTextEditor } = await import('../src/core/fullscreen-text-modal.js');
+    const { createCharWorldDock } = await import('../src/modules/char-world-dock.js');
+
+    let focusedOnOpen = false;
+    const origCreate = doc.createElement.bind(doc);
+    doc.createElement = tag => {
+      const node = origCreate(tag);
+      if (String(tag).toLowerCase() === 'textarea') {
+        node.focus = () => {
+          focusedOnOpen = true;
+        };
+      }
+      return node;
+    };
+
+    // 搭原生 #char-management-dropdown 测试角色档案「替换/更新卡」按钮
+    const mgmtSelect = doc.createElement('select');
+    mgmtSelect.id = 'char-management-dropdown';
+    const placeholderOpt = doc.createElement('option');
+    placeholderOpt.value = '';
+    const replaceOpt = doc.createElement('option');
+    replaceOpt.id = 'replace_update';
+    replaceOpt.value = 'replace_update';
+    mgmtSelect.append(placeholderOpt, replaceOpt);
+    let replaceTriggered = false;
+    mgmtSelect.addEventListener('change', () => {
+      if (replaceOpt.selected) replaceTriggered = true;
+    });
+    doc.body.append(mgmtSelect);
+
+    const ctx = {
+      characterId: 0,
+      groupId: null,
+      characters: [
+        {
+          name: '顾清寒',
+          avatar: 'guqinghan.png',
+          description: '原始设定',
+          data: { tags: ['古风'] },
+        },
+      ],
+      groups: [],
+      extensionSettings: {},
+      saveSettingsDebounced() {},
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    const dock = createCharWorldDock({ getContext: () => ctx, store });
+    dock.open('char');
+    assert.equal(dock.isOpen(), true);
+
+    const modal = openFullscreenTextEditor({
+      doc,
+      title: '测试条目',
+      value: '只读预览正文',
+    });
+    assert.equal(focusedOnOpen, false, '打开全屏阅读/编辑弹窗默认不得自动 focus 强制弹起手机键盘');
+
+    // 模拟真实手机点击「完成」前触发的捕获阶段 document pointerdown
+    const doneBtn = modal.overlay.querySelector('.stm-fs-editor-done-btn');
+    doc.dispatchEvent({ type: 'pointerdown', target: doneBtn });
+    assert.equal(dock.isOpen(), true, '在全屏弹窗内按下「完成」绝不得误触背后抽屉的外部点击关闭');
+
+    doneBtn.click();
+    assert.equal(doc.getElementById('stm-fs-editor-overlay'), null, '点完成后关闭全屏弹窗');
+    assert.equal(dock.isOpen(), true, '关闭全屏弹窗后应稳稳留在当前角色/世界书/预设抽屉中');
+
+    // 3. 角色档案紧凑排版：点击「换图」后封面库紧贴名称行下方原地展开，绑定区为 2×2 网格且预设/美化柔和降噪
+    const dockNode = doc.getElementById('stm-char-world-dock');
+    const bindsBox = dockNode.querySelector('.stm-cw-inline-binds');
+    const bindCells = bindsBox.querySelectorAll('.stm-cw-inline-bind-row');
+    assert.ok(
+      bindCells.length >= 3 && bindCells.every(c => c.classList.contains('is-grid-cell')),
+      '角色档案绑定区采用紧凑双列网格单元',
+    );
+    assert.equal(
+      bindCells.filter(c => c.classList.contains('is-subtle-bind')).length,
+      2,
+      '绑定预设与绑定美化均带柔和低调样式标记',
+    );
+    const coverTrigger = dockNode.querySelector('.stm-cw-cover-trigger');
+    coverTrigger.click();
+    const headBlock = dockNode.querySelector('.stm-cw-hero-headblock');
+    const coverPanel = headBlock?.querySelector?.('.stm-cw-cover-studio');
+    assert.ok(coverPanel, '点击「换图」后封面与多图库应紧贴名字行正下方原地展开，短屏立即可见');
+    assert.ok(
+      coverPanel.querySelector('.stm-cw-cover-rot-toggle')?.querySelector?.('.stm-switch')?.querySelector?.('.stm-switch-input'),
+      '随机轮换开关应由 .stm-switch 正确包裹，杜绝裸露灰方框',
+    );
+
+    // 4. 角色档案操作行「替换/更新卡」按钮：先关闭抽屉再安全触发酒馆原生 #replace_update
+    const replaceBtn = dockNode.querySelector('.stm-cw-replace-btn');
+    assert.ok(replaceBtn, '单人角色档案应提供「替换/更新卡」按钮');
+    await replaceBtn.click();
+    await new Promise(r => setTimeout(r, 10));
+    assert.equal(dock.isOpen(), false, '点击替换/更新卡后收起伴侣抽屉让位给酒馆官方确认框');
+    assert.equal(replaceTriggered, true, '准确选中 #replace_update 并派发 change 触发官方替换流程');
+
+    // 5. 世界书紧凑顶栏：第一行左「当前对话」+右「原生面板 ›」，第二行四钮紧凑精简名称
+    dock.open('world');
+    const titleRow = dockNode.querySelector('.stm-cw-world-title-row');
+    assert.ok(titleRow, '世界书顶栏标题行独立成行');
+    const deepText = n => [n?.textContent || '', ...((n?.children || []).map(deepText))].join('');
+    assert.ok(deepText(titleRow).includes('当前对话'), '标题精简为「当前对话」');
+    assert.ok(titleRow.querySelector('.stm-cw-world-native-btn'), '「原生面板 ›」归位到标题行右侧');
+    const toolbar = dockNode.querySelector('.stm-cw-world-toolbar-row');
+    assert.ok(deepText(toolbar).includes('全部 ('), '全部书库精简为「全部 (N)」');
+    assert.ok(deepText(toolbar).includes('新建') && !deepText(toolbar).includes('新建世界书'), '新建世界书精简为「新建」');
 
     dock.destroy();
   } finally {

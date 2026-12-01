@@ -2687,11 +2687,15 @@ body.stm-turbo-mobile .popup {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  margin: 2px 0 10px;
+  width: 100%;
+  margin: 4px 0 6px;
   padding: 11px 13px;
   border: 1px solid var(--stm-border);
   border-radius: 9px;
+  background: var(--stm-card-bg);
   background: color-mix(in srgb, var(--stm-card-bg) 78%, transparent);
+  text-align: left;
+  box-sizing: border-box;
 }
 
 .stm-cw-cover-head {
@@ -2709,11 +2713,29 @@ body.stm-turbo-mobile .popup {
 }
 
 .stm-cw-cover-rot-toggle {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 6px;
   cursor: pointer;
   margin: 0 !important;
+}
+
+.stm-cw-cover-rot-toggle .stm-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.stm-cw-cover-rot-toggle .stm-switch-input {
+  position: absolute !important;
+  opacity: 0 !important;
+  width: 0 !important;
+  height: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  pointer-events: none !important;
 }
 
 .stm-cw-cover-rot-label {
@@ -8926,10 +8948,12 @@ body.stm-shell-active.stm-pure-reading .stm-char-world-dock {
   font-size: 12px;
 }
 
-/* 无外框细线内联绑定栏（绑定预设 / 按需展示角色或记忆世界书） */
+/* 紧凑双列绑定网格（第一排原生世界书一左一右，第二排伴侣扩展绑定低调柔和） */
 .stm-cw-inline-binds {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px 8px;
+  padding-top: 8px;
   border-top: 1px solid rgba(128, 128, 128, 0.16);
 }
 
@@ -8944,6 +8968,43 @@ body.stm-shell-active.stm-pure-reading .stm-char-world-dock {
   min-width: 0;
 }
 
+.stm-cw-inline-binds > .stm-cw-inline-bind-row.is-grid-cell {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 4px;
+  min-height: 0;
+  padding: 6px 8px;
+  border: 1px solid rgba(128, 128, 128, 0.14);
+  border-radius: 8px;
+  background: rgba(128, 128, 128, 0.04);
+}
+
+.stm-cw-inline-binds > .stm-cw-inline-bind-row.is-grid-cell.is-full-span {
+  grid-column: 1 / -1;
+}
+
+.stm-cw-inline-binds > .stm-cw-inline-bind-row.is-subtle-bind:not(.is-bound) {
+  border-color: rgba(128, 128, 128, 0.1);
+  background: rgba(128, 128, 128, 0.02);
+  opacity: 0.86;
+  transition: opacity 0.14s ease, border-color 0.14s ease;
+}
+
+.stm-cw-inline-binds > .stm-cw-inline-bind-row.is-subtle-bind:not(.is-bound):hover,
+.stm-cw-inline-binds > .stm-cw-inline-bind-row.is-subtle-bind:not(.is-bound):focus-within {
+  opacity: 1;
+  border-color: rgba(128, 128, 128, 0.22);
+}
+
+.stm-cw-bind-cell-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  min-width: 0;
+}
+
 .stm-cw-inline-bind-label {
   display: inline-flex;
   align-items: center;
@@ -8952,6 +9013,21 @@ body.stm-shell-active.stm-pure-reading .stm-char-world-dock {
   color: var(--stm-muted);
   white-space: nowrap;
   flex-shrink: 0;
+}
+
+.stm-cw-inline-binds .stm-cw-inline-bind-label {
+  font-size: 11.5px;
+  gap: 4px;
+}
+
+.stm-cw-inline-binds .stm-cw-inline-bind-label .stm-row-icon {
+  width: 12px;
+  height: 12px;
+}
+
+.stm-cw-inline-binds .stm-cw-inline-link {
+  font-size: 11.5px;
+  padding: 0 2px;
 }
 
 .stm-cw-select.is-clean {
@@ -8965,6 +9041,20 @@ body.stm-shell-active.stm-pure-reading .stm-char-world-dock {
   font-size: 12.5px;
 }
 
+.stm-cw-inline-binds .stm-cw-select.is-clean {
+  width: 100%;
+  max-width: 100%;
+  min-height: 29px;
+  padding: 3px 6px;
+  font-size: 12.5px;
+}
+
+.stm-cw-inline-binds .is-subtle-bind:not(.is-bound) .stm-cw-select.is-clean {
+  background: rgba(128, 128, 128, 0.04);
+  border-color: rgba(128, 128, 128, 0.14);
+  color: var(--stm-muted);
+}
+
 .stm-cw-inline-world-right {
   display: inline-flex;
   align-items: center;
@@ -8972,6 +9062,10 @@ body.stm-shell-active.stm-pure-reading .stm-char-world-dock {
   gap: 6px;
   min-width: 0;
   flex: 1 1 auto;
+}
+
+.stm-cw-inline-binds .stm-cw-inline-world-right {
+  width: 100%;
 }
 
 .stm-cw-inline-world-right .stm-cw-select.is-clean {
@@ -9778,10 +9872,36 @@ body.stm-shell-active.stm-pure-reading .stm-char-world-dock {
 
 .stm-cw-world-bar-head {
   display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 7px;
+}
+
+.stm-cw-world-title-row {
+  display: flex;
   align-items: center;
   justify-content: space-between;
-  flex-wrap: wrap;
   gap: 8px;
+  min-width: 0;
+}
+
+.stm-cw-world-native-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.stm-cw-world-toolbar-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.stm-cw-world-toolbar-row > .stm-cw-mini-btn {
+  padding: 4px 8px;
+  font-size: 12px;
+  gap: 4px;
+  white-space: nowrap;
 }
 
 .stm-cw-active-books-row {
@@ -10261,6 +10381,13 @@ body.stm-shell-active.stm-pure-reading .stm-char-world-dock {
   white-space: nowrap;
 }
 
+.stm-wi-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
 .stm-wi-pos-badge {
   font-size: 10.5px;
   padding: 1px 6px;
@@ -10610,17 +10737,31 @@ body.stm-shell-active.stm-pure-reading .stm-char-world-dock {
     margin-left: 0;
   }
 
+  .stm-cw-world-toolbar-row {
+    gap: 4px;
+  }
+
+  .stm-cw-world-toolbar-row > .stm-cw-mini-btn {
+    padding: 4px 7px;
+    font-size: 11.5px;
+    gap: 3px;
+  }
+
+  .stm-cw-inline-binds .stm-cw-select.is-clean {
+    font-size: 12.5px;
+  }
+
   .stm-wi-entry-head {
     flex-wrap: wrap;
     gap: 6px;
   }
 
   .stm-wi-entry-main {
-    flex: 1 1 calc(100% - 44px);
+    flex: 1 1 100%;
     order: 3;
   }
 
-  .stm-wi-expand-btn {
+  .stm-wi-head-right {
     margin-left: auto;
     order: 2;
   }

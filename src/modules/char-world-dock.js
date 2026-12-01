@@ -7,16 +7,16 @@
  * 4. Tab 2「清爽世界书」：四源生效聚合、未启用世界书强预警一键绑定、预设世界书槽位双关自检修复、人话蓝绿灯切换、绿灯空词预警、中英文逗号关键词解析与 300ms 防串书自动落盘。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.39';
-import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.39';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.39';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.40';
+import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.40';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.40';
 import {
   closeAllNativeDrawers,
   openNativeDrawer,
   resolveAssetHref,
   returnToHomeScreen,
   toastMessage,
-} from '../shell/host-actions.js?v=0.9.39';
+} from '../shell/host-actions.js?v=0.9.40';
 import {
   formatSubtleImportTime,
   getBoundPresetForEntity,
@@ -24,13 +24,13 @@ import {
   primeHostOpenAiModule,
   selectHostPresetByName,
   setBoundPresetForEntity,
-} from './preset-backend.js?v=0.9.39';
+} from './preset-backend.js?v=0.9.40';
 import {
   getAppearanceBindingForEntity,
   getHostThemeState,
   setBoundThemeForEntity,
-} from './theme-binding.js?v=0.9.39';
-import { importWorldBookFileToHost } from './smart-importer.js?v=0.9.39';
+} from './theme-binding.js?v=0.9.40';
+import { importWorldBookFileToHost } from './smart-importer.js?v=0.9.40';
 import {
   CHAR_PROFILE_AUTO_SAVE_MS,
   WI_DEPTH_ROLE_OPTIONS,
@@ -91,7 +91,7 @@ import {
   updateWorldInfoBookEntry,
   uploadCharacterGalleryFiles,
   writeCharacterCoverGallery,
-} from './char-world-backend.js?v=0.9.39';
+} from './char-world-backend.js?v=0.9.40';
 
 const CORE_FIELD_DEFS = Object.freeze([
   {
@@ -955,12 +955,18 @@ export function createCharWorldDock({
     return box;
   }
 
-  function buildInlineChatWorldBindRow(ctx, activation, { includeWorldRowClass = false } = {}) {
+  function buildInlineChatWorldBindRow(
+    ctx,
+    activation,
+    { includeWorldRowClass = false, gridCell = false, fullSpan = false } = {},
+  ) {
     const doc = globalThis.document;
     const currentChatBook = String(activation?.chatBook || '').trim();
     const row = el(
       'div',
-      `stm-cw-inline-bind-row${includeWorldRowClass ? ' is-world-row' : ''} is-chat-world-row`,
+      `stm-cw-inline-bind-row${includeWorldRowClass ? ' is-world-row' : ''} is-chat-world-row${
+        gridCell ? ' is-grid-cell' : ''
+      }${fullSpan ? ' is-full-span' : ''}`,
     );
     const label = el('span', 'stm-cw-inline-bind-label');
     label.title = '仅对当前这条聊天存档生效（每条存档可绑定 1 本聊天世界书）';
@@ -976,7 +982,11 @@ export function createCharWorldDock({
     const emptyOpt = el(
       'option',
       '',
-      currentChatBook ? '解除绑定聊天世界书' : '未绑定（仅当前存档生效）',
+      currentChatBook
+        ? '解除绑定聊天世界书'
+        : gridCell
+          ? '未绑定'
+          : '未绑定（仅当前存档生效）',
     );
     emptyOpt.value = '';
     emptyOpt.selected = !currentChatBook;
@@ -1027,16 +1037,24 @@ export function createCharWorldDock({
     });
     right.append(chatSelect);
 
+    let jumpBtn = null;
     if (currentChatBook) {
-      const jumpBtn = el('button', 'stm-cw-inline-link', '查看 ›');
+      jumpBtn = el('button', 'stm-cw-inline-link', '查看 ›');
       jumpBtn.type = 'button';
       jumpBtn.addEventListener('click', () => {
         void selectWorldBookAndLoad(currentChatBook, { switchToWorldTab: true });
       });
-      right.append(jumpBtn);
     }
 
-    row.append(label, right);
+    if (gridCell) {
+      const cellHead = el('div', 'stm-cw-bind-cell-head');
+      cellHead.append(label);
+      if (jumpBtn) cellHead.append(jumpBtn);
+      row.append(cellHead, right);
+    } else {
+      if (jumpBtn) right.append(jumpBtn);
+      row.append(label, right);
+    }
     return row;
   }
 
@@ -1189,19 +1207,24 @@ export function createCharWorldDock({
     const boundPreset = getBoundPresetForEntity(ps, ctx);
     const defaultPreset = ps.defaultPreset || '';
 
-    const row = el('div', 'stm-cw-inline-bind-row');
+    const row = el(
+      'div',
+      `stm-cw-inline-bind-row is-grid-cell is-subtle-bind${boundPreset ? ' is-bound' : ''}`,
+    );
+    const cellHead = el('div', 'stm-cw-bind-cell-head');
     const leftLabel = el('span', 'stm-cw-inline-bind-label');
     leftLabel.append(
       createIconNode(doc, 'sliders', 'stm-row-icon'),
       el('span', '', '绑定预设'),
     );
+    cellHead.append(leftLabel);
 
     const select = el('select', 'stm-cw-select is-clean');
     select.setAttribute('aria-label', '绑定专属预设');
     const followOpt = el(
       'option',
       '',
-      defaultPreset ? `跟随默认（${defaultPreset}）` : '跟随默认（自由切换）',
+      defaultPreset ? `默认：${defaultPreset}` : '跟随默认',
     );
     followOpt.value = '';
     followOpt.selected = !boundPreset;
@@ -1250,7 +1273,7 @@ export function createCharWorldDock({
       renderBodyPreservingScroll();
     });
 
-    row.append(leftLabel, select);
+    row.append(cellHead, select);
     return row;
   }
 
@@ -1263,13 +1286,25 @@ export function createCharWorldDock({
     const hasVibe = Boolean(binding?.vibe);
     const defaultTheme = appStudio?.defaultTheme || '';
 
-    const row = el('div', 'stm-cw-inline-bind-row is-theme-row');
+    const row = el(
+      'div',
+      `stm-cw-inline-bind-row is-theme-row is-grid-cell is-subtle-bind${
+        boundTheme || hasVibe ? ' is-bound' : ''
+      }`,
+    );
+    const cellHead = el('div', 'stm-cw-bind-cell-head');
     const leftLabel = el('span', 'stm-cw-inline-bind-label');
     leftLabel.title = '为当前角色绑定专属酒馆界面美化主题，切卡自动切换与还原（也可在顶栏 Aa 抽屉同时绑定排版配色）';
     leftLabel.append(
       createIconNode(doc, 'palette', 'stm-row-icon'),
       el('span', '', '绑定美化'),
     );
+    cellHead.append(leftLabel);
+    if (hasVibe) {
+      const aaBadge = el('span', 'stm-cw-mini-badge is-accent stm-cw-theme-aa-chip', '含 Aa');
+      aaBadge.title = '该角色同时绑定了专属 Aa 页面排版与配色，可在顶栏 Aa 抽屉管理';
+      cellHead.append(aaBadge);
+    }
 
     const right = el('div', 'stm-cw-inline-world-right');
     const select = el('select', 'stm-cw-select is-clean stm-cw-theme-bind-select');
@@ -1277,7 +1312,7 @@ export function createCharWorldDock({
     const followOpt = el(
       'option',
       '',
-      defaultTheme ? `跟随默认（${defaultTheme}）` : '跟随默认（不绑定主题）',
+      defaultTheme ? `默认：${defaultTheme}` : '跟随默认',
     );
     followOpt.value = '';
     followOpt.selected = !boundTheme;
@@ -1325,13 +1360,7 @@ export function createCharWorldDock({
     });
 
     right.append(select);
-    if (hasVibe) {
-      const aaBadge = el('span', 'stm-cw-mini-badge is-accent stm-cw-theme-aa-chip', '含 Aa');
-      aaBadge.title = '该角色同时绑定了专属 Aa 页面排版与配色，可在顶栏 Aa 抽屉管理';
-      right.append(aaBadge);
-    }
-
-    row.append(leftLabel, right);
+    row.append(cellHead, right);
     return row;
   }
 
@@ -1570,6 +1599,20 @@ export function createCharWorldDock({
       exportRow.append(choicesWrap);
     }
 
+    const replaceCardBtn = el('button', 'stm-cw-secondary-btn stm-cw-replace-btn');
+    replaceCardBtn.type = 'button';
+    replaceCardBtn.title = '导入新版角色卡原地替换当前角色（保留全部聊天存档与群聊关系，更新后若含同名世界书可在世界书页点「重导卡内书」覆盖）';
+    replaceCardBtn.append(
+      createIconNode(doc, 'refresh', 'stm-row-icon'),
+      el('span', '', '替换/更新卡'),
+    );
+    replaceCardBtn.addEventListener('click', async () => {
+      await flushAllPendingSaves();
+      close();
+      triggerHostCharacterReplace(doc);
+    });
+    exportRow.append(replaceCardBtn);
+
     const nativeCharLink = el('button', 'stm-ghost-link stm-cw-native-fallback', '原生面板 ›');
     nativeCharLink.type = 'button';
     nativeCharLink.title = '打开酒馆原生右侧角色详情抽屉（支持更换角色卡头像与底层杂项）';
@@ -1580,12 +1623,8 @@ export function createCharWorldDock({
     });
     exportRow.append(nativeCharLink);
 
-    // 3. 清爽无外框单行绑定栏：绑定预设 + 绑定美化 + 角色世界书（按需显隐）+ 聊天世界书绑定
+    // 3. 紧凑双列绑定网格（第一排原生世界书一左一右，第二排伴侣扩展「绑定预设 | 绑定美化」柔和排布）
     const inlineBinds = el('div', 'stm-cw-inline-binds');
-    inlineBinds.append(
-      buildInlinePresetBindRow(ctx, profile),
-      buildInlineThemeBindRow(ctx, profile),
-    );
 
     const hasCharWorld = Boolean(
       profile.primaryWorld ||
@@ -1593,7 +1632,8 @@ export function createCharWorldDock({
     );
 
     if (hasCharWorld) {
-      const worldRow = el('div', 'stm-cw-inline-bind-row is-world-row');
+      const worldRow = el('div', 'stm-cw-inline-bind-row is-world-row is-grid-cell');
+      const cellHead = el('div', 'stm-cw-bind-cell-head');
       const wLabel = el('span', 'stm-cw-inline-bind-label');
       wLabel.append(
         createIconNode(doc, 'globe', 'stm-row-icon'),
@@ -1605,6 +1645,13 @@ export function createCharWorldDock({
         activation.extraCharBooks?.[0] ||
         activation.defaultBookName ||
         '';
+
+      const jumpWorldBtn = el('button', 'stm-cw-inline-link', '查看 ›');
+      jumpWorldBtn.type = 'button';
+      jumpWorldBtn.addEventListener('click', () => {
+        void selectWorldBookAndLoad(targetJumpBook, { switchToWorldTab: true });
+      });
+      cellHead.append(wLabel, jumpWorldBtn);
 
       const wRight = el('div', 'stm-cw-inline-world-right');
       if (profile.primaryWorld) {
@@ -1667,32 +1714,37 @@ export function createCharWorldDock({
         wRight.append(bookTagBtn);
       }
 
-      const jumpWorldBtn = el('button', 'stm-cw-inline-link', '查看 ›');
-      jumpWorldBtn.type = 'button';
-      jumpWorldBtn.addEventListener('click', () => {
-        void selectWorldBookAndLoad(targetJumpBook, { switchToWorldTab: true });
-      });
-      wRight.append(jumpWorldBtn);
-
-      worldRow.append(wLabel, wRight);
+      worldRow.append(cellHead, wRight);
       inlineBinds.append(worldRow);
       inlineBinds.append(
-        buildInlineChatWorldBindRow(ctx, activation, { includeWorldRowClass: false }),
+        buildInlineChatWorldBindRow(ctx, activation, {
+          includeWorldRowClass: false,
+          gridCell: true,
+        }),
       );
     } else if (activation.chatBook) {
-      // 无角色主书但存在当前聊天/记忆书时，单行直接可切换/解绑且保留 .is-world-row 语义
+      // 无角色主书但存在当前聊天/记忆书时，单行跨两列居中铺开且保留 .is-world-row 语义
       inlineBinds.append(
-        buildInlineChatWorldBindRow(ctx, activation, { includeWorldRowClass: true }),
+        buildInlineChatWorldBindRow(ctx, activation, {
+          includeWorldRowClass: true,
+          gridCell: true,
+          fullSpan: true,
+        }),
       );
     } else {
       inlineBinds.append(
-        buildInlineChatWorldBindRow(ctx, activation, { includeWorldRowClass: false }),
+        buildInlineChatWorldBindRow(ctx, activation, {
+          includeWorldRowClass: false,
+          gridCell: true,
+          fullSpan: true,
+        }),
       );
     }
 
-    metaCol.append(heroTopBlock, exportRow, inlineBinds);
-    hero.append(portraitStage, metaCol);
-    container.append(hero);
+    inlineBinds.append(
+      buildInlinePresetBindRow(ctx, profile),
+      buildInlineThemeBindRow(ctx, profile),
+    );
 
     if (coverStudioOpen && profile.avatar && profile.avatar !== 'none') {
       const coverPanel = el('div', 'stm-cw-cover-studio');
@@ -1709,6 +1761,7 @@ export function createCharWorldDock({
       const rotWrap = el('label', 'stm-cw-cover-rot-toggle');
       rotWrap.title = '开启后，每次退回角色书架首页都会从下方封面池随机挑一张展示（零动画卡顿）';
       const rotSpan = el('span', 'stm-cw-cover-rot-label', '回首页随机轮换');
+      const rotSwitch = el('span', 'stm-switch');
       const rotInput = el('input', 'stm-switch-input');
       rotInput.type = 'checkbox';
       rotInput.checked = Boolean(galleryState.randomCover);
@@ -1718,7 +1771,8 @@ export function createCharWorldDock({
         renderBodyPreservingScroll();
       });
       const rotTrack = el('span', 'stm-switch-track');
-      rotWrap.append(rotSpan, rotInput, rotTrack);
+      rotSwitch.append(rotInput, rotTrack);
+      rotWrap.append(rotSpan, rotSwitch);
       studioHead.append(rotWrap);
       coverPanel.append(studioHead);
 
@@ -1891,8 +1945,17 @@ export function createCharWorldDock({
 
       bottomTools.append(replacePrimaryBtn, replacePrimaryInput, closeCoverBtn);
       coverPanel.append(bottomTools);
-      container.append(coverPanel);
+      // 紧贴「换图」按钮正下方原地展开，短屏手机立即可见且拉焦点滑块时上方立绘同步实时预览
+      if (titleRow.nextSibling) {
+        heroTopBlock.insertBefore(coverPanel, titleRow.nextSibling);
+      } else {
+        heroTopBlock.append(coverPanel);
+      }
     }
+
+    metaCol.append(heroTopBlock, exportRow, inlineBinds);
+    hero.append(portraitStage, metaCol);
+    container.append(hero);
 
     // 4. 去框化折页清单（从「开场白」开始统一用极细分割线排列，默认全部收起，零方框堆叠压迫感）
     const sheetList = el('div', 'stm-cw-sheet-list');
@@ -2347,6 +2410,46 @@ export function createCharWorldDock({
     if (nativeBtn && typeof nativeBtn.click === 'function') nativeBtn.click();
     else if (nativeInput && typeof nativeInput.click === 'function') nativeInput.click();
     else toastMessage('未找到酒馆角色卡导入入口', 'warning');
+  }
+
+  function triggerHostCharacterReplace(doc) {
+    const dropdown = doc?.getElementById?.('char-management-dropdown');
+    const replaceOpt =
+      dropdown?.querySelector?.('#replace_update') || doc?.getElementById?.('replace_update');
+    if (!dropdown || !replaceOpt) {
+      openNativeDrawer('rightNavHolder', { getContext });
+      toastMessage('当前酒馆未提供快捷替换入口，已打开原生角色面板', 'info');
+      return false;
+    }
+
+    replaceOpt.selected = true;
+    if (typeof replaceOpt.index === 'number' && replaceOpt.index >= 0) {
+      dropdown.selectedIndex = replaceOpt.index;
+    } else if (Array.isArray(dropdown.options) || dropdown.options?.length) {
+      const idx = Array.from(dropdown.options).indexOf(replaceOpt);
+      if (idx >= 0) dropdown.selectedIndex = idx;
+    }
+    if (replaceOpt.value !== undefined) {
+      dropdown.value = replaceOpt.value;
+    }
+
+    const jq = globalThis.$ || globalThis.jQuery;
+    if (typeof jq === 'function') {
+      try {
+        jq(dropdown).trigger('change');
+        return true;
+      } catch {
+        // fallback to native Event dispatch
+      }
+    }
+    if (typeof dropdown.dispatchEvent === 'function') {
+      const Evt = globalThis.Event;
+      dropdown.dispatchEvent(
+        typeof Evt === 'function' ? new Evt('change', { bubbles: true }) : { type: 'change', target: dropdown },
+      );
+      return true;
+    }
+    return false;
   }
 
   function renderHomeCharDirectoryView(container, ctx, options = {}) {
@@ -2947,7 +3050,7 @@ export function createCharWorldDock({
       const titleLine = el('span', 'stm-wi-title-line');
       const titleTextNode = el('strong', 'stm-wi-entry-title', item.displayTitle);
       const posBadgeNode = el('span', 'stm-wi-pos-badge', item.positionShortLabel);
-      titleLine.append(titleTextNode, posBadgeNode);
+      titleLine.append(titleTextNode);
 
       const warnBadgeHost = el('span', 'stm-wi-warn-host');
       const syncInlineWarnAndSub = liveEntry => {
@@ -2995,7 +3098,10 @@ export function createCharWorldDock({
         renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
       });
 
-      rowHead.append(switchLabel, modePill, mainInfoBtn, expandBtn);
+      const headRightGroup = el('div', 'stm-wi-head-right');
+      headRightGroup.append(posBadgeNode, expandBtn);
+
+      rowHead.append(switchLabel, modePill, mainInfoBtn, headRightGroup);
       card.append(rowHead);
 
       // 内联编辑面板
@@ -3697,17 +3803,17 @@ export function createCharWorldDock({
     const headLeft = el('div', 'stm-cw-card-title');
     headLeft.append(
       createIconNode(doc, 'globe', 'stm-row-icon'),
-      el('strong', '', '当前对话生效世界书'),
+      el('strong', '', '当前对话'),
       el(
         'span',
         `stm-cw-mini-badge${activation.activeBooks.length > 0 ? ' is-live' : ''}`,
         activation.activeBooks.length > 0
-          ? `${activation.activeBooks.length} 本生效中`
-          : '暂无生效书目',
+          ? `${activation.activeBooks.length} 本生效`
+          : '暂无生效',
       ),
     );
 
-    const headRight = el('div', 'stm-cw-inline-actions');
+    const headRight = el('div', 'stm-cw-inline-actions stm-cw-world-toolbar-row');
     const embeddedInfo = inspectEmbeddedCharacterBook(ctx);
 
     const runEmbeddedReimport = async () => {
@@ -3802,12 +3908,13 @@ export function createCharWorldDock({
 
     const libBtn = el(
       'button',
-      `stm-cw-mini-btn${libraryOpen ? ' is-accent' : ''}`,
+      `stm-cw-mini-btn stm-cw-lib-btn${libraryOpen ? ' is-accent' : ''}`,
     );
     libBtn.type = 'button';
+    libBtn.title = '展开全部世界书库（支持全局开关、单删与批量清理）';
     libBtn.append(
       createIconNode(doc, 'layers', 'stm-inline-svg'),
-      el('span', '', `全部书库 (${activation.worldNames.length})`),
+      el('span', '', `全部 (${activation.worldNames.length})`),
     );
     libBtn.addEventListener('click', () => {
       libraryOpen = !libraryOpen;
@@ -3884,12 +3991,13 @@ export function createCharWorldDock({
 
     const newBookBtn = el(
       'button',
-      `stm-cw-mini-btn${creatingBookOpen ? ' is-accent' : ''}`,
+      `stm-cw-mini-btn stm-cw-new-book-btn${creatingBookOpen ? ' is-accent' : ''}`,
     );
     newBookBtn.type = 'button';
+    newBookBtn.title = '新建世界书';
     newBookBtn.append(
       createIconNode(doc, 'plus', 'stm-inline-svg'),
-      el('span', '', '新建世界书'),
+      el('span', '', '新建'),
     );
     newBookBtn.addEventListener('click', () => {
       creatingBookOpen = !creatingBookOpen;
@@ -3924,7 +4032,7 @@ export function createCharWorldDock({
       headRight.append(reimportBtn);
     }
 
-    const nativeWiBtn = el('button', 'stm-ghost-link', '原生面板 ›');
+    const nativeWiBtn = el('button', 'stm-ghost-link stm-cw-world-native-btn', '原生面板 ›');
     nativeWiBtn.type = 'button';
     nativeWiBtn.title = '打开酒馆原生世界书高级管理面板';
     nativeWiBtn.addEventListener('click', async () => {
@@ -3933,8 +4041,9 @@ export function createCharWorldDock({
       openNativeDrawer('WI-SP-button', { getContext });
     });
 
-    headRight.append(nativeWiBtn);
-    barHead.append(headLeft, headRight);
+    const titleRow = el('div', 'stm-cw-world-title-row');
+    titleRow.append(headLeft, nativeWiBtn);
+    barHead.append(titleRow, headRight);
     topCard.append(barHead);
 
     // 生效世界书胶囊栏 + 快速跳选任意书下拉框
@@ -4833,7 +4942,7 @@ export function createCharWorldDock({
           elTarget.closest(
             '.stm-topbar-identity, #rightNavHolder > .drawer-toggle, #WI-SP-button > .drawer-toggle',
           ) ||
-          elTarget.closest('.stm-portrait-lightbox')
+          elTarget.closest('.stm-portrait-lightbox, .stm-fs-editor-overlay')
         ) {
           return;
         }
@@ -4852,6 +4961,9 @@ export function createCharWorldDock({
 
       const onDocKeyDown = evt => {
         if (evt.key !== 'Escape') return;
+        if (doc.getElementById?.('stm-fs-editor-overlay')) {
+          return;
+        }
         if (lightboxEl) {
           evt.stopPropagation();
           closePortraitLightbox();
