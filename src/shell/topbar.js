@@ -6,14 +6,17 @@
  * - 性能铁律：窄屏（<= 1000px）跳过 #sheld 几何观察器，桌面宽屏采用 rAF 合批读取，杜绝强制同步回流。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.40';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.41';
 import {
   isQuietRoomActive,
   isQuietRoomSidebarOpen,
   toggleQuietRoomSidebar,
-} from '../core/compat-bridges.js?v=0.9.40';
-import { svgMarkup } from '../core/icons.js?v=0.9.40';
-import { NATIVE_TOPBAR_DRAWER_ITEMS } from '../core/schema.js?v=0.9.40';
+} from '../core/compat-bridges.js?v=0.9.41';
+import { svgMarkup } from '../core/icons.js?v=0.9.41';
+import {
+  DEFAULT_RP_TOPBAR_RIGHT_ICONS,
+  NATIVE_TOPBAR_DRAWER_ITEMS,
+} from '../core/schema.js?v=0.9.41';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,
@@ -22,7 +25,7 @@ import {
   openNativeDrawer,
   returnToHomeScreen,
   toastMessage,
-} from './host-actions.js?v=0.9.40';
+} from './host-actions.js?v=0.9.41';
 
 const PRESET_WATCH_IDS = new Set([
   'main_api',
@@ -70,6 +73,8 @@ export function createTopbar({
   let btnApi = null;
   let btnPersona = null;
   let btnReader = null;
+  let btnExtensions = null;
+  let btnUserSettings = null;
   let btnSettings = null;
   let drawerObserver = null;
   let presetSelectObserver = null;
@@ -161,6 +166,28 @@ export function createTopbar({
       onClick(event);
     });
     return btn;
+  }
+
+  function toggleDirectNativeDrawer(drawerId) {
+    const openIds = getOpenNativeDrawerIds();
+    if (openIds.includes(drawerId)) {
+      closeAllNativeDrawers();
+      syncActiveDrawerHighlights();
+      return;
+    }
+    onNativeDrawerOpened?.();
+    openNativeDrawer(drawerId, { toggleIfOpen: false, getContext });
+  }
+
+  function isDrawerOwnedBySettingsBtn(drawerId) {
+    if (!SETTINGS_LAUNCHED_DRAWER_IDS.has(drawerId)) return false;
+    if (drawerId === 'extensions-settings-button' && btnExtensions && !btnExtensions.hidden) {
+      return false;
+    }
+    if (drawerId === 'user-settings-button' && btnUserSettings && !btnUserSettings.hidden) {
+      return false;
+    }
+    return true;
   }
 
   function handlePresetClick() {
@@ -829,14 +856,25 @@ export function createTopbar({
     btnApi = makeIconBtn('plug', 'API连接与模型配置', handleApiClick);
     btnApi.classList.add('stm-topbar-api-btn');
     btnPersona = makeIconBtn('user', '人设馆与用户设定', handlePersonaClick);
+    btnPersona.classList.add('stm-topbar-persona-btn');
     btnReader = makeIconBtn('typography', '页面排版与背景', () => {
       closeAllNativeDrawers();
       onToggleReaderDock?.();
     });
     btnReader.classList.add('stm-topbar-reader-btn');
+    btnExtensions = makeIconBtn('grid', '扩展程序、正则与酒馆助手', () => {
+      toggleDirectNativeDrawer('extensions-settings-button');
+    });
+    btnExtensions.classList.add('stm-topbar-ext-btn');
+    btnExtensions.hidden = true;
+    btnUserSettings = makeIconBtn('palette', '酒馆界面主题与用户设置', () => {
+      toggleDirectNativeDrawer('user-settings-button');
+    });
+    btnUserSettings.classList.add('stm-topbar-theme-btn');
+    btnUserSettings.hidden = true;
     btnSettings = makeIconBtn('settings', 'ST伴侣设置中心', () => {
       const openIds = getOpenNativeDrawerIds();
-      if (openIds.some(id => SETTINGS_LAUNCHED_DRAWER_IDS.has(id))) {
+      if (openIds.some(id => isDrawerOwnedBySettingsBtn(id))) {
         closeAllNativeDrawers();
         syncActiveDrawerHighlights();
         return;
@@ -846,7 +884,15 @@ export function createTopbar({
     });
     btnSettings.classList.add('stm-topbar-settings-btn');
 
-    right.append(btnQuietSide, btnApi, btnPersona, btnReader, btnSettings);
+    right.append(
+      btnQuietSide,
+      btnApi,
+      btnPersona,
+      btnReader,
+      btnExtensions,
+      btnUserSettings,
+      btnSettings,
+    );
     inner.append(left, right);
     rootEl.append(inner);
 
@@ -993,9 +1039,11 @@ export function createTopbar({
     );
     btnPersona?.classList.toggle('is-active', openIds.includes('persona-management-button'));
     btnReader?.classList.toggle('is-active', Boolean(isReaderDockOpen?.()));
+    btnExtensions?.classList.toggle('is-active', openIds.includes('extensions-settings-button'));
+    btnUserSettings?.classList.toggle('is-active', openIds.includes('user-settings-button'));
     btnSettings?.classList.toggle(
       'is-active',
-      openIds.some(id => SETTINGS_LAUNCHED_DRAWER_IDS.has(id)),
+      openIds.some(id => isDrawerOwnedBySettingsBtn(id)),
     );
     syncNativeTopbarIconHighlights(doc, store.get());
 
@@ -1053,9 +1101,26 @@ export function createTopbar({
 
     const ctx = getContext?.();
     const hasChat = hasActiveChatSelection(ctx);
+    const visibleRpIcons = new Set(
+      Array.isArray(current.rpTopbarRightIcons)
+        ? current.rpTopbarRightIcons
+        : DEFAULT_RP_TOPBAR_RIGHT_ICONS,
+    );
     backBtn.hidden = !hasChat;
+    if (btnApi) {
+      btnApi.hidden = !visibleRpIcons.has('api');
+    }
+    if (btnPersona) {
+      btnPersona.hidden = !visibleRpIcons.has('persona');
+    }
     if (btnReader) {
-      btnReader.hidden = !(hasChat && current.modules.reader);
+      btnReader.hidden = !(hasChat && current.modules.reader && visibleRpIcons.has('reader'));
+    }
+    if (btnExtensions) {
+      btnExtensions.hidden = !visibleRpIcons.has('extensions');
+    }
+    if (btnUserSettings) {
+      btnUserSettings.hidden = !visibleRpIcons.has('userSettings');
     }
 
     const meta = getCurrentEntityMeta(ctx);

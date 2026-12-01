@@ -16,15 +16,19 @@ import {
   isMoonNoteThemeName,
   listSavedMoonNoteThemes,
   removeSavedMoonNoteThemes,
-} from '../core/companion-kit.js?v=0.9.40';
-import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.40';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.40';
-import { NATIVE_TOPBAR_DRAWER_ITEMS } from '../core/schema.js?v=0.9.40';
-import { createVersionManager } from '../core/version-manager.js?v=0.9.40';
-import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.40';
-import { discoverOptionsMenuEntries } from './atmosphere.js?v=0.9.40';
-import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.40';
-import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.40';
+} from '../core/companion-kit.js?v=0.9.41';
+import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.41';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.41';
+import {
+  DEFAULT_RP_TOPBAR_RIGHT_ICONS,
+  NATIVE_TOPBAR_DRAWER_ITEMS,
+  RP_TOPBAR_ICON_ITEMS,
+} from '../core/schema.js?v=0.9.41';
+import { createVersionManager } from '../core/version-manager.js?v=0.9.41';
+import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.41';
+import { discoverOptionsMenuEntries } from './atmosphere.js?v=0.9.41';
+import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.41';
+import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.41';
 
 const TABS = Object.freeze([
   { id: 'modules', icon: 'spark', label: '扩展功能' },
@@ -37,7 +41,7 @@ const TOPBAR_GUIDE_ITEMS = Object.freeze([
   ['切换与绑定预设', '点角色名旁的「预设名 ▾」秒切预设或呼叫预设助手'],
   ['API 与模型配置', '点右侧「插头」管理多站子密钥、拉取与收藏模型'],
   ['人设与排版背景', '点右侧「小人」进入人设馆，点「Aa」调字号边距与背景'],
-  ['美化主题与正则', '切至本窗口上方「原生与设置」页即可一键直达'],
+  ['美化主题与扩展', '切至上方「原生与设置」可直达；也可在下方「伴侣顶栏右侧图标设置」里将「扩展管理」或「界面主题」直接请上顶栏 1 步打开'],
 ]);
 
 const UI_THEME_PILL_MODES = Object.freeze([
@@ -147,7 +151,7 @@ export function createSettingsDialog({
   moduleBridge,
   suiteCoordinator = null,
   versionManager = null,
-  stmVersion = '0.9.40',
+  stmVersion = '0.9.41',
   onToggleShell,
   onForcePruneTurbo = null,
   onOpenWelcomeGuide = null,
@@ -167,6 +171,7 @@ export function createSettingsDialog({
   let lastRenderViewKey = '';
   let expandedHelpKey = '';
   let nativeBarFoldOpen = false;
+  let rpBarFoldOpen = false;
   let floatStepFoldOpen = false;
   let turboFoldOpen = false;
   let themePickerOpen = false;
@@ -582,6 +587,107 @@ export function createSettingsDialog({
               nextHidden.add(itemSpec.id);
             }
             updateStoreFromDialog({ nativeTopbarHiddenIcons: [...nextHidden] });
+          });
+          iconGrid.append(pillBtn);
+        }
+        foldBody.append(iconGrid);
+        foldWrap.append(foldBody);
+      }
+
+      card.append(foldWrap);
+    } else {
+      const visibleSet = new Set(
+        Array.isArray(current.rpTopbarRightIcons)
+          ? current.rpTopbarRightIcons
+          : DEFAULT_RP_TOPBAR_RIGHT_ICONS,
+      );
+      const totalRpIcons = RP_TOPBAR_ICON_ITEMS.length;
+      const shownRpCount = RP_TOPBAR_ICON_ITEMS.filter(item => visibleSet.has(item.id)).length;
+      const isDefaultRpSet =
+        shownRpCount === DEFAULT_RP_TOPBAR_RIGHT_ICONS.length &&
+        DEFAULT_RP_TOPBAR_RIGHT_ICONS.every(id => visibleSet.has(id));
+
+      const foldWrap = el(
+        'div',
+        `stm-native-bar-fold stm-rp-bar-fold${rpBarFoldOpen ? ' is-open' : ''}${!current.shellEnabled ? ' is-disabled' : ''}`,
+      );
+
+      const foldHead = el('div', 'stm-native-bar-fold-head');
+      const foldToggle = el('button', 'stm-native-bar-fold-btn');
+      foldToggle.type = 'button';
+      foldToggle.disabled = !current.shellEnabled;
+      foldToggle.setAttribute('aria-expanded', String(rpBarFoldOpen));
+      foldToggle.append(
+        el(
+          'span',
+          'stm-native-bar-fold-title',
+          `伴侣顶栏右侧图标设置（已选 ${shownRpCount}/${totalRpIcons}）`,
+        ),
+        el('span', 'stm-native-bar-fold-caret', rpBarFoldOpen ? '▴' : '▾'),
+      );
+      foldToggle.addEventListener('click', () => {
+        if (!current.shellEnabled) return;
+        rpBarFoldOpen = !rpBarFoldOpen;
+        render();
+      });
+      foldHead.append(foldToggle);
+
+      if (!isDefaultRpSet && current.shellEnabled) {
+        const resetRpBtn = el('button', 'stm-reset-link', '恢复默认');
+        resetRpBtn.type = 'button';
+        resetRpBtn.addEventListener('click', () => {
+          updateStoreFromDialog({ rpTopbarRightIcons: [...DEFAULT_RP_TOPBAR_RIGHT_ICONS] });
+        });
+        foldHead.append(resetRpBtn);
+      }
+      foldWrap.append(foldHead);
+
+      if (rpBarFoldOpen) {
+        const foldBody = el('div', 'stm-native-bar-fold-body');
+        foldBody.append(
+          el(
+            'div',
+            'stm-native-bar-fold-hint',
+            '最右侧「设置中心」始终保留；按需勾选「扩展管理」或「界面主题」即可在伴侣顶栏 1 步直达，手机窄屏也可取消不常用的图标保持清爽。',
+          ),
+        );
+        const iconGrid = el('div', 'stm-native-icon-grid');
+        for (const itemSpec of RP_TOPBAR_ICON_ITEMS) {
+          const isVisible = visibleSet.has(itemSpec.id);
+          const pillBtn = el(
+            'button',
+            `stm-native-icon-pill${isVisible ? ' is-on' : ' is-off'}`,
+          );
+          pillBtn.type = 'button';
+          pillBtn.disabled = !current.shellEnabled;
+          pillBtn.setAttribute('aria-pressed', String(isVisible));
+          pillBtn.dataset.rpIconId = itemSpec.id;
+
+          const checkBox = el('span', `stm-bind-checkbox${isVisible ? ' is-checked' : ''}`);
+          if (isVisible) {
+            checkBox.innerHTML = svgMarkup('check');
+          }
+          pillBtn.append(
+            checkBox,
+            createIconNode(doc, itemSpec.icon, 'stm-inline-svg'),
+            el('span', 'stm-native-icon-pill-label', itemSpec.label),
+          );
+          pillBtn.addEventListener('click', () => {
+            if (!current.shellEnabled) return;
+            const curVisible = new Set(
+              Array.isArray(store.get().rpTopbarRightIcons)
+                ? store.get().rpTopbarRightIcons
+                : DEFAULT_RP_TOPBAR_RIGHT_ICONS,
+            );
+            if (curVisible.has(itemSpec.id)) {
+              curVisible.delete(itemSpec.id);
+            } else {
+              curVisible.add(itemSpec.id);
+            }
+            const ordered = RP_TOPBAR_ICON_ITEMS.filter(spec => curVisible.has(spec.id)).map(
+              spec => spec.id,
+            );
+            updateStoreFromDialog({ rpTopbarRightIcons: ordered });
           });
           iconGrid.append(pillBtn);
         }

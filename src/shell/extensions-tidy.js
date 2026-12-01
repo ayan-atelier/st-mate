@@ -6,8 +6,8 @@
  * 3. 严禁使用 display:contents 与 subtree:true 深度监听（彻底杜绝 iOS TauriTavern 多插件重排闪退），关闭开关时 100% 归位原始 DOM。
  */
 
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.40';
-import { closeAllNativeDrawers } from './host-actions.js?v=0.9.40';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.41';
+import { closeAllNativeDrawers } from './host-actions.js?v=0.9.41';
 
 export const LOW_FREQ_BUILTIN_CONTAINER_IDS = Object.freeze([
   'vectors_container',
@@ -255,8 +255,8 @@ export function createExtensionsTidy({
   store,
   stmVersion = '0.8.4',
   onOpenSettings,
+  onOpenVersion,
   onToggleShell,
-  onSwitchTopbarMode,
 } = {}) {
   let heroCardEl = null;
   let lowFreqDrawerEl = null;
@@ -346,24 +346,21 @@ export function createExtensionsTidy({
     const chipEl = heroCardEl._statusChip || heroCardEl.querySelector?.('.stm-ext-hero-chip');
     const modeBtn = heroCardEl._subActionBtn || heroCardEl.querySelector?.('.stm-ext-hero-mode-btn');
     if (chipEl) {
-      const modeText = !s.shellEnabled
+      const statusText = !s.shellEnabled
         ? '已挂起（原生态）'
-        : s.topbarMode === 'native'
-          ? '原版顶栏运行中'
-          : '伴侣顶栏运行中';
-      if (chipEl.textContent !== `v${stmVersion} · ${modeText}`) {
-        chipEl.textContent = `v${stmVersion} · ${modeText}`;
+        : s.modules?.turbo !== false
+          ? '流畅渲染优化中'
+          : '伴侣运行中';
+      if (chipEl.textContent !== `v${stmVersion} · ${statusText}`) {
+        chipEl.textContent = `v${stmVersion} · ${statusText}`;
       }
     }
     if (modeBtn) {
-      let nextText = '切原版顶栏';
-      let nextTitle = '保留酒馆美化主题的原版胶囊顶栏，同时继续使用伴侣各大工作台';
+      let nextText = '检查更新';
+      let nextTitle = '打开版本与更新页，手动检查新版或回退历史版本';
       if (!s.shellEnabled) {
         nextText = '恢复伴侣界面';
-        nextTitle = '一键恢复 ST伴侣全部勾选模块';
-      } else if (s.topbarMode === 'native') {
-        nextText = '切伴侣顶栏';
-        nextTitle = '切换为 ST伴侣极简沉浸顶栏';
+        nextTitle = '一键恢复 SillyTavern 伴侣全部勾选模块';
       }
       if (modeBtn.textContent !== nextText) modeBtn.textContent = nextText;
       if (modeBtn.title !== nextTitle) modeBtn.title = nextTitle;
@@ -408,18 +405,18 @@ export function createExtensionsTidy({
         if (!s.shellEnabled) {
           void onToggleShell?.(true);
         } else {
-          const nextMode = s.topbarMode === 'native' ? 'rp' : 'native';
-          if (typeof onSwitchTopbarMode === 'function') {
-            onSwitchTopbarMode(nextMode);
+          closeAllNativeDrawers();
+          if (typeof onOpenVersion === 'function') {
+            onOpenVersion();
           } else {
-            store.update({ topbarMode: nextMode });
+            onOpenSettings?.('version');
           }
         }
       });
 
       const openBtn = el(doc, 'button', 'stm-ext-hero-open-btn', '');
       openBtn.type = 'button';
-      openBtn.innerHTML = `<span class="stm-inline-svg" aria-hidden="true">${svgMarkup('settings')}</span><span>打开设置中心</span>`;
+      openBtn.innerHTML = `<span class="stm-inline-svg" aria-hidden="true">${svgMarkup('settings')}</span><span>设置中心</span>`;
       openBtn.addEventListener('click', evt => {
         evt.preventDefault();
         evt.stopPropagation();

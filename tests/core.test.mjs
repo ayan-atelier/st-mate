@@ -6506,12 +6506,16 @@ test('v0.7.8: 原版顶栏模式 (T键变Aa/齿轮保原版/角色页回书架) 
       onToggleShell: () => {},
     });
 
+    let versionOpenedCount = 0;
     const extTidy = createExtensionsTidy({
       root: { document: doc },
       store,
       stmVersion: '0.7.10',
-      onOpenSettings: () => settingsDialog.open(),
-      onSwitchTopbarMode: nextMode => store.update({ topbarMode: nextMode }),
+      onOpenSettings: tabId => settingsDialog.open(tabId),
+      onOpenVersion: () => {
+        versionOpenedCount += 1;
+        settingsDialog.open('version');
+      },
     });
 
     const chatVision = createChatVision({
@@ -6616,10 +6620,20 @@ test('v0.7.8: 原版顶栏模式 (T键变Aa/齿轮保原版/角色页回书架) 
     );
     assert.equal(lowFreqBody.contains(extrasRow), true, 'Extras API 持久留在低频收纳夹内绝不回流');
 
-    // 点击横幅上的「切原版顶栏」快捷钮 -> 直接切入 native 原版顶栏模式！
+    // 验证横幅状态胶囊反映「流畅渲染优化中」、副按钮为「检查更新」直达版本页、主按钮精简为「设置中心」
+    const heroChip = heroCard.querySelector('.stm-ext-hero-chip');
+    assert.equal(heroChip.textContent, 'v0.7.10 · 流畅渲染优化中');
     const heroModeBtn = heroCard.querySelector('.stm-ext-hero-mode-btn');
+    assert.equal(heroModeBtn.textContent, '检查更新');
+    const heroOpenBtn = heroCard.querySelector('.stm-ext-hero-open-btn');
+    assert.ok(heroOpenBtn.innerHTML.includes('设置中心') && !heroOpenBtn.innerHTML.includes('打开设置中心'));
     heroModeBtn.click();
-    assert.equal(store.get().topbarMode, 'native', '横幅快捷钮可一键切为原版顶栏模式');
+    assert.equal(versionOpenedCount, 1, '点击横幅「检查更新」应直达版本与更新子页');
+    settingsDialog.close();
+    store.update({ modules: { turbo: false } });
+    extTidy.refreshHeroStatus();
+    assert.equal(heroChip.textContent, 'v0.7.10 · 伴侣运行中');
+    store.update({ modules: { turbo: true }, topbarMode: 'native' });
 
     // === 验证 B：原版顶栏模式 (topbarMode === 'native') 图标接管映射 ===
     topbar.refresh();
@@ -16455,5 +16469,580 @@ test('v0.9.40 fixes: fullscreen modal keeps parent dock open & no auto-keyboard,
     dock.destroy();
   } finally {
     globalThis.document = prevDoc;
+  }
+});
+
+test('float-capsule same-origin floating iframe orbs (BiFang / YanHuo): 扫描/排除/一键收纳/点选收纳/拖入收纳与面板展开自动显隐护盾', async () => {
+  const {
+    createFloatCapsule,
+    discoverWildFloatingWidgets,
+    isIframeExpandedAsPanel,
+  } = await import('../src/shell/float-capsule.js');
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevComputed = globalThis.getComputedStyle;
+  const prevPtr = globalThis.PointerEvent;
+  const prevMouse = globalThis.MouseEvent;
+
+  const { doc } = createMiniDomHarness();
+  globalThis.document = doc;
+
+  class FakePointerEvent {
+    constructor(type, init = {}) {
+      this.type = type;
+      Object.assign(this, init);
+    }
+    preventDefault() {
+      this.defaultPrevented = true;
+    }
+    stopPropagation() {
+      this.propagationStopped = true;
+    }
+    stopImmediatePropagation() {
+      this.immediateStopped = true;
+    }
+  }
+  class FakeMouseEvent {
+    constructor(type, init = {}) {
+      this.type = type;
+      Object.assign(this, init);
+    }
+  }
+
+  const mutationRegistry = [];
+  class FakeMutationObserver {
+    constructor(cb) {
+      this._cb = cb;
+      this._target = null;
+      this._active = false;
+    }
+    observe(target) {
+      this._target = target;
+      this._active = true;
+      mutationRegistry.push(this);
+    }
+    disconnect() {
+      this._active = false;
+    }
+    trigger(records = []) {
+      if (this._active) this._cb(records);
+    }
+  }
+  const notifyStyleMutation = target => {
+    for (const obs of mutationRegistry) {
+      if (obs._active && obs._target === target) {
+        obs.trigger([{ type: 'attributes', attributeName: 'style', target }]);
+      }
+    }
+  };
+
+  const win = {
+    innerWidth: 393,
+    innerHeight: 820,
+    document: doc,
+    PointerEvent: FakePointerEvent,
+    MouseEvent: FakeMouseEvent,
+    MutationObserver: FakeMutationObserver,
+    getComputedStyle(node) {
+      return {
+        display: node?.style?.display || 'block',
+        visibility: node?.style?.visibility || 'visible',
+        opacity: node?.style?.opacity ?? '1',
+        position: node?.style?.position || 'static',
+        pointerEvents: node?.style?.pointerEvents || 'auto',
+      };
+    },
+    requestAnimationFrame: fn => setTimeout(fn, 0),
+    cancelAnimationFrame: id => clearTimeout(id),
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  globalThis.window = win;
+  globalThis.getComputedStyle = win.getComputedStyle;
+  globalThis.PointerEvent = FakePointerEvent;
+  globalThis.MouseEvent = FakeMouseEvent;
+
+  const makeMockIframeWin = innerDoc => {
+    const listeners = new Map();
+    const iWin = {
+      document: innerDoc,
+      PointerEvent: FakePointerEvent,
+      MouseEvent: FakeMouseEvent,
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        listeners.get(type).add(fn);
+      },
+      removeEventListener(type, fn) {
+        listeners.get(type)?.delete(fn);
+      },
+      dispatchEvent(evt) {
+        for (const fn of Array.from(listeners.get(evt.type) || [])) {
+          fn(evt);
+        }
+      },
+    };
+    innerDoc.defaultView = iWin;
+    return iWin;
+  };
+
+  try {
+    const chatEl = doc.createElement('div');
+    chatEl.id = 'chat';
+    // 1. 排除项：#chat 内部的状态栏 iframe 绝不可被误扫
+    const chatStatusFrame = doc.createElement('iframe');
+    chatStatusFrame.style.position = 'fixed';
+    chatStatusFrame.style.width = '44px';
+    chatStatusFrame.style.height = '44px';
+    chatStatusFrame.offsetWidth = 44;
+    chatStatusFrame.offsetHeight = 44;
+    const chatInner = createMiniDomHarness().doc;
+    chatInner.body.append(chatInner.createElement('button'));
+    chatStatusFrame.contentDocument = chatInner;
+    chatEl.append(chatStatusFrame);
+    doc.body.append(chatEl);
+
+    // 2. 排除项：跨域 iframe（访问 contentDocument 抛异常）
+    const crossOriginFrame = doc.createElement('iframe');
+    crossOriginFrame.style.position = 'fixed';
+    crossOriginFrame.style.width = '48px';
+    crossOriginFrame.style.height = '48px';
+    crossOriginFrame.offsetWidth = 48;
+    crossOriginFrame.offsetHeight = 48;
+    Object.defineProperty(crossOriginFrame, 'contentDocument', {
+      get() {
+        throw new Error('SecurityError');
+      },
+    });
+    doc.body.append(crossOriginFrame);
+
+    // 3. 排除项：酒馆助手隐藏后台 0x0 脚本运行器 iframe + 彼方/烟火临时状态条/toast
+    const hiddenRunnerFrame = doc.createElement('iframe');
+    hiddenRunnerFrame.style.position = 'fixed';
+    hiddenRunnerFrame.style.width = '0px';
+    hiddenRunnerFrame.style.height = '0px';
+    hiddenRunnerFrame.offsetWidth = 0;
+    hiddenRunnerFrame.offsetHeight = 0;
+    doc.body.append(hiddenRunnerFrame);
+
+    const bfStatusPill = doc.createElement('div');
+    bfStatusPill.id = 'bf-panel-status';
+    bfStatusPill.style.position = 'fixed';
+    bfStatusPill.style.width = '220px';
+    bfStatusPill.style.height = '40px';
+    bfStatusPill.offsetWidth = 220;
+    bfStatusPill.offsetHeight = 40;
+    doc.body.append(bfStatusPill);
+
+    // 4. 真实模拟「彼方」同源悬浮 iframe（关闭态 46x58，打开态扩满视口 393x820 且窄屏隐藏 .bf-orb）
+    const bfFrame = doc.createElement('iframe');
+    bfFrame.setAttribute('script_id', '1e1f30fa-24f3-431d-bd22-ef1c75e0b87f');
+    bfFrame.style.position = 'fixed';
+    bfFrame.style.left = '330px';
+    bfFrame.style.top = '640px';
+    bfFrame.style.width = '46px';
+    bfFrame.style.height = '58px';
+    bfFrame.style.pointerEvents = 'auto';
+    bfFrame.offsetWidth = 46;
+    bfFrame.offsetHeight = 58;
+    bfFrame.getBoundingClientRect = () => ({
+      left: parseFloat(bfFrame.style.left) || 0,
+      top: parseFloat(bfFrame.style.top) || 0,
+      width: bfFrame.dataset.stmClutterHidden === '1' ? 0 : bfFrame.offsetWidth,
+      height: bfFrame.dataset.stmClutterHidden === '1' ? 0 : bfFrame.offsetHeight,
+    });
+    const bfInnerDoc = createMiniDomHarness().doc;
+    const bfInnerWin = makeMockIframeWin(bfInnerDoc);
+    const bfRoot = bfInnerDoc.createElement('div');
+    bfRoot.className = 'bf-root';
+    const bfOrb = bfInnerDoc.createElement('div');
+    bfOrb.className = 'bf-orb';
+    bfOrb.setAttribute('role', 'button');
+    bfOrb.setAttribute('tabindex', '0');
+    bfOrb.setAttribute('title', '打开彼方');
+    bfOrb.setAttribute('aria-label', '打开彼方');
+    bfOrb.ownerDocument = bfInnerDoc;
+    let bfOpen = false;
+    let bfToggleCount = 0;
+    const setBfOpen = nextOpen => {
+      bfOpen = nextOpen;
+      if (bfOpen) {
+        bfFrame.style.left = '0px';
+        bfFrame.style.top = '0px';
+        bfFrame.style.width = '393px';
+        bfFrame.style.height = '820px';
+        bfFrame.offsetWidth = 393;
+        bfFrame.offsetHeight = 820;
+        bfOrb.style.display = 'none';
+        bfOrb.setAttribute('title', '收起彼方');
+      } else {
+        bfFrame.style.left = '330px';
+        bfFrame.style.top = '640px';
+        bfFrame.style.width = '46px';
+        bfFrame.style.height = '58px';
+        bfFrame.offsetWidth = 46;
+        bfFrame.offsetHeight = 58;
+        bfOrb.style.display = '';
+        bfOrb.setAttribute('title', '打开彼方');
+      }
+      notifyStyleMutation(bfFrame);
+    };
+    bfOrb.addEventListener('click', () => {
+      bfToggleCount += 1;
+      setBfOpen(!bfOpen);
+    });
+    bfRoot.append(bfOrb);
+    bfInnerDoc.body.append(bfRoot);
+    bfFrame.contentDocument = bfInnerDoc;
+    bfFrame.contentWindow = bfInnerWin;
+    doc.body.append(bfFrame);
+
+    // 5. 真实模拟「烟火」同源悬浮 iframe（关闭态 40x40，打开态 380x620 非模态浮动简报）
+    const yhFrame = doc.createElement('iframe');
+    yhFrame.setAttribute('script_id', '519624d2-1aa6-4ac9-a675-43c9b7d929c3');
+    yhFrame.style.position = 'fixed';
+    yhFrame.style.left = '270px';
+    yhFrame.style.top = '640px';
+    yhFrame.style.width = '40px';
+    yhFrame.style.height = '40px';
+    yhFrame.style.pointerEvents = 'auto';
+    yhFrame.offsetWidth = 40;
+    yhFrame.offsetHeight = 40;
+    yhFrame.getBoundingClientRect = () => ({
+      left: parseFloat(yhFrame.style.left) || 0,
+      top: parseFloat(yhFrame.style.top) || 0,
+      width: yhFrame.dataset.stmClutterHidden === '1' ? 0 : yhFrame.offsetWidth,
+      height: yhFrame.dataset.stmClutterHidden === '1' ? 0 : yhFrame.offsetHeight,
+    });
+    const yhInnerDoc = createMiniDomHarness().doc;
+    const yhInnerWin = makeMockIframeWin(yhInnerDoc);
+    const yhRoot = yhInnerDoc.createElement('div');
+    yhRoot.className = 'yh-root';
+    const yhOrb = yhInnerDoc.createElement('button');
+    yhOrb.className = 'yh-orb';
+    yhOrb.setAttribute('title', '烟火 · 世界运转');
+    yhOrb.ownerDocument = yhInnerDoc;
+    let yhOpen = false;
+    let yhToggleCount = 0;
+    const setYhOpen = nextOpen => {
+      yhOpen = nextOpen;
+      if (yhOpen) {
+        yhFrame.style.width = '380px';
+        yhFrame.style.height = '620px';
+        yhFrame.offsetWidth = 380;
+        yhFrame.offsetHeight = 620;
+      } else {
+        yhFrame.style.width = '40px';
+        yhFrame.style.height = '40px';
+        yhFrame.offsetWidth = 40;
+        yhFrame.offsetHeight = 40;
+      }
+      notifyStyleMutation(yhFrame);
+    };
+    yhOrb.addEventListener('click', () => {
+      yhToggleCount += 1;
+      setYhOpen(!yhOpen);
+    });
+    yhRoot.append(yhOrb);
+    yhInnerDoc.body.append(yhRoot);
+    yhFrame.contentDocument = yhInnerDoc;
+    yhFrame.contentWindow = yhInnerWin;
+    doc.body.append(yhFrame);
+
+    // 验证自动扫描精准发现彼方与烟火，且严格过滤 #chat iframe / 跨域 / 0x0 / bf-panel-status
+    const found = discoverWildFloatingWidgets(doc, win);
+    assert.equal(found.length, 2, '应仅扫描出彼方与烟火 2 枚合法同源悬浮脚本 iframe');
+    assert.ok(
+      found.some(f => f.key === 'iframe:script:1e1f30fa-24f3-431d-bd22-ef1c75e0b87f::div.bf-orb'),
+      '彼方应生成稳定的 script_id + orb 指纹键',
+    );
+    assert.ok(
+      found.some(f => f.key === 'iframe:script:519624d2-1aa6-4ac9-a675-43c9b7d929c3::button.yh-orb'),
+      '烟火应生成稳定的 script_id + orb 指纹键',
+    );
+    assert.equal(isIframeExpandedAsPanel(bfFrame, win), false);
+
+    const ctx = {
+      characterId: 0,
+      characters: [{ name: '测试角色', avatar: 'script.png' }],
+      extensionSettings: {
+        st_mate: {
+          shellEnabled: true,
+          floatCapsuleEnabled: true,
+        },
+      },
+      saveSettingsDebounced() {},
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+
+    const capsule = createFloatCapsule({
+      root: win,
+      getContext: () => ctx,
+      store,
+      isHomeCloaked: () => false,
+    });
+    capsule.refresh();
+
+    const capNode = doc.getElementById('stm-float-capsule');
+    capNode.getBoundingClientRect = () => ({ left: 350, top: 450, right: 386, bottom: 550, width: 36, height: 100 });
+    const bagBtn = capNode.querySelector('.stm-float-bag');
+    assert.equal(bagBtn.hidden, false, '存在脚本悬浮球时应显示中间收纳球');
+    bagBtn.click();
+
+    // A. 收纳仓一键吸纳「彼方」（自动规范标题为「彼方」）
+    const absorbBtns = capNode.querySelectorAll('.stm-float-absorb-btn');
+    const bfAbsorb = absorbBtns.find(b => b.querySelector('.stm-float-item-label')?.textContent === '彼方');
+    const yhAbsorb = absorbBtns.find(b => b.querySelector('.stm-float-item-label')?.textContent === '烟火 · 世界运转');
+    assert.ok(bfAbsorb, '收纳仓应列出规范名称「彼方」');
+    assert.ok(yhAbsorb, '收纳仓应列出「烟火 · 世界运转」');
+
+    bfAbsorb.click();
+    assert.equal(bfFrame.dataset.stmClutterHidden, '1', '彼方 iframe 收纳后应被标记隐藏');
+    assert.equal(bfFrame.style.left, '330px', '收纳绝不篡改脚本原坐标');
+
+    // B. 点选收纳直接轻点「烟火」iframe 内部悬浮球：捕获拦下不误开，立即收进收纳仓
+    const pickBtn = capNode.querySelector('.stm-float-pick-btn');
+    pickBtn.click();
+    assert.equal(capsule.isPickMode(), true);
+    const pickEvt = new FakePointerEvent('pointerdown', { button: 0, clientX: 20, clientY: 20, target: yhOrb });
+    yhInnerDoc.dispatchEvent(pickEvt);
+    assert.equal(pickEvt.defaultPrevented, true, '点选态应捕获拦下 iframe 内 pointerdown');
+    assert.equal(yhToggleCount, 0, '点选收纳绝不误触发打开烟火面板');
+    assert.equal(capsule.isPickMode(), false, '点选成功后自动退出点选模式');
+    assert.equal(yhFrame.dataset.stmClutterHidden, '1', '烟火 iframe 点选收纳后立即隐藏');
+
+    // C. 从收纳仓点击「彼方」打开面板 -> 展开至 393x820 后保持显示，关闭缩回 46x58 后自动重新收起！
+    bagBtn.click();
+    const bfTuckedBtn = capNode
+      .querySelectorAll('.stm-float-pop-item')
+      .find(b => b.querySelector('.stm-float-item-label')?.textContent === '彼方');
+    assert.ok(bfTuckedBtn, '已收纳列表应包含「彼方」');
+    bfTuckedBtn.click();
+    await new Promise(r => setTimeout(r, 20));
+    assert.equal(bfToggleCount, 1, '点击收纳项应穿透 iframe 触发 .bf-orb 打开彼方');
+    assert.equal(bfOpen, true);
+    assert.equal(isIframeExpandedAsPanel(bfFrame, win), true);
+    assert.equal(bfFrame.dataset.stmClutterHidden, undefined, '彼方面板展开态绝不可被隐藏');
+
+    // 在彼方展开态点击酒馆正文区域，绝不可强行隐藏其展开中的 iframe
+    doc.dispatchEvent(new FakePointerEvent('pointerdown', { button: 0, target: chatEl }));
+    assert.equal(bfFrame.dataset.stmClutterHidden, undefined, '点击聊天区不应误关展开中的脚本 iframe 面板');
+
+    // 彼方展开态下仍保留在「已收纳」列表（即使移动端 .bf-orb 此时为 display:none）
+    bagBtn.click();
+    const bfStillListed = capNode
+      .querySelectorAll('.stm-float-pop-item')
+      .find(b => b.querySelector('.stm-float-item-label')?.textContent === '彼方');
+    assert.ok(bfStillListed, '彼方面板展开且窄屏隐藏 .bf-orb 时仍应稳留已收纳列表');
+
+    // 模拟用户点彼方面板内关闭按钮 -> iframe 缩回 46x58 -> MutationObserver 立即自动重新收纳隐藏！
+    setBfOpen(false);
+    assert.equal(bfFrame.dataset.stmClutterHidden, '1', '彼方关闭缩回球体尺寸后应自动重新隐藏进收纳仓');
+
+    // D. 模拟从外部途径（如脚本按钮 __bfOpenPanel）打开已收纳的彼方 -> 自动放行显示，关闭再自动收起
+    setBfOpen(true);
+    assert.equal(bfFrame.dataset.stmClutterHidden, undefined, '外部途径展开已收纳脚本面板时应自动取消隐藏');
+    setBfOpen(false);
+    assert.equal(bfFrame.dataset.stmClutterHidden, '1', '外部打开的面板关闭后应再次自动收起');
+
+    // E. 放出「烟火」回原位，再模拟直接拖动烟火 iframe 悬浮球到伴侣胶囊磁吸吞入收纳！
+    const yhChip = capNode
+      .querySelectorAll('.stm-float-tucked-chip')
+      .find(g => g.querySelector('.stm-float-item-label')?.textContent === '烟火 · 世界运转');
+    assert.ok(yhChip);
+    yhChip.querySelector('.stm-float-item-release').click();
+    assert.equal(yhFrame.dataset.stmClutterHidden, undefined, '点放出后烟火应立即还原显示');
+
+    // 模拟按住烟火 iframe 内悬浮球并拖至伴侣胶囊 (368, 500) 松手
+    yhInnerDoc.dispatchEvent(
+      new FakePointerEvent('pointerdown', { button: 0, pointerId: 7, clientX: 20, clientY: 20, target: yhOrb }),
+    );
+    yhFrame.style.left = '348px';
+    yhFrame.style.top = '480px';
+    yhInnerWin.dispatchEvent(
+      new FakePointerEvent('pointermove', { pointerId: 7, clientX: 20, clientY: 20 }),
+    );
+    assert.equal(capNode.classList.contains('is-drop-hover'), true, '拖动烟火悬浮球靠近胶囊时应亮起磁吸状态');
+    yhInnerWin.dispatchEvent(
+      new FakePointerEvent('pointerup', { pointerId: 7, clientX: 20, clientY: 20 }),
+    );
+    await new Promise(r => setTimeout(r, 20));
+    assert.equal(yhFrame.dataset.stmClutterHidden, '1', '将烟火悬浮球拖到胶囊上松手后应自动吞入收纳');
+
+    capsule.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.getComputedStyle = prevComputed;
+    globalThis.PointerEvent = prevPtr;
+    globalThis.MouseEvent = prevMouse;
+  }
+});
+
+test('rp topbar right-side icon customization: 默认极简 3+1，支持按需勾选「扩展管理 / 界面主题」1 步直达与窄屏减负恢复默认', async () => {
+  const { createTopbar } = await import('../src/shell/topbar.js');
+
+  // 1. schema 归一化：缺省返回默认 3 项，显式空数组保留，非法与重复 ID 自动清洗
+  assert.deepEqual(normalizeSettings({}).rpTopbarRightIcons, ['api', 'persona', 'reader']);
+  assert.deepEqual(normalizeSettings({ rpTopbarRightIcons: [] }).rpTopbarRightIcons, []);
+  assert.deepEqual(
+    normalizeSettings({ rpTopbarRightIcons: ['extensions', 'api', 'extensions', 'bad-id'] })
+      .rpTopbarRightIcons,
+    ['extensions', 'api'],
+  );
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const { doc, win } = createMiniDomHarness();
+  globalThis.document = doc;
+  globalThis.window = win;
+
+  try {
+    // 构造原生顶栏抽屉壳（扩展程序 + 界面主题）
+    const holder = doc.createElement('div');
+    holder.id = 'top-settings-holder';
+    const makeNativeDrawer = id => {
+      const drawer = doc.createElement('div');
+      drawer.id = id;
+      drawer.className = 'drawer';
+      const toggle = doc.createElement('div');
+      toggle.className = 'drawer-toggle';
+      const icon = doc.createElement('div');
+      icon.className = 'drawer-icon closedIcon';
+      toggle.append(icon);
+      const content = doc.createElement('div');
+      content.className = 'drawer-content closedDrawer';
+      toggle.addEventListener('click', () => {
+        const isOpen = content.classList.contains('openDrawer');
+        content.classList.toggle('openDrawer', !isOpen);
+        content.classList.toggle('closedDrawer', isOpen);
+        icon.classList.toggle('openIcon', !isOpen);
+        icon.classList.toggle('closedIcon', isOpen);
+      });
+      drawer.append(toggle, content);
+      holder.append(drawer);
+      return { drawer, content };
+    };
+    const extDrawer = makeNativeDrawer('extensions-settings-button');
+    const userDrawer = makeNativeDrawer('user-settings-button');
+    doc.body.append(holder);
+
+    const ctx = {
+      characterId: 0,
+      characters: [{ name: '测试角色', avatar: 'rp-bar.png' }],
+      extensionSettings: {
+        st_mate: {
+          shellEnabled: true,
+          topbarMode: 'rp',
+        },
+      },
+      saveSettingsDebounced() {},
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+
+    let settingsOpenedCount = 0;
+    const topbar = createTopbar({
+      getContext: () => ctx,
+      store,
+      moduleBridge: createModuleBridge({ root: win, getContext: () => ctx, store }),
+      onOpenSettings: () => {
+        settingsOpenedCount += 1;
+      },
+      onToggleCharWorldDock() {},
+      onTogglePresetDock() {},
+      onToggleApiDock() {},
+      onToggleReaderDock() {},
+      onNativeDrawerOpened() {},
+    });
+    topbar.refresh();
+
+    const barEl = doc.getElementById('stm-topbar');
+    const btnApi = barEl.querySelector('.stm-topbar-api-btn');
+    const btnPersona = barEl.querySelector('.stm-topbar-persona-btn');
+    const btnReader = barEl.querySelector('.stm-topbar-reader-btn');
+    const btnExt = barEl.querySelector('.stm-topbar-ext-btn');
+    const btnTheme = barEl.querySelector('.stm-topbar-theme-btn');
+    const btnSettings = barEl.querySelector('.stm-topbar-settings-btn');
+
+    // 默认极简态：API / 人设 / Aa / 设置中心显示，扩展管理与界面主题隐藏
+    assert.equal(btnApi.hidden, false);
+    assert.equal(btnPersona.hidden, false);
+    assert.equal(btnReader.hidden, false);
+    assert.equal(btnExt.hidden, true);
+    assert.equal(btnTheme.hidden, true);
+    assert.equal(btnSettings.hidden, false);
+
+    // 2. 设置中心展开「伴侣顶栏右侧图标设置」：勾选扩展管理、取消排版与背景，并可一键恢复默认
+    const dlg = createSettingsDialog({
+      getContext: () => ctx,
+      store,
+      moduleBridge: createModuleBridge({ root: win, getContext: () => ctx, store }),
+      onToggleShell() {},
+      onPreviewAtmosphere() {},
+    });
+    dlg.open('modules');
+    const dialogEl = doc.getElementById('stm-settings-dialog');
+    const rpFold = dialogEl.querySelector('.stm-rp-bar-fold');
+    assert.ok(rpFold, '伴侣顶栏模式下应显示对称的「伴侣顶栏右侧图标设置」折叠条');
+    const foldToggle = rpFold.querySelector('.stm-native-bar-fold-btn');
+    assert.ok(
+      foldToggle.querySelector('.stm-native-bar-fold-title')?.textContent?.includes('3/5'),
+      '默认应提示已选 3/5',
+    );
+    foldToggle.click();
+
+    const pills = dialogEl.querySelector('.stm-rp-bar-fold').querySelectorAll('.stm-native-icon-pill');
+    assert.equal(pills.length, 5, '应展示 5 枚可自选图标胶囊');
+    const extPill = pills.find(p => p.dataset.rpIconId === 'extensions');
+    const readerPill = pills.find(p => p.dataset.rpIconId === 'reader');
+    assert.ok(extPill && readerPill);
+    extPill.click();
+    dialogEl
+      .querySelector('.stm-rp-bar-fold')
+      .querySelectorAll('.stm-native-icon-pill')
+      .find(p => p.dataset.rpIconId === 'reader')
+      .click();
+
+    assert.deepEqual(store.get().rpTopbarRightIcons, ['api', 'persona', 'extensions']);
+    topbar.refresh();
+    assert.equal(btnExt.hidden, false, '勾选扩展管理后应立刻出现在伴侣顶栏右侧');
+    assert.equal(btnReader.hidden, true, '取消勾选排版与背景后应隐藏以给窄屏让位');
+
+    // 3. 1 步点开/收起原生扩展程序：高亮归属扩展按钮本身，不误高亮设置中心；此时点设置中心正常打开伴侣设置
+    btnExt.click();
+    topbar.refresh();
+    assert.equal(extDrawer.content.classList.contains('openDrawer'), true, '点伴侣顶栏扩展图标应 1 步展开原生扩展面板');
+    assert.equal(btnExt.classList.contains('is-active'), true, '扩展图标自身应亮起激活态');
+    assert.equal(btnSettings.classList.contains('is-active'), false, '扩展图标已常驻顶栏时，不应同时误高亮设置中心');
+
+    btnSettings.click();
+    assert.equal(settingsOpenedCount, 1, '扩展面板由独立按钮打开时，点设置中心应直达伴侣设置中心');
+    assert.equal(extDrawer.content.classList.contains('openDrawer'), false, '打开伴侣设置中心前自动收起原生扩展抽屉');
+
+    // 再次点击扩展图标打开 -> 再点一下收起
+    btnExt.click();
+    assert.equal(extDrawer.content.classList.contains('openDrawer'), true);
+    btnExt.click();
+    assert.equal(extDrawer.content.classList.contains('openDrawer'), false, '再次点击扩展图标应一键收起原生扩展抽屉');
+
+    // 4. 点「恢复默认」还原 3 项默认配置
+    const resetLink = dialogEl.querySelector('.stm-rp-bar-fold').querySelector('.stm-reset-link');
+    assert.ok(resetLink && resetLink.textContent === '恢复默认');
+    resetLink.click();
+    assert.deepEqual(store.get().rpTopbarRightIcons, ['api', 'persona', 'reader']);
+    topbar.refresh();
+    assert.equal(btnExt.hidden, true);
+    assert.equal(btnReader.hidden, false);
+
+    // 确认未使用未引用警告
+    assert.ok(userDrawer.drawer);
+
+    dlg.destroy();
+    topbar.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
   }
 });

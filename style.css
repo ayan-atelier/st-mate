@@ -2955,29 +2955,29 @@ body.stm-turbo-mobile .popup {
   appearance: none;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 7px 13px !important;
+  gap: 5px;
+  padding: 5px 11px !important;
   margin: 0 !important;
   border-radius: 999px !important;
-  border: 1px solid color-mix(in srgb, var(--stm-accent) 62%, var(--stm-border)) !important;
-  background: color-mix(in srgb, var(--stm-accent) 22%, var(--stm-card-bg)) !important;
+  border: 1px solid color-mix(in srgb, var(--stm-accent) 42%, var(--stm-border)) !important;
+  background: color-mix(in srgb, var(--stm-accent) 12%, transparent) !important;
   color: var(--stm-ink) !important;
-  font-size: 12.5px;
-  font-weight: 600;
-  line-height: 1.2;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.25;
   cursor: pointer;
   white-space: nowrap;
-  transition: filter 0.15s ease, border-color 0.15s ease;
+  transition: filter 0.15s ease, border-color 0.15s ease, background 0.15s ease;
 }
 
 .stm-ext-hero-open-btn:hover {
-  filter: brightness(1.08);
-  border-color: var(--stm-accent) !important;
+  background: color-mix(in srgb, var(--stm-accent) 18%, transparent) !important;
+  border-color: color-mix(in srgb, var(--stm-accent) 68%, var(--stm-border)) !important;
 }
 
 .stm-ext-hero-open-btn .stm-inline-svg svg {
-  width: 14px;
-  height: 14px;
+  width: 13px;
+  height: 13px;
 }
 
 .extensions_block.stm-ext-tidied > #extensions_settings {
@@ -3208,6 +3208,77 @@ body.stm-shell-active #nonQRFormItems:has(> .stm-send-image-btn:not([hidden])) #
 
   .stm-input {
     font-size: 16px;
+  }
+
+  .stm-ext-hero-card {
+    padding: 8px 11px;
+    gap: 6px 10px;
+    margin: 4px 0 8px !important;
+    border-radius: 10px;
+  }
+
+  .stm-ext-hero-main {
+    gap: 8px;
+    flex: 1 1 100%;
+  }
+
+  .stm-ext-hero-icon {
+    width: 26px;
+    height: 26px;
+    border-radius: 7px;
+  }
+
+  .stm-ext-hero-icon svg {
+    width: 14px;
+    height: 14px;
+  }
+
+  .stm-ext-hero-title-row {
+    flex-wrap: nowrap;
+    gap: 5px;
+    min-width: 0;
+  }
+
+  .stm-ext-hero-title {
+    font-size: 13px;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .stm-ext-hero-chip {
+    font-size: 10.5px;
+    padding: 1px 6px;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .stm-ext-hero-sub {
+    display: none;
+  }
+
+  .stm-ext-hero-actions {
+    width: 100%;
+    justify-content: flex-end;
+    gap: 6px;
+    margin-left: 0;
+  }
+
+  .stm-ext-hero-mode-btn {
+    padding: 4px 9px !important;
+    font-size: 11.5px;
+  }
+
+  .stm-ext-hero-open-btn {
+    padding: 4px 10px !important;
+    font-size: 11.5px;
+    gap: 4px;
+  }
+
+  .stm-ext-hero-open-btn .stm-inline-svg svg {
+    width: 13px;
+    height: 13px;
   }
 }
 

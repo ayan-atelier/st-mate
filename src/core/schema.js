@@ -24,6 +24,17 @@ export const NATIVE_TOPBAR_DRAWER_ITEMS = Object.freeze([
   { id: 'rightNavHolder', label: '角色管理', icon: 'idcard' },
 ]);
 const NATIVE_TOPBAR_DRAWER_ID_SET = new Set(NATIVE_TOPBAR_DRAWER_ITEMS.map(item => item.id));
+export const RP_TOPBAR_ICON_ITEMS = Object.freeze([
+  { id: 'api', label: 'API 连接', icon: 'plug', defaultVisible: true },
+  { id: 'persona', label: '人设管理', icon: 'user', defaultVisible: true },
+  { id: 'reader', label: '排版与背景', icon: 'typography', defaultVisible: true },
+  { id: 'extensions', label: '扩展管理', icon: 'grid', defaultVisible: false },
+  { id: 'userSettings', label: '界面主题', icon: 'palette', defaultVisible: false },
+]);
+export const DEFAULT_RP_TOPBAR_RIGHT_ICONS = Object.freeze(
+  RP_TOPBAR_ICON_ITEMS.filter(item => item.defaultVisible).map(item => item.id),
+);
+const RP_TOPBAR_ICON_ID_SET = new Set(RP_TOPBAR_ICON_ITEMS.map(item => item.id));
 export const TAP_SCOPES = Object.freeze(['all']);
 export const HOME_ENTRY_MODES = Object.freeze(['bookshelf-bar', 'floating']);
 export const DRAWER_BRIDGE_MODES = Object.freeze(['inline-switch', 'popover']);
@@ -118,6 +129,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   topbarMode: 'native',
   welcomeGuideDismissed: false,
   nativeTopbarHiddenIcons: Object.freeze([]), // 默认全部显示（含原生背景图图标），玩家可在原版顶栏下方按需勾选隐藏
+  rpTopbarRightIcons: DEFAULT_RP_TOPBAR_RIGHT_ICONS, // 伴侣顶栏右侧自选图标（默认保持 API / 人设 / 排版 3 项 + 最右侧固定设置中心；可按需勾选「扩展管理 / 界面主题」1 步直达）
   hideHomeComposer: true, // 默认开启：在角色书架首页隐藏酒馆原生底部输入栏，关闭即可在首页使用底部魔法棒与快捷指令
   chatImageButton: true,
   floorActionsBottom: true, // 默认开启：将每楼顶部「··· / 编辑」与长段编辑保存栏挪至楼层底部，并升级为手机看得懂的人话菜单
@@ -635,6 +647,16 @@ export function normalizeSettings(raw = {}) {
       ]
     : [];
 
+  const rpTopbarRightIcons = Array.isArray(src.rpTopbarRightIcons)
+    ? [
+        ...new Set(
+          src.rpTopbarRightIcons
+            .filter(id => typeof id === 'string' && RP_TOPBAR_ICON_ID_SET.has(id.trim()))
+            .map(id => id.trim()),
+        ),
+      ]
+    : [...DEFAULT_RP_TOPBAR_RIGHT_ICONS];
+
   const floatTuckedSelectors = {};
   if (
     src.floatTuckedSelectors &&
@@ -691,6 +713,7 @@ export function normalizeSettings(raw = {}) {
         : pickEnum(src.topbarMode, TOPBAR_MODES, DEFAULT_SETTINGS.topbarMode),
     welcomeGuideDismissed,
     nativeTopbarHiddenIcons,
+    rpTopbarRightIcons,
     hideHomeComposer: pickBool(src.hideHomeComposer, DEFAULT_SETTINGS.hideHomeComposer),
     chatImageButton: pickBool(src.chatImageButton, DEFAULT_SETTINGS.chatImageButton),
     floorActionsBottom: pickBool(src.floorActionsBottom, DEFAULT_SETTINGS.floorActionsBottom),

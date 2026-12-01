@@ -11,9 +11,9 @@
  *    - 页面上若有角色卡或外部脚本挂出的小型 position:fixed 野生悬浮球（如大梁邸报卷轴球、柏宝书、千千结、两三事等），按住它直接拖到伴侣圆球上松手即可「吞入收纳」（亦支持在收纳面板内一键吸纳或点选收纳，全局跨角色卡自动记忆，随时可点「放出」还原）。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.40';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.40';
-import { toastMessage } from './host-actions.js?v=0.9.40';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.41';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.41';
+import { toastMessage } from './host-actions.js?v=0.9.41';
 
 export const DEFAULT_STEP_FLOORS = 5;
 export const DOUBLE_TAP_WINDOW_MS = 750;
@@ -65,6 +65,7 @@ const CORE_RIGHT_SEND_IDS = new Set([
 
 const CORE_BODY_EXCLUDED_IDS = new Set([
   'sheld',
+  'chat',
   'top-bar',
   'top-settings-holder',
   'form_sheld',
@@ -120,6 +121,12 @@ const EXCLUDED_OVERLAY_SUBTREE_IDS = new Set([
   'sttts-panel',
   'pg-panel',
   'pg-confirm',
+  'bf-panel-dim',
+  'bf-panel-status',
+  'bf-toast-stack',
+  'bf-toast-anchor',
+  'yh-toast-stack',
+  'yh-toast-anchor',
 ]);
 
 const KNOWN_HOST_LABEL_MAP = Object.freeze({
@@ -188,7 +195,14 @@ function isNodeInShadowDom(node, doc) {
 function isExcludedOverlaySubtree(node) {
   if (!node?.tagName) return true;
   const id = String(node.id || '');
-  if (EXCLUDED_OVERLAY_SUBTREE_IDS.has(id)) return true;
+  if (
+    EXCLUDED_OVERLAY_SUBTREE_IDS.has(id) ||
+    id.endsWith('-toast-stack') ||
+    id.endsWith('-toast-anchor') ||
+    id.endsWith('-panel-dim')
+  ) {
+    return true;
+  }
   const role = String(node.getAttribute?.('role') || '').toLowerCase();
   if (role === 'dialog' || role === 'alertdialog') return true;
   if (String(node.getAttribute?.('aria-modal') || '').toLowerCase() === 'true') return true;
@@ -387,6 +401,205 @@ function findShadowPrimaryControl(node) {
   return null;
 }
 
+function isFloatingIframeTag(node) {
+  return String(node?.tagName || '').toUpperCase() === 'IFRAME';
+}
+
+function getSameOriginIframeDoc(iframe) {
+  if (!isFloatingIframeTag(iframe)) return null;
+  try {
+    const innerDoc = iframe.contentDocument || iframe.contentWindow?.document || null;
+    if (!innerDoc?.body) return null;
+    return innerDoc;
+  } catch {
+    // 跨域 iframe 严禁访问或收纳
+    return null;
+  }
+}
+
+function parseCssLengthPx(rawVal, vpAxis) {
+  const s = String(rawVal || '').trim().toLowerCase();
+  if (!s || s === 'auto' || s === 'none') return 0;
+  const num = parseFloat(s);
+  if (!Number.isFinite(num) || num <= 0) return 0;
+  if (s.endsWith('%') || s.endsWith('vw') || s.endsWith('vh') || s.endsWith('dvw') || s.endsWith('dvh')) {
+    return (num / 100) * vpAxis;
+  }
+  return num;
+}
+
+function readIframeBoxMetrics(iframe, root = globalThis) {
+  const vpW = Math.max(320, Number(root?.visualViewport?.width || root?.innerWidth || 1200));
+  const vpH = Math.max(480, Number(root?.visualViewport?.height || root?.innerHeight || 800));
+  const declaredW = parseCssLengthPx(iframe?.style?.width, vpW);
+  const declaredH = parseCssLengthPx(iframe?.style?.height, vpH);
+
+  let measuredW = Number(iframe?.offsetWidth) || 0;
+  let measuredH = Number(iframe?.offsetHeight) || 0;
+  if ((measuredW <= 0 || measuredH <= 0) && typeof iframe?.getBoundingClientRect === 'function') {
+    const r = iframe.getBoundingClientRect();
+    if (r && !(r.width === 680 && r.height === 800 && r.top === 0 && r.left === 0)) {
+      measuredW = Number(r.width) || 0;
+      measuredH = Number(r.height) || 0;
+    }
+  }
+
+  return {
+    w: measuredW > 0 ? measuredW : declaredW,
+    h: measuredH > 0 ? measuredH : declaredH,
+    declaredW,
+    declaredH,
+  };
+}
+
+/**
+ * 判断由脚本挂载的同源悬浮 iframe 当前是否已展开为独立大面板（如彼方 / 烟火点开后将同一 iframe 撑大为完整面板）。
+ * - 球体关闭态通常为 40x40 / 46x58（符合悬浮球几何上限），返回 false；
+ * - 面板展开态尺寸突破悬浮球几何上限，返回 true，此时收纳控制器绝不隐藏该 iframe，待用户关闭面板缩回球体后再自动收起。
+ */
+export function isIframeExpandedAsPanel(iframe, root = globalThis) {
+  if (!isFloatingIframeTag(iframe)) return false;
+  const { w, h, declaredW, declaredH } = readIframeBoxMetrics(iframe, root);
+  if (w >= 16 && h >= 16 && !isAcceptableFloatingGeometry(w, h, root)) {
+    return true;
+  }
+  if (
+    declaredW >= 16 &&
+    declaredH >= 16 &&
+    !isAcceptableFloatingGeometry(declaredW, declaredH, root)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function isNodeInsideIframeDialog(node, body) {
+  let cur = node;
+  let guard = 0;
+  while (cur && cur !== body && guard < 16) {
+    guard += 1;
+    const role = String(cur.getAttribute?.('role') || '').toLowerCase();
+    if (role === 'dialog' || role === 'alertdialog') return true;
+    if (String(cur.getAttribute?.('aria-modal') || '').toLowerCase() === 'true') return true;
+    const cls = String(cur.className || '').toLowerCase();
+    if (/(?:^|\s|[-_])(?:panel|dialog|modal|drawer)(?:$|\s|[-_])/.test(cls)) {
+      return true;
+    }
+    cur = cur.parentNode || cur.parentElement || null;
+  }
+  return false;
+}
+
+function findIframePrimaryControl(iframe, { includeHidden = false } = {}) {
+  const innerDoc = getSameOriginIframeDoc(iframe);
+  if (!innerDoc?.body?.children || innerDoc.body.children.length === 0) return null;
+
+  const orbPattern = /(?:^|[-_\s])(?:orb|fab|ball|float|floating|launcher|toggle|trigger)(?:$|[-_\s])/i;
+
+  const collectControls = allowHidden => {
+    const out = [];
+    walkElements(
+      innerDoc.body,
+      sub => {
+        const tag = String(sub.tagName || '').toUpperCase();
+        if (IGNORED_TAG_NAMES.has(tag)) return false;
+        if (!allowHidden && isIntrinsicallyHidden(sub)) return false;
+        if (
+          isClickableControl(sub) ||
+          typeof sub.onclick === 'function' ||
+          sub.getAttribute?.('tabindex') !== null
+        ) {
+          out.push(sub);
+          return false;
+        }
+        return true;
+      },
+      { includeShadow: true },
+    );
+    return out;
+  };
+
+  const pickBest = list => {
+    if (!list.length) return null;
+    const outsideDialog = list.filter(c => !isNodeInsideIframeDialog(c, innerDoc.body));
+    const pool = outsideDialog.length > 0 ? outsideDialog : list;
+    const orbHit = pool.find(c => orbPattern.test(`${c.id || ''} ${c.className || ''}`));
+    if (orbHit) return orbHit;
+    const btnHit = pool.find(c => {
+      const tag = String(c.tagName || '').toUpperCase();
+      const role = String(c.getAttribute?.('role') || '').toLowerCase();
+      return tag === 'BUTTON' || role === 'button';
+    });
+    return btnHit || pool[0];
+  };
+
+  const visibleList = collectControls(false);
+  const visibleBest = pickBest(visibleList);
+  if (visibleBest && !isNodeInsideIframeDialog(visibleBest, innerDoc.body)) {
+    return visibleBest;
+  }
+
+  if (includeHidden) {
+    const allList = collectControls(true);
+    const hiddenOrb = pickBest(allList.filter(c => !isNodeInsideIframeDialog(c, innerDoc.body)));
+    if (hiddenOrb) return hiddenOrb;
+  }
+
+  if (visibleBest) return visibleBest;
+
+  // 兼容极简脚本把点击监听直接绑在普通 <div> 上且未标 role="button" / tabindex 的情况
+  const hasScriptMarker = Boolean(
+    iframe.getAttribute?.('script_id') || iframe.getAttribute?.('data-script-id'),
+  );
+  if (hasScriptMarker) {
+    for (const child of Array.from(innerDoc.body.children)) {
+      const tag = String(child?.tagName || '').toUpperCase();
+      if (!tag || IGNORED_TAG_NAMES.has(tag)) continue;
+      if (!includeHidden && isIntrinsicallyHidden(child)) continue;
+      return child;
+    }
+  }
+  return null;
+}
+
+function extractStableClasses(node) {
+  return String(node?.className || '')
+    .split(/\s+/)
+    .map(c => c.trim())
+    .filter(
+      c =>
+        c &&
+        !/dragging|open|active|hover|hidden|dark|light|mob|awake|focus|collapsed|expanded|visible|show|hide|^shape-|^dock-|^side-|^is-/i.test(
+          c,
+        ) &&
+        !c.startsWith('stm-'),
+    )
+    .sort()
+    .slice(0, 4)
+    .join('.');
+}
+
+function buildIframeInnerSignature(innerEl) {
+  if (!innerEl?.tagName) return '';
+  const innerId = String(innerEl.id || '').trim();
+  if (innerId && !/^\d{6,}$/.test(innerId)) {
+    return `id:${innerId.slice(0, 60)}`;
+  }
+  const tag = String(innerEl.tagName).toLowerCase();
+  const stableClasses = extractStableClasses(innerEl);
+  return stableClasses ? `${tag}.${stableClasses}` : tag;
+}
+
+function normalizeIframeDisplayLabel(raw) {
+  const clean = String(raw || '').replace(/\s+/g, ' ').trim();
+  if (!clean) return '';
+  const verbMatch = clean.match(/^(?:打开|收起|展开|关闭|切换)(.{2,16})$/);
+  if (verbMatch && verbMatch[1]) {
+    return verbMatch[1].trim();
+  }
+  return clean;
+}
+
 function isClickableControl(node) {
   if (!node?.tagName) return false;
   const tag = String(node.tagName).toUpperCase();
@@ -495,8 +708,13 @@ function buildClutterDescriptor(
   seq,
   { widgetKey = '', fallbackName = '卡片按钮', shadowHost = null, triggerEl = null } = {},
 ) {
+  const isIframe = isFloatingIframeTag(targetEl);
+  const iframeDoc = isIframe ? getSameOriginIframeDoc(targetEl) : null;
+  const iframePrimary = isIframe
+    ? triggerEl || findIframePrimaryControl(targetEl, { includeHidden: true })
+    : null;
   const shadowPrimary = targetEl?.shadowRoot ? findShadowPrimaryControl(targetEl) : null;
-  const labelSourceEl = triggerEl || shadowPrimary || targetEl;
+  const labelSourceEl = triggerEl || iframePrimary || shadowPrimary || targetEl;
   const hostId = String(shadowHost?.id || targetEl?.id || hideHostEl?.id || '').trim();
   const hostHint =
     KNOWN_HOST_LABEL_MAP[hostId] ||
@@ -504,12 +722,15 @@ function buildClutterDescriptor(
       shadowHost?.getAttribute?.('aria-label') ||
         shadowHost?.getAttribute?.('title') ||
         shadowHost?.title ||
+        iframeDoc?.title ||
         '',
     )
       .replace(/\s+/g, ' ')
       .trim();
-  const rawText = readCleanButtonText(labelSourceEl) || readCleanButtonText(targetEl);
-  const rawTitle = String(
+  const rawText = isIframe
+    ? readCleanButtonText(labelSourceEl)
+    : readCleanButtonText(labelSourceEl) || readCleanButtonText(targetEl);
+  const rawTitleUnnormalized = String(
     labelSourceEl?.getAttribute?.('title') ||
       labelSourceEl?.getAttribute?.('aria-label') ||
       labelSourceEl?.title ||
@@ -523,8 +744,14 @@ function buildClutterDescriptor(
   )
     .replace(/\s+/g, ' ')
     .trim();
+  const rawTitle = isIframe
+    ? normalizeIframeDisplayLabel(rawTitleUnnormalized)
+    : rawTitleUnnormalized;
   const graphemes = Array.from(rawText);
-  const hint = guessIconSemantic(labelSourceEl || targetEl, hostHint || fallbackName);
+  const hint = guessIconSemantic(
+    labelSourceEl || targetEl,
+    hostHint || (isIframe ? '脚本悬浮球' : fallbackName),
+  );
 
   let label = '';
   let glyphText = '';
@@ -541,7 +768,7 @@ function buildClutterDescriptor(
   }
 
   return {
-    id: `stm_clutter_${seq}_${String(targetEl.id || zone)}`,
+    id: `stm_clutter_${seq}_${String(targetEl.id || targetEl.getAttribute?.('script_id') || zone)}`,
     label,
     title: rawTitle || rawText || label,
     glyphText,
@@ -549,37 +776,54 @@ function buildClutterDescriptor(
     zone,
     widgetKey,
     targetEl,
-    triggerEl: triggerEl || shadowPrimary || null,
+    triggerEl: triggerEl || iframePrimary || shadowPrimary || null,
     hideHostEl: hideHostEl || targetEl,
     shadowHost: shadowHost || null,
+    isIframe,
   };
 }
 
 /**
- * 为外部野生 `position: fixed` 悬浮挂件（含 Shadow DOM 内部悬浮球与套壳普通球）生成稳定可持久化指纹键。
+ * 为外部野生 `position: fixed` 悬浮挂件（含 Shadow DOM 内部悬浮球、套壳普通球与同源脚本悬浮 iframe）生成稳定可持久化指纹键。
  */
 export function buildFloatingWidgetKey(node, { shadowHost = null } = {}) {
   if (!node?.tagName) return '';
+  if (isFloatingIframeTag(node)) {
+    const rawScriptId = String(
+      node.getAttribute?.('script_id') || node.getAttribute?.('data-script-id') || '',
+    ).trim();
+    const rawId = String(node.id || '').trim();
+    const innerControl = findIframePrimaryControl(node, { includeHidden: true });
+    const innerSig = innerControl ? buildIframeInnerSignature(innerControl) : '';
+    if (rawScriptId && !/^\d{6,}$/.test(rawScriptId)) {
+      return `iframe:script:${rawScriptId.slice(0, 100)}${innerSig ? `::${innerSig}` : ''}`.slice(
+        0,
+        210,
+      );
+    }
+    if (rawId && !/^\d{6,}$/.test(rawId)) {
+      return `iframe:id:${rawId.slice(0, 120)}${innerSig ? `::${innerSig}` : ''}`.slice(0, 210);
+    }
+    const frameName = String(
+      node.getAttribute?.('name') || node.getAttribute?.('title') || '',
+    )
+      .replace(/\s+/g, '')
+      .slice(0, 24);
+    const stableFrameClasses = extractStableClasses(node);
+    const frameSig = [stableFrameClasses, frameName].filter(Boolean).join('|');
+    if (frameSig || innerSig) {
+      return `iframe:sig:${frameSig}::${innerSig}`.slice(0, 210);
+    }
+    return '';
+  }
+
   const id = String(node.id || '').trim();
   let innerKey = '';
   if (id && !/^\d{6,}$/.test(id)) {
     innerKey = `id:${id.slice(0, 140)}`;
   } else {
     const tag = String(node.tagName).toLowerCase();
-    const stableClasses = String(node.className || '')
-      .split(/\s+/)
-      .map(c => c.trim())
-      .filter(
-        c =>
-          c &&
-          !/dragging|open|active|hover|hidden|dark|light|mob|awake|focus|collapsed|expanded|visible|show|hide|^shape-|^dock-|^side-|^is-/i.test(
-            c,
-          ) &&
-          !c.startsWith('stm-'),
-      )
-      .sort()
-      .slice(0, 4)
-      .join('.');
+    const stableClasses = extractStableClasses(node);
     const labelSig = String(
       node.getAttribute?.('aria-label') ||
         node.getAttribute?.('title') ||
@@ -606,7 +850,7 @@ export function buildFloatingWidgetKey(node, { shadowHost = null } = {}) {
 }
 
 /**
- * 检测某个 DOM 节点是否属于角色卡或第三方脚本挂载的野生悬浮球/横条胶囊挂件（支持 Shadow DOM 内部与套壳普通球）：
+ * 检测某个 DOM 节点是否属于角色卡或第三方脚本挂载的野生悬浮球/横条胶囊挂件（支持 Shadow DOM、套壳普通球与同源脚本悬浮 iframe）：
  * - 严格排除酒馆顶栏、底栏、抽屉、弹窗、通知栏与砚台自身控件；
  * - 支持标准球体/方块（<=148×148）、横条胶囊（<=340×76）与竖条胶囊（<=76×260），绝不误吞大面板或模态框！
  */
@@ -617,7 +861,13 @@ export function inspectWildFloatingCandidate(
 ) {
   if (!node?.tagName) return null;
   const tag = String(node.tagName).toUpperCase();
-  if (IGNORED_TAG_NAMES.has(tag) || tag === 'HEADER' || tag === 'NAV' || tag === 'FOOTER') {
+  const isIframe = tag === 'IFRAME';
+  if (
+    (!isIframe && IGNORED_TAG_NAMES.has(tag)) ||
+    tag === 'HEADER' ||
+    tag === 'NAV' ||
+    tag === 'FOOTER'
+  ) {
     return null;
   }
   const id = String(node.id || '');
@@ -662,6 +912,26 @@ export function inspectWildFloatingCandidate(
     computedPos === 'fixed' || (allowAbsoluteInFixedOverlay && computedPos === 'absolute');
   if (!posOk) return null;
 
+  if (isIframe) {
+    // 仅允许同源可读且内部已挂载真实交互控件的悬浮脚本 iframe（如酒馆助手 script_id 悬浮球：彼方 / 烟火等），
+    // 严格拒绝跨域嵌入框、空白占位框及已展开的模态大面板。
+    const innerDoc = getSameOriginIframeDoc(node);
+    if (!innerDoc?.body?.children || innerDoc.body.children.length === 0) {
+      return null;
+    }
+    if (!alreadyMarkedByUs) {
+      const { w: effW, h: effH } = readIframeBoxMetrics(node, root);
+      if (!isAcceptableFloatingGeometry(effW, effH, root)) {
+        return null;
+      }
+    }
+    const triggerEl = findIframePrimaryControl(node, { includeHidden: alreadyMarkedByUs });
+    if (!triggerEl) return null;
+    const key = buildFloatingWidgetKey(node);
+    if (!key) return null;
+    return { node, key, shadowHost: null, isIframe: true, triggerEl };
+  }
+
   if (!alreadyMarkedByUs) {
     const { w: effW, h: effH } = readEffectiveBoxSize(node);
     if (!isAcceptableFloatingGeometry(effW, effH, root)) {
@@ -679,7 +949,7 @@ export function inspectWildFloatingCandidate(
 }
 
 /**
- * 扫描页面上当前挂载的全部野生悬浮挂件（穿透开放 Shadow DOM 与浅层包裹容器，支持球体/方块/横条/竖条胶囊）。
+ * 扫描页面上当前挂载的全部野生悬浮挂件（穿透开放 Shadow DOM、浅层包裹容器与同源悬浮 iframe，支持球体/方块/横条/竖条胶囊）。
  */
 export function discoverWildFloatingWidgets(doc, root = globalThis) {
   if (!doc?.body?.children) return [];
@@ -693,7 +963,8 @@ export function discoverWildFloatingWidgets(doc, root = globalThis) {
     for (const child of Array.from(container.children)) {
       if (!child?.tagName || seenNodes.has(child)) continue;
       const tag = String(child.tagName).toUpperCase();
-      if (IGNORED_TAG_NAMES.has(tag)) continue;
+      const isIframe = tag === 'IFRAME';
+      if (!isIframe && IGNORED_TAG_NAMES.has(tag)) continue;
 
       const cid = String(child.id || '');
       if (CORE_BODY_EXCLUDED_IDS.has(cid) || isYantaiInternalNode(child)) {
@@ -715,6 +986,7 @@ export function discoverWildFloatingWidgets(doc, root = globalThis) {
         }
         continue;
       }
+      if (isIframe) continue;
 
       // 判断当前容器是否为透明穿透型 fixed 视口壳（如 React/Vue 的 fixed inset:0 pointer-events:none 挂载层）
       const childCs = readComputedStyleSafe(child, root);
@@ -752,7 +1024,8 @@ export function discoverWildFloatingWidgets(doc, root = globalThis) {
     for (const child of Array.from(doc.documentElement.children)) {
       if (!child?.tagName || seenNodes.has(child)) continue;
       const tag = String(child.tagName).toUpperCase();
-      if (tag === 'HEAD' || tag === 'BODY' || IGNORED_TAG_NAMES.has(tag)) continue;
+      const isIframe = tag === 'IFRAME';
+      if (tag === 'HEAD' || tag === 'BODY' || (!isIframe && IGNORED_TAG_NAMES.has(tag))) continue;
       const cid = String(child.id || '');
       if (CORE_BODY_EXCLUDED_IDS.has(cid) || isYantaiInternalNode(child)) continue;
       if (isExcludedOverlaySubtree(child)) continue;
@@ -766,6 +1039,7 @@ export function discoverWildFloatingWidgets(doc, root = globalThis) {
         }
         continue;
       }
+      if (isIframe) continue;
       if (child.shadowRoot?.children) {
         scanBranch(child.shadowRoot, 1, child, false);
       } else if (child.children?.length > 0 && !isIntrinsicallyHidden(child)) {
@@ -785,6 +1059,8 @@ export function discoverWildFloatingWidgets(doc, root = globalThis) {
         seenNodes.add(child);
         seenKeys.add(info.key);
         found.push(info);
+      } else if (isFloatingIframeTag(child)) {
+        continue;
       } else if (child.shadowRoot?.children) {
         scanBranch(child.shadowRoot, 1, child, false);
       } else if (child.children?.length > 0 && !isIntrinsicallyHidden(child)) {
@@ -1113,6 +1389,9 @@ export function createFloatCapsule({
   const tempOpenHostNodes = new Set();
   const shadowOrigDisplayMap = new WeakMap();
   const pickedWildMap = new Map();
+  const iframePanelObservers = new Map();
+  const iframeInteractCleanups = new Map();
+  const pendingIframeLoadSet = new WeakSet();
   let pickModeActive = false;
   let pickBannerEl = null;
   let pickSuppressUntil = 0;
@@ -1255,6 +1534,90 @@ export function createFloatCapsule({
       return { node: matchedNode, key: widgetKey, shadowHost: hostEl };
     }
 
+    if (widgetKey.startsWith('iframe:')) {
+      const collectTopIframes = () => {
+        const list = [];
+        const seen = new Set();
+        const pushFrom = container => {
+          if (!container?.children) return;
+          for (const child of Array.from(container.children)) {
+            if (!child?.tagName || seen.has(child)) continue;
+            if (isFloatingIframeTag(child)) {
+              seen.add(child);
+              list.push(child);
+            }
+          }
+        };
+        pushFrom(doc.body);
+        pushFrom(doc.documentElement);
+        const sheldNode = doc.getElementById?.('sheld');
+        if (sheldNode?.children) {
+          for (const child of Array.from(sheldNode.children)) {
+            if (!child?.tagName || seen.has(child)) continue;
+            const cid = String(child.id || '');
+            if (cid === 'chat' || cid === 'form_sheld') continue;
+            if (isFloatingIframeTag(child)) {
+              seen.add(child);
+              list.push(child);
+            }
+          }
+        }
+        return list;
+      };
+
+      const isSafeIframe = node => {
+        if (!isFloatingIframeTag(node) || node.isConnected === false) return false;
+        const cid = String(node.id || '');
+        if (
+          CORE_BODY_EXCLUDED_IDS.has(cid) ||
+          EXCLUDED_OVERLAY_SUBTREE_IDS.has(cid) ||
+          isYantaiInternalNode(node) ||
+          isExcludedOverlaySubtree(node)
+        ) {
+          return false;
+        }
+        if (node.dataset?.stmClutterHidden !== '1' && isIntrinsicallyHidden(node)) {
+          return false;
+        }
+        const innerDoc = getSameOriginIframeDoc(node);
+        if (!innerDoc?.body?.children || innerDoc.body.children.length === 0) return false;
+        return true;
+      };
+
+      let matchedIframe = null;
+      if (widgetKey.startsWith('iframe:script:')) {
+        const rest = widgetKey.slice('iframe:script:'.length);
+        const sepIdx = rest.indexOf('::');
+        const targetScriptId = sepIdx >= 0 ? rest.slice(0, sepIdx) : rest;
+        if (targetScriptId) {
+          const candidates = collectTopIframes().filter(frame => {
+            if (!isSafeIframe(frame)) return false;
+            const sid = String(
+              frame.getAttribute?.('script_id') || frame.getAttribute?.('data-script-id') || '',
+            ).trim();
+            return sid === targetScriptId;
+          });
+          matchedIframe =
+            candidates.find(f => buildFloatingWidgetKey(f) === widgetKey) ||
+            (candidates.length === 1 ? candidates[0] : null);
+        }
+      } else if (widgetKey.startsWith('iframe:id:')) {
+        const rest = widgetKey.slice('iframe:id:'.length);
+        const sepIdx = rest.indexOf('::');
+        const rawId = sepIdx >= 0 ? rest.slice(0, sepIdx) : rest;
+        const node = rawId ? doc.getElementById?.(rawId) : null;
+        if (isSafeIframe(node)) matchedIframe = node;
+      } else if (widgetKey.startsWith('iframe:sig:')) {
+        matchedIframe =
+          collectTopIframes().find(f => isSafeIframe(f) && buildFloatingWidgetKey(f) === widgetKey) ||
+          null;
+      }
+
+      if (!matchedIframe) return null;
+      const triggerEl = findIframePrimaryControl(matchedIframe, { includeHidden: true });
+      return { node: matchedIframe, key: widgetKey, shadowHost: null, isIframe: true, triggerEl };
+    }
+
     return null;
   }
 
@@ -1333,7 +1696,95 @@ export function createFloatCapsule({
     markedHiddenNodes.delete(node);
   }
 
+  function clearAllIframeObservers() {
+    for (const obs of iframePanelObservers.values()) {
+      obs?.disconnect?.();
+    }
+    iframePanelObservers.clear();
+    for (const entry of iframeInteractCleanups.values()) {
+      entry?.cleanup?.();
+    }
+    iframeInteractCleanups.clear();
+  }
+
+  function scheduleOneDelayedRescan(delayMs) {
+    const tid = setTimeout(() => {
+      const idx = delayedScanTimers.indexOf(tid);
+      if (idx >= 0) delayedScanTimers.splice(idx, 1);
+      if (isActiveInChat()) syncClutterNow();
+    }, delayMs);
+    delayedScanTimers.push(tid);
+  }
+
+  function watchPendingIframeLoad(iframe) {
+    if (!isFloatingIframeTag(iframe) || pendingIframeLoadSet.has(iframe)) return;
+    const cid = String(iframe.id || '');
+    if (CORE_BODY_EXCLUDED_IDS.has(cid) || isYantaiInternalNode(iframe)) return;
+    pendingIframeLoadSet.add(iframe);
+
+    const onLoad = () => {
+      iframe.removeEventListener?.('load', onLoad);
+      scheduleClutterScan();
+      scheduleOneDelayedRescan(350);
+      scheduleOneDelayedRescan(1200);
+    };
+    iframe.addEventListener?.('load', onLoad);
+    scheduleOneDelayedRescan(400);
+  }
+
+  function syncIframePanelVisibility(iframe) {
+    if (!isFloatingIframeTag(iframe) || iframe.isConnected === false) return;
+    if (!isActiveInChat() || bypassClutterHide) return;
+    if (iframe.dataset?.stmClicking === '1') return;
+
+    const doc = root?.document;
+    const tuckedKeys = getTuckedKeysSetForCurrentChat();
+    const storedKey = iframePanelObservers.get(iframe)?.widgetKey || buildFloatingWidgetKey(iframe);
+    if (!storedKey || !tuckedKeys.has(storedKey)) return;
+
+    if (isIframeExpandedAsPanel(iframe, root)) {
+      if (iframe.dataset?.stmClutterHidden === '1') {
+        unhideClutterNode(iframe);
+      }
+    } else if (iframe.dataset?.stmClutterHidden !== '1') {
+      hideClutterNode(iframe, doc);
+    }
+  }
+
+  function ensureIframePanelObserver(iframe, widgetKey) {
+    if (!isFloatingIframeTag(iframe)) return;
+    const existing = iframePanelObservers.get(iframe);
+    if (existing) {
+      if (widgetKey) existing.widgetKey = widgetKey;
+      return;
+    }
+    let observer = null;
+    if (typeof root?.MutationObserver === 'function') {
+      observer = new root.MutationObserver(() => {
+        syncIframePanelVisibility(iframe);
+      });
+      observer.observe(iframe, {
+        attributes: true,
+        attributeFilter: ['style', 'class'],
+      });
+    }
+    iframePanelObservers.set(iframe, {
+      widgetKey: widgetKey || '',
+      disconnect: () => observer?.disconnect?.(),
+    });
+  }
+
+  function pruneIframePanelObservers(activeTuckedIframes) {
+    for (const [iframe, entry] of Array.from(iframePanelObservers.entries())) {
+      if (!activeTuckedIframes.has(iframe) || iframe.isConnected === false) {
+        entry?.disconnect?.();
+        iframePanelObservers.delete(iframe);
+      }
+    }
+  }
+
   function clearAllClutterMarks() {
+    clearAllIframeObservers();
     for (const node of Array.from(markedHiddenNodes)) {
       unhideClutterNode(node);
       if (node.dataset) {
@@ -1428,6 +1879,198 @@ export function createFloatCapsule({
     boundsRaf = req(syncPositionAndBoundsNow);
   }
 
+  function handleWildDragMove(cx, cy, pointerId) {
+    if (!wildDragState) return;
+    if (
+      wildDragState.pointerId !== undefined &&
+      pointerId !== undefined &&
+      pointerId !== wildDragState.pointerId
+    ) {
+      return;
+    }
+    const nx = Number(cx) || 0;
+    const ny = Number(cy) || 0;
+    if (!wildDragState.moved && Math.hypot(nx - wildDragState.startX, ny - wildDragState.startY) >= 8) {
+      wildDragState.moved = true;
+      capsuleEl?.classList?.add?.('is-drop-ready');
+      syncClutterNow();
+      syncPositionAndBoundsNow();
+    }
+    if (!wildDragState.moved) return;
+
+    const near = isPointerNearCapsule(nx, ny);
+    if (near !== wildDragState.overCapsule) {
+      wildDragState.overCapsule = near;
+      capsuleEl?.classList?.toggle?.('is-drop-hover', near);
+    }
+  }
+
+  function completeWildDrag(cx, cy) {
+    if (!wildDragState) return;
+    const state = wildDragState;
+    wildDragState = null;
+    capsuleEl?.classList?.remove?.('is-drop-ready', 'is-drop-hover');
+
+    const nx = Number(cx) || 0;
+    const ny = Number(cy) || 0;
+    const droppedIn = state.moved && (state.overCapsule || isPointerNearCapsule(nx, ny));
+
+    if (droppedIn && state.key && isActiveInChat()) {
+      const desc = buildClutterDescriptor(state.node, state.node, 'wild', 9999, {
+        widgetKey: state.key,
+        fallbackName: '悬浮挂件',
+        shadowHost: state.shadowHost || null,
+        triggerEl: state.triggerEl || null,
+      });
+      addTuckedWidgetKey(state.key);
+      bypassClutterHide = false;
+      // 延后一个宏任务隐藏，确保原悬浮球自身的 pointerup 与防误点 click 正常收尾复位
+      setTimeout(() => {
+        syncClutterNow();
+        syncPositionAndBoundsNow();
+        toastMessage(`已收纳「${desc.label}」（点中间收纳球可随时打开或放出）`, 'success');
+      }, 0);
+    } else {
+      syncClutterNow();
+      syncPositionAndBoundsNow();
+    }
+  }
+
+  function mapIframePointToHost(iframe, evt) {
+    const lx = Number(evt?.clientX) || 0;
+    const ly = Number(evt?.clientY) || 0;
+    if (typeof iframe?.getBoundingClientRect === 'function') {
+      const r = iframe.getBoundingClientRect();
+      if (r && !(r.width === 680 && r.height === 800 && r.top === 0 && r.left === 0)) {
+        return { x: (Number(r.left) || 0) + lx, y: (Number(r.top) || 0) + ly };
+      }
+    }
+    return { x: lx, y: ly };
+  }
+
+  function syncUntuckedIframeInteractions(untuckedEntries) {
+    const activeFrames = new Set(untuckedEntries.map(e => e.node));
+    for (const [iframe, entry] of Array.from(iframeInteractCleanups.entries())) {
+      if (!activeFrames.has(iframe) || iframe.isConnected === false) {
+        entry?.cleanup?.();
+        iframeInteractCleanups.delete(iframe);
+      }
+    }
+
+    for (const entry of untuckedEntries) {
+      const iframe = entry.node;
+      const innerDoc = getSameOriginIframeDoc(iframe);
+      const innerWin = iframe.contentWindow || innerDoc?.defaultView || null;
+      if (!innerDoc) continue;
+
+      const existing = iframeInteractCleanups.get(iframe);
+      if (existing && existing.innerDoc === innerDoc) {
+        existing.key = entry.key;
+        existing.triggerEl = entry.triggerEl || null;
+        continue;
+      }
+      if (existing) {
+        existing.cleanup?.();
+        iframeInteractCleanups.delete(iframe);
+      }
+
+      const record = {
+        key: entry.key,
+        triggerEl: entry.triggerEl || null,
+        innerDoc,
+        cleanup: null,
+      };
+
+      const onInnerPointerDown = evt => {
+        if (!isActiveInChat()) return;
+        if (pickModeActive) {
+          evt.preventDefault?.();
+          evt.stopPropagation?.();
+          evt.stopImmediatePropagation?.();
+          pickSuppressUntil = Date.now() + 260;
+
+          const picked = {
+            node: iframe,
+            key: record.key || buildFloatingWidgetKey(iframe),
+            shadowHost: null,
+            isIframe: true,
+            triggerEl: record.triggerEl || findIframePrimaryControl(iframe, { includeHidden: true }),
+          };
+          if (picked.key) {
+            pickedWildMap.set(picked.key, picked);
+            const desc = buildClutterDescriptor(iframe, iframe, 'wild', 9998, {
+              widgetKey: picked.key,
+              fallbackName: '脚本悬浮球',
+              triggerEl: picked.triggerEl,
+            });
+            addTuckedWidgetKey(picked.key);
+            bypassClutterHide = false;
+            stopPickMode();
+            syncPositionAndBoundsNow();
+            toastMessage(`已点选收纳「${desc.label}」（点中间收纳球可随时打开或放出）`, 'success');
+          }
+          return;
+        }
+
+        if (evt.button !== undefined && evt.button !== 0) return;
+        if (isIframeExpandedAsPanel(iframe, root)) return;
+
+        const pt = mapIframePointToHost(iframe, evt);
+        wildDragState = {
+          pointerId: evt.pointerId,
+          node: iframe,
+          key: record.key || buildFloatingWidgetKey(iframe),
+          shadowHost: null,
+          triggerEl: record.triggerEl || findIframePrimaryControl(iframe, { includeHidden: true }),
+          isIframe: true,
+          startX: pt.x,
+          startY: pt.y,
+          moved: false,
+          overCapsule: false,
+        };
+      };
+
+      const onInnerPointerMove = evt => {
+        if (!wildDragState || wildDragState.node !== iframe) return;
+        const pt = mapIframePointToHost(iframe, evt);
+        handleWildDragMove(pt.x, pt.y, evt.pointerId);
+      };
+
+      const onInnerPointerEnd = evt => {
+        if (!wildDragState || wildDragState.node !== iframe) return;
+        const pt = mapIframePointToHost(iframe, evt);
+        completeWildDrag(pt.x, pt.y);
+      };
+
+      const onInnerPickSwallow = evt => {
+        if (!pickModeActive && Date.now() > pickSuppressUntil) return;
+        evt.preventDefault?.();
+        evt.stopPropagation?.();
+        evt.stopImmediatePropagation?.();
+      };
+
+      innerDoc.addEventListener?.('pointerdown', onInnerPointerDown, true);
+      innerDoc.addEventListener?.('mousedown', onInnerPickSwallow, true);
+      innerDoc.addEventListener?.('touchstart', onInnerPickSwallow, { capture: true, passive: false });
+      innerDoc.addEventListener?.('click', onInnerPickSwallow, true);
+      innerWin?.addEventListener?.('pointermove', onInnerPointerMove, true);
+      innerWin?.addEventListener?.('pointerup', onInnerPointerEnd, true);
+      innerWin?.addEventListener?.('pointercancel', onInnerPointerEnd, true);
+
+      record.cleanup = () => {
+        innerDoc.removeEventListener?.('pointerdown', onInnerPointerDown, true);
+        innerDoc.removeEventListener?.('mousedown', onInnerPickSwallow, true);
+        innerDoc.removeEventListener?.('touchstart', onInnerPickSwallow, true);
+        innerDoc.removeEventListener?.('click', onInnerPickSwallow, true);
+        innerWin?.removeEventListener?.('pointermove', onInnerPointerMove, true);
+        innerWin?.removeEventListener?.('pointerup', onInnerPointerEnd, true);
+        innerWin?.removeEventListener?.('pointercancel', onInnerPointerEnd, true);
+      };
+
+      iframeInteractCleanups.set(iframe, record);
+    }
+  }
+
   function syncClutterNow() {
     scanRaf = 0;
     const doc = root?.document;
@@ -1441,6 +2084,21 @@ export function createFloatCapsule({
       cachedClutterItems = [];
       cachedUntuckedWildItems = [];
       return;
+    }
+
+    // 针对刚挂入 body 但尚未完成 load / Vue mount 的脚本悬浮 iframe（如彼方 / 烟火异步拉取后挂出），挂一次 load 补扫
+    if (doc.body?.children) {
+      for (const child of Array.from(doc.body.children)) {
+        if (!isFloatingIframeTag(child)) continue;
+        const innerDoc = getSameOriginIframeDoc(child);
+        const inlinePe = String(child.style?.pointerEvents || '').trim().toLowerCase();
+        if (inlinePe === 'none' || !innerDoc?.body?.children?.length) {
+          const pos = readEffectivePosition(child, root);
+          if (pos === 'fixed') {
+            watchPendingIframeLoad(child);
+          }
+        }
+      }
     }
 
     const { hostNodes, items: barItems } = discoverInputClutterItems(doc);
@@ -1469,7 +2127,7 @@ export function createFloatCapsule({
       }
     }
 
-    // 针对已全局记忆但换卡/刷新后未被常规几何规则命中的持久化 ID 悬浮球执行轻量定向补查
+    // 针对已全局记忆但换卡/刷新后未被常规几何规则命中的持久化 ID / 脚本 iframe 悬浮球执行轻量定向补查
     for (const storedKey of tuckedKeys) {
       if (seenWildKeys.has(storedKey)) continue;
       const directHit = resolveTuckedWidgetByStoredKey(doc, storedKey);
@@ -1482,12 +2140,14 @@ export function createFloatCapsule({
     const tuckedWildItems = [];
     const untuckedWildItems = [];
     const allHostNodes = [...hostNodes];
+    const tuckedIframeKeyMap = new Map();
+    const untuckedIframeEntries = [];
 
     let wSeq = 1;
     for (const w of wildCandidates) {
       const desc = buildClutterDescriptor(w.node, w.node, 'wild', 1000 + wSeq, {
         widgetKey: w.key,
-        fallbackName: '悬浮挂件',
+        fallbackName: isFloatingIframeTag(w.node) ? '脚本悬浮球' : '悬浮挂件',
         shadowHost: w.shadowHost || null,
         triggerEl: w.triggerEl || null,
       });
@@ -1495,8 +2155,14 @@ export function createFloatCapsule({
       if (tuckedKeys.has(w.key)) {
         allHostNodes.push(w.node);
         tuckedWildItems.push(desc);
+        if (isFloatingIframeTag(w.node)) {
+          tuckedIframeKeyMap.set(w.node, w.key);
+        }
       } else {
         untuckedWildItems.push(desc);
+        if (isFloatingIframeTag(w.node)) {
+          untuckedIframeEntries.push({ node: w.node, key: w.key, triggerEl: desc.triggerEl });
+        }
       }
     }
 
@@ -1510,9 +2176,19 @@ export function createFloatCapsule({
       }
     }
 
+    pruneIframePanelObservers(new Set(tuckedIframeKeyMap.keys()));
+    syncUntuckedIframeInteractions(untuckedIframeEntries);
+
     if (!bypassClutterHide) {
       for (const hNode of allHostNodes) {
         if (tempOpenHostNodes.has(hNode)) continue;
+        if (isFloatingIframeTag(hNode)) {
+          ensureIframePanelObserver(hNode, tuckedIframeKeyMap.get(hNode) || '');
+          if (isIframeExpandedAsPanel(hNode, root)) {
+            unhideClutterNode(hNode);
+            continue;
+          }
+        }
         hideClutterNode(hNode, doc);
       }
     }
@@ -1598,7 +2274,16 @@ export function createFloatCapsule({
 
     if (!bodyChildObserver && doc?.body && typeof root?.MutationObserver === 'function') {
       bodyChildObserver = new root.MutationObserver(mutations => {
-        const addedOrRemoved = mutations.some(m => m.type === 'childList');
+        let addedOrRemoved = false;
+        for (const m of mutations) {
+          if (m.type !== 'childList') continue;
+          addedOrRemoved = true;
+          for (const added of Array.from(m.addedNodes || [])) {
+            if (isFloatingIframeTag(added)) {
+              watchPendingIframeLoad(added);
+            }
+          }
+        }
         if (addedOrRemoved) {
           scheduleClutterScan();
         }
@@ -1608,7 +2293,16 @@ export function createFloatCapsule({
 
     if (!docElChildObserver && doc?.documentElement && typeof root?.MutationObserver === 'function') {
       docElChildObserver = new root.MutationObserver(mutations => {
-        const addedOrRemoved = mutations.some(m => m.type === 'childList');
+        let addedOrRemoved = false;
+        for (const m of mutations) {
+          if (m.type !== 'childList') continue;
+          addedOrRemoved = true;
+          for (const added of Array.from(m.addedNodes || [])) {
+            if (isFloatingIframeTag(added)) {
+              watchPendingIframeLoad(added);
+            }
+          }
+        }
         if (addedOrRemoved) {
           scheduleClutterScan();
         }
@@ -1646,6 +2340,10 @@ export function createFloatCapsule({
 
   function resolveWildClickTarget(target) {
     if (!target) return null;
+    if (isFloatingIframeTag(target)) {
+      const iframeBtn = findIframePrimaryControl(target, { includeHidden: true });
+      if (iframeBtn) return iframeBtn;
+    }
     // 优先穿透开放 Shadow Host（如千千结 #qqj-fab-host / 两三事 #tmt-fab-host：外层是 fixed div，真正点击事件绑在 shadowRoot 内部 button 上）
     if (target.shadowRoot?.children) {
       const shadowBtn = findShadowPrimaryControl(target);
@@ -1696,7 +2394,7 @@ export function createFloatCapsule({
     const prevRelCap = target.releasePointerCapture;
 
     try {
-      // 防止 Vue/React 悬浮球（如柏宝书 FloatingOrb）在合成 PointerEvent 上调用 setPointerCapture 抛 NotFoundError
+      // 防止 Vue/React 悬浮球（如柏宝书 FloatingOrb / 彼方 / 烟火）在合成 PointerEvent 上调用 setPointerCapture 抛 NotFoundError
       target.setPointerCapture = () => {};
       target.releasePointerCapture = () => {};
     } catch {
@@ -1705,8 +2403,9 @@ export function createFloatCapsule({
 
     try {
       if (typeof target.dispatchEvent === 'function') {
-        const PtrEvt = root?.PointerEvent;
-        const MouseEvt = root?.MouseEvent || root?.Event;
+        const targetWin = target?.ownerDocument?.defaultView || root;
+        const PtrEvt = targetWin?.PointerEvent || root?.PointerEvent;
+        const MouseEvt = targetWin?.MouseEvent || targetWin?.Event || root?.MouseEvent || root?.Event;
         if (typeof PtrEvt === 'function') {
           try {
             target.dispatchEvent(
@@ -1807,6 +2506,7 @@ export function createFloatCapsule({
 
     const inShadow = isNodeInShadowDom(hostNode, doc);
     const isShadowHost = Boolean(hostNode?.shadowRoot);
+    const isIframeWidget = isFloatingIframeTag(hostNode);
     const needsInlineVis = needsInlineHideNode(hostNode, doc);
     let restoreInlineStyle = null;
     let restoreShadowClickVis = null;
@@ -1814,6 +2514,10 @@ export function createFloatCapsule({
       capsuleEl && typeof capsuleEl.getBoundingClientRect === 'function'
         ? capsuleEl.getBoundingClientRect()
         : null;
+
+    if (isIframeWidget) {
+      ensureIframePanelObserver(hostNode, item.widgetKey || buildFloatingWidgetKey(hostNode));
+    }
 
     if (hostNode?.dataset) {
       hostNode.dataset.stmClicking = '1';
@@ -1829,11 +2533,12 @@ export function createFloatCapsule({
       }
 
       // 若是拖入收纳的普通 Light DOM 野生悬浮球，临时将其隐形锚点对齐到伴侣球旁，令其弹出的面板自然贴在伴侣球内侧！
-      // Shadow DOM 内部球与独立 Shadow Host（如千千结/两三事）不改其 left/top，避免干扰其自有坐标记忆
+      // Shadow DOM 内部球、独立 Shadow Host（千千结/两三事）与同源脚本悬浮 iframe（彼方/烟火）不改其 left/top，避免干扰其自有坐标记忆
       if (
         item.zone === 'wild' &&
         !inShadow &&
         !isShadowHost &&
+        !isIframeWidget &&
         capRect &&
         capRect.height > 0 &&
         hostNode.style
@@ -1855,7 +2560,9 @@ export function createFloatCapsule({
       if (item.zone === 'wild') {
         const preferredTrigger =
           item.triggerEl && item.triggerEl.isConnected !== false ? item.triggerEl : null;
-        const clickTarget = preferredTrigger || resolveWildClickTarget(rawTarget);
+        const clickTarget = isIframeWidget
+          ? preferredTrigger || findIframePrimaryControl(rawTarget, { includeHidden: true })
+          : preferredTrigger || resolveWildClickTarget(rawTarget);
         dispatchRealisticTap(clickTarget, capRect);
       } else if (typeof rawTarget.click === 'function') {
         rawTarget.click();
@@ -1874,6 +2581,15 @@ export function createFloatCapsule({
         }
         if (!hostNode?.dataset) return;
         delete hostNode.dataset.stmClicking;
+
+        if (isIframeWidget) {
+          if (isIframeExpandedAsPanel(hostNode, root)) {
+            unhideClutterNode(hostNode);
+          } else if (isActiveInChat() && !bypassClutterHide) {
+            hideClutterNode(hostNode, doc);
+          }
+          return;
+        }
 
         let hasExpandedInnerPopup = false;
         if (hostNode !== rawTarget && hostNode.children?.length > 1) {
@@ -2412,7 +3128,7 @@ export function createFloatCapsule({
       return { ...strictHit, triggerEl };
     }
 
-    // 宽松兜底：接受任意在非正文/非顶底栏区域的独立小浮层（fixed / sticky / absolute，含外层 Shadow Host）
+    // 宽松兜底：接受任意在非正文/非顶底栏区域的独立小浮层（fixed / sticky / absolute，含外层 Shadow Host 与同源脚本悬浮 iframe）
     let relaxedNode = null;
     let relaxedHost = null;
     for (const item of chain) {
@@ -2421,7 +3137,13 @@ export function createFloatCapsule({
       }
       if (!item?.tagName) continue;
       const tag = String(item.tagName).toUpperCase();
-      if (IGNORED_TAG_NAMES.has(tag) || tag === 'HEADER' || tag === 'NAV' || tag === 'FOOTER') {
+      const isIframe = tag === 'IFRAME';
+      if (
+        (!isIframe && IGNORED_TAG_NAMES.has(tag)) ||
+        tag === 'HEADER' ||
+        tag === 'NAV' ||
+        tag === 'FOOTER'
+      ) {
         continue;
       }
       const cid = String(item.id || '');
@@ -2432,7 +3154,12 @@ export function createFloatCapsule({
       const isFloatingPos = pos === 'fixed' || pos === 'sticky' || pos === 'absolute';
       if (!isFloatingPos) continue;
 
-      const { w, h } = readEffectiveBoxSize(item);
+      if (isIframe) {
+        const innerDoc = getSameOriginIframeDoc(item);
+        if (!innerDoc?.body?.children || innerDoc.body.children.length === 0) continue;
+      }
+
+      const { w, h } = isIframe ? readIframeBoxMetrics(item, root) : readEffectiveBoxSize(item);
       if (!isAcceptablePickedGeometry(w, h)) continue;
 
       relaxedNode = item;
@@ -2443,7 +3170,10 @@ export function createFloatCapsule({
     }
 
     if (!relaxedNode) return null;
-    const { w, h } = readEffectiveBoxSize(relaxedNode);
+    const relaxedIsIframe = isFloatingIframeTag(relaxedNode);
+    const { w, h } = relaxedIsIframe
+      ? readIframeBoxMetrics(relaxedNode, root)
+      : readEffectiveBoxSize(relaxedNode);
     let key = buildFloatingWidgetKey(relaxedNode, { shadowHost: relaxedHost });
     if (!key) {
       const tag = String(relaxedNode.tagName || 'div').toLowerCase();
@@ -2452,8 +3182,18 @@ export function createFloatCapsule({
     if (relaxedHost && relaxedNode.__stmShadowHost !== relaxedHost) {
       relaxedNode.__stmShadowHost = relaxedHost;
     }
-    const triggerEl = clickedTrigger && clickedTrigger !== relaxedNode ? clickedTrigger : null;
-    return { node: relaxedNode, key, shadowHost: relaxedHost, triggerEl };
+    const triggerEl = relaxedIsIframe
+      ? findIframePrimaryControl(relaxedNode, { includeHidden: true })
+      : clickedTrigger && clickedTrigger !== relaxedNode
+        ? clickedTrigger
+        : null;
+    return {
+      node: relaxedNode,
+      key,
+      shadowHost: relaxedHost,
+      triggerEl,
+      isIframe: relaxedIsIframe,
+    };
   }
 
   function stopPickMode() {
@@ -2674,58 +3414,12 @@ export function createFloatCapsule({
 
       const onDocPointerMove = evt => {
         if (!wildDragState) return;
-        if (
-          wildDragState.pointerId !== undefined &&
-          evt.pointerId !== undefined &&
-          evt.pointerId !== wildDragState.pointerId
-        ) {
-          return;
-        }
-        const cx = Number(evt.clientX) || 0;
-        const cy = Number(evt.clientY) || 0;
-        if (!wildDragState.moved && Math.hypot(cx - wildDragState.startX, cy - wildDragState.startY) >= 8) {
-          wildDragState.moved = true;
-          capsuleEl?.classList?.add?.('is-drop-ready');
-          syncClutterNow();
-          syncPositionAndBoundsNow();
-        }
-        if (!wildDragState.moved) return;
-
-        const near = isPointerNearCapsule(cx, cy);
-        if (near !== wildDragState.overCapsule) {
-          wildDragState.overCapsule = near;
-          capsuleEl?.classList?.toggle?.('is-drop-hover', near);
-        }
+        handleWildDragMove(evt.clientX, evt.clientY, evt.pointerId);
       };
 
       const finishWildDrag = evt => {
         if (!wildDragState) return;
-        const state = wildDragState;
-        wildDragState = null;
-        capsuleEl?.classList?.remove?.('is-drop-ready', 'is-drop-hover');
-
-        const cx = Number(evt?.clientX) || 0;
-        const cy = Number(evt?.clientY) || 0;
-        const droppedIn = state.moved && (state.overCapsule || isPointerNearCapsule(cx, cy));
-
-        if (droppedIn && state.key && isActiveInChat()) {
-          const desc = buildClutterDescriptor(state.node, state.node, 'wild', 9999, {
-            widgetKey: state.key,
-            fallbackName: '悬浮挂件',
-            shadowHost: state.shadowHost || null,
-          });
-          addTuckedWidgetKey(state.key);
-          bypassClutterHide = false;
-          // 延后一个宏任务隐藏，确保原悬浮球自身的 pointerup 与防误点 click 正常收尾复位
-          setTimeout(() => {
-            syncClutterNow();
-            syncPositionAndBoundsNow();
-            toastMessage(`已收纳「${desc.label}」（点中间收纳球可随时打开或放出）`, 'success');
-          }, 0);
-        } else {
-          syncClutterNow();
-          syncPositionAndBoundsNow();
-        }
+        completeWildDrag(evt?.clientX, evt?.clientY);
       };
 
       const onDocPickSwallow = evt => {
