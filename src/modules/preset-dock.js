@@ -7,16 +7,16 @@
  * 4. 核心参数调节（上下文快捷档位自动解锁高上限 / 最大回复 / 温度）+ 提示词条目开关、上下微调与内联编辑，350ms 防抖自动落盘。
  */
 
-import { saveExportBlob } from '../core/file-saver.js?v=0.9.43';
-import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.43';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.43';
+import { saveExportBlob } from '../core/file-saver.js?v=0.9.44';
+import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.44';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.44';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,
   openNativeDrawer,
   toastMessage,
-} from '../shell/host-actions.js?v=0.9.43';
-import { createPresetAssistantPanel } from './preset-assistant.js?v=0.9.43';
+} from '../shell/host-actions.js?v=0.9.44';
+import { createPresetAssistantPanel } from './preset-assistant.js?v=0.9.44';
 import {
   CONTEXT_QUICK_TIERS,
   MAX_TOKENS_QUICK_TIERS,
@@ -24,6 +24,7 @@ import {
   REASONING_EFFORT_OPTIONS,
   UNLOCKED_MAX_CONTEXT,
   applyGenerationParams,
+  applyPresetSnapshotToHost,
   assignPromptToGroup,
   captureCurrentPresetSnapshot,
   computePresetTextStats,
@@ -69,7 +70,15 @@ import {
   togglePromptEntryEnabled,
   toggleTtPresetGroupFavorite,
   updatePromptEntryFields,
-} from './preset-backend.js?v=0.9.43';
+} from './preset-backend.js?v=0.9.44';
+import {
+  applyDiffItemToCurrent,
+  computeLineDiff,
+  diffPresets,
+  parseLocalPresetJsonForStitch,
+  readPresetEntriesForStitch,
+  stitchPromptEntriesIntoCurrent,
+} from './preset-stitch.js?v=0.9.44';
 
 const AUTO_SAVE_DEBOUNCE_MS = 350;
 
@@ -84,6 +93,7 @@ export function createPresetDock({
   let dockEl = null;
   let bodyEl = null;
   let fileInputEl = null;
+  let stitchFileInputEl = null;
   let isOpen = false;
   let assistantOpen = false;
   let lastOpenedAt = 0;
@@ -141,6 +151,27 @@ export function createPresetDock({
   let typingSyncTimer = 0;
   let typingPendingPromptId = '';
 
+  // 预设「新旧对比 / 挑条缝合」局部状态
+  let stitchPanelOpen = false;
+  let stitchSubTab = 'stitch'; // 'stitch' | 'diff'
+  let stitchSourceType = 'library'; // 'library' | 'local'
+  let stitchSourcePresetName = '';
+  let stitchLocalPreset = null; // { name, preset }
+  let stitchQuery = '';
+  let stitchOnlyEnabled = false;
+  const stitchSelectedIds = new Set();
+  let stitchPreviewId = '';
+  let stitchPlacement = 'end'; // 'end' | 'start' | 'after'
+  let stitchAfterId = '';
+  let stitchEnableMode = 'keep'; // 'keep' | 'enable' | 'disable'
+  let stitchCreateGroup = true;
+  let stitchGroupNameDraft = '';
+  let stitchGroupNameDirty = false;
+  let diffStatusFilter = 'changed'; // 'changed' | 'modified' | 'added' | 'removed' | 'unchanged'
+  let diffExpandedKey = '';
+  let stitchUndoSnapshot = null; // { presetName, payload }
+  let stitchUndoBusy = false;
+
   // 防白改 & 防跨预设串写自动持久化状态机（绑定修改时刻的目标预设名与快照）
   let saveState = { tone: 'idle', text: '自动保存' };
   let lastRenderedActivePreset = '';
@@ -161,6 +192,7 @@ export function createPresetDock({
     promptStatsSpan: null,
     promptGroupBtn: null,
     promptListWrap: null,
+    stitchPanelWrap: null,
   };
 
   const presetTokenCache = new Map();
@@ -2639,6 +2671,719 @@ export function createPresetDock({
   }
 
   // ===========================================================================
+  // 局部渲染 4：预设「新旧对比 / 挑条缝合」按需工作区
+  // ===========================================================================
+  function resolveStitchSource(hostState) {
+    const activeName = hostState?.activePreset || '';
+    const otherPresets = (Array.isArray(hostState?.presetNames) ? hostState.presetNames : []).filter(
+      name => name && name !== activeName,
+    );
+
+    if (stitchSourceType === 'local' && stitchLocalPreset?.preset) {
+      return {
+        kind: 'local',
+        name: stitchLocalPreset.name,
+        presetObj: stitchLocalPreset.preset,
+        otherPresets,
+      };
+    }
+
+    if (stitchSourcePresetName === activeName || !otherPresets.includes(stitchSourcePresetName)) {
+      stitchSourcePresetName = otherPresets[0] || '';
+    }
+    const pm = getContext?.()?.getPresetManager?.('openai') || null;
+    const presetObj = stitchSourcePresetName
+      ? readStoredPresetByName(stitchSourcePresetName, { pm })
+      : null;
+    return {
+      kind: 'library',
+      name: stitchSourcePresetName,
+      presetObj,
+      otherPresets,
+    };
+  }
+
+  function renderStitchPanelOnly() {
+    const wrap = liveRefs.stitchPanelWrap;
+    const doc = globalThis.document;
+    if (!wrap || !doc) return;
+    wrap.replaceChildren();
+
+    if (!stitchPanelOpen) {
+      wrap.hidden = true;
+      return;
+    }
+    wrap.hidden = false;
+
+    const ctx = getContext?.();
+    const oai = ctx?.chatCompletionSettings;
+    const hostState = getHostPresetState({ getContext, doc });
+    const activePresetName = hostState.activePreset || '';
+    if (stitchUndoSnapshot && stitchUndoSnapshot.presetName !== activePresetName) {
+      stitchUndoSnapshot = null;
+    }
+
+    const source = resolveStitchSource(hostState);
+    const card = el('div', 'stm-preset-stitch-card');
+
+    // 第 1 行：来源 / 对比预设选择器 + 读取本地 JSON + 一键撤销
+    const srcRow = el('div', 'stm-stitch-source-row');
+    srcRow.append(el('span', 'stm-cell-label stm-stitch-src-label', '来源 / 对比'));
+
+    const srcSelect = el('select', 'stm-api-input stm-compact-input stm-stitch-source-select');
+    if (source.otherPresets.length === 0 && !(stitchLocalPreset?.preset)) {
+      const emptyOpt = el('option', '', '（暂无其他预设，可点右侧选本地 JSON）');
+      emptyOpt.value = '';
+      srcSelect.append(emptyOpt);
+    } else {
+      for (const name of source.otherPresets) {
+        const opt = el('option', '', name);
+        opt.value = `lib:${name}`;
+        opt.selected = source.kind === 'library' && source.name === name;
+        srcSelect.append(opt);
+      }
+      if (stitchLocalPreset?.preset) {
+        const localOpt = el('option', '', `[本地文件] ${stitchLocalPreset.name}`);
+        localOpt.value = '__local__';
+        localOpt.selected = source.kind === 'local';
+        srcSelect.append(localOpt);
+      }
+    }
+    srcSelect.addEventListener('change', () => {
+      const val = srcSelect.value;
+      stitchSelectedIds.clear();
+      stitchPreviewId = '';
+      diffExpandedKey = '';
+      if (!stitchGroupNameDirty) {
+        stitchGroupNameDraft = '';
+      }
+      if (val === '__local__' && stitchLocalPreset?.preset) {
+        stitchSourceType = 'local';
+      } else if (val.startsWith('lib:')) {
+        stitchSourceType = 'library';
+        stitchSourcePresetName = val.slice(4);
+      }
+      renderStitchPanelOnly();
+    });
+    srcRow.append(srcSelect);
+
+    const localBtn = el('button', 'stm-preset-mini-btn stm-stitch-local-btn');
+    localBtn.type = 'button';
+    localBtn.title = '直接读取电脑/手机里的预设 JSON 进行对比或挑条缝合，不导入预设库';
+    localBtn.append(createIconNode(doc, 'upload', 'stm-inline-svg'), el('span', '', '本地 JSON'));
+    localBtn.addEventListener('click', () => {
+      if (!stitchFileInputEl) return;
+      stitchFileInputEl.value = '';
+      stitchFileInputEl.click();
+    });
+    srcRow.append(localBtn);
+
+    if (stitchUndoSnapshot && stitchUndoSnapshot.presetName === activePresetName) {
+      const undoBtn = el(
+        'button',
+        'stm-preset-mini-btn stm-stitch-undo-btn',
+        stitchUndoBusy ? '撤销中…' : '撤销上次操作',
+      );
+      undoBtn.type = 'button';
+      undoBtn.disabled = stitchUndoBusy;
+      undoBtn.title = '一键恢复执行上次缝合或对比同步前的当前预设状态';
+      undoBtn.addEventListener('click', async () => {
+        if (!stitchUndoSnapshot || stitchUndoBusy) return;
+        stitchUndoBusy = true;
+        renderStitchPanelOnly();
+        try {
+          await flushPendingPersistIfAny();
+          const res = await applyPresetSnapshotToHost(stitchUndoSnapshot, {
+            getContext,
+            persistToFile: true,
+            doc,
+          });
+          if (res?.ok) {
+            const restoredName = stitchUndoSnapshot.presetName || activePresetName;
+            stitchUndoSnapshot = null;
+            toastMessage(`已撤销并还原「${restoredName}」`, 'success');
+            renderPromptListOnly();
+            onPresetChanged?.();
+          } else {
+            toastMessage('撤销失败，当前预设快照不可用', 'warning');
+          }
+        } finally {
+          stitchUndoBusy = false;
+          renderStitchPanelOnly();
+        }
+      });
+      srcRow.append(undoBtn);
+    }
+
+    card.append(srcRow);
+
+    // 若尚无可用对比来源，提示如何读取本地 JSON
+    if (!source.presetObj || !oai) {
+      card.append(
+        el(
+          'div',
+          'stm-preset-empty is-compact',
+          source.otherPresets.length === 0
+            ? '当前预设库只有 1 套预设。点击右上角「本地 JSON」即可直接选择新版本或他人的预设文件进行对比与缝合。'
+            : '未能读取所选来源预设的内容，请尝试重新选择或改选本地 JSON 文件。',
+        ),
+      );
+      wrap.append(card);
+      return;
+    }
+
+    const sourceData = readPresetEntriesForStitch(source.presetObj, { isLiveHost: false });
+    const diffRes = diffPresets(oai, source.presetObj, { currentIsLiveHost: true });
+
+    // 第 2 行：两段式功能页签（挑条缝合 / 新旧对比）
+    const tabRow = el('div', 'stm-stitch-tab-row');
+    const stitchTabBtn = el(
+      'button',
+      `stm-mini-pill stm-stitch-tab-btn${stitchSubTab === 'stitch' ? ' is-active' : ''}`,
+      `挑条缝合 (${sourceData.entries.filter(e => !e.isMarker).length})`,
+    );
+    stitchTabBtn.type = 'button';
+    stitchTabBtn.dataset.stitchTab = 'stitch';
+    stitchTabBtn.addEventListener('click', () => {
+      if (stitchSubTab === 'stitch') return;
+      stitchSubTab = 'stitch';
+      renderStitchPanelOnly();
+    });
+
+    const diffTabBtn = el(
+      'button',
+      `stm-mini-pill stm-stitch-tab-btn${stitchSubTab === 'diff' ? ' is-active' : ''}`,
+      diffRes.changedCount > 0 ? `新旧对比 (${diffRes.changedCount} 处差异)` : '新旧对比 (完全一致)',
+    );
+    diffTabBtn.type = 'button';
+    diffTabBtn.dataset.stitchTab = 'diff';
+    diffTabBtn.addEventListener('click', () => {
+      if (stitchSubTab === 'diff') return;
+      stitchSubTab = 'diff';
+      renderStitchPanelOnly();
+    });
+
+    tabRow.append(stitchTabBtn, diffTabBtn);
+    card.append(tabRow);
+
+    if (stitchSubTab === 'stitch') {
+      const stitchableEntries = sourceData.entries.filter(e => !e.isMarker);
+      const validSrcIds = new Set(stitchableEntries.map(e => e.identifier));
+      for (const sid of Array.from(stitchSelectedIds)) {
+        if (!validSrcIds.has(sid)) stitchSelectedIds.delete(sid);
+      }
+
+      const toolsBar = el('div', 'stm-stitch-tools-bar');
+      const sBox = el('div', 'stm-model-search-box stm-flex-grow');
+      sBox.append(createIconNode(doc, 'search', 'stm-model-search-icon'));
+      const sInput = el('input', 'stm-api-input stm-model-combo-input stm-compact-input');
+      sInput.type = 'text';
+      sInput.placeholder = `在「${source.name}」中搜索要缝入的条目…`;
+      sInput.value = stitchQuery;
+      sBox.append(sInput);
+
+      const onlyOnBtn = el(
+        'button',
+        `stm-mini-pill stm-stitch-only-enabled-btn${stitchOnlyEnabled ? ' is-active' : ''}`,
+        '仅看已开',
+      );
+      onlyOnBtn.type = 'button';
+      onlyOnBtn.addEventListener('click', () => {
+        stitchOnlyEnabled = !stitchOnlyEnabled;
+        renderStitchPanelOnly();
+      });
+
+      toolsBar.append(sBox, onlyOnBtn);
+      card.append(toolsBar);
+
+      const selBar = el('div', 'stm-stitch-sel-bar');
+      const listHost = el('div', 'stm-stitch-list');
+      const footerHost = el('div', 'stm-stitch-footer');
+
+      const renderStitchEntriesBody = () => {
+        const q = String(stitchQuery || '').trim().toLowerCase();
+        const filtered = stitchableEntries.filter(entry => {
+          if (stitchOnlyEnabled && !entry.enabled) return false;
+          if (!q) return true;
+          return (
+            entry.name.toLowerCase().includes(q) ||
+            entry.content.toLowerCase().includes(q) ||
+            entry.groupName.toLowerCase().includes(q)
+          );
+        });
+
+        // 顶部全选/统计条
+        selBar.replaceChildren();
+        const allFilteredChecked =
+          filtered.length > 0 && filtered.every(e => stitchSelectedIds.has(e.identifier));
+        if (filtered.length > 0) {
+          const selAllBtn = el(
+            'button',
+            'stm-preset-mini-btn stm-stitch-select-all-btn',
+            allFilteredChecked
+              ? `取消全选当前 (${filtered.length})`
+              : `全选当前 (${filtered.length})`,
+          );
+          selAllBtn.type = 'button';
+          selAllBtn.addEventListener('click', () => {
+            if (allFilteredChecked) {
+              for (const e of filtered) stitchSelectedIds.delete(e.identifier);
+            } else {
+              for (const e of filtered) stitchSelectedIds.add(e.identifier);
+            }
+            renderStitchEntriesBody();
+          });
+          selBar.append(selAllBtn);
+        }
+
+        const selCount = stitchSelectedIds.size;
+        if (selCount > 0) {
+          selBar.append(el('span', 'stm-preset-batch-count', `已选 ${selCount} 条`));
+          const clearSelBtn = el('button', 'stm-ghost-link', '清空');
+          clearSelBtn.type = 'button';
+          clearSelBtn.addEventListener('click', () => {
+            stitchSelectedIds.clear();
+            renderStitchEntriesBody();
+          });
+          selBar.append(clearSelBtn);
+        } else {
+          selBar.append(el('span', 'stm-preset-batch-hint', '勾选要借用的条目，点「预览」可先核对正文'));
+        }
+
+        // 条目清单
+        listHost.replaceChildren();
+        if (filtered.length === 0) {
+          listHost.append(
+            el('div', 'stm-preset-empty is-compact', '没有匹配的来源条目，试试清空搜索词或关闭「仅看已开」'),
+          );
+        } else {
+          for (const entry of filtered) {
+            const isChecked = stitchSelectedIds.has(entry.identifier);
+            const isPreviewOpen = stitchPreviewId === entry.identifier;
+            const rowWrap = el(
+              'div',
+              `stm-stitch-item${isChecked ? ' is-selected' : ''}${entry.enabled ? '' : ' is-disabled'}`,
+            );
+            rowWrap.dataset.stitchEntryId = entry.identifier;
+
+            const rowMain = el('div', 'stm-stitch-item-head');
+            const chk = el('button', `stm-preset-batch-check${isChecked ? ' is-checked' : ''}`);
+            chk.type = 'button';
+            chk.setAttribute('aria-pressed', String(isChecked));
+            if (isChecked) chk.innerHTML = svgMarkup('check');
+
+            const togglePick = () => {
+              if (stitchSelectedIds.has(entry.identifier)) {
+                stitchSelectedIds.delete(entry.identifier);
+              } else {
+                stitchSelectedIds.add(entry.identifier);
+              }
+              renderStitchEntriesBody();
+            };
+            chk.addEventListener('click', evt => {
+              evt.stopPropagation();
+              togglePick();
+            });
+
+            const infoBtn = el('button', 'stm-stitch-item-info');
+            infoBtn.type = 'button';
+            infoBtn.addEventListener('click', togglePick);
+
+            const statusDot = el(
+              'span',
+              `stm-stitch-state-dot ${entry.enabled ? 'is-on' : 'is-off'}`,
+            );
+            statusDot.title = entry.enabled ? '来源预设中为开启状态' : '来源预设中为停用状态';
+
+            const nameSpan = el('span', 'stm-stitch-item-title', entry.name);
+            infoBtn.append(statusDot, nameSpan);
+            if (entry.groupName) {
+              infoBtn.append(el('span', 'stm-preset-badge is-subtle', entry.groupName));
+            }
+            infoBtn.append(
+              el(
+                'span',
+                'stm-preset-badge is-subtle',
+                entry.injectionPosition === 1
+                  ? `${entry.roleBadge} · @D${entry.injectionDepth}`
+                  : entry.roleBadge,
+              ),
+            );
+
+            const previewBtn = el(
+              'button',
+              `stm-ghost-link stm-stitch-preview-btn${isPreviewOpen ? ' is-active' : ''}`,
+              isPreviewOpen ? '收起' : '预览',
+            );
+            previewBtn.type = 'button';
+            previewBtn.addEventListener('click', evt => {
+              evt.stopPropagation();
+              stitchPreviewId = isPreviewOpen ? '' : entry.identifier;
+              renderStitchEntriesBody();
+            });
+
+            rowMain.append(chk, infoBtn, previewBtn);
+            rowWrap.append(rowMain);
+
+            if (isPreviewOpen) {
+              const pre = el(
+                'pre',
+                'stm-stitch-preview',
+                entry.content.trim() ? entry.content : '（该条目正文为空）',
+              );
+              rowWrap.append(pre);
+            }
+
+            listHost.append(rowWrap);
+          }
+        }
+
+        // 底部缝合落点、开关与分组设置
+        footerHost.replaceChildren();
+
+        const optRow1 = el('div', 'stm-stitch-opt-row');
+        const placeSelect = el('select', 'stm-api-input stm-compact-input stm-stitch-opt-select');
+        for (const [val, text] of [
+          ['end', '插入位置：追加到末尾'],
+          ['start', '插入位置：插到顶部'],
+          ['after', '插入位置：插到指定条目后'],
+        ]) {
+          const opt = el('option', '', text);
+          opt.value = val;
+          opt.selected = stitchPlacement === val;
+          placeSelect.append(opt);
+        }
+        placeSelect.addEventListener('change', () => {
+          stitchPlacement = placeSelect.value;
+          renderStitchEntriesBody();
+        });
+        optRow1.append(placeSelect);
+
+        if (stitchPlacement === 'after') {
+          const curEntries = readOrderedPromptEntries(oai).entries;
+          const afterSelect = el('select', 'stm-api-input stm-compact-input stm-stitch-opt-select');
+          if (!curEntries.some(e => e.identifier === stitchAfterId)) {
+            stitchAfterId = curEntries[curEntries.length - 1]?.identifier || '';
+          }
+          for (const ce of curEntries) {
+            const opt = el('option', '', `插在「${ce.name}」后`);
+            opt.value = ce.identifier;
+            opt.selected = ce.identifier === stitchAfterId;
+            afterSelect.append(opt);
+          }
+          afterSelect.addEventListener('change', () => {
+            stitchAfterId = afterSelect.value;
+          });
+          optRow1.append(afterSelect);
+        }
+
+        const enableSelect = el('select', 'stm-api-input stm-compact-input stm-stitch-opt-select');
+        for (const [val, text] of [
+          ['keep', '开关：保持来源原状'],
+          ['enable', '开关：缝入后全部开启'],
+          ['disable', '开关：缝入后先停用'],
+        ]) {
+          const opt = el('option', '', text);
+          opt.value = val;
+          opt.selected = stitchEnableMode === val;
+          enableSelect.append(opt);
+        }
+        enableSelect.addEventListener('change', () => {
+          stitchEnableMode = enableSelect.value;
+        });
+        optRow1.append(enableSelect);
+
+        const optRow2 = el('div', 'stm-stitch-opt-row is-group-row');
+        const grpLabel = el('label', 'stm-stitch-group-check-label');
+        const grpChk = el('input');
+        grpChk.type = 'checkbox';
+        grpChk.checked = stitchCreateGroup;
+        grpChk.addEventListener('change', () => {
+          stitchCreateGroup = grpChk.checked;
+          renderStitchEntriesBody();
+        });
+        grpLabel.append(grpChk, el('span', '', '自动归入新分组'));
+        optRow2.append(grpLabel);
+
+        const defaultGroupLabel = `缝合 · ${source.name}`.slice(0, 48);
+        if (stitchCreateGroup) {
+          const grpInput = el('input', 'stm-api-input stm-compact-input stm-stitch-group-input');
+          grpInput.type = 'text';
+          grpInput.placeholder = defaultGroupLabel;
+          grpInput.value = stitchGroupNameDirty ? stitchGroupNameDraft : defaultGroupLabel;
+          grpInput.addEventListener('input', () => {
+            stitchGroupNameDirty = true;
+            stitchGroupNameDraft = grpInput.value;
+          });
+          optRow2.append(grpInput);
+        }
+
+        const applyBtn = el(
+          'button',
+          'stm-cw-primary-btn stm-stitch-apply-btn',
+          selCount > 0 ? `缝入当前预设 (${selCount} 条)` : '请先勾选条目',
+        );
+        applyBtn.type = 'button';
+        applyBtn.disabled = selCount === 0;
+        applyBtn.addEventListener('click', () => {
+          const picked = stitchableEntries.filter(e => stitchSelectedIds.has(e.identifier));
+          if (picked.length === 0) return;
+
+          const snap = captureCurrentPresetSnapshot({ getContext });
+          const targetGroupName = stitchCreateGroup
+            ? String(
+                (stitchGroupNameDirty ? stitchGroupNameDraft : defaultGroupLabel) || defaultGroupLabel,
+              ).trim()
+            : '';
+
+          const res = stitchPromptEntriesIntoCurrent(oai, picked, {
+            placement: stitchPlacement,
+            afterIdentifier: stitchPlacement === 'after' ? stitchAfterId : '',
+            enableMode: stitchEnableMode,
+            createGroup: stitchCreateGroup,
+            groupName: targetGroupName,
+          });
+
+          if (res.ok) {
+            if (snap?.payload) {
+              stitchUndoSnapshot = snap;
+            }
+            stitchSelectedIds.clear();
+            promptFilterMode = 'all';
+            promptSearchQuery = '';
+            void syncHostPromptManagerAndSettings({
+              getContext,
+              immediateRender: true,
+              structuralChange: true,
+            });
+            scheduleAutoPersist();
+            toastMessage(
+              res.group
+                ? `已将 ${res.insertedCount} 条提示词缝入当前预设，并归入分组「${res.group.name}」`
+                : `已将 ${res.insertedCount} 条提示词缝入当前预设`,
+              'success',
+            );
+            renderPromptListOnly();
+            renderStitchPanelOnly();
+          } else {
+            toastMessage('没有可缝入的自定义条目', 'warning');
+          }
+        });
+        optRow2.append(applyBtn);
+
+        footerHost.append(optRow1, optRow2);
+      };
+
+      sInput.addEventListener('input', () => {
+        stitchQuery = sInput.value;
+        renderStitchEntriesBody();
+      });
+
+      card.append(selBar, listHost, footerHost);
+      renderStitchEntriesBody();
+    } else {
+      // 页签 2：新旧对比
+      if (diffRes.paramDiffs.length > 0) {
+        const paramBar = el('div', 'stm-diff-params-bar');
+        paramBar.append(el('span', 'stm-diff-params-title', '生成参数差异：'));
+        for (const pd of diffRes.paramDiffs) {
+          paramBar.append(
+            el(
+              'span',
+              'stm-preset-badge is-subtle stm-diff-param-chip',
+              `${pd.label} ${pd.currentDisplay} → ${pd.targetDisplay}`,
+            ),
+          );
+        }
+        card.append(paramBar);
+      }
+
+      const diffFilterRow = el('div', 'stm-stitch-sel-bar stm-diff-filter-row');
+      const filterSpecs = [
+        ['changed', `全部差异 (${diffRes.changedCount})`],
+        ['modified', `已改 (${diffRes.counts.modified})`],
+        ['added', `新增 (${diffRes.counts.added})`],
+        ['removed', `移除 (${diffRes.counts.removed})`],
+        ['unchanged', `未变 (${diffRes.counts.unchanged})`],
+      ];
+      for (const [fid, label] of filterSpecs) {
+        const fPill = el(
+          'button',
+          `stm-mini-pill stm-diff-filter-pill${diffStatusFilter === fid ? ' is-active' : ''}`,
+          label,
+        );
+        fPill.type = 'button';
+        fPill.dataset.diffFilter = fid;
+        fPill.addEventListener('click', () => {
+          diffStatusFilter = fid;
+          renderStitchPanelOnly();
+        });
+        diffFilterRow.append(fPill);
+      }
+      card.append(diffFilterRow);
+
+      const diffList = el('div', 'stm-stitch-list stm-diff-list');
+      const visibleDiffItems = diffRes.items.filter(item => {
+        if (diffStatusFilter === 'changed') return item.status !== 'unchanged';
+        return item.status === diffStatusFilter;
+      });
+
+      if (visibleDiffItems.length === 0) {
+        diffList.append(
+          el(
+            'div',
+            'stm-preset-empty is-compact',
+            diffStatusFilter === 'changed'
+              ? `当前预设与「${source.name}」的提示词条目完全一致，无差异`
+              : '该分类下暂无条目',
+          ),
+        );
+      } else {
+        const statusLabelMap = {
+          modified: '已改',
+          added: '新增',
+          removed: '移除',
+          unchanged: '未变',
+        };
+        for (const item of visibleDiffItems) {
+          const isExp = diffExpandedKey === item.key;
+          const row = el(
+            'div',
+            `stm-diff-item is-${item.status}${isExp ? ' is-expanded' : ''}`,
+          );
+          row.dataset.diffKey = item.key;
+
+          const head = el('button', 'stm-diff-item-head');
+          head.type = 'button';
+          head.append(
+            el('span', `stm-diff-tag is-${item.status}`, statusLabelMap[item.status] || item.status),
+            el('span', 'stm-stitch-item-title', item.title),
+          );
+          if (item.matchedBy === 'name') {
+            head.append(el('span', 'stm-preset-badge is-subtle', '同名对齐'));
+          }
+          for (const ch of item.changes.slice(0, 3)) {
+            head.append(el('span', 'stm-preset-badge is-subtle', ch));
+          }
+          head.append(el('span', 'stm-diff-caret', isExp ? '▴' : '▾'));
+          head.addEventListener('click', () => {
+            diffExpandedKey = isExp ? '' : item.key;
+            renderStitchPanelOnly();
+          });
+          row.append(head);
+
+          if (isExp) {
+            const detail = el('div', 'stm-diff-detail');
+
+            if (item.status === 'modified') {
+              const metaChanges = [];
+              if (item.enabledChanged) {
+                metaChanges.push(
+                  `开关：${item.current.enabled ? '开启' : '停用'} → ${item.target.enabled ? '开启' : '停用'}`,
+                );
+              }
+              if (item.current.role !== item.target.role) {
+                metaChanges.push(`角色：${item.current.role} → ${item.target.role}`);
+              }
+              if (item.current.name !== item.target.name) {
+                metaChanges.push(`标题：「${item.current.name}」→「${item.target.name}」`);
+              }
+              if (metaChanges.length > 0) {
+                detail.append(el('div', 'stm-diff-meta-line', metaChanges.join(' · ')));
+              }
+
+              if (item.contentChanged) {
+                const lines = computeLineDiff(item.current.content, item.target.content);
+                const codeBox = el('div', 'stm-diff-code');
+                for (const ln of lines) {
+                  const prefix =
+                    ln.type === 'add' ? '+ ' : ln.type === 'del' ? '- ' : ln.type === 'same' ? '  ' : '';
+                  codeBox.append(el('div', `stm-diff-line is-${ln.type}`, `${prefix}${ln.text}`));
+                }
+                detail.append(codeBox);
+              }
+            } else if (item.status === 'added') {
+              detail.append(
+                el(
+                  'pre',
+                  'stm-stitch-preview',
+                  item.target?.content?.trim() ? item.target.content : '（该条目正文为空）',
+                ),
+              );
+            } else {
+              detail.append(
+                el(
+                  'pre',
+                  'stm-stitch-preview',
+                  item.current?.content?.trim() ? item.current.content : '（该条目正文为空）',
+                ),
+              );
+            }
+
+            // 单条快捷同步按钮
+            const canApplyAdded = item.status === 'added' && !item.target?.isMarker;
+            const canApplyModified = item.status === 'modified';
+            const canApplyRemoved = item.status === 'removed' && Boolean(item.current?.canDelete);
+
+            if (canApplyAdded || canApplyModified || canApplyRemoved) {
+              const actionRow = el('div', 'stm-diff-actions');
+              const btnText = canApplyAdded
+                ? '移入当前预设'
+                : canApplyModified
+                  ? '采用对比版'
+                  : '从当前移除';
+              const applyDiffBtn = el(
+                'button',
+                `stm-preset-mini-btn stm-diff-apply-btn${canApplyRemoved ? ' is-danger' : ''}`,
+                btnText,
+              );
+              applyDiffBtn.type = 'button';
+              applyDiffBtn.addEventListener('click', () => {
+                const snap = captureCurrentPresetSnapshot({ getContext });
+                const res = applyDiffItemToCurrent(oai, item);
+                if (res.ok) {
+                  if (snap?.payload) {
+                    stitchUndoSnapshot = snap;
+                  }
+                  void syncHostPromptManagerAndSettings({
+                    getContext,
+                    changedPromptId: res.identifier || undefined,
+                    immediateRender: true,
+                    structuralChange: res.action !== 'updated',
+                  });
+                  scheduleAutoPersist();
+                  toastMessage(
+                    res.action === 'added'
+                      ? `已将「${item.title}」移入当前预设`
+                      : res.action === 'updated'
+                        ? `已将「${item.title}」更新为对比预设版本`
+                        : `已从当前预设移除「${item.title}」`,
+                    'success',
+                  );
+                  renderPromptListOnly();
+                  renderStitchPanelOnly();
+                } else {
+                  toastMessage('该系统内置条目受保护，无法直接执行此操作', 'warning');
+                }
+              });
+              actionRow.append(applyDiffBtn);
+              detail.append(actionRow);
+            }
+
+            row.append(detail);
+          }
+
+          diffList.append(row);
+        }
+      }
+
+      card.append(diffList);
+    }
+
+    wrap.append(card);
+  }
+
+  // ===========================================================================
   // 完整主视图渲染
   // ===========================================================================
   function renderBody() {
@@ -2655,6 +3400,7 @@ export function createPresetDock({
       promptStatsSpan: null,
       promptGroupBtn: null,
       promptListWrap: null,
+      stitchPanelWrap: null,
     };
 
     const ctx = getContext?.();
@@ -3003,6 +3749,24 @@ export function createPresetDock({
     const promptHead = el('div', 'stm-sec-head stm-preset-detail-head');
     promptHead.append(el('span', 'stm-sec-title stm-preset-detail-title', '当前预设内容 · 提示词条目'));
 
+    const promptHeadActions = el('div', 'stm-preset-head-actions');
+
+    const stitchToggleBtn = el(
+      'button',
+      `stm-stitch-head-btn${stitchPanelOpen ? ' is-open' : ''}`,
+    );
+    stitchToggleBtn.type = 'button';
+    stitchToggleBtn.setAttribute('aria-expanded', String(stitchPanelOpen));
+    stitchToggleBtn.title = '同预设新旧对比，或从其他预设/本地 JSON 挑选条目缝入当前预设';
+    stitchToggleBtn.append(
+      createIconNode(doc, 'branch', 'stm-inline-svg'),
+      el('span', '', stitchPanelOpen ? '收起缝合 ▴' : '对比 / 缝合'),
+    );
+    stitchToggleBtn.addEventListener('click', () => {
+      stitchPanelOpen = !stitchPanelOpen;
+      renderBodyPreservingVaultScroll();
+    });
+
     // 生成设置收合按钮（原「新增条目」位置）：展开即调节上下文、回复长度、温度与流式开关
     const paramToggleBar = el(
       'button',
@@ -3020,7 +3784,8 @@ export function createPresetDock({
       renderBodyPreservingVaultScroll();
     });
 
-    promptHead.append(paramToggleBar);
+    promptHeadActions.append(stitchToggleBtn, paramToggleBar);
+    promptHead.append(promptHeadActions);
     secPrompts.append(promptHead);
 
     const metricsBar = el('div', 'stm-preset-metrics-bar');
@@ -3311,6 +4076,11 @@ export function createPresetDock({
       secPrompts.append(paramCard);
     }
 
+    const stitchPanelWrap = el('div', 'stm-preset-stitch-wrap');
+    liveRefs.stitchPanelWrap = stitchPanelWrap;
+    secPrompts.append(stitchPanelWrap);
+    renderStitchPanelOnly();
+
     // 搜索框 + 全部 / 仅看已开 / 分组 / + 新增条目
     const promptFilterBar = el('div', 'stm-preset-vault-bar');
 
@@ -3480,8 +4250,38 @@ export function createPresetDock({
       if (isOpen) renderBody();
     });
 
+    // 隐藏本地预设对比/缝合文件读取器（只读入内存对比/缝合，不写入酒馆预设库）
+    stitchFileInputEl = el('input');
+    stitchFileInputEl.type = 'file';
+    stitchFileInputEl.accept = '.json,application/json';
+    stitchFileInputEl.hidden = true;
+    stitchFileInputEl.addEventListener('change', async () => {
+      const file = stitchFileInputEl.files?.[0];
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const res = parseLocalPresetJsonForStitch(text, file.name);
+        if (!res.ok) {
+          toastMessage(res.error || '无法读取该预设文件', 'warning');
+          return;
+        }
+        stitchLocalPreset = { name: res.name, preset: res.preset };
+        stitchSourceType = 'local';
+        stitchSelectedIds.clear();
+        stitchPreviewId = '';
+        diffExpandedKey = '';
+        if (!stitchGroupNameDirty) {
+          stitchGroupNameDraft = '';
+        }
+        toastMessage(`已载入本地预设「${res.name}」（仅用于对比与缝合，未导入预设库）`, 'success');
+        if (isOpen) renderStitchPanelOnly();
+      } catch {
+        toastMessage('读取本地预设文件失败', 'warning');
+      }
+    });
+
     bodyEl = el('div', 'stm-dock-body stm-preset-dock-body');
-    dockEl.append(fileInputEl, bodyEl);
+    dockEl.append(fileInputEl, stitchFileInputEl, bodyEl);
     doc.body.append(dockEl);
 
     if (cleanups.length === 0) {

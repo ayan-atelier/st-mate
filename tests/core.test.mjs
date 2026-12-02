@@ -17123,3 +17123,416 @@ test('rp topbar right-side icon customization: 默认极简 3+1，支持按需�
     globalThis.window = prevWin;
   }
 });
+
+test('v0.9.44 worldbook entry multi-select: 世界书条目支持多选、全选当前、批量启用/禁用与二次确认批量删除', async () => {
+  const {
+    batchDeleteWorldInfoBookEntries,
+    batchSetWorldInfoEntriesEnabled,
+  } = await import('../src/modules/char-world-backend.js');
+  const { createCharWorldDock } = await import('../src/modules/char-world-dock.js');
+
+  // 1. 纯后端批量启用/禁用与批量删除（含分组归属及分组记忆同步清理）
+  const sampleBook = {
+    entries: {
+      0: { uid: 0, comment: '世界观总纲', key: [], constant: true, disable: false, content: 'A' },
+      1: { uid: 1, comment: '反派组织', key: ['暗影'], constant: false, disable: false, content: 'B' },
+      2: { uid: 2, comment: '废弃草稿', key: ['旧设定'], constant: false, disable: true, content: 'C' },
+    },
+    extensions: {
+      stmEntryGroups: {
+        groups: [{ id: 'g1', name: '核心设定', order: 0, collapsed: false, enabled: true }],
+        entries: { 1: { groupId: 'g1' }, 2: { groupId: 'g1' } },
+      },
+      stmGroupToggleMemory: { g1: ['1', '2'] },
+    },
+  };
+
+  const disRes = batchSetWorldInfoEntriesEnabled(sampleBook, [0, 1, 1], false);
+  assert.equal(disRes.ok, true);
+  assert.equal(disRes.updatedCount, 2);
+  assert.equal(disRes.changedCount, 2);
+  assert.equal(sampleBook.entries[0].disable, true);
+  assert.equal(sampleBook.entries[1].disable, true);
+
+  const enRes = batchSetWorldInfoEntriesEnabled(sampleBook, [1, 2], true);
+  assert.equal(enRes.ok, true);
+  assert.equal(enRes.updatedCount, 2);
+  assert.equal(sampleBook.entries[1].disable, false);
+  assert.equal(sampleBook.entries[2].disable, false);
+
+  const delRes = batchDeleteWorldInfoBookEntries(sampleBook, [1, 2]);
+  assert.equal(delRes.ok, true);
+  assert.equal(delRes.deletedCount, 2);
+  assert.equal(Object.keys(sampleBook.entries).length, 1);
+  assert.equal(sampleBook.extensions.stmEntryGroups.entries['1'], undefined);
+  assert.equal(sampleBook.extensions.stmGroupToggleMemory.g1, undefined);
+
+  // 2. DOM 端到端交互：点「多选」→ 勾选/全选当前 → 批量禁用 → 批量启用 → 二次确认批量删除
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevFetch = globalThis.fetch;
+  const { doc, win } = createMiniDomHarness();
+  globalThis.document = doc;
+  globalThis.window = win;
+
+  const liveBook = {
+    entries: {
+      10: { uid: 10, comment: '京城地图', key: ['京城'], constant: false, disable: false, position: 0, content: '京城设定' },
+      11: { uid: 11, comment: '门派势力', key: ['门派'], constant: false, disable: false, position: 0, content: '门派设定' },
+      12: { uid: 12, comment: '临时备忘', key: [], constant: true, disable: true, position: 0, content: '临时内容' },
+    },
+  };
+
+  globalThis.fetch = async url => {
+    const u = String(url || '');
+    if (u.includes('/api/worldinfo/get')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => structuredClone(liveBook),
+        text: async () => JSON.stringify(liveBook),
+      };
+    }
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ ok: true }),
+      text: async () => '{"ok":true}',
+    };
+  };
+
+  try {
+    const ctx = {
+      characterId: 0,
+      groupId: null,
+      characters: [
+        {
+          avatar: 'batch-wi.png',
+          name: '沈清河',
+          data: { name: '沈清河', extensions: { world: '测试世界书' } },
+        },
+      ],
+      chat: [{ name: '沈清河', is_user: false, mes: '开场白' }],
+      worldInfo: { world_names: ['测试世界书'] },
+      extensionSettings: {
+        st_mate: { shellEnabled: true, modules: { worldBook: true, charCard: true } },
+        world_info: { world_names: ['测试世界书'] },
+      },
+      getRequestHeaders: () => ({ 'Content-Type': 'application/json' }),
+      saveSettingsDebounced() {},
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+
+    const cwDock = createCharWorldDock({ getContext: () => ctx, store });
+    cwDock.open('world');
+    await new Promise(r => setTimeout(r, 25));
+
+    const cwEl = doc.getElementById('stm-char-world-dock');
+    const batchBtn = cwEl.querySelector('.stm-wi-batch-btn');
+    assert.ok(batchBtn, '世界书筛选栏应展示「多选」按钮');
+    assert.equal(batchBtn.textContent, '多选');
+
+    batchBtn.click();
+    assert.ok(cwEl.querySelector('.stm-wi-batch-bar'), '开启多选后应展示顶部批量操作栏');
+
+    // 点「全选当前 (3)」应选中 3 条，再点「批量禁用」应全部停用
+    cwEl.querySelector('.stm-wi-batch-select-all').click();
+    assert.match(cwEl.querySelector('.stm-wi-batch-count').textContent, /已选 3 条/);
+
+    cwEl.querySelector('.stm-wi-batch-disable-btn').click();
+    assert.equal(
+      cwEl.querySelectorAll('.stm-wi-entry-card.is-disabled').length,
+      3,
+      '点击批量禁用后全部 3 条应处于停用态',
+    );
+
+    // 点「批量启用」应全部恢复开启
+    cwEl.querySelector('.stm-wi-batch-enable-btn').click();
+    assert.equal(
+      cwEl.querySelectorAll('.stm-wi-entry-card.is-disabled').length,
+      0,
+      '点击批量启用后全部 3 条应处于启用态',
+    );
+
+    // 清空后单选第 10、12 两条执行二次确认批量删除
+    cwEl.querySelector('.stm-wi-batch-clear').click();
+    const card10 = cwEl.querySelectorAll('.stm-wi-entry-card').find(c => c.dataset.entryUid === '10');
+    const card12 = cwEl.querySelectorAll('.stm-wi-entry-card').find(c => c.dataset.entryUid === '12');
+    assert.ok(card10 && card12);
+    card10.querySelector('.stm-wi-entry-main').click();
+    cwEl
+      .querySelectorAll('.stm-wi-entry-card')
+      .find(c => c.dataset.entryUid === '12')
+      .querySelector('.stm-wi-batch-check')
+      .click();
+    assert.match(cwEl.querySelector('.stm-wi-batch-count').textContent, /已选 2 条/);
+
+    cwEl.querySelector('.stm-wi-batch-del-btn').click();
+    const confirmDel = cwEl.querySelector('.stm-wi-batch-confirm-btn');
+    assert.ok(confirmDel && confirmDel.textContent.includes('确认删除 (2)'));
+    confirmDel.click();
+
+    const remainingCards = cwEl.querySelectorAll('.stm-wi-entry-card');
+    assert.equal(remainingCards.length, 1, '批量删除 2 条后应仅剩 1 条');
+    assert.equal(remainingCards[0].dataset.entryUid, '11');
+
+    cwDock.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.fetch = prevFetch;
+  }
+});
+
+test('v0.9.44 preset diff & stitch workspace: 新旧对比（ID/同名对齐+逐行Diff）、挑条缝合自动分组与一键撤销', async () => {
+  const {
+    applyDiffItemToCurrent,
+    computeLineDiff,
+    diffPresets,
+    parseLocalPresetJsonForStitch,
+    stitchPromptEntriesIntoCurrent,
+  } = await import('../src/modules/preset-stitch.js');
+  const { createPresetDock } = await import('../src/modules/preset-dock.js');
+
+  // 1. 本地预设 JSON 解析校验
+  assert.equal(parseLocalPresetJsonForStitch('not-json', 'bad.json').ok, false);
+  const parsedLocal = parseLocalPresetJsonForStitch(
+    JSON.stringify({
+      temperature: 0.9,
+      proxy_password: 'sk-should-be-stripped',
+      prompts: [{ identifier: 'p1', name: '文风增强', role: 'system', content: '细腻描写' }],
+      prompt_order: [{ character_id: 100001, order: [{ identifier: 'p1', enabled: true }] }],
+    }),
+    '新版文风.json',
+  );
+  assert.equal(parsedLocal.ok, true);
+  assert.equal(parsedLocal.name, '新版文风');
+  assert.equal(parsedLocal.preset.proxy_password, undefined);
+
+  // 2. 逐行 Diff 与长段未变上下文折叠
+  const lineDiff = computeLineDiff(
+    '第1行\n第2行\n第3行\n第4行\n第5行\n旧文风要求\n末尾',
+    '第1行\n第2行\n第3行\n第4行\n第5行\n新文风要求\n新增一行\n末尾',
+    { contextLines: 1 },
+  );
+  assert.equal(lineDiff.some(l => l.type === 'skip'), true, '长段未变前置行应自动折叠');
+  assert.equal(lineDiff.some(l => l.type === 'del' && l.text === '旧文风要求'), true);
+  assert.equal(lineDiff.some(l => l.type === 'add' && l.text === '新文风要求'), true);
+
+  // 3. 新旧对比：验证 ID 对齐 + 同名跨 UUID 对齐 + 新增/移除 + 生成参数差异
+  const currentOai = {
+    openai_max_context: 32768,
+    openai_max_tokens: 4096,
+    temp_openai: 1.0,
+    prompts: [
+      { identifier: 'main', name: 'Main Prompt', system_prompt: true, role: 'system', content: '基础设定v1' },
+      { identifier: 'chatHistory', name: 'Chat History', marker: true },
+      { identifier: 'old-uuid-style', name: '文风润色', role: 'system', content: '旧文风' },
+      { identifier: 'only-in-old', name: '旧版废弃条目', role: 'system', content: '废弃规则' },
+    ],
+    prompt_order: [
+      {
+        character_id: 100001,
+        order: [
+          { identifier: 'main', enabled: true },
+          { identifier: 'chatHistory', enabled: true },
+          { identifier: 'old-uuid-style', enabled: true },
+          { identifier: 'only-in-old', enabled: true },
+        ],
+      },
+    ],
+  };
+
+  const targetPreset = {
+    openai_max_context: 65536,
+    openai_max_tokens: 4096,
+    temperature: 0.85,
+    prompts: [
+      { identifier: 'main', name: 'Main Prompt', system_prompt: true, role: 'system', content: '基础设定v2' },
+      { identifier: 'chatHistory', name: 'Chat History', marker: true },
+      { identifier: 'new-uuid-style', name: '文风润色', role: 'system', content: '新文风强化' },
+      { identifier: 'brand-new-1', name: '防抢话模块', role: 'system', content: '严禁替用户发言' },
+      { identifier: 'brand-new-2', name: '情绪细腻度', role: 'user', content: '捕捉微表情变化' },
+    ],
+    prompt_order: [
+      {
+        character_id: 100001,
+        order: [
+          { identifier: 'main', enabled: true },
+          { identifier: 'chatHistory', enabled: true },
+          { identifier: 'new-uuid-style', enabled: false },
+          { identifier: 'brand-new-1', enabled: true },
+          { identifier: 'brand-new-2', enabled: true },
+        ],
+      },
+    ],
+  };
+
+  const diffRes = diffPresets(currentOai, targetPreset, { currentIsLiveHost: true });
+  assert.equal(diffRes.counts.modified, 2, 'Main Prompt(ID对齐)与文风润色(同名对齐)应判为已改');
+  assert.equal(diffRes.counts.added, 2, '防抢话模块与情绪细腻度应判为新增');
+  assert.equal(diffRes.counts.removed, 1, '旧版废弃条目应判为移除');
+  assert.equal(diffRes.counts.unchanged, 1, 'Chat History 应判为未变');
+  const styleItem = diffRes.items.find(i => i.title === '文风润色');
+  assert.equal(styleItem?.matchedBy, 'name');
+  assert.equal(styleItem?.enabledChanged, true);
+  assert.equal(diffRes.paramDiffs.some(p => p.key === 'temperature'), true);
+  assert.equal(diffRes.paramDiffs.some(p => p.key === 'maxContext'), true);
+
+  // 4. 挑条缝合纯逻辑：跳过 marker、保留相对顺序、支持插到指定条目后与自动归入新建分组
+  const workOai = structuredClone(currentOai);
+  const stitchRes = stitchPromptEntriesIntoCurrent(
+    workOai,
+    [
+      { identifier: 'chatHistory', name: 'Chat History', isMarker: true },
+      { identifier: 'brand-new-1', name: '防抢话模块', role: 'system', content: '严禁替用户发言', enabled: true },
+      { identifier: 'brand-new-2', name: '情绪细腻度', role: 'user', content: '捕捉微表情变化', enabled: false },
+    ],
+    {
+      placement: 'after',
+      afterIdentifier: 'main',
+      enableMode: 'enable',
+      createGroup: true,
+      groupName: '缝合 · 绝绝子预设',
+    },
+  );
+  assert.equal(stitchRes.ok, true);
+  assert.equal(stitchRes.insertedCount, 2);
+  assert.equal(stitchRes.skippedMarkers, 1);
+  assert.equal(stitchRes.group?.name, '缝合 · 绝绝子预设');
+  const orderIds = workOai.prompt_order[0].order.map(o => o.identifier);
+  assert.equal(orderIds[1], stitchRes.createdIdentifiers[0], '第一条缝入项应紧跟在 main 之后');
+  assert.equal(orderIds[2], stitchRes.createdIdentifiers[1], '第二条缝入项应紧跟第一条保持原有顺序');
+  assert.equal(workOai.prompt_order[0].order[2].enabled, true, 'enableMode=enable 时原停用条目应转为开启');
+
+  // 单条 Diff 同步：更新已改项（同步正文 + 开关）与删除移除项
+  const applyModRes = applyDiffItemToCurrent(workOai, styleItem);
+  assert.equal(applyModRes.ok, true);
+  assert.equal(
+    workOai.prompts.find(p => p.identifier === 'old-uuid-style')?.content,
+    '新文风强化',
+  );
+  assert.equal(
+    workOai.prompt_order[0].order.find(o => o.identifier === 'old-uuid-style')?.enabled,
+    false,
+  );
+
+  // 5. PresetDock DOM 端到端交互：展开「对比 / 缝合」→ 挑条缝合自动分组 → 切「新旧对比」同步 → 撤销还原
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevFetch = globalThis.fetch;
+  const { doc, win } = createMiniDomHarness();
+  globalThis.document = doc;
+  globalThis.window = win;
+  globalThis.fetch = async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({ ok: true }),
+    text: async () => '{"ok":true}',
+  });
+
+  try {
+    const liveOai = structuredClone(currentOai);
+    const presetsArr = [liveOai, structuredClone(targetPreset)];
+    const presetNamesObj = { 当前预设v1: 0, 对比预设v2: 1 };
+
+    const sel = doc.createElement('select');
+    sel.id = 'settings_preset_openai';
+    for (const [name, idx] of Object.entries(presetNamesObj)) {
+      const opt = doc.createElement('option');
+      opt.value = String(idx);
+      opt.textContent = name;
+      sel.append(opt);
+    }
+    sel.value = '0';
+    doc.body.append(sel);
+
+    const ctx = {
+      mainApi: 'openai',
+      characterId: 0,
+      groupId: null,
+      characters: [{ avatar: 'stitch.png', name: '沈清河' }],
+      chat: [{ name: '沈清河', is_user: false, mes: '开场白' }],
+      chatCompletionSettings: liveOai,
+      extensionSettings: { st_mate: { shellEnabled: true, modules: { presets: true } } },
+      getRequestHeaders: () => ({ 'Content-Type': 'application/json' }),
+      saveSettingsDebounced() {},
+      getPresetManager: () => ({
+        getSelectedPresetName: () => '当前预设v1',
+        getPresetList: () => ({ presets: presetsArr, preset_names: presetNamesObj }),
+      }),
+    };
+
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+    const dock = createPresetDock({ getContext: () => ctx, store });
+    dock.open();
+
+    const dockEl = doc.getElementById('stm-preset-dock');
+    const toggleBtn = dockEl.querySelector('.stm-stitch-head-btn');
+    assert.ok(toggleBtn, '提示词条目标题行应提供「对比 / 缝合」按需展开按钮');
+    toggleBtn.click();
+
+    const stitchCard = dockEl.querySelector('.stm-preset-stitch-card');
+    assert.ok(stitchCard, '点击后应展开对比/缝合工作区');
+
+    // 在「挑条缝合」里勾选「防抢话模块」并缝入当前预设（默认自动归入新分组）
+    const pickRow = stitchCard
+      .querySelectorAll('.stm-stitch-item')
+      .find(r => r.dataset.stitchEntryId === 'brand-new-1');
+    assert.ok(pickRow, '应列出对比预设的自定义条目「防抢话模块」');
+    pickRow.querySelector('.stm-stitch-item-info').click();
+    stitchCard.querySelector('.stm-stitch-apply-btn').click();
+
+    assert.equal(
+      liveOai.prompts.some(p => p.name === '防抢话模块'),
+      true,
+      '缝入后当前预设应包含「防抢话模块」',
+    );
+    assert.equal(
+      liveOai.extensions?.baibaiToolkit?.presetPromptGroups?.groups?.some(g =>
+        g.name.includes('缝合 · 对比预设v2'),
+      ),
+      true,
+      '勾选自动归入新分组时应自动创建对应折叠分组',
+    );
+    assert.ok(
+      dockEl.querySelector('.stm-stitch-undo-btn'),
+      '缝入完成后应出现「撤销上次操作」按钮',
+    );
+
+    // 切至「新旧对比」页签，检查参数差异与逐行 Diff，并测试一键撤销还原
+    const diffTabBtn = dockEl
+      .querySelectorAll('.stm-stitch-tab-btn')
+      .find(b => b.dataset.stitchTab === 'diff');
+    assert.ok(diffTabBtn);
+    diffTabBtn.click();
+
+    assert.ok(dockEl.querySelector('.stm-diff-params-bar'), '存在温度/上下文差异时应显示生成参数差异条');
+    const mainDiffRow = dockEl
+      .querySelectorAll('.stm-diff-item')
+      .find(r => r.dataset.diffKey === 'mod:main');
+    assert.ok(mainDiffRow);
+    mainDiffRow.querySelector('.stm-diff-item-head').click();
+    assert.ok(
+      dockEl.querySelector('.stm-diff-line.is-add') && dockEl.querySelector('.stm-diff-line.is-del'),
+      '展开已改条目应渲染红删绿增的逐行 Diff',
+    );
+
+    // 点「撤销上次操作」应恢复缝入前状态
+    dockEl.querySelector('.stm-stitch-undo-btn').click();
+    await new Promise(r => setTimeout(r, 20));
+    assert.equal(
+      liveOai.prompts.some(p => p.name === '防抢话模块'),
+      false,
+      '点击「撤销上次操作」应完整回滚刚才缝入的条目',
+    );
+
+    dock.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.fetch = prevFetch;
+  }
+});

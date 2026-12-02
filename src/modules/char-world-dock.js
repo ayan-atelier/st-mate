@@ -7,16 +7,16 @@
  * 4. Tab 2「清爽世界书」：四源生效聚合、未启用世界书强预警一键绑定、预设世界书槽位双关自检修复、人话蓝绿灯切换、绿灯空词预警、中英文逗号关键词解析与 300ms 防串书自动落盘。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.43';
-import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.43';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.43';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.44';
+import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.44';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.44';
 import {
   closeAllNativeDrawers,
   openNativeDrawer,
   resolveAssetHref,
   returnToHomeScreen,
   toastMessage,
-} from '../shell/host-actions.js?v=0.9.43';
+} from '../shell/host-actions.js?v=0.9.44';
 import {
   formatSubtleImportTime,
   getBoundPresetForEntity,
@@ -24,13 +24,13 @@ import {
   primeHostOpenAiModule,
   selectHostPresetByName,
   setBoundPresetForEntity,
-} from './preset-backend.js?v=0.9.43';
+} from './preset-backend.js?v=0.9.44';
 import {
   getAppearanceBindingForEntity,
   getHostThemeState,
   setBoundThemeForEntity,
-} from './theme-binding.js?v=0.9.43';
-import { importWorldBookFileToHost } from './smart-importer.js?v=0.9.43';
+} from './theme-binding.js?v=0.9.44';
+import { importWorldBookFileToHost } from './smart-importer.js?v=0.9.44';
 import {
   CHAR_PROFILE_AUTO_SAVE_MS,
   WI_DEPTH_ROLE_OPTIONS,
@@ -38,6 +38,8 @@ import {
   WORLD_INFO_AUTO_SAVE_MS,
   applyGreetingToFirstChatFloor,
   assignWorldInfoEntryToGroup,
+  batchDeleteWorldInfoBookEntries,
+  batchSetWorldInfoEntriesEnabled,
   bindCharacterPrimaryWorldBook,
   bindChatWorldBook,
   buildAddAlternateGreetingPatch,
@@ -91,7 +93,7 @@ import {
   updateWorldInfoBookEntry,
   uploadCharacterGalleryFiles,
   writeCharacterCoverGallery,
-} from './char-world-backend.js?v=0.9.43';
+} from './char-world-backend.js?v=0.9.44';
 
 const CORE_FIELD_DEFS = Object.freeze([
   {
@@ -200,6 +202,9 @@ export function createCharWorldDock({
   let wiFilterMode = 'all'; // 'all' | 'constant' | 'keyword' | 'disabled'
   let expandedEntryUid = null;
   let confirmDeleteEntryUid = null;
+  let wiBatchMode = false;
+  const wiSelectedEntryUids = new Set();
+  let confirmBatchDeleteWiEntries = false;
   let wiGroupManageOpen = false;
   let newWiGroupDraft = '';
   let renamingWiGroupId = '';
@@ -640,6 +645,9 @@ export function createCharWorldDock({
     selectedWorldBook = clean;
     expandedEntryUid = null;
     confirmDeleteEntryUid = null;
+    wiBatchMode = false;
+    wiSelectedEntryUids.clear();
+    confirmBatchDeleteWiEntries = false;
     creatingBookOpen = false;
     if (switchToWorldTab) {
       activeTab = 'world';
@@ -2818,6 +2826,17 @@ export function createCharWorldDock({
     }
 
     const stats = readWorldInfoEntries(loadedBookData);
+    const liveEntryUidSet = new Set(stats.entries.map(entry => String(entry.uid)));
+    for (const selectedUid of Array.from(wiSelectedEntryUids)) {
+      if (!liveEntryUidSet.has(selectedUid)) {
+        wiSelectedEntryUids.delete(selectedUid);
+      }
+    }
+    if (stats.totalCount === 0 && wiBatchMode) {
+      wiBatchMode = false;
+      wiSelectedEntryUids.clear();
+      confirmBatchDeleteWiEntries = false;
+    }
     const wiGroupState = readWorldInfoEntryGroups(loadedBookData, { getContext, bookName });
     const wiHasGroups = wiGroupState.groups.length > 0;
     const isPtEntryGroups = wiGroupState.source === 'presetTransfer';
@@ -2898,6 +2917,23 @@ export function createCharWorldDock({
           }
         });
         filterBarContainer.append(doubleRecBtn);
+
+        const batchTogglePill = el(
+          'button',
+          `stm-cw-filter-pill stm-wi-batch-btn${wiBatchMode ? ' is-active' : ''}`,
+          wiBatchMode ? '退出多选' : '多选',
+        );
+        batchTogglePill.type = 'button';
+        batchTogglePill.title = '多选世界书条目进行批量启用、批量禁用或批量删除';
+        batchTogglePill.addEventListener('click', () => {
+          wiBatchMode = !wiBatchMode;
+          confirmBatchDeleteWiEntries = false;
+          if (!wiBatchMode) {
+            wiSelectedEntryUids.clear();
+          }
+          renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+        });
+        filterBarContainer.append(batchTogglePill);
       }
     }
 
@@ -2980,6 +3016,134 @@ export function createCharWorldDock({
       filterMode: wiFilterMode,
     });
 
+    if (wiBatchMode && stats.totalCount > 0) {
+      const visibleUidKeys = visibleEntries.map(item => String(item.uid));
+      const allVisibleSelected =
+        visibleUidKeys.length > 0 && visibleUidKeys.every(k => wiSelectedEntryUids.has(k));
+      const selCount = wiSelectedEntryUids.size;
+
+      const batchBar = el('div', 'stm-wi-batch-bar');
+      const batchLeft = el('div', 'stm-wi-batch-group');
+
+      if (visibleUidKeys.length > 0) {
+        const selectAllBtn = el(
+          'button',
+          'stm-cw-mini-btn stm-wi-batch-select-all',
+          allVisibleSelected
+            ? `取消全选当前 (${visibleUidKeys.length})`
+            : `全选当前 (${visibleUidKeys.length})`,
+        );
+        selectAllBtn.type = 'button';
+        selectAllBtn.addEventListener('click', () => {
+          confirmBatchDeleteWiEntries = false;
+          if (allVisibleSelected) {
+            for (const k of visibleUidKeys) wiSelectedEntryUids.delete(k);
+          } else {
+            for (const k of visibleUidKeys) wiSelectedEntryUids.add(k);
+          }
+          renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+        });
+        batchLeft.append(selectAllBtn);
+      }
+
+      if (selCount > 0) {
+        batchLeft.append(el('span', 'stm-wi-batch-count', `已选 ${selCount} 条`));
+        const clearBtn = el('button', 'stm-ghost-link stm-wi-batch-clear', '清空');
+        clearBtn.type = 'button';
+        clearBtn.addEventListener('click', () => {
+          wiSelectedEntryUids.clear();
+          confirmBatchDeleteWiEntries = false;
+          renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+        });
+        batchLeft.append(clearBtn);
+      } else {
+        batchLeft.append(
+          el('span', 'stm-wi-batch-hint', '点击条目勾选，可配合搜索或筛选批量操作'),
+        );
+      }
+
+      const batchRight = el('div', 'stm-wi-batch-group');
+
+      const enableBtn = el('button', 'stm-cw-mini-btn stm-wi-batch-enable-btn', '批量启用');
+      enableBtn.type = 'button';
+      enableBtn.disabled = selCount === 0;
+      enableBtn.addEventListener('click', () => {
+        if (wiSelectedEntryUids.size === 0) return;
+        confirmBatchDeleteWiEntries = false;
+        const targetUids = Array.from(wiSelectedEntryUids);
+        const res = batchSetWorldInfoEntriesEnabled(loadedBookData, targetUids, true);
+        if (res.ok) {
+          worldAutoSaver.schedule(bookName, loadedBookData);
+          toastMessage(`已批量启用 ${res.updatedCount} 条世界书条目`, 'success');
+          renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+        }
+      });
+
+      const disableBtn = el('button', 'stm-cw-mini-btn stm-wi-batch-disable-btn', '批量禁用');
+      disableBtn.type = 'button';
+      disableBtn.disabled = selCount === 0;
+      disableBtn.addEventListener('click', () => {
+        if (wiSelectedEntryUids.size === 0) return;
+        confirmBatchDeleteWiEntries = false;
+        const targetUids = Array.from(wiSelectedEntryUids);
+        const res = batchSetWorldInfoEntriesEnabled(loadedBookData, targetUids, false);
+        if (res.ok) {
+          worldAutoSaver.schedule(bookName, loadedBookData);
+          toastMessage(`已批量禁用 ${res.updatedCount} 条世界书条目`, 'success');
+          renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+        }
+      });
+
+      batchRight.append(enableBtn, disableBtn);
+
+      if (confirmBatchDeleteWiEntries && selCount > 0) {
+        const confirmDelBtn = el(
+          'button',
+          'stm-cw-mini-btn is-danger is-confirm stm-wi-batch-confirm-btn',
+          `确认删除 (${selCount})`,
+        );
+        confirmDelBtn.type = 'button';
+        confirmDelBtn.addEventListener('click', () => {
+          const targetUids = Array.from(wiSelectedEntryUids);
+          const res = batchDeleteWorldInfoBookEntries(loadedBookData, targetUids);
+          if (res.ok) {
+            const deletedSet = new Set(res.deletedUids.map(u => String(u)));
+            if (expandedEntryUid !== null && deletedSet.has(String(expandedEntryUid))) {
+              expandedEntryUid = null;
+            }
+            if (confirmDeleteEntryUid !== null && deletedSet.has(String(confirmDeleteEntryUid))) {
+              confirmDeleteEntryUid = null;
+            }
+            wiSelectedEntryUids.clear();
+            confirmBatchDeleteWiEntries = false;
+            worldAutoSaver.schedule(bookName, loadedBookData);
+            toastMessage(`已批量删除 ${res.deletedCount} 条世界书条目`, 'success');
+            renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+          }
+        });
+        const cancelDelBtn = el('button', 'stm-cw-mini-btn', '取消');
+        cancelDelBtn.type = 'button';
+        cancelDelBtn.addEventListener('click', () => {
+          confirmBatchDeleteWiEntries = false;
+          renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+        });
+        batchRight.append(confirmDelBtn, cancelDelBtn);
+      } else {
+        const delBtn = el('button', 'stm-cw-mini-btn is-danger stm-wi-batch-del-btn', '批量删除');
+        delBtn.type = 'button';
+        delBtn.disabled = selCount === 0;
+        delBtn.addEventListener('click', () => {
+          if (wiSelectedEntryUids.size === 0) return;
+          confirmBatchDeleteWiEntries = true;
+          renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+        });
+        batchRight.append(delBtn);
+      }
+
+      batchBar.append(batchLeft, batchRight);
+      listContainer.append(batchBar);
+    }
+
     if (stats.totalCount === 0) {
       const emptyBox = el('div', 'stm-cw-empty-card is-compact');
       emptyBox.append(
@@ -3002,14 +3166,47 @@ export function createCharWorldDock({
     }
 
     const buildWorldEntryCard = item => {
-      const isExpanded = String(expandedEntryUid) === String(item.uid);
+      const uidKey = String(item.uid);
+      const isExpanded = String(expandedEntryUid) === uidKey;
+      const isBatchSelected = wiBatchMode && wiSelectedEntryUids.has(uidKey);
       const card = el(
         'div',
-        `stm-wi-entry-card${isExpanded ? ' is-expanded' : ''}${item.enabled ? '' : ' is-disabled'}`,
+        `stm-wi-entry-card${isExpanded ? ' is-expanded' : ''}${item.enabled ? '' : ' is-disabled'}${
+          isBatchSelected ? ' is-batch-selected' : ''
+        }`,
       );
+      card.dataset.entryUid = uidKey;
 
-      // 行头部：大热区总开关 + 蓝绿灯一键切换胶囊 + 标题/空词预警/触发词预览 + 展开箭头
+      const toggleEntryBatchSelection = () => {
+        confirmBatchDeleteWiEntries = false;
+        if (wiSelectedEntryUids.has(uidKey)) {
+          wiSelectedEntryUids.delete(uidKey);
+        } else {
+          wiSelectedEntryUids.add(uidKey);
+        }
+        renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+      };
+
+      // 行头部：多选框（多选态）+ 大热区总开关 + 蓝绿灯一键切换胶囊 + 标题/空词预警/触发词预览 + 展开箭头
       const rowHead = el('div', 'stm-wi-entry-head');
+
+      let batchCheckBtn = null;
+      if (wiBatchMode) {
+        batchCheckBtn = el(
+          'button',
+          `stm-wi-batch-check${isBatchSelected ? ' is-checked' : ''}`,
+        );
+        batchCheckBtn.type = 'button';
+        batchCheckBtn.setAttribute('aria-pressed', String(isBatchSelected));
+        batchCheckBtn.setAttribute('aria-label', `${isBatchSelected ? '取消选择' : '选择'}「${item.displayTitle}」`);
+        if (isBatchSelected) {
+          batchCheckBtn.innerHTML = svgMarkup('check');
+        }
+        batchCheckBtn.addEventListener('click', evt => {
+          evt.stopPropagation();
+          toggleEntryBatchSelection();
+        });
+      }
 
       const switchLabel = el('label', 'stm-wi-switch');
       switchLabel.title = item.enabled ? '已开启（点击停用此条目）' : '已停用（点击启用此条目）';
@@ -3083,6 +3280,10 @@ export function createCharWorldDock({
 
       mainInfoBtn.append(titleLine, subPreviewNode);
       mainInfoBtn.addEventListener('click', () => {
+        if (wiBatchMode) {
+          toggleEntryBatchSelection();
+          return;
+        }
         expandedEntryUid = isExpanded ? null : item.uid;
         confirmDeleteEntryUid = null;
         renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
@@ -3101,6 +3302,9 @@ export function createCharWorldDock({
       const headRightGroup = el('div', 'stm-wi-head-right');
       headRightGroup.append(posBadgeNode, expandBtn);
 
+      if (batchCheckBtn) {
+        rowHead.append(batchCheckBtn);
+      }
       rowHead.append(switchLabel, modePill, mainInfoBtn, headRightGroup);
       card.append(rowHead);
 
@@ -4877,6 +5081,9 @@ export function createCharWorldDock({
       selectedWorldBook = act.defaultBookName || '';
       expandedEntryUid = null;
       confirmDeleteEntryUid = null;
+      wiBatchMode = false;
+      wiSelectedEntryUids.clear();
+      confirmBatchDeleteWiEntries = false;
     }
 
     bodyEl.replaceChildren();

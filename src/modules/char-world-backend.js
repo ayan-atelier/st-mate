@@ -8,8 +8,8 @@
  * 5. 人话蓝绿灯切换、中英文逗号关键词解析、条目增删改搜与 300ms 锁死 `{ bookName, dataSnapshot }` 防串书自动落盘队列。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.43';
-import { saveExportBlob } from '../core/file-saver.js?v=0.9.43';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.44';
+import { saveExportBlob } from '../core/file-saver.js?v=0.9.44';
 import {
   captureCurrentPresetSnapshot,
   getEntityBindingKey,
@@ -19,7 +19,7 @@ import {
   saveHostPreset,
   syncHostPromptManagerAndSettings,
   togglePromptEntryEnabled,
-} from './preset-backend.js?v=0.9.43';
+} from './preset-backend.js?v=0.9.44';
 
 export const WORLD_INFO_AUTO_SAVE_MS = 300;
 export const CHAR_PROFILE_AUTO_SAVE_MS = 350;
@@ -3517,7 +3517,69 @@ export function deleteWorldInfoBookEntry(bookData, uid) {
     delete wg.entries[String(uid)];
     delete wg.entries[String(hit.key)];
   }
+  const toggleMem = bookData?.extensions?.stmGroupToggleMemory;
+  if (toggleMem && typeof toggleMem === 'object') {
+    const uidStr = String(uid);
+    const keyStr = String(hit.key);
+    for (const [gid, uidList] of Object.entries(toggleMem)) {
+      if (!Array.isArray(uidList)) continue;
+      const filtered = uidList.filter(id => String(id) !== uidStr && String(id) !== keyStr);
+      if (filtered.length > 0) {
+        toggleMem[gid] = filtered;
+      } else {
+        delete toggleMem[gid];
+      }
+    }
+  }
   return { ok: true, deletedUid: uid };
+}
+
+/**
+ * 批量启用或禁用世界书内的指定多条条目。
+ */
+export function batchSetWorldInfoEntriesEnabled(bookData, uids = [], enabled = true) {
+  if (!bookData?.entries || typeof bookData.entries !== 'object') {
+    return { ok: false, enabled: Boolean(enabled), updatedCount: 0, changedCount: 0 };
+  }
+  const nextEnabled = Boolean(enabled);
+  const seen = new Set();
+  let updatedCount = 0;
+  let changedCount = 0;
+  for (const rawUid of Array.isArray(uids) ? uids : []) {
+    const uidKey = String(rawUid ?? '');
+    if (!uidKey || seen.has(uidKey)) continue;
+    seen.add(uidKey);
+    const hit = findRawEntryByUid(bookData, rawUid);
+    if (!hit) continue;
+    const prevEnabled = !Boolean(hit.entry.disable);
+    hit.entry.disable = !nextEnabled;
+    updatedCount += 1;
+    if (prevEnabled !== nextEnabled) {
+      changedCount += 1;
+    }
+  }
+  return { ok: true, enabled: nextEnabled, updatedCount, changedCount };
+}
+
+/**
+ * 批量删除世界书内的指定多条条目，并同步清理分组归属与分组记忆。
+ */
+export function batchDeleteWorldInfoBookEntries(bookData, uids = []) {
+  if (!bookData?.entries || typeof bookData.entries !== 'object') {
+    return { ok: false, deletedUids: [], deletedCount: 0 };
+  }
+  const seen = new Set();
+  const deletedUids = [];
+  for (const rawUid of Array.isArray(uids) ? uids : []) {
+    const uidKey = String(rawUid ?? '');
+    if (!uidKey || seen.has(uidKey)) continue;
+    seen.add(uidKey);
+    const res = deleteWorldInfoBookEntry(bookData, rawUid);
+    if (res.ok) {
+      deletedUids.push(rawUid);
+    }
+  }
+  return { ok: true, deletedUids, deletedCount: deletedUids.length };
 }
 
 // =============================================================================
