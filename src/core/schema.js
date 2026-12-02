@@ -30,6 +30,7 @@ export const RP_TOPBAR_ICON_ITEMS = Object.freeze([
   { id: 'reader', label: '排版与背景', icon: 'typography', defaultVisible: true },
   { id: 'extensions', label: '扩展管理', icon: 'grid', defaultVisible: false },
   { id: 'userSettings', label: '界面主题', icon: 'palette', defaultVisible: false },
+  { id: 'format', label: '推理与格式', icon: 'code', defaultVisible: false },
 ]);
 export const DEFAULT_RP_TOPBAR_RIGHT_ICONS = Object.freeze(
   RP_TOPBAR_ICON_ITEMS.filter(item => item.defaultVisible).map(item => item.id),
@@ -129,7 +130,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   topbarMode: 'native',
   welcomeGuideDismissed: false,
   nativeTopbarHiddenIcons: Object.freeze([]), // 默认全部显示（含原生背景图图标），玩家可在原版顶栏下方按需勾选隐藏
-  rpTopbarRightIcons: DEFAULT_RP_TOPBAR_RIGHT_ICONS, // 伴侣顶栏右侧自选图标（默认保持 API / 人设 / 排版 3 项 + 最右侧固定设置中心；可按需勾选「扩展管理 / 界面主题」1 步直达）
+  rpTopbarRightIcons: DEFAULT_RP_TOPBAR_RIGHT_ICONS, // 伴侣顶栏右侧自选图标（默认保持 API / 人设 / 排版 3 项 + 最右侧固定设置中心；可按需勾选「扩展管理 / 界面主题 / 推理与格式」1 步直达）
   hideHomeComposer: true, // 默认开启：在角色书架首页隐藏酒馆原生底部输入栏，关闭即可在首页使用底部魔法棒与快捷指令
   chatImageButton: true,
   floorActionsBottom: true, // 默认开启：将每楼顶部「··· / 编辑」与长段编辑保存栏挪至楼层底部，并升级为手机看得懂的人话菜单

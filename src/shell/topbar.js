@@ -6,17 +6,17 @@
  * - 性能铁律：窄屏（<= 1000px）跳过 #sheld 几何观察器，桌面宽屏采用 rAF 合批读取，杜绝强制同步回流。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.42';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.43';
 import {
   isQuietRoomActive,
   isQuietRoomSidebarOpen,
   toggleQuietRoomSidebar,
-} from '../core/compat-bridges.js?v=0.9.42';
-import { svgMarkup } from '../core/icons.js?v=0.9.42';
+} from '../core/compat-bridges.js?v=0.9.43';
+import { svgMarkup } from '../core/icons.js?v=0.9.43';
 import {
   DEFAULT_RP_TOPBAR_RIGHT_ICONS,
   NATIVE_TOPBAR_DRAWER_ITEMS,
-} from '../core/schema.js?v=0.9.42';
+} from '../core/schema.js?v=0.9.43';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,
@@ -25,7 +25,7 @@ import {
   openNativeDrawer,
   returnToHomeScreen,
   toastMessage,
-} from './host-actions.js?v=0.9.42';
+} from './host-actions.js?v=0.9.43';
 
 const PRESET_WATCH_IDS = new Set([
   'main_api',
@@ -75,6 +75,7 @@ export function createTopbar({
   let btnReader = null;
   let btnExtensions = null;
   let btnUserSettings = null;
+  let btnFormat = null;
   let btnSettings = null;
   let drawerObserver = null;
   let presetSelectObserver = null;
@@ -185,6 +186,9 @@ export function createTopbar({
       return false;
     }
     if (drawerId === 'user-settings-button' && btnUserSettings && !btnUserSettings.hidden) {
+      return false;
+    }
+    if (drawerId === 'advanced-formatting-button' && btnFormat && !btnFormat.hidden) {
       return false;
     }
     return true;
@@ -872,6 +876,11 @@ export function createTopbar({
     });
     btnUserSettings.classList.add('stm-topbar-theme-btn');
     btnUserSettings.hidden = true;
+    btnFormat = makeIconBtn('code', '高级格式化与推理自动解析', () => {
+      toggleDirectNativeDrawer('advanced-formatting-button');
+    });
+    btnFormat.classList.add('stm-topbar-format-btn');
+    btnFormat.hidden = true;
     btnSettings = makeIconBtn('settings', 'ST伴侣设置中心', () => {
       const openIds = getOpenNativeDrawerIds();
       if (openIds.some(id => isDrawerOwnedBySettingsBtn(id))) {
@@ -891,6 +900,7 @@ export function createTopbar({
       btnReader,
       btnExtensions,
       btnUserSettings,
+      btnFormat,
       btnSettings,
     );
     inner.append(left, right);
@@ -1041,6 +1051,7 @@ export function createTopbar({
     btnReader?.classList.toggle('is-active', Boolean(isReaderDockOpen?.()));
     btnExtensions?.classList.toggle('is-active', openIds.includes('extensions-settings-button'));
     btnUserSettings?.classList.toggle('is-active', openIds.includes('user-settings-button'));
+    btnFormat?.classList.toggle('is-active', openIds.includes('advanced-formatting-button'));
     btnSettings?.classList.toggle(
       'is-active',
       openIds.some(id => isDrawerOwnedBySettingsBtn(id)),
@@ -1121,6 +1132,9 @@ export function createTopbar({
     }
     if (btnUserSettings) {
       btnUserSettings.hidden = !visibleRpIcons.has('userSettings');
+    }
+    if (btnFormat) {
+      btnFormat.hidden = !visibleRpIcons.has('format');
     }
 
     const meta = getCurrentEntityMeta(ctx);

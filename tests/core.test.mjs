@@ -16913,16 +16913,16 @@ test('float-capsule same-origin floating iframe orbs (BiFang / YanHuo): 扫描/�
   }
 });
 
-test('rp topbar right-side icon customization: 默认极简 3+1，支持按需勾选「扩展管理 / 界面主题」1 步直达与窄屏减负恢复默认', async () => {
+test('rp topbar right-side icon customization: 默认极简 3+1，支持按需勾选「扩展管理 / 界面主题 / 推理与格式」1 步直达与原生与设置直达推理自动解析', async () => {
   const { createTopbar } = await import('../src/shell/topbar.js');
 
   // 1. schema 归一化：缺省返回默认 3 项，显式空数组保留，非法与重复 ID 自动清洗
   assert.deepEqual(normalizeSettings({}).rpTopbarRightIcons, ['api', 'persona', 'reader']);
   assert.deepEqual(normalizeSettings({ rpTopbarRightIcons: [] }).rpTopbarRightIcons, []);
   assert.deepEqual(
-    normalizeSettings({ rpTopbarRightIcons: ['extensions', 'api', 'extensions', 'bad-id'] })
+    normalizeSettings({ rpTopbarRightIcons: ['extensions', 'format', 'api', 'extensions', 'bad-id'] })
       .rpTopbarRightIcons,
-    ['extensions', 'api'],
+    ['extensions', 'format', 'api'],
   );
 
   const prevDoc = globalThis.document;
@@ -16932,7 +16932,7 @@ test('rp topbar right-side icon customization: 默认极简 3+1，支持按需�
   globalThis.window = win;
 
   try {
-    // 构造原生顶栏抽屉壳（扩展程序 + 界面主题）
+    // 构造原生顶栏抽屉壳（扩展程序 + 界面主题 + 高级格式化/推理自动解析）
     const holder = doc.createElement('div');
     holder.id = 'top-settings-holder';
     const makeNativeDrawer = id => {
@@ -16959,6 +16959,7 @@ test('rp topbar right-side icon customization: 默认极简 3+1，支持按需�
     };
     const extDrawer = makeNativeDrawer('extensions-settings-button');
     const userDrawer = makeNativeDrawer('user-settings-button');
+    const formatDrawer = makeNativeDrawer('advanced-formatting-button');
     doc.body.append(holder);
 
     const ctx = {
@@ -16997,17 +16998,19 @@ test('rp topbar right-side icon customization: 默认极简 3+1，支持按需�
     const btnReader = barEl.querySelector('.stm-topbar-reader-btn');
     const btnExt = barEl.querySelector('.stm-topbar-ext-btn');
     const btnTheme = barEl.querySelector('.stm-topbar-theme-btn');
+    const btnFormat = barEl.querySelector('.stm-topbar-format-btn');
     const btnSettings = barEl.querySelector('.stm-topbar-settings-btn');
 
-    // 默认极简态：API / 人设 / Aa / 设置中心显示，扩展管理与界面主题隐藏
+    // 默认极简态：API / 人设 / Aa / 设置中心显示，扩展管理、界面主题与推理/格式隐藏
     assert.equal(btnApi.hidden, false);
     assert.equal(btnPersona.hidden, false);
     assert.equal(btnReader.hidden, false);
     assert.equal(btnExt.hidden, true);
     assert.equal(btnTheme.hidden, true);
+    assert.equal(btnFormat.hidden, true);
     assert.equal(btnSettings.hidden, false);
 
-    // 2. 设置中心展开「伴侣顶栏右侧图标设置」：勾选扩展管理、取消排版与背景，并可一键恢复默认
+    // 2. 在「原生与设置」页签可直接点击「高级格式化与推理自动解析」打开原生 A 抽屉
     const dlg = createSettingsDialog({
       getContext: () => ctx,
       store,
@@ -17015,58 +17018,99 @@ test('rp topbar right-side icon customization: 默认极简 3+1，支持按需�
       onToggleShell() {},
       onPreviewAtmosphere() {},
     });
-    dlg.open('modules');
+    dlg.open('native');
     const dialogEl = doc.getElementById('stm-settings-dialog');
+    const formatShortcutBar = dialogEl
+      .querySelectorAll('.stm-shortcut-bar')
+      .find(bar =>
+        bar.querySelector('.stm-switch-title')?.textContent?.includes('高级格式化与推理自动解析'),
+      );
+    assert.ok(formatShortcutBar, '「原生与设置」应提供「高级格式化与推理自动解析」直达入口');
+    formatShortcutBar.click();
+    topbar.refresh();
+    assert.equal(
+      formatDrawer.content.classList.contains('openDrawer'),
+      true,
+      '点击「高级格式化与推理自动解析」应直接展开原生 advanced-formatting-button 抽屉',
+    );
+    assert.equal(
+      btnSettings.classList.contains('is-active'),
+      true,
+      '独立图标未开启时，由设置中心打开的高级格式化抽屉高亮归属设置中心',
+    );
+    btnSettings.click();
+    assert.equal(
+      formatDrawer.content.classList.contains('openDrawer'),
+      false,
+      '再点设置中心应一键收起由其展开的高级格式化抽屉',
+    );
+
+    // 3. 设置中心展开「伴侣顶栏右侧图标设置」：勾选扩展管理与推理与格式、取消排版与背景，并可一键恢复默认
+    dlg.open('modules');
     const rpFold = dialogEl.querySelector('.stm-rp-bar-fold');
     assert.ok(rpFold, '伴侣顶栏模式下应显示对称的「伴侣顶栏右侧图标设置」折叠条');
     const foldToggle = rpFold.querySelector('.stm-native-bar-fold-btn');
     assert.ok(
-      foldToggle.querySelector('.stm-native-bar-fold-title')?.textContent?.includes('3/5'),
-      '默认应提示已选 3/5',
+      foldToggle.querySelector('.stm-native-bar-fold-title')?.textContent?.includes('3/6'),
+      '默认应提示已选 3/6',
     );
     foldToggle.click();
 
     const pills = dialogEl.querySelector('.stm-rp-bar-fold').querySelectorAll('.stm-native-icon-pill');
-    assert.equal(pills.length, 5, '应展示 5 枚可自选图标胶囊');
+    assert.equal(pills.length, 6, '应展示 6 枚可自选图标胶囊');
     const extPill = pills.find(p => p.dataset.rpIconId === 'extensions');
+    const formatPill = pills.find(p => p.dataset.rpIconId === 'format');
     const readerPill = pills.find(p => p.dataset.rpIconId === 'reader');
-    assert.ok(extPill && readerPill);
+    assert.ok(extPill && formatPill && readerPill);
     extPill.click();
+    dialogEl
+      .querySelector('.stm-rp-bar-fold')
+      .querySelectorAll('.stm-native-icon-pill')
+      .find(p => p.dataset.rpIconId === 'format')
+      .click();
     dialogEl
       .querySelector('.stm-rp-bar-fold')
       .querySelectorAll('.stm-native-icon-pill')
       .find(p => p.dataset.rpIconId === 'reader')
       .click();
 
-    assert.deepEqual(store.get().rpTopbarRightIcons, ['api', 'persona', 'extensions']);
+    assert.deepEqual(store.get().rpTopbarRightIcons, ['api', 'persona', 'extensions', 'format']);
     topbar.refresh();
     assert.equal(btnExt.hidden, false, '勾选扩展管理后应立刻出现在伴侣顶栏右侧');
+    assert.equal(btnFormat.hidden, false, '勾选推理与格式后应立刻出现在伴侣顶栏右侧');
     assert.equal(btnReader.hidden, true, '取消勾选排版与背景后应隐藏以给窄屏让位');
 
-    // 3. 1 步点开/收起原生扩展程序：高亮归属扩展按钮本身，不误高亮设置中心；此时点设置中心正常打开伴侣设置
+    // 4. 1 步点开/收起原生扩展程序与高级格式化：高亮各自归属独立图标，不误高亮设置中心；点设置中心正常打开伴侣设置
     btnExt.click();
     topbar.refresh();
     assert.equal(extDrawer.content.classList.contains('openDrawer'), true, '点伴侣顶栏扩展图标应 1 步展开原生扩展面板');
     assert.equal(btnExt.classList.contains('is-active'), true, '扩展图标自身应亮起激活态');
     assert.equal(btnSettings.classList.contains('is-active'), false, '扩展图标已常驻顶栏时，不应同时误高亮设置中心');
 
+    btnFormat.click();
+    topbar.refresh();
+    assert.equal(formatDrawer.content.classList.contains('openDrawer'), true, '点伴侣顶栏推理与格式图标应 1 步展开原生高级格式化抽屉');
+    assert.equal(btnFormat.classList.contains('is-active'), true, '推理与格式图标自身应亮起激活态');
+    assert.equal(btnSettings.classList.contains('is-active'), false, '推理与格式图标已常驻顶栏时，不应同时误高亮设置中心');
+
     btnSettings.click();
-    assert.equal(settingsOpenedCount, 1, '扩展面板由独立按钮打开时，点设置中心应直达伴侣设置中心');
-    assert.equal(extDrawer.content.classList.contains('openDrawer'), false, '打开伴侣设置中心前自动收起原生扩展抽屉');
+    assert.equal(settingsOpenedCount, 1, '高级格式化由独立按钮打开时，点设置中心应直达伴侣设置中心');
+    assert.equal(formatDrawer.content.classList.contains('openDrawer'), false, '打开伴侣设置中心前自动收起原生高级格式化抽屉');
 
-    // 再次点击扩展图标打开 -> 再点一下收起
-    btnExt.click();
-    assert.equal(extDrawer.content.classList.contains('openDrawer'), true);
-    btnExt.click();
-    assert.equal(extDrawer.content.classList.contains('openDrawer'), false, '再次点击扩展图标应一键收起原生扩展抽屉');
+    // 再次点击推理与格式图标打开 -> 再点一下收起
+    btnFormat.click();
+    assert.equal(formatDrawer.content.classList.contains('openDrawer'), true);
+    btnFormat.click();
+    assert.equal(formatDrawer.content.classList.contains('openDrawer'), false, '再次点击推理与格式图标应一键收起原生高级格式化抽屉');
 
-    // 4. 点「恢复默认」还原 3 项默认配置
+    // 5. 点「恢复默认」还原 3 项默认配置
     const resetLink = dialogEl.querySelector('.stm-rp-bar-fold').querySelector('.stm-reset-link');
     assert.ok(resetLink && resetLink.textContent === '恢复默认');
     resetLink.click();
     assert.deepEqual(store.get().rpTopbarRightIcons, ['api', 'persona', 'reader']);
     topbar.refresh();
     assert.equal(btnExt.hidden, true);
+    assert.equal(btnFormat.hidden, true);
     assert.equal(btnReader.hidden, false);
 
     // 确认未使用未引用警告
