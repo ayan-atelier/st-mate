@@ -7,8 +7,8 @@
  * 4. 核心生成参数（上下文自动破除锁定上限 / 最大回复 / 温度）与提示词条目 (`prompts` + `prompt_order`) 开关、排序、增删改与防白改自动落盘。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.44';
-import { STM_NAMESPACE, normalizePresetStudio } from '../core/schema.js?v=0.9.44';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.45';
+import { STM_NAMESPACE, normalizePresetStudio } from '../core/schema.js?v=0.9.45';
 
 export const UNLOCKED_MAX_CONTEXT = 2000000;
 
@@ -1340,19 +1340,22 @@ function removeOptionFromSelect(selectEl, targetName, expectedOptionValue = '') 
 export function buildPresetPayloadFromHost(
   ctx,
   basePreset = null,
-  { openAiMod = cachedHostOpenAiMod } = {},
+  { openAiMod = cachedHostOpenAiMod, shallow = false } = {},
 ) {
   const oai = ctx?.chatCompletionSettings || {};
+  const cloneVal = val => (shallow ? val : structuredClone(val));
   const payload =
     basePreset && typeof basePreset === 'object' && !Array.isArray(basePreset)
-      ? structuredClone(basePreset)
+      ? shallow
+        ? { ...basePreset }
+        : structuredClone(basePreset)
       : {};
 
   if (typeof openAiMod?.getChatCompletionPreset === 'function' && ctx?.chatCompletionSettings) {
     try {
       const fromHostBuilder = openAiMod.getChatCompletionPreset(oai);
       if (fromHostBuilder && typeof fromHostBuilder === 'object') {
-        Object.assign(payload, structuredClone(fromHostBuilder));
+        Object.assign(payload, shallow ? fromHostBuilder : structuredClone(fromHostBuilder));
       }
     } catch {
       // fall back to explicit OAI_PRESET_KEY_PAIRS below
@@ -1361,7 +1364,7 @@ export function buildPresetPayloadFromHost(
 
   for (const [presetKey, oaiKey] of OAI_PRESET_KEY_PAIRS) {
     if (oai[oaiKey] !== undefined) {
-      payload[presetKey] = structuredClone(oai[oaiKey]);
+      payload[presetKey] = cloneVal(oai[oaiKey]);
     }
   }
 
@@ -1808,7 +1811,7 @@ export function exportPresetToJsonString(
 
   if (isExportingActive) {
     const base = targetName ? readStoredPresetByName(targetName, { pm, openAiMod }) : null;
-    dataObj = buildPresetPayloadFromHost(ctx, base, { openAiMod });
+    dataObj = buildPresetPayloadFromHost(ctx, base, { openAiMod, shallow: true });
   } else {
     const stored = readStoredPresetByName(explicitName, { pm, openAiMod });
     if (!stored) {
@@ -1820,7 +1823,7 @@ export function exportPresetToJsonString(
         jsonText: '',
       };
     }
-    dataObj = sanitizePresetForExport(stored);
+    dataObj = sanitizePresetForExport({ ...stored }, { clone: false });
   }
 
   const safeFileStem = (targetName || '默认预设').replace(/[\\/:*?"<>|]/g, '_');

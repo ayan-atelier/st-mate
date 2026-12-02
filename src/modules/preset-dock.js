@@ -7,16 +7,16 @@
  * 4. 核心参数调节（上下文快捷档位自动解锁高上限 / 最大回复 / 温度）+ 提示词条目开关、上下微调与内联编辑，350ms 防抖自动落盘。
  */
 
-import { saveExportBlob } from '../core/file-saver.js?v=0.9.44';
-import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.44';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.44';
+import { saveExportBlob } from '../core/file-saver.js?v=0.9.45';
+import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.45';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.45';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,
   openNativeDrawer,
   toastMessage,
-} from '../shell/host-actions.js?v=0.9.44';
-import { createPresetAssistantPanel } from './preset-assistant.js?v=0.9.44';
+} from '../shell/host-actions.js?v=0.9.45';
+import { createPresetAssistantPanel } from './preset-assistant.js?v=0.9.45';
 import {
   CONTEXT_QUICK_TIERS,
   MAX_TOKENS_QUICK_TIERS,
@@ -70,7 +70,7 @@ import {
   togglePromptEntryEnabled,
   toggleTtPresetGroupFavorite,
   updatePromptEntryFields,
-} from './preset-backend.js?v=0.9.44';
+} from './preset-backend.js?v=0.9.45';
 import {
   applyDiffItemToCurrent,
   computeLineDiff,
@@ -78,7 +78,7 @@ import {
   parseLocalPresetJsonForStitch,
   readPresetEntriesForStitch,
   stitchPromptEntriesIntoCurrent,
-} from './preset-stitch.js?v=0.9.44';
+} from './preset-stitch.js?v=0.9.45';
 
 const AUTO_SAVE_DEBOUNCE_MS = 350;
 
@@ -116,6 +116,7 @@ export function createPresetDock({
   const vaultSelectedPresets = new Set();
   let confirmVaultBatchDelete = false;
   let vaultBatchBusy = false;
+  let exportingPresetBusy = false;
   let paramsExpanded = false; // 核心生成参数默认收起为单行摘要
   let vaultListCollapsed = (() => {
     try {
@@ -1194,14 +1195,23 @@ export function createPresetDock({
         expBtn.title = `导出「${item.name}」为纯净 .json 备份文件（自动剥离连接敏感信息）`;
         expBtn.append(createIconNode(doc, 'upload', 'stm-inline-svg'), el('span', '', '导出'));
         expBtn.addEventListener('click', async () => {
-          const exported = exportPresetToJsonString(item.name, { getContext });
-          if (exported.ok === false) {
-            toastMessage(`无法读取预设「${item.name}」的数据，请刷新后重试`, 'warning');
-            return;
-          }
-          const saveRes = await triggerJsonDownload(exported.fileName, exported.jsonText);
-          if (!saveRes?.cancelled && saveRes?.mode !== 'tauri-fallback') {
-            toastMessage(`已导出预设：${exported.fileName}`, 'success');
+          if (exportingPresetBusy) return;
+          exportingPresetBusy = true;
+          expBtn.disabled = true;
+          try {
+            await new Promise(resolve => setTimeout(resolve, 0));
+            const exported = exportPresetToJsonString(item.name, { getContext });
+            if (exported.ok === false) {
+              toastMessage(`无法读取预设「${item.name}」的数据，请刷新后重试`, 'warning');
+              return;
+            }
+            const saveRes = await triggerJsonDownload(exported.fileName, exported.jsonText);
+            if (!saveRes?.cancelled && saveRes?.mode !== 'tauri-fallback') {
+              toastMessage(`已导出预设：${exported.fileName}`, 'success');
+            }
+          } finally {
+            exportingPresetBusy = false;
+            expBtn.disabled = false;
           }
         });
         actions.append(expBtn);
@@ -3470,14 +3480,23 @@ export function createPresetDock({
     exportBtn.title = '将当前预设导出为纯净 .json 文件备份';
     exportBtn.append(createIconNode(doc, 'upload', 'stm-inline-svg'), el('span', '', '导出'));
     exportBtn.addEventListener('click', async () => {
-      const exported = exportPresetToJsonString(activePreset, { getContext });
-      if (exported.ok === false) {
-        toastMessage(`导出预设失败：未找到「${activePreset}」数据`, 'warning');
-        return;
-      }
-      const saveRes = await triggerJsonDownload(exported.fileName, exported.jsonText);
-      if (!saveRes?.cancelled && saveRes?.mode !== 'tauri-fallback') {
-        toastMessage(`已导出纯净预设：${exported.fileName}`, 'success');
+      if (exportingPresetBusy) return;
+      exportingPresetBusy = true;
+      exportBtn.disabled = true;
+      try {
+        await new Promise(resolve => setTimeout(resolve, 0));
+        const exported = exportPresetToJsonString(activePreset, { getContext });
+        if (exported.ok === false) {
+          toastMessage(`导出预设失败：未找到「${activePreset}」数据`, 'warning');
+          return;
+        }
+        const saveRes = await triggerJsonDownload(exported.fileName, exported.jsonText);
+        if (!saveRes?.cancelled && saveRes?.mode !== 'tauri-fallback') {
+          toastMessage(`已导出纯净预设：${exported.fileName}`, 'success');
+        }
+      } finally {
+        exportingPresetBusy = false;
+        exportBtn.disabled = false;
       }
     });
 

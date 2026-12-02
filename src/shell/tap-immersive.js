@@ -6,8 +6,8 @@
  *   确保切换时文字 0 像素跳动、百楼长聊天与前端美化卡片 60fps 零重排！
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.44';
-import { shouldTogglePureReading } from '../core/tap-guard.js?v=0.9.44';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.45';
+import { shouldTogglePureReading } from '../core/tap-guard.js?v=0.9.45';
 
 export function createTapImmersive({ getContext, store, isHomeCloaked, shouldSuppressTap }) {
   let active = false;
@@ -183,8 +183,22 @@ export function createTapImmersive({ getContext, store, isHomeCloaked, shouldSup
     );
   }
 
+  function syncTapPureEnabledClass() {
+    const doc = globalThis.document;
+    if (!doc?.body) return;
+    const current = store.get();
+    const canFloatForPureReading = Boolean(
+      current.shellEnabled &&
+        current.tapPureReading &&
+        !isHomeCloaked?.() &&
+        !(current.tapPureReadingScope === 'reading' && current.topbarMode !== 'reading'),
+    );
+    doc.body.classList.toggle('stm-tap-pure-enabled', canFloatForPureReading);
+  }
+
   function refresh() {
     mount();
+    syncTapPureEnabledClass();
     observeComposer();
     const current = store.get();
     if (!current.shellEnabled || !current.tapPureReading || isHomeCloaked?.()) {
@@ -199,6 +213,7 @@ export function createTapImmersive({ getContext, store, isHomeCloaked, shouldSup
     composerObserver = null;
     observedComposer = null;
     lastComposerHeight = 0;
+    globalThis.document?.body?.classList.remove('stm-tap-pure-enabled');
     globalThis.document?.getElementById('sheld')?.style.removeProperty('--stm-composer-space');
 
     while (cleanups.length) {

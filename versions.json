@@ -1,8 +1,15 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "0.9.44",
+  "latest": "0.9.45",
   "releases": [
+    {
+      "version": "0.9.45",
+      "branch": "release-0.9.45",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "三项核心体验与性能深度打磨：1）自动滚动升级 GPU 合成器分段接力引擎（参考 @matt1tyahu 自动滚屏 V1.1 思路）：通过 Web Animations API 直接在 GPU 合成层驱动视口消息匀速推进并分段精准落盘 scrollTop，自动锁定 scroll-behavior 避免冲突，彻底消除 60/90/120Hz 高刷屏与手机端卡顿抖动，切速与暂停零回弹并自动记忆速度；2）修复大预设导出卡顿：导出序列化去除 3 倍冗余深拷贝，TauriTavern 保底导出遇到大 JSON 时改走零拷贝 blob 下载并自动截断预览框前 4000 字防 WebView 折行卡死，同时「一键复制 JSON 全文」仍 100% 完整复制全文；3）修复默认态输入栏发透/压字问题：未开启「轻触全屏纯享阅读」时保持聊天区与底栏原生上下分栏不叠压，且移动端加速引擎不再剥离输入栏自身毛玻璃质感。"
+    },
     {
       "version": "0.9.44",
       "branch": "release-0.9.44",

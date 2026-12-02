@@ -17536,3 +17536,218 @@ test('v0.9.44 preset diff & stitch workspace: 新旧对比（ID/同名对齐+逐
     globalThis.fetch = prevFetch;
   }
 });
+
+test('v0.9.45 fixes: 输入栏非纯享态防叠压透字与毛玻璃保留、大预设导出TT防卡死截断预览全文复制、自动滚动GPU合成器分段接力', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { createTapImmersive } = await import('../src/shell/tap-immersive.js');
+  const { createReadingTools, AUTOSCROLL_SPEEDS } = await import('../src/shell/reading-tools.js');
+  const { exportPresetToJsonString } = await import('../src/modules/preset-backend.js');
+
+  // 1. 输入栏半透明与叠压修复验证：
+  //    默认 tapPureReading=false 时不挂 stm-tap-pure-enabled，style.css 仅在纯享开启态悬浮 #form_sheld 且移动端加速不剥离输入栏毛玻璃
+  const cssText = readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  const cssNoComments = cssText.replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.equal(
+    cssNoComments.includes('html body.stm-shell-active.stm-tap-pure-enabled:not(.movingUI):not(.waifuMode):not(.stm-home-cloak) #form_sheld#form_sheld'),
+    true,
+    '#form_sheld 绝对定位悬浮应仅在开启轻触全屏纯享阅读 (.stm-tap-pure-enabled) 时生效',
+  );
+  assert.equal(
+    /body\.stm-turbo-mobile\s+#send_form\b/.test(cssNoComments),
+    false,
+    '移动端加速引擎不应粗暴剥离 #send_form 的毛玻璃，防止半透输入栏直接透明见底',
+  );
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const { doc, win } = createMiniDomHarness();
+  globalThis.document = doc;
+  globalThis.window = win;
+
+  try {
+    const ctx = {
+      characterId: 0,
+      characters: [{ name: '测试角色', avatar: 'v45.png' }],
+      chatCompletionSettings: {
+        temp_openai: 1,
+        reverse_proxy: 'https://secret.example/v1',
+        proxy_password: 'secret-password',
+        prompts: [{ identifier: 'p1', name: '主设定', role: 'system', content: 'A'.repeat(2000) }],
+        prompt_order: [{ character_id: 100001, order: [{ identifier: 'p1', enabled: true }] }],
+      },
+      extensionSettings: {
+        st_mate: { shellEnabled: true, tapPureReading: false },
+      },
+      saveSettingsDebounced() {},
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+
+    const tapImm = createTapImmersive({
+      getContext: () => ctx,
+      store,
+      isHomeCloaked: () => false,
+      shouldSuppressTap: () => false,
+    });
+    tapImm.refresh();
+    assert.equal(
+      doc.body.classList.contains('stm-tap-pure-enabled'),
+      false,
+      '默认未开启轻触全屏纯享阅读时不应挂载 stm-tap-pure-enabled',
+    );
+    store.update({ tapPureReading: true });
+    tapImm.refresh();
+    assert.equal(
+      doc.body.classList.contains('stm-tap-pure-enabled'),
+      true,
+      '开启轻触全屏纯享阅读后应挂载 stm-tap-pure-enabled 以支持零重排纯享切换',
+    );
+    tapImm.destroy();
+    assert.equal(doc.body.classList.contains('stm-tap-pure-enabled'), false);
+
+    // 2. 大预设导出：不污染宿主对象 + TT 保底导出大 JSON 截断 textarea 预览防卡死、一键复制仍写入 100% 全文
+    const exported = exportPresetToJsonString('', { getContext: () => ctx });
+    assert.equal(exported.ok, true);
+    assert.equal(exported.jsonText.includes('secret-password'), false, '导出文本必须剥离反代密码');
+    assert.equal(
+      ctx.chatCompletionSettings.proxy_password,
+      'secret-password',
+      '浅拷贝脱敏导出绝不可篡改宿主实时 chatCompletionSettings',
+    );
+
+    const hugeJson = JSON.stringify(
+      {
+        name: '超大测试预设',
+        prompts: Array.from({ length: 80 }, (_, idx) => ({
+          identifier: `id-${idx}`,
+          name: `规则条目 ${idx}`,
+          content: '长文预设内容测试'.repeat(300),
+        })),
+      },
+      null,
+      2,
+    );
+    assert.ok(hugeJson.length > 150000, '构造测试样本应超过 150KB 触发大文件防卡死路径');
+
+    let copiedFull = '';
+    const anchorHrefs = [];
+    const origCreateEl = doc.createElement.bind(doc);
+    doc.createElement = tag => {
+      const node = origCreateEl(tag);
+      if (String(tag).toLowerCase() === 'a') {
+        node.click = () => anchorHrefs.push(node.href);
+      }
+      return node;
+    };
+
+    const tauriRoot = {
+      __TAURI__: {},
+      navigator: {
+        userAgent: 'Mozilla/5.0 (iPhone)',
+        clipboard: {
+          writeText: async text => {
+            copiedFull = text;
+          },
+        },
+      },
+      URL: {
+        createObjectURL: () => 'blob:mock-huge-preset',
+        revokeObjectURL() {},
+      },
+    };
+    const hugeBlob = new Blob([hugeJson], { type: 'application/json' });
+    const saveRes = await saveExportBlob(hugeBlob, '超大测试预设.json', {
+      doc,
+      root: tauriRoot,
+      textContent: hugeJson,
+    });
+    assert.equal(saveRes.mode, 'tauri-fallback');
+    assert.equal(
+      anchorHrefs[0],
+      'blob:mock-huge-preset',
+      '超大 JSON 在 TT 保底通道应走零拷贝 blob URL 而非巨型 base64 data: URI',
+    );
+    const dlg = doc.getElementById('stm-export-fallback-dialog');
+    const previewTa = dlg.querySelector('.stm-export-json-preview');
+    assert.equal(previewTa.dataset.truncated, '1', '大 JSON 预览框应自动截断防止手机端排版卡死');
+    assert.ok(previewTa.value.length < 5000, '截断后的预览框字符数应保持轻巧');
+
+    dlg.querySelector('.stm-export-copy-btn').click();
+    await new Promise(r => setTimeout(r, 10));
+    assert.equal(copiedFull, hugeJson, '点击一键复制仍必须将 100% 完整大 JSON 写入剪贴板');
+    closeExportFallbackDialog(doc, tauriRoot);
+
+    // 3. 自动滚动 GPU 合成器分段接力验证
+    const chatEl = doc.createElement('div');
+    chatEl.id = 'chat';
+    chatEl.scrollHeight = 6000;
+    chatEl.clientHeight = 800;
+    chatEl.scrollTop = 100;
+    chatEl.getBoundingClientRect = () => ({ top: 0, bottom: 800, height: 800 });
+
+    const createdAnims = [];
+    for (let i = 0; i < 3; i += 1) {
+      const mes = doc.createElement('div');
+      mes.className = 'mes';
+      mes.getBoundingClientRect = () => ({ top: i * 400, bottom: (i + 1) * 400, height: 400 });
+      mes.animate = (keyframes, timing) => {
+        const anim = {
+          keyframes,
+          timing,
+          playState: 'running',
+          currentTime: 0,
+          onfinish: null,
+          cancelled: false,
+          cancel() {
+            this.cancelled = true;
+            this.playState = 'idle';
+          },
+        };
+        createdAnims.push(anim);
+        return anim;
+      };
+      chatEl.append(mes);
+    }
+    doc.body.append(chatEl);
+
+    const gpuTools = createReadingTools({
+      getContext: () => ctx,
+      root: win,
+    });
+    assert.equal(gpuTools.startAutoScroll(), true);
+    assert.equal(gpuTools.getAutoScrollEngine(), 'gpu', '支持 Web Animations API 时应启用 GPU 合成器分段接力引擎');
+    assert.equal(createdAnims.length, 3, '应对视口范围内的消息子节点派发 GPU translate3d 动画');
+    assert.equal(
+      chatEl.style.getPropertyValue('scroll-behavior'),
+      'auto',
+      'GPU 自动滚动运行期应锁定 scroll-behavior:auto 避免被主题 smooth 拖卡',
+    );
+
+    // 模拟播放 2 秒后用户切换速度 -> 应精确按 2s * 52px/s = 104px 落盘 scrollTop 并以新速度无缝接力下一段
+    createdAnims[0].currentTime = 2000;
+    gpuTools.cycleAutoScrollSpeed();
+    assert.equal(
+      Math.round(chatEl.scrollTop),
+      100 + AUTOSCROLL_SPEEDS[1].pxPerSec * 2,
+      '切速时应精确结算已滚动距离到 scrollTop 再无缝开启下一段',
+    );
+    assert.equal(createdAnims[0].cancelled, true);
+    assert.equal(createdAnims.length, 6, '切速后应立即启动新一轮 GPU 分段动画');
+
+    // 模拟新一段跑完 onfinish -> 应自动整段结算 scrollTop 并接力
+    const batch2Master = createdAnims[3];
+    const beforeFinishTop = chatEl.scrollTop;
+    batch2Master.playState = 'finished';
+    batch2Master.onfinish();
+    assert.ok(chatEl.scrollTop > beforeFinishTop + 1000, 'onfinish 后应提交整段距离并继续接力');
+
+    // 暂停应立刻停止动画并解锁 scroll-behavior
+    gpuTools.pauseAutoScroll('user');
+    assert.equal(gpuTools.getAutoScrollEngine(), 'idle');
+    assert.equal(chatEl.style.getPropertyValue('scroll-behavior'), '');
+    gpuTools.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});

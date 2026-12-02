@@ -9,11 +9,21 @@
  *      （PNG 角色卡展示完整原图供长按存相册，JSON 提供只读预览与一键复制全文），确保任何 TT 版本 100% 导得出。
  */
 
-import { detectPlatform } from './env.js?v=0.9.44';
-import { createIconNode } from './icons.js?v=0.9.44';
-import { toastMessage } from '../shell/host-actions.js?v=0.9.44';
+import { detectPlatform } from './env.js?v=0.9.45';
+import { createIconNode } from './icons.js?v=0.9.45';
+import { toastMessage } from '../shell/host-actions.js?v=0.9.45';
 
 const FALLBACK_DIALOG_ID = 'stm-export-fallback-dialog';
+const FALLBACK_TEXTAREA_PREVIEW_LIMIT = 4000;
+const FALLBACK_DATA_URL_TEXT_LIMIT = 128 * 1024;
+
+function formatByteSize(bytes) {
+  const n = Number(bytes) || 0;
+  if (n <= 0) return '';
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+}
 
 function notifyOverlayChange(root = globalThis) {
   try {
@@ -108,7 +118,7 @@ async function copyPlainText(text, textareaEl, doc, root = globalThis) {
       // fall through to execCommand fallback
     }
   }
-  if (textareaEl) {
+  if (textareaEl && textareaEl.value === text) {
     try {
       textareaEl.focus?.();
       textareaEl.select?.();
@@ -118,6 +128,37 @@ async function copyPlainText(text, textareaEl, doc, root = globalThis) {
       }
     } catch {
       // ignore
+    }
+  }
+  // 大文本预览截断态：用离屏不折行临时 textarea 完成 execCommand 复制，避免可见框排版卡死
+  if (doc && typeof doc.createElement === 'function' && typeof doc.execCommand === 'function') {
+    let tempArea = null;
+    try {
+      tempArea = doc.createElement('textarea');
+      tempArea.value = text;
+      tempArea.readOnly = true;
+      tempArea.setAttribute?.('wrap', 'off');
+      if (tempArea.style) {
+        tempArea.style.position = 'fixed';
+        tempArea.style.top = '-9999px';
+        tempArea.style.left = '-9999px';
+        tempArea.style.width = '1px';
+        tempArea.style.height = '1px';
+        tempArea.style.opacity = '0';
+        tempArea.style.whiteSpace = 'pre';
+        tempArea.style.overflow = 'hidden';
+      }
+      doc.body?.appendChild?.(tempArea);
+      tempArea.focus?.();
+      tempArea.select?.();
+      tempArea.setSelectionRange?.(0, text.length);
+      if (doc.execCommand('copy')) {
+        return true;
+      }
+    } catch {
+      // ignore
+    } finally {
+      tempArea?.remove?.();
     }
   }
   return false;
@@ -151,6 +192,7 @@ function openTauriFallbackExportDialog({
   isPng,
   dataUrl,
   jsonText,
+  byteSize = 0,
 }) {
   if (!doc || typeof doc.createElement !== 'function') return null;
   closeExportFallbackDialog(doc, root);
@@ -182,7 +224,8 @@ function openTauriFallbackExportDialog({
   header.append(titleWrap, headerRight);
 
   const body = el('div', 'stm-dialog-body stm-export-fallback-body');
-  const fileMeta = el('div', 'stm-export-fallback-meta', fileName);
+  const sizeLabel = formatByteSize(byteSize);
+  const fileMeta = el('div', 'stm-export-fallback-meta', sizeLabel ? `${fileName} · ${sizeLabel}` : fileName);
   body.append(fileMeta);
 
   if (isPng) {
@@ -196,10 +239,21 @@ function openTauriFallbackExportDialog({
       el('p', 'stm-export-fallback-hint', '长按上方卡面即可保存原图到相册（原图完整内嵌角色卡全部设定数据，可直接导入酒馆）'),
     );
   } else {
+    const fullText = String(jsonText || '');
+    const isLargeText = fullText.length > FALLBACK_TEXTAREA_PREVIEW_LIMIT;
     const previewArea = el('textarea', 'stm-input stm-export-json-preview');
     previewArea.readOnly = true;
     previewArea.rows = 7;
-    previewArea.value = jsonText || '';
+    previewArea.setAttribute?.('wrap', 'off');
+    if (isLargeText) {
+      previewArea.dataset.truncated = '1';
+      previewArea.value =
+        `${fullText.slice(0, FALLBACK_TEXTAREA_PREVIEW_LIMIT)}\n\n` +
+        `…（为防止手机端大文件排版卡顿，此处仅预览前 ${FALLBACK_TEXTAREA_PREVIEW_LIMIT} 字；` +
+        `点击下方「一键复制 JSON 全文」将完整复制全部 ${fullText.length} 字）`;
+    } else {
+      previewArea.value = fullText;
+    }
 
     const actions = el('div', 'stm-export-fallback-actions');
     const copyBtn = el('button', 'stm-primary-action stm-export-copy-btn');
@@ -207,11 +261,15 @@ function openTauriFallbackExportDialog({
     const labelSpan = el('span', '', '一键复制 JSON 全文');
     copyBtn.append(createIconNode(doc, 'copy', 'stm-row-icon'), labelSpan);
     copyBtn.addEventListener('click', async () => {
-      const copied = await copyPlainText(jsonText || '', previewArea, doc, root);
+      const copied = await copyPlainText(fullText, previewArea, doc, root);
       if (copied) {
         labelSpan.textContent = '已复制 JSON 全文';
         toastMessage(`已复制「${fileName}」全文到剪贴板`, 'success');
       } else {
+        if (previewArea.value !== fullText) {
+          previewArea.value = fullText;
+          delete previewArea.dataset.truncated;
+        }
         previewArea.focus?.();
         previewArea.select?.();
         toastMessage('已全选 JSON 内容，请长按输入框复制', 'info');
@@ -316,13 +374,30 @@ export async function saveExportBlob(
     }
   }
 
-  // 3. TauriTavern 保底通道：尝试 data: URI 下载 + 弹出极简保底导出框
+  // 3. TauriTavern 保底通道：小文件优先 data: URI 触发，大 JSON 改走零拷贝 blob URL 防 base64 编码卡死 WebView
   const isPng = /image\/png/i.test(mimeType) || /\.png$/i.test(safeName);
-  const dataUrl = await blobToDataUrl(blob, mimeType, root);
-  if (dataUrl) {
-    triggerAnchorDownload(dataUrl, safeName, doc);
-  }
   const jsonText = isPng ? '' : await readBlobText(blob, textContent);
+  const byteSize = Number(blob?.size) || (jsonText ? jsonText.length : 0);
+  let dataUrl = '';
+  if (isPng || byteSize <= FALLBACK_DATA_URL_TEXT_LIMIT) {
+    dataUrl = await blobToDataUrl(blob, mimeType, root);
+    if (dataUrl) {
+      triggerAnchorDownload(dataUrl, safeName, doc);
+    }
+  } else {
+    const urlApi = root?.URL || globalThis.URL;
+    if (typeof urlApi?.createObjectURL === 'function') {
+      const objectUrl = urlApi.createObjectURL(blob);
+      triggerAnchorDownload(objectUrl, safeName, doc);
+      setTimeout(() => {
+        try {
+          urlApi.revokeObjectURL?.(objectUrl);
+        } catch {
+          // ignore
+        }
+      }, 2000);
+    }
+  }
   openTauriFallbackExportDialog({
     doc,
     root,
@@ -330,6 +405,7 @@ export async function saveExportBlob(
     isPng,
     dataUrl,
     jsonText,
+    byteSize,
   });
 
   return { ok: true, cancelled: false, mode: 'tauri-fallback', fileName: safeName };

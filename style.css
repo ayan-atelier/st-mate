@@ -274,9 +274,9 @@ html body.stm-shell-active #top-settings-holder #persona-management-button #Pers
   }
 }
 
-/* 对话态：#sheld 与 #chat 始终 100dvh 满视口静止不动（零 height 过渡重排），
-   顶栏与底栏悬浮于上下两端，轻触切换全屏纯享阅读时文字 0 像素跳动、满帧顺滑；
-   采用双 ID 高权重锁死，防止第三方主题双 ID 选择器限制 #chat 高度或将 #form_sheld 退回 Flex 占位 */
+/* 对话态：#sheld 满视口防双滚动条；
+   - 默认（未开「轻触全屏纯享阅读」）：#chat 与 #form_sheld 保持原生上下分栏流式占位，绝不把半透明输入框悬空压在正文上导致透字；
+   - 开启「轻触全屏纯享阅读」(body.stm-tap-pure-enabled) 时：#chat 满高铺底、#form_sheld 悬浮于底边，切换全屏时 0 像素跳动零重排 */
 html body.stm-shell-active:not(.movingUI):not(.waifuMode):not(.stm-home-cloak) #sheld,
 html body.stm-shell-active:not(.movingUI):not(.waifuMode):not(.stm-home-cloak) #sheld#sheld {
   top: 0 !important;
@@ -294,30 +294,44 @@ html body.stm-shell-active.PWA:not(.movingUI):not(.stm-home-cloak) #sheld#sheld 
 
 html body.stm-shell-active:not(.movingUI):not(.waifuMode):not(.stm-home-cloak) #chat,
 html body.stm-shell-active:not(.movingUI):not(.waifuMode):not(.stm-home-cloak) #chat#chat:not(.jd-bookshelf-home) {
-  height: 100% !important;
-  max-height: 100% !important;
-  flex: 1 1 auto !important;
+  flex: 1 1 0% !important;
+  min-height: 0 !important;
+  max-height: none !important;
   bottom: 0 !important;
   margin-bottom: 0 !important;
   padding-top: calc(var(--stm-active-top-offset) + 6px) !important;
-  padding-bottom: calc(var(--stm-composer-space, 64px) + 10px) !important;
+  padding-bottom: calc(var(--stm-composer-space, 0px) + 10px) !important;
   scroll-padding-top: calc(var(--stm-active-top-offset) + 10px);
-  scroll-padding-bottom: calc(var(--stm-composer-space, 64px) + 12px);
+  scroll-padding-bottom: calc(var(--stm-composer-space, 0px) + 12px);
   touch-action: manipulation;
 }
 
 html body.stm-shell-active:not(.movingUI):not(.waifuMode):not(.stm-home-cloak) #form_sheld,
 html body.stm-shell-active:not(.movingUI):not(.waifuMode):not(.stm-home-cloak) #form_sheld#form_sheld {
+  flex-shrink: 0;
+  padding-bottom: var(--stm-safe-bottom);
+  z-index: 40 !important;
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.14s ease;
+}
+
+html body.stm-shell-active.stm-tap-pure-enabled:not(.movingUI):not(.waifuMode):not(.stm-home-cloak) #chat,
+html body.stm-shell-active.stm-tap-pure-enabled:not(.movingUI):not(.waifuMode):not(.stm-home-cloak) #chat#chat:not(.jd-bookshelf-home) {
+  height: 100% !important;
+  max-height: 100% !important;
+  flex: 1 1 auto !important;
+  padding-bottom: calc(var(--stm-composer-space, 64px) + 10px) !important;
+  scroll-padding-bottom: calc(var(--stm-composer-space, 64px) + 12px);
+}
+
+html body.stm-shell-active.stm-tap-pure-enabled:not(.movingUI):not(.waifuMode):not(.stm-home-cloak) #form_sheld,
+html body.stm-shell-active.stm-tap-pure-enabled:not(.movingUI):not(.waifuMode):not(.stm-home-cloak) #form_sheld#form_sheld {
   position: absolute !important;
   left: 0 !important;
   right: 0 !important;
   bottom: 0 !important;
   margin: 0 auto !important;
-  padding-bottom: var(--stm-safe-bottom);
-  z-index: 40 !important;
   transform: translate3d(0, 0, 0);
   will-change: transform, opacity;
-  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.14s ease;
 }
 
 /* 移动端/窄屏无视 PC 端遗留的 body.movingUI 类，确保连同一酒馆服务端的手机浏览器同样满屏沉浸 */
@@ -331,14 +345,20 @@ html body.stm-shell-active:not(.movingUI):not(.waifuMode):not(.stm-home-cloak) #
   }
 
   html body.stm-shell-active:not(.waifuMode):not(.stm-home-cloak) #chat#chat:not(.jd-bookshelf-home) {
-    height: 100% !important;
-    max-height: 100% !important;
-    flex: 1 1 auto !important;
+    flex: 1 1 0% !important;
+    min-height: 0 !important;
+    max-height: none !important;
     bottom: 0 !important;
     margin-bottom: 0 !important;
   }
 
-  html body.stm-shell-active:not(.waifuMode):not(.stm-home-cloak) #form_sheld#form_sheld {
+  html body.stm-shell-active.stm-tap-pure-enabled:not(.waifuMode):not(.stm-home-cloak) #chat#chat:not(.jd-bookshelf-home) {
+    height: 100% !important;
+    max-height: 100% !important;
+    flex: 1 1 auto !important;
+  }
+
+  html body.stm-shell-active.stm-tap-pure-enabled:not(.waifuMode):not(.stm-home-cloak) #form_sheld#form_sheld {
     position: absolute !important;
     left: 0 !important;
     right: 0 !important;
@@ -1132,11 +1152,9 @@ body.stm-turbo-mobile #bg_custom:not(.tt-window-background) {
   height: max(var(--stm-stable-vh, 100dvh), 100dvh) !important;
 }
 
-/* 移动端智能卸除酒馆多层重叠毛玻璃，保留原主题底色与高对比可读性 */
+/* 移动端智能卸除酒馆大面积滚动/弹窗重叠毛玻璃（保留小条输入栏 #form_sheld/#send_form 原主题毛玻璃质感，避免变透明） */
 body.stm-turbo-mobile .stm-topbar,
 body.stm-turbo-mobile #chat,
-body.stm-turbo-mobile #form_sheld,
-body.stm-turbo-mobile #send_form,
 body.stm-turbo-mobile #options,
 body.stm-turbo-mobile #extensionsMenu,
 body.stm-turbo-mobile #character_popup,

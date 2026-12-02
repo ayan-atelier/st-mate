@@ -5,8 +5,8 @@
  * 2. 自动滚动从顶栏「Aa → 其它」一键触发，仅在运行时于屏幕右下角浮出单颗极简半透明药丸（暂停/调速/关闭），触屏/滚轮/切后台/到底自动暂停，绝不抢手。
  */
 
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.44';
-import { closeAllNativeDrawers, toastMessage } from './host-actions.js?v=0.9.44';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.45';
+import { closeAllNativeDrawers, toastMessage } from './host-actions.js?v=0.9.45';
 
 export const AUTOSCROLL_SPEEDS = Object.freeze([
   { id: 'slow', label: '慢', pxPerSec: 28 },
@@ -16,6 +16,8 @@ export const AUTOSCROLL_SPEEDS = Object.freeze([
 ]);
 
 const BOOKMARK_META_KEY = 'stm_bookmarks';
+const AUTOSCROLL_SPEED_STORAGE_KEY = 'stm_autoscroll_speed_idx_v1';
+const AUTOSCROLL_GPU_SEGMENT_MAX_PX = 1800;
 
 function clampSnippet(text, maxChars = 34) {
   const clean = String(text || '')
@@ -222,12 +224,28 @@ export function createReadingTools({
 
   let autoScrollActive = false;
   let autoScrollPaused = false;
-  let autoScrollSpeedIdx = 1; // 默认「适中」52px/s
+  let autoScrollSpeedIdx = (() => {
+    try {
+      const saved = Number(root?.localStorage?.getItem?.(AUTOSCROLL_SPEED_STORAGE_KEY));
+      if (Number.isInteger(saved) && saved >= 0 && saved < AUTOSCROLL_SPEEDS.length) {
+        return saved;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return 1; // 默认「适中」52px/s
+  })();
   let autoScrollPillEl = null;
   let autoScrollRaf = 0;
   let autoScrollLastTs = 0;
   let autoScrollCarryPx = 0;
   let autoScrollCleanup = null;
+  let autoScrollTargetEl = null;
+  let autoScrollGpuAnims = [];
+  let autoScrollSegStart = 0;
+  let autoScrollSegDist = 0;
+  let autoScrollSegSpeed = AUTOSCROLL_SPEEDS[1].pxPerSec;
+  let autoScrollEngine = 'idle'; // 'idle' | 'gpu' | 'raf'
 
   function el(doc, tag, className = '', text = '') {
     const node = doc.createElement(tag);
@@ -601,8 +619,34 @@ export function createReadingTools({
   }
 
   // ===========================================================================
-  // 自动滚动（自动阅读）：平滑帧差推进 + 触屏/滚轮/按键/切后台/到底自动暂停
+  // 自动滚动（自动阅读）：GPU 合成器分段接力引擎（参考 @matt1tyahu 自动滚屏 V1.1 思路），
+  // 绕过 JS 帧率与主线程 scrollTop 抖动，满帧适配 60/90/120Hz；不支持 WAAPI 时自动降级 rAF。
   // ===========================================================================
+
+  function lockScrollTarget(el) {
+    if (!el?.style) return;
+    el.style.setProperty?.('scroll-behavior', 'auto', 'important');
+    el.style.setProperty?.('scroll-snap-type', 'none', 'important');
+    el.style.setProperty?.('overflow-anchor', 'none', 'important');
+  }
+
+  function unlockScrollTarget(el) {
+    if (!el?.style) return;
+    el.style.removeProperty?.('scroll-behavior');
+    el.style.removeProperty?.('scroll-snap-type');
+    el.style.removeProperty?.('overflow-anchor');
+  }
+
+  function bindAutoScrollTarget(el) {
+    if (autoScrollTargetEl === el) return;
+    if (autoScrollTargetEl) {
+      unlockScrollTarget(autoScrollTargetEl);
+    }
+    autoScrollTargetEl = el || null;
+    if (autoScrollTargetEl && autoScrollActive && !autoScrollPaused) {
+      lockScrollTarget(autoScrollTargetEl);
+    }
+  }
 
   function syncAutoScrollPillUi() {
     if (!autoScrollPillEl) return;
@@ -631,11 +675,63 @@ export function createReadingTools({
     }
   }
 
+  function settleGpuSegment(continueNext = false) {
+    if (autoScrollGpuAnims.length === 0) {
+      autoScrollSegDist = 0;
+      if (continueNext && autoScrollActive && !autoScrollPaused && !root?.document?.hidden) {
+        startAutoScrollEngine();
+      }
+      return;
+    }
+
+    let moved = 0;
+    const master = autoScrollGpuAnims[0];
+    if (master) {
+      if (master.playState === 'finished') {
+        moved = autoScrollSegDist;
+      } else if (typeof master.currentTime === 'number' && master.currentTime > 0) {
+        moved = Math.min(autoScrollSegDist, (master.currentTime / 1000) * autoScrollSegSpeed);
+      }
+    }
+
+    if (autoScrollTargetEl && moved > 0.5) {
+      const maxScrollTop = Math.max(
+        0,
+        (Number(autoScrollTargetEl.scrollHeight) || 0) - (Number(autoScrollTargetEl.clientHeight) || 0),
+      );
+      const nextTop =
+        maxScrollTop > 0
+          ? Math.min(maxScrollTop, autoScrollSegStart + moved)
+          : autoScrollSegStart + moved;
+      autoScrollTargetEl.scrollTop = nextTop;
+    }
+
+    for (let i = 0; i < autoScrollGpuAnims.length; i += 1) {
+      try {
+        autoScrollGpuAnims[i].onfinish = null;
+        autoScrollGpuAnims[i].cancel?.();
+      } catch {
+        // ignore cancel error
+      }
+    }
+    autoScrollGpuAnims = [];
+    autoScrollSegDist = 0;
+
+    if (continueNext && autoScrollActive && !autoScrollPaused && !root?.document?.hidden) {
+      startAutoScrollEngine();
+    }
+  }
+
   function pauseAutoScroll(reason = '') {
     if (!autoScrollActive || autoScrollPaused) return;
     autoScrollPaused = true;
     autoScrollCarryPx = 0;
+    settleGpuSegment(false);
     cancelAutoScrollFrame();
+    autoScrollEngine = 'idle';
+    if (autoScrollTargetEl) {
+      unlockScrollTarget(autoScrollTargetEl);
+    }
     syncAutoScrollPillUi();
     if (reason === 'bottom') {
       toastMessage('已滚动至对话底部', 'info');
@@ -681,21 +777,131 @@ export function createReadingTools({
     autoScrollRaf = req(stepAutoScroll);
   }
 
+  function tryStartGpuSegment(chatEl, speedPxPerSec) {
+    if (!chatEl || typeof chatEl.getBoundingClientRect !== 'function') return false;
+    const maxScrollTop = Math.max(0, (Number(chatEl.scrollHeight) || 0) - (Number(chatEl.clientHeight) || 0));
+    const startTop = Number(chatEl.scrollTop) || 0;
+    const remaining = maxScrollTop - startTop;
+    if (maxScrollTop > 4 && remaining <= 1.5) {
+      pauseAutoScroll('bottom');
+      return true;
+    }
+    if (remaining <= 1) return false;
+
+    const dist = Math.min(remaining, Math.max(AUTOSCROLL_GPU_SEGMENT_MAX_PX, speedPxPerSec * 8));
+    const chatRect = chatEl.getBoundingClientRect();
+    if (!chatRect || chatRect.height <= 0) return false;
+
+    const minTop = chatRect.top - 250;
+    const maxBottom = chatRect.bottom + dist + 250;
+    const children = chatEl.children || [];
+    const targets = [];
+
+    for (let i = 0; i < children.length; i += 1) {
+      const ch = children[i];
+      if (!ch || ch.tagName === 'STYLE' || ch.tagName === 'SCRIPT') continue;
+      if (typeof ch.animate !== 'function' || typeof ch.getBoundingClientRect !== 'function') continue;
+      const r = ch.getBoundingClientRect();
+      if (r && r.height > 0 && r.bottom >= minTop && r.top <= maxBottom) {
+        targets.push(ch);
+      }
+    }
+
+    if (targets.length === 0) return false;
+
+    const durationMs = Math.max(16, (dist / speedPxPerSec) * 1000);
+    const keyframes = [
+      { transform: 'translate3d(0, 0, 0)' },
+      { transform: `translate3d(0, -${dist}px, 0)` },
+    ];
+    const timing = {
+      duration: durationMs,
+      easing: 'linear',
+      fill: 'forwards',
+    };
+
+    const anims = [];
+    try {
+      for (let i = 0; i < targets.length; i += 1) {
+        const anim = targets[i].animate(keyframes, timing);
+        if (!anim) continue;
+        anims.push(anim);
+      }
+    } catch {
+      for (const anim of anims) {
+        try {
+          anim.cancel?.();
+        } catch {
+          // ignore
+        }
+      }
+      return false;
+    }
+
+    if (anims.length === 0) return false;
+
+    autoScrollSegStart = startTop;
+    autoScrollSegDist = dist;
+    autoScrollSegSpeed = speedPxPerSec;
+    autoScrollGpuAnims = anims;
+    autoScrollEngine = 'gpu';
+
+    anims[0].onfinish = () => {
+      if (!autoScrollActive || autoScrollPaused || root?.document?.hidden) return;
+      settleGpuSegment(true);
+    };
+    return true;
+  }
+
+  function startAutoScrollEngine() {
+    if (!autoScrollActive || autoScrollPaused) return;
+    const doc = root?.document;
+    const chatEl = doc?.getElementById?.('chat');
+    if (!chatEl) {
+      stopAutoScroll();
+      return;
+    }
+
+    bindAutoScrollTarget(chatEl);
+    lockScrollTarget(chatEl);
+    cancelAutoScrollFrame();
+
+    const speed = AUTOSCROLL_SPEEDS[autoScrollSpeedIdx] || AUTOSCROLL_SPEEDS[1];
+    if (tryStartGpuSegment(chatEl, speed.pxPerSec)) {
+      return;
+    }
+
+    // 降级兜底：无 WAAPI 或无可见子节点时走平滑 rAF 推进
+    autoScrollEngine = 'raf';
+    autoScrollLastTs = 0;
+    autoScrollCarryPx = 0;
+    const req = root?.requestAnimationFrame || (fn => setTimeout(() => fn(Date.now()), 16));
+    autoScrollRaf = req(stepAutoScroll);
+  }
+
   function resumeAutoScroll() {
     if (!autoScrollActive) return;
     autoScrollPaused = false;
     autoScrollLastTs = 0;
     autoScrollCarryPx = 0;
     syncAutoScrollPillUi();
+    settleGpuSegment(false);
     cancelAutoScrollFrame();
-    const req = root?.requestAnimationFrame || (fn => setTimeout(() => fn(Date.now()), 16));
-    autoScrollRaf = req(stepAutoScroll);
+    startAutoScrollEngine();
     onAutoScrollStateChange?.(true);
   }
 
   function cycleAutoScrollSpeed() {
     autoScrollSpeedIdx = (autoScrollSpeedIdx + 1) % AUTOSCROLL_SPEEDS.length;
+    try {
+      root?.localStorage?.setItem?.(AUTOSCROLL_SPEED_STORAGE_KEY, String(autoScrollSpeedIdx));
+    } catch {
+      // ignore storage errors
+    }
     syncAutoScrollPillUi();
+    if (autoScrollActive && !autoScrollPaused && autoScrollGpuAnims.length > 0) {
+      settleGpuSegment(true);
+    }
   }
 
   function ensureAutoScrollPill(doc) {
@@ -803,7 +1009,13 @@ export function createReadingTools({
     autoScrollPaused = false;
     autoScrollLastTs = 0;
     autoScrollCarryPx = 0;
+    settleGpuSegment(false);
     cancelAutoScrollFrame();
+    autoScrollEngine = 'idle';
+    if (autoScrollTargetEl) {
+      unlockScrollTarget(autoScrollTargetEl);
+      autoScrollTargetEl = null;
+    }
     autoScrollCleanup?.();
     autoScrollCleanup = null;
     autoScrollPillEl?.remove?.();
@@ -854,6 +1066,7 @@ export function createReadingTools({
     cycleAutoScrollSpeed,
     isAutoScrollActive: () => autoScrollActive,
     isAutoScrollRunning: () => autoScrollActive && !autoScrollPaused,
+    getAutoScrollEngine: () => autoScrollEngine,
     getAutoScrollSpeed: () => AUTOSCROLL_SPEEDS[autoScrollSpeedIdx] || AUTOSCROLL_SPEEDS[1],
     handleChatChanged,
     destroy,
