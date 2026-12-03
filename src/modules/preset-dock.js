@@ -7,16 +7,16 @@
  * 4. 核心参数调节（上下文快捷档位自动解锁高上限 / 最大回复 / 温度）+ 提示词条目开关、上下微调与内联编辑，350ms 防抖自动落盘。
  */
 
-import { saveExportBlob } from '../core/file-saver.js?v=0.9.46';
-import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.46';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.46';
+import { saveExportBlob } from '../core/file-saver.js?v=0.9.47';
+import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.47';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.47';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,
   openNativeDrawer,
   toastMessage,
-} from '../shell/host-actions.js?v=0.9.46';
-import { createPresetAssistantPanel } from './preset-assistant.js?v=0.9.46';
+} from '../shell/host-actions.js?v=0.9.47';
+import { createPresetAssistantPanel } from './preset-assistant.js?v=0.9.47';
 import {
   CONTEXT_QUICK_TIERS,
   MAX_TOKENS_QUICK_TIERS,
@@ -27,6 +27,7 @@ import {
   applyPresetSnapshotToHost,
   assignPromptToGroup,
   captureCurrentPresetSnapshot,
+  cleanupEmptyStitchGroup,
   computePresetTextStats,
   createCustomPromptEntry,
   createPresetAutoSaver,
@@ -70,7 +71,7 @@ import {
   togglePromptEntryEnabled,
   toggleTtPresetGroupFavorite,
   updatePromptEntryFields,
-} from './preset-backend.js?v=0.9.46';
+} from './preset-backend.js?v=0.9.47';
 import {
   applyDiffItemToCurrent,
   computeLineDiff,
@@ -78,7 +79,7 @@ import {
   parseLocalPresetJsonForStitch,
   readPresetEntriesForStitch,
   stitchPromptEntriesIntoCurrent,
-} from './preset-stitch.js?v=0.9.46';
+} from './preset-stitch.js?v=0.9.47';
 
 const AUTO_SAVE_DEBOUNCE_MS = 350;
 
@@ -475,6 +476,13 @@ export function createPresetDock({
     const ttpgSig = ttpg.available
       ? `${ttpg.groups.map(g => `${g.id}:${g.name}:${g.members.length}`).join(',')}|${ttpg.favorites.join(',')}|${ttpgFilter}|${ttpgGroupedView ? 1 : 0}`
       : '';
+    const fallbackPresetForSig = hostState.activePreset
+      ? readStoredPresetByName(hostState.activePreset, { pm: hostState.presetManager })
+      : null;
+    const pgStateForSig = readPresetPromptGroups(oai, { fallbackPreset: fallbackPresetForSig });
+    const pgSig = pgStateForSig.groups.length
+      ? `${pgStateForSig.groups.map(g => `${g.id}:${g.name}`).join(',')}|${Object.entries(pgStateForSig.prompts).map(([pid, m]) => `${pid}=${m?.groupId || ''}`).join(',')}`
+      : '';
     return [
       hostState.activePreset || '',
       hostState.isGuiPreset ? '1' : '0',
@@ -485,6 +493,7 @@ export function createPresetDock({
       archived,
       bindingsSig,
       ttpgSig,
+      pgSig,
       `${gp.maxContext}:${gp.maxTokens}:${gp.temperature}:${gp.streaming ? 1 : 0}:${gp.functionCalling ? 1 : 0}:${gp.continuePrefill ? 1 : 0}:${gp.reasoningEffort || 'auto'}`,
       `${stats.enabledCount}/${stats.totalCount}:${stats.signature}`,
       assistantOpen ? '1' : '0',
@@ -1903,8 +1912,15 @@ export function createPresetDock({
             return;
           }
           flushTypingSync({ immediateRender: false });
+          const prevGid = groupState.prompts[entry.identifier]?.groupId || '';
           const res = deleteCustomPromptEntry(oai, entry.identifier);
           if (res.ok) {
+            const cleanedStitch = cleanupEmptyStitchGroup(oai, res.prevGroupId || prevGid, {
+              fallbackPreset,
+            });
+            if (cleanedStitch.cleaned) {
+              promptGroupCollapseOverrides.delete(`${activePresetName}::${cleanedStitch.groupId}`);
+            }
             expandedPromptId = '';
             confirmDeletePromptId = '';
             void syncHostPromptManagerAndSettings({
@@ -1913,7 +1929,12 @@ export function createPresetDock({
               structuralChange: true,
             });
             scheduleAutoPersist();
-            toastMessage(`已删除条目：${entry.name}`, 'info');
+            toastMessage(
+              cleanedStitch.cleaned
+                ? `已删除条目：${entry.name}，并自动清理空分组「${cleanedStitch.groupName}」`
+                : `已删除条目：${entry.name}`,
+              'info',
+            );
             renderPromptListOnly();
           }
         });
@@ -2054,13 +2075,25 @@ export function createPresetDock({
           }
           grpSelect.addEventListener('change', () => {
             flushTypingSync({ immediateRender: false });
-            assignPromptToGroup(oai, entry.identifier, grpSelect.value, { fallbackPreset });
-            if (grpSelect.value) {
-              promptGroupCollapseOverrides.set(`${activePresetName}::${grpSelect.value}`, false);
-              setPresetPromptGroupCollapsed(oai, grpSelect.value, false, { fallbackPreset });
+            const nextGid = grpSelect.value;
+            const assignRes = assignPromptToGroup(oai, entry.identifier, nextGid, { fallbackPreset });
+            if (nextGid) {
+              promptGroupCollapseOverrides.set(`${activePresetName}::${nextGid}`, false);
+              setPresetPromptGroupCollapsed(oai, nextGid, false, { fallbackPreset });
+            }
+            const prevGid = assignRes?.prevGroupId || curGroupId;
+            let cleanedStitch = { cleaned: false };
+            if (prevGid && prevGid !== nextGid) {
+              cleanedStitch = cleanupEmptyStitchGroup(oai, prevGid, { fallbackPreset });
+              if (cleanedStitch.cleaned) {
+                promptGroupCollapseOverrides.delete(`${activePresetName}::${cleanedStitch.groupId}`);
+              }
             }
             void syncHostPromptManagerAndSettings({ getContext, immediateRender: false });
             scheduleAutoPersist();
+            if (cleanedStitch.cleaned) {
+              toastMessage(`已调整分组，并自动清理空缝合分组「${cleanedStitch.groupName}」`, 'info');
+            }
             renderPromptListOnly();
           });
           assignRow.append(grpSelect);
@@ -2313,8 +2346,15 @@ export function createPresetDock({
                 return;
               }
               flushTypingSync({ immediateRender: false });
+              const prevGid = groupState.prompts[entry.identifier]?.groupId || '';
               const res = deleteCustomPromptEntry(oai, entry.identifier);
               if (res.ok) {
+                const cleanedStitch = cleanupEmptyStitchGroup(oai, res.prevGroupId || prevGid, {
+                  fallbackPreset,
+                });
+                if (cleanedStitch.cleaned) {
+                  promptGroupCollapseOverrides.delete(`${activePresetName}::${cleanedStitch.groupId}`);
+                }
                 expandedPromptId = '';
                 confirmDeletePromptId = '';
                 void syncHostPromptManagerAndSettings({
@@ -2323,7 +2363,12 @@ export function createPresetDock({
                   structuralChange: true,
                 });
                 scheduleAutoPersist();
-                toastMessage(`已删除条目：${entry.name}`, 'info');
+                toastMessage(
+                  cleanedStitch.cleaned
+                    ? `已删除条目：${entry.name}，并自动清理空分组「${cleanedStitch.groupName}」`
+                    : `已删除条目：${entry.name}`,
+                  'info',
+                );
                 renderPromptListOnly();
               }
             });
@@ -2574,7 +2619,8 @@ export function createPresetDock({
         });
         head.append(toggleHeadBtn);
 
-        // 方案 A：日常浏览保持分组行清爽防误触，仅点开顶部「分组」管理态时显示上移/下移/改名/解散
+        // 方案 A：日常浏览保持分组行清爽防误触，仅点开顶部「分组」管理态时显示上移/下移/改名/解散；
+        // 但若某分组已是 0/0 空分组（如缝合组条目全部移走后），日常视图也直接提供一键「删除空组」防卡死
         if (promptGroupManageOpen) {
           const gActions = el('div', 'stm-entry-group-actions');
           if (groupState.groups.length > 1) {
@@ -2640,6 +2686,24 @@ export function createPresetDock({
 
           gActions.append(renameBtn, delBtn);
           head.append(gActions);
+        } else if (groupAll.length === 0) {
+          const quickDelEmptyBtn = el(
+            'button',
+            'stm-ghost-link stm-empty-group-del-btn',
+            '删除空组',
+          );
+          quickDelEmptyBtn.type = 'button';
+          quickDelEmptyBtn.title = '该分组内已无条目，点击直接移除这个空分组';
+          quickDelEmptyBtn.addEventListener('click', evt => {
+            evt.stopPropagation();
+            promptGroupCollapseOverrides.delete(overrideKey);
+            deletePresetPromptGroup(oai, group.id, { fallbackPreset });
+            confirmDeletePromptGroupId = '';
+            scheduleAutoPersist();
+            toastMessage(`已删除空分组「${group.name}」`, 'info');
+            renderPromptListOnly();
+          });
+          head.append(quickDelEmptyBtn);
         }
       }
 
@@ -3146,12 +3210,16 @@ export function createPresetDock({
               ).trim()
             : '';
 
+          const activeFallbackPreset = activePresetName
+            ? readStoredPresetByName(activePresetName, { pm: hostState.presetManager })
+            : null;
           const res = stitchPromptEntriesIntoCurrent(oai, picked, {
             placement: stitchPlacement,
             afterIdentifier: stitchPlacement === 'after' ? stitchAfterId : '',
             enableMode: stitchEnableMode,
             createGroup: stitchCreateGroup,
             groupName: targetGroupName,
+            fallbackPreset: activeFallbackPreset,
           });
 
           if (res.ok) {

@@ -17,7 +17,7 @@ import {
   sanitizePresetForImport,
   togglePromptEntryEnabled,
   updatePromptEntryFields,
-} from './preset-backend.js?v=0.9.46';
+} from './preset-backend.js?v=0.9.47';
 
 const DIFF_LINE_LCS_CELL_LIMIT = 240000;
 const DIFF_CONTEXT_LINES = 2;
@@ -466,7 +466,8 @@ export function stitchPromptEntriesIntoCurrent(
     enableMode = 'keep', // 'keep' | 'enable' | 'disable'
     createGroup = false,
     groupName = '',
-    promptManager = null,
+    fallbackPreset = null,
+    promptManager = undefined,
   } = {},
 ) {
   if (!currentOai || typeof currentOai !== 'object') {
@@ -547,6 +548,7 @@ export function stitchPromptEntriesIntoCurrent(
     const finalGroupName = String(groupName || '').trim().slice(0, 60) || '缝合条目';
     const gRes = createPresetPromptGroup(currentOai, finalGroupName, {
       initialPromptIds: createdIdentifiers,
+      fallbackPreset,
       promptManager,
     });
     if (gRes.ok) {

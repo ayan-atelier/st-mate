@@ -6885,7 +6885,7 @@ test('v0.8.0 settings overhaul: SillyTavern 伴侣权威命名 + 双卡顶栏选
     const diskExtensions = new Map([
       ['third-party/st-mate', { type: 'local', version: '0.8.0' }],
       ['third-party/yantai-bookshelf', { type: 'local', version: '1.5.5', isUpToDate: false }],
-      ['third-party/yantai-persona-studio', { type: 'local', version: '1.1.13', isUpToDate: true }],
+      ['third-party/yantai-persona-studio', { type: 'local', version: '1.1.14', isUpToDate: true }],
       ['third-party/yantai-echoes', { type: 'local', version: '1.0.4', isUpToDate: true }],
       ['third-party/yantai-memory', { type: 'local', version: '0.4.3', isUpToDate: true }],
     ]);
@@ -16107,7 +16107,7 @@ test('v0.9.38 diagnostics include TavernHelper scripts (global/preset/char, zero
   } = await import('../src/core/suite-guard.js');
 
   const personaSpec = COMPANION_PLUGINS.find(p => p.registryId === 'yantai-persona-studio');
-  assert.equal(personaSpec?.minVersion, '1.1.13', '砚台·人设馆自动同步水位线应升至 1.1.13');
+  assert.equal(personaSpec?.minVersion, '1.1.14', '砚台·人设馆自动同步水位线应升至 1.1.14');
 
   const ctx = {
     characterId: 0,
@@ -17904,6 +17904,285 @@ test('v0.9.46 fixes: 悬浮底栏美化兼容轻触正文全屏不再强按贴�
     dlg.destroy();
     capsule.destroy();
   } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});
+
+test('v0.9.47 fixes: 缝合空分组自动清理与删组不复活 + 多条归组同步不互踢 + API连接同步酒馆原生在线态', async () => {
+  const {
+    assignPromptToGroup,
+    cleanupEmptyStitchGroup,
+    createPresetPromptGroup,
+    deletePresetPromptGroup,
+    readPresetPromptGroups,
+  } = await import('../src/modules/preset-backend.js');
+  const { stitchPromptEntriesIntoCurrent } = await import('../src/modules/preset-stitch.js');
+  const { createPresetDock } = await import('../src/modules/preset-dock.js');
+  const {
+    readHostOnlineStatus,
+    syncHostOnlineStatus,
+  } = await import('../src/modules/api-backend.js');
+  const { createApiDock } = await import('../src/modules/api-dock.js');
+
+  // 1) 绿豆冰 Bug：删掉最后一个分组时不得被未落盘的 fallbackPreset / entryGrouping 原地复活；
+  //    把缝合自动建的「缝合 · xxx」分组条目移空后自动清理该 0/0 空分组；且任意 0/0 空分组在日常视图即可一键删除
+  const oai1 = {
+    prompts: [
+      { identifier: 'main', name: '主系统', system_prompt: true, marker: false, enabled: true, role: 'system', content: 'A' },
+      { identifier: 'e1', name: '条目1', system_prompt: false, marker: false, enabled: true, role: 'system', content: 'B' },
+    ],
+    prompt_order: [
+      {
+        character_id: 100001,
+        order: [
+          { identifier: 'main', enabled: true },
+          { identifier: 'e1', enabled: true },
+        ],
+      },
+    ],
+    extensions: {},
+  };
+  const fallback1 = structuredClone(oai1);
+  const stitchRes1 = stitchPromptEntriesIntoCurrent(
+    oai1,
+    [{ identifier: 'src_1', name: '缝入规则', role: 'system', enabled: true, content: '规则正文' }],
+    { placement: 'end', createGroup: true, groupName: '缝合 · 【未定】Gemini', fallbackPreset: fallback1 },
+  );
+  assert.equal(stitchRes1.ok, true);
+  assert.ok(stitchRes1.group?.id);
+  const stitchEntryId = stitchRes1.createdIdentifiers[0];
+
+  // 把缝合组内唯一条目移到「未分组」，再清理空缝合组 -> 不得复活！
+  const unassignRes = assignPromptToGroup(oai1, stitchEntryId, '', { fallbackPreset: fallback1 });
+  assert.equal(unassignRes.ok, true);
+  assert.equal(unassignRes.prevGroupId, stitchRes1.group.id);
+  const cleanRes = cleanupEmptyStitchGroup(oai1, unassignRes.prevGroupId, { fallbackPreset: fallback1 });
+  assert.equal(cleanRes.cleaned, true, '移空「缝合 · xxx」后应自动清理该 0/0 空分组');
+  assert.equal(
+    readPresetPromptGroups(oai1, { fallbackPreset: fallback1 }).groups.length,
+    0,
+    '删完最后一个分组后即使 fallbackPreset 尚未落盘也不得复活空分组',
+  );
+
+  // 手动新建空分组（非缝合前缀），验证 PresetDock 普通视图下直接呈现「删除空组」按钮并能一击清除
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevFetch = globalThis.fetch;
+  const { doc, win } = createMiniDomHarness();
+  try {
+    globalThis.document = doc;
+    globalThis.window = win;
+
+    const manualEmpty = createPresetPromptGroup(oai1, '手动空组', { fallbackPreset: fallback1 });
+    assert.equal(manualEmpty.ok, true);
+    const pCtx = {
+      characterId: 0,
+      groupId: null,
+      characters: [{ avatar: 'c1.png', name: '测试卡', data: {} }],
+      chat: [],
+      chatMetadata: {},
+      extensionSettings: { st_mate: {} },
+      chatCompletionSettings: oai1,
+      saveSettingsDebounced() {},
+      getPresetManager: () => ({
+        getPresetList: () => ({ presets: [fallback1], preset_names: { 测试预设: 0 } }),
+        getSelectedPresetName: () => '测试预设',
+      }),
+    };
+    const pStore = createSettingsStore({ getContext: () => pCtx });
+    pStore.hydrate();
+    const pDock = createPresetDock({ getContext: () => pCtx, store: pStore });
+    pDock.open();
+    const pDockEl = doc.getElementById('stm-preset-dock');
+    const quickDelBtn = pDockEl.querySelector('.stm-empty-group-del-btn');
+    assert.ok(quickDelBtn, '普通视图下 0/0 空分组应直接提供「删除空组」按钮');
+    quickDelBtn.click();
+    assert.equal(
+      pDockEl.querySelectorAll('.stm-entry-group-section').length,
+      0,
+      '点击「删除空组」后 0/0 空分组应立刻彻底移除且不复活',
+    );
+    pDock.destroy();
+
+    // 2) 鱼 Bug：同时带 baibaiToolkit (含 version: 1) 与 entryGrouping 的预设里，
+    //    连续缝入两条文风并依次归入「文风」分组，两条都应稳稳留在组内、同步紧贴原组顺序、同步镜像到 fallbackPreset 且保留 version: 1
+    const oai2 = {
+      prompts: [
+        { identifier: 'main', name: '主系统', system_prompt: true, marker: false, enabled: true, role: 'system', content: 'A' },
+        { identifier: 'st_orig', name: '原文风', system_prompt: false, marker: false, enabled: true, role: 'system', content: 'S0' },
+        { identifier: 'chatHistory', name: '历史', system_prompt: true, marker: true, enabled: true, role: 'system', content: '' },
+      ],
+      prompt_order: [
+        {
+          character_id: 100001,
+          order: [
+            { identifier: 'main', enabled: true },
+            { identifier: 'st_orig', enabled: true },
+            { identifier: 'chatHistory', enabled: true },
+          ],
+        },
+      ],
+      extensions: {
+        baibaiToolkit: {
+          presetPromptGroups: {
+            version: 1,
+            groups: [{ id: 'g_style', name: '文风', order: 0, collapsed: false, enabled: true }],
+            prompts: { st_orig: { groupId: 'g_style' } },
+          },
+        },
+        entryGrouping: [
+          { id: 'g_style', name: '文风', mode: 'inclusive', startIdentifier: 'st_orig', endIdentifier: 'st_orig' },
+        ],
+      },
+    };
+    const fallback2 = structuredClone(oai2);
+    const stitchedTwo = stitchPromptEntriesIntoCurrent(
+      oai2,
+      [
+        { identifier: 'src_s1', name: '缝合文风A', role: 'system', enabled: true, content: 'SA' },
+        { identifier: 'src_s2', name: '缝合文风B', role: 'system', enabled: true, content: 'SB' },
+      ],
+      { placement: 'end', createGroup: false, fallbackPreset: fallback2 },
+    );
+    assert.equal(stitchedTwo.createdIdentifiers.length, 2);
+    const [idA, idB] = stitchedTwo.createdIdentifiers;
+
+    assignPromptToGroup(oai2, idA, 'g_style', { fallbackPreset: fallback2 });
+    assignPromptToGroup(oai2, idB, 'g_style', { fallbackPreset: fallback2 });
+
+    const finalGroups = readPresetPromptGroups(oai2, { fallbackPreset: fallback2 });
+    assert.equal(finalGroups.prompts[idA]?.groupId, 'g_style', '第一条文风应稳稳留在「文风」组内');
+    assert.equal(finalGroups.prompts[idB]?.groupId, 'g_style', '第二条文风应稳稳留在「文风」组内');
+    assert.equal(oai2.extensions.baibaiToolkit.presetPromptGroups.version, 1, '应保留柏宝箱 version 字段');
+    assert.equal(fallback2.extensions.baibaiToolkit.presetPromptGroups.prompts[idA]?.groupId, 'g_style', '应同步镜像到 fallbackPreset 防旧缓存冲掉');
+    assert.equal(fallback2.extensions.baibaiToolkit.presetPromptGroups.prompts[idB]?.groupId, 'g_style');
+    assert.deepEqual(
+      oai2.prompt_order[0].order.map(x => x.identifier),
+      ['main', 'st_orig', idA, idB, 'chatHistory'],
+      '归组时应把两条缝合文风同步挪到「文风」组真实发送位置（chatHistory 之前）',
+    );
+    assert.equal(oai2.extensions.entryGrouping[0].endIdentifier, idB, '同步扩展区间型 entryGrouping 尾锚点');
+
+    // 3) 布酱栗猫 Bug：酒馆底层 onlineStatus === 'no_connection' 时，伴侣不得假绿「已就绪」；
+    //    点击「连接」拉通模型后应同步点亮酒馆原生在线态与 #send_but 发送按钮
+    const indicator = doc.createElement('div');
+    indicator.className = 'online_status_indicator';
+    const statusText = doc.createElement('div');
+    statusText.className = 'online_status_text';
+    statusText.textContent = '未连接';
+    const sendBut = doc.createElement('div');
+    sendBut.id = 'send_but';
+    sendBut.className = 'displayNone';
+    doc.body.appendChild(indicator);
+    doc.body.appendChild(statusText);
+    doc.body.appendChild(sendBut);
+
+    const apiCtx = {
+      onlineStatus: 'no_connection',
+      chatCompletionSettings: {
+        chat_completion_source: 'custom',
+        custom_url: 'http://192.168.31.19:8050/v1',
+        custom_model: 'gemini-4-carbon',
+      },
+      extensionSettings: {
+        st_mate: {
+          shellEnabled: true,
+          modules: { api: true },
+          apiStudio: {
+            activeStationId: 'st_lan',
+            defaultStationId: 'st_lan',
+            stations: [
+              {
+                id: 'st_lan',
+                name: '192.168.31.19:8050',
+                source: 'custom',
+                url: 'http://192.168.31.19:8050/v1',
+                secretId: 'sec_lan',
+                secretKeyType: 'api_key_custom',
+                model: 'gemini-4-carbon',
+                cachedModels: ['gemini-4-carbon'],
+              },
+            ],
+          },
+        },
+      },
+      getRequestHeaders: () => ({ 'Content-Type': 'application/json' }),
+      saveSettingsDebounced() {},
+    };
+
+    assert.deepEqual(readHostOnlineStatus({ getContext: () => apiCtx, doc }), {
+      known: true,
+      connected: false,
+      rawStatus: 'no_connection',
+    });
+
+    globalThis.fetch = async url => {
+      const href = String(url || '');
+      if (href.includes('api/secrets/read')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ api_key_custom: [{ id: 'sec_lan', label: 'LAN', active: true, value: 'sk-***500' }] }),
+        };
+      }
+      if (href.includes('api/secrets/rotate')) {
+        return { ok: true, status: 200, json: async () => ({ ok: true }) };
+      }
+      if (href.includes('chat-completions/status')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ data: [{ id: 'gemini-4-carbon' }, { id: 'gemini-4-hydrogen' }] }),
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({}) };
+    };
+
+    const apiStore = createSettingsStore({ getContext: () => apiCtx });
+    apiStore.hydrate();
+    const apiDock = createApiDock({ getContext: () => apiCtx, store: apiStore });
+    apiDock.open();
+    await new Promise(r => setTimeout(r, 20));
+
+    const apiDockEl = doc.getElementById('stm-api-dock');
+    assert.equal(
+      apiDockEl.querySelector('.stm-station-ready-text')?.textContent,
+      '未连接',
+      '酒馆处于 no_connection 时不得误显绿灯「已就绪」，应诚实显示「未连接」',
+    );
+    const connectNowBtn = apiDockEl.querySelector('.stm-connect-now-btn');
+    assert.ok(connectNowBtn, '酒馆未连接时应直接提供一键「连接」按钮');
+
+    // 点击「连接」后同步点亮酒馆原生在线状态与发送按钮
+    connectNowBtn.click();
+    await new Promise(r => setTimeout(r, 40));
+
+    assert.equal(apiCtx.onlineStatus, 'Valid', '连接成功后应同步点亮酒馆底层 onlineStatus');
+    assert.equal(indicator.classList.contains('success'), true, '应同步点亮酒馆原生绿灯');
+    assert.equal(sendBut.classList.contains('displayNone'), false, '应同步恢复底栏 #send_but 发送按钮');
+    assert.equal(
+      apiDockEl.querySelector('.stm-station-ready-text')?.textContent,
+      '已就绪',
+      '同步连通后状态灯应转为「已就绪」',
+    );
+
+    // 验证 syncHostOnlineStatus 支持传入原生 scriptModule 调用 setOnlineStatus + resultCheckStatus
+    const calls = [];
+    const syncRes = await syncHostOnlineStatus({
+      connected: true,
+      label: 'Valid',
+      scriptModule: {
+        setOnlineStatus: v => calls.push(`set:${v}`),
+        resultCheckStatus: () => calls.push('check'),
+      },
+    });
+    assert.equal(syncRes.via, 'script');
+    assert.deepEqual(calls, ['set:Valid', 'check']);
+
+    apiDock.destroy();
+  } finally {
+    globalThis.fetch = prevFetch;
     globalThis.document = prevDoc;
     globalThis.window = prevWin;
   }

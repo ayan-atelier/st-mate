@@ -6,9 +6,9 @@
  * 3. 「副 API 通道」独立卡片清晰呈现，选定站子后支持直接下拉搜索该站子模型列表（收藏置顶）或后台静默拉取模型，告别纯手填。
  */
 
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.46';
-import { normalizeApiStation, sanitizeEndpointUrl } from '../core/schema.js?v=0.9.46';
-import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from '../shell/host-actions.js?v=0.9.46';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.47';
+import { normalizeApiStation, sanitizeEndpointUrl } from '../core/schema.js?v=0.9.47';
+import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from '../shell/host-actions.js?v=0.9.47';
 import {
   API_SOURCES,
   MORE_SOURCE_IDS,
@@ -25,15 +25,18 @@ import {
   inspectStationSecretStatus,
   mergeImportedStations,
   needsV1Suffix,
+  primeHostScriptModule,
+  readHostOnlineStatus,
   readSecretsMap,
   resolveSecretKeyForStation,
   rotateStationSecret,
   setPrimaryDefaultStation,
+  syncHostOnlineStatus,
   syncReverseProxyCredentialToHost,
   testStationChatReply,
   toggleFavoriteModel,
   writeStationSecret,
-} from './api-backend.js?v=0.9.46';
+} from './api-backend.js?v=0.9.47';
 
 export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOpen }) {
   let dockEl = null;
@@ -355,6 +358,60 @@ export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOp
     const latestTarget = getStudioState().stations.find(s => s.id === target.id) || target;
     applyStationToHost(latestTarget, { getContext });
     const secStatus = inspectStationSecretStatus(latestTarget, secretsCache);
+    const hostOnlineBeforeSwitch = readHostOnlineStatus({ getContext });
+
+    if (secStatus.valid && hostOnlineBeforeSwitch.known && !hostOnlineBeforeSwitch.connected) {
+      busyConnecting = true;
+      connectionBanner = {
+        tone: 'warn',
+        text: `正在连通「${latestTarget.name}」并同步酒馆连接状态…`,
+      };
+      if (isOpen) renderBody();
+      try {
+        const res = await fetchStationModels(latestTarget, {
+          getContext,
+          secretsMap: secretsCache,
+        });
+        if (seq !== opSeq) return;
+        if (res.ok) {
+          await syncHostOnlineStatus({ connected: true, label: 'Valid', getContext });
+          if (res.models.length > 0) {
+            const nextModel = latestTarget.model || res.models[0];
+            const syncedStation =
+              updateStationById(
+                latestTarget.id,
+                { cachedModels: res.models, model: nextModel },
+                { silent: true },
+              ) || latestTarget;
+            modelFilterText = nextModel;
+            modelFilterTouched = false;
+            applyStationToHost(syncedStation, { getContext });
+          }
+          connectionBanner = {
+            tone: 'ok',
+            text: `已切换并连通「${latestTarget.name}」${latestTarget.model ? ` · ${latestTarget.model}` : ''}`,
+          };
+        } else {
+          connectionBanner = {
+            tone: 'err',
+            text: res.message || `已切至「${latestTarget.name}」，但连接检测未通过`,
+          };
+        }
+      } catch (err) {
+        if (seq !== opSeq) return;
+        connectionBanner = {
+          tone: 'err',
+          text: err?.message || `已切至「${latestTarget.name}」，连接酒馆失败`,
+        };
+      } finally {
+        if (seq === opSeq) {
+          busyConnecting = false;
+          if (isOpen) renderBody();
+        }
+      }
+      return;
+    }
+
     connectionBanner = {
       tone: secStatus.valid ? 'ok' : 'warn',
       text: `已切换至「${latestTarget.name}」${latestTarget.model ? ` · ${latestTarget.model}` : ''}`,
@@ -623,6 +680,10 @@ export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOp
         modelDropdownOpen = true;
       }
 
+      if (result.ok) {
+        await syncHostOnlineStatus({ connected: true, label: 'Valid', getContext });
+      }
+
       connectionBanner = {
         tone: result.ok ? 'ok' : 'err',
         text: result.message,
@@ -672,6 +733,10 @@ export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOp
 
       const probe = await testStationChatReply(latestStation, { getContext });
       if (seq !== opSeq) return;
+
+      if (probe.ok) {
+        await syncHostOnlineStatus({ connected: true, label: 'Valid', getContext });
+      }
 
       connectionBanner = {
         tone: probe.ok ? 'ok' : 'err',
@@ -1169,20 +1234,31 @@ export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOp
     topHead.append(headLeft, headRight);
     secStations.append(topHead);
 
-    // 当前站子下拉触发栏（左侧站子名，右侧融合绿灯就绪态与下拉箭头）+ 右侧 [+ 新建]
-    const effectiveTone =
-      connectionBanner.tone !== 'idle'
-        ? connectionBanner.tone
-        : secStatus.valid
-          ? 'ok'
-          : 'warn';
+    // 当前站子下拉触发栏（左侧站子名，右侧融合真实酒馆连接态与下拉箭头）+ 右侧 [+ 新建]
+    const hostOnline = readHostOnlineStatus({ getContext, doc });
+    const isHostDisconnected = Boolean(hostOnline.known && !hostOnline.connected);
+    const effectiveTone = switchingStationId
+      ? 'warn'
+      : isHostDisconnected
+        ? connectionBanner.tone === 'err'
+          ? 'err'
+          : 'warn'
+        : connectionBanner.tone !== 'idle'
+          ? connectionBanner.tone
+          : secStatus.valid
+            ? 'ok'
+            : 'warn';
     const shortReadyLabel = switchingStationId
       ? '切换中…'
       : effectiveTone === 'err'
         ? '连接异常'
-        : secStatus.valid
-          ? '已就绪'
-          : '待配密钥';
+        : isHostDisconnected
+          ? secStatus.valid
+            ? '未连接'
+            : '待配密钥'
+          : secStatus.valid
+            ? '已就绪'
+            : '待配密钥';
 
     const pickerRow = el('div', 'stm-station-picker-row');
     const pickerBtn = el(
@@ -1275,10 +1351,33 @@ export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOp
           connectionBanner.text,
         ),
       );
+    } else if (isHostDisconnected && secStatus.valid && !busyConnecting && !busyTesting) {
+      summaryBar.append(
+        el(
+          'div',
+          'stm-station-banner-note is-warn',
+          '酒馆当前处于未连接状态（底栏发送按钮会暂时隐藏），点下方「连接」即可一键连通',
+        ),
+      );
     }
 
     const summaryActions = el('div', 'stm-station-summary-actions');
     const leftQuickBtns = el('div', 'stm-station-ops-left');
+
+    if (isHostDisconnected) {
+      const connectNowBtn = el('button', 'stm-mini-action-btn stm-connect-now-btn');
+      connectNowBtn.type = 'button';
+      connectNowBtn.disabled = busyConnecting || busyTesting;
+      connectNowBtn.title = '立即连通当前站子并同步点亮酒馆原生在线状态与发送按钮';
+      connectNowBtn.append(
+        createIconNode(doc, 'plug', 'stm-inline-svg'),
+        el('span', '', busyConnecting ? '连接中…' : '连接'),
+      );
+      connectNowBtn.addEventListener('click', () => {
+        void handleSaveAndConnect({ pullModelsOnly: false });
+      });
+      leftQuickBtns.append(connectNowBtn);
+    }
 
     const probeQuickBtn = el('button', 'stm-mini-action-btn');
     probeQuickBtn.type = 'button';
@@ -2117,12 +2216,14 @@ export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOp
       .sort()
       .map(k => `${k}:${Array.isArray(secretsCache[k]) ? secretsCache[k].length : 0}`)
       .join(',');
+    const hostOnlineSig = readHostOnlineStatus({ getContext });
     return [
       studio.activeStationId || '',
       studio.defaultStationId || '',
       stationsSig,
       `${aux.mode || ''}|${aux.stationId || ''}|${aux.model || ''}`,
       secSig,
+      `${hostOnlineSig.known ? 1 : 0}:${hostOnlineSig.connected ? 1 : 0}:${hostOnlineSig.rawStatus}`,
       `${configExpanded ? 1 : 0}:${advancedExpanded ? 1 : 0}:${stationPickerOpen ? 1 : 0}:${modelDropdownOpen ? 1 : 0}:${auxModelDropdownOpen ? 1 : 0}`,
       `${connectionBanner.tone}:${connectionBanner.text}`,
     ].join('\u0003');
@@ -2275,6 +2376,7 @@ export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOp
 
     renderBody();
     onOpenStateChange?.(true);
+    void primeHostScriptModule();
 
     void refreshSecretsAndBootstrap({ forceImport: !bootstrappedOnce })
       .then(() => {

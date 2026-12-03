@@ -5464,6 +5464,16 @@ body.stm-shell-active.stm-pure-reading .stm-api-dock {
   cursor: wait;
 }
 
+.stm-mini-action-btn.stm-connect-now-btn {
+  border-color: color-mix(in srgb, var(--stm-accent) 68%, var(--stm-border));
+  background: color-mix(in srgb, var(--stm-accent) 18%, var(--stm-card-bg));
+  font-weight: 600;
+}
+
+.stm-mini-action-btn.stm-connect-now-btn:hover {
+  background: color-mix(in srgb, var(--stm-accent) 28%, var(--stm-card-bg));
+}
+
 .stm-station-config-panel {
   padding: 10px 12px;
   border-radius: 8px;
@@ -7265,6 +7275,13 @@ body.stm-shell-active.stm-pure-reading .stm-preset-dock {
   align-items: center;
   gap: 3px;
   flex-shrink: 0;
+}
+
+.stm-empty-group-del-btn {
+  flex-shrink: 0;
+  font-size: 11px;
+  padding: 2px 7px;
+  color: var(--stm-danger, #c45656);
 }
 
 .stm-entry-group-rename-row {
