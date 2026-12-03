@@ -16,19 +16,19 @@ import {
   isMoonNoteThemeName,
   listSavedMoonNoteThemes,
   removeSavedMoonNoteThemes,
-} from '../core/companion-kit.js?v=0.9.45';
-import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.45';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.45';
+} from '../core/companion-kit.js?v=0.9.46';
+import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.46';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.46';
 import {
   DEFAULT_RP_TOPBAR_RIGHT_ICONS,
   NATIVE_TOPBAR_DRAWER_ITEMS,
   RP_TOPBAR_ICON_ITEMS,
-} from '../core/schema.js?v=0.9.45';
-import { createVersionManager } from '../core/version-manager.js?v=0.9.45';
-import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.45';
-import { discoverOptionsMenuEntries } from './atmosphere.js?v=0.9.45';
-import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.45';
-import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.45';
+} from '../core/schema.js?v=0.9.46';
+import { createVersionManager } from '../core/version-manager.js?v=0.9.46';
+import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.46';
+import { discoverOptionsMenuEntries } from './atmosphere.js?v=0.9.46';
+import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.46';
+import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.46';
 
 const TABS = Object.freeze([
   { id: 'modules', icon: 'spark', label: '扩展功能' },
@@ -151,7 +151,7 @@ export function createSettingsDialog({
   moduleBridge,
   suiteCoordinator = null,
   versionManager = null,
-  stmVersion = '0.9.45',
+  stmVersion = '0.9.46',
   onToggleShell,
   onForcePruneTurbo = null,
   onOpenWelcomeGuide = null,
@@ -1883,11 +1883,12 @@ export function createSettingsDialog({
     );
 
     const currentStep = Math.min(20, Math.max(1, Math.round(Number(current.floatCapsuleStepFloors) || 5)));
+    const absorbBottomOn = current.floatCapsuleAbsorbBottom !== false;
     const floatCapsuleRow = makeSwitchRow({
       helpKey: 'float_capsule',
       icon: 'capsule',
       title: '悬浮快捷栏与底栏收纳',
-      desc: '默认关闭；开启后在侧边展示一体拖动、视觉独立的轻盈小圆球（上翻 / 下翻楼层步幅可自定义，默认 5 楼；无外挂按钮时自动隐去中间收纳球，连戳两下浮出「到顶 / 到底」），自动收起底栏外挂按钮，还支持拖入或点选收纳野生悬浮球（全局跨角色卡记忆，换卡无需重收）！',
+      desc: '默认关闭；开启后在侧边展示一体拖动、视觉独立的轻盈小圆球（上翻 / 下翻楼层步幅可自定义，默认 5 楼；无收纳项时自动隐去中间收纳球，连戳两下浮出「到顶 / 到底」）。点右侧「设置」可单独关闭「自动收纳底栏外挂按钮」，仅保留侧边翻楼球而不触碰底栏美化按钮！',
       actionLabel: current.floatCapsuleEnabled ? (floatStepFoldOpen ? '收起' : '设置') : '',
       onAction: () => {
         floatStepFoldOpen = !floatStepFoldOpen;
@@ -1945,7 +1946,30 @@ export function createSettingsDialog({
       });
       customWrap.append(customInput, el('span', 'stm-float-step-unit', '楼'));
       stepCtrl.append(pills, customWrap);
-      stepFold.append(stepHead, stepCtrl);
+
+      const absorbRow = el('div', 'stm-float-subswitch-row');
+      const absorbCopy = el('div', 'stm-float-subswitch-copy');
+      absorbCopy.append(
+        el('span', 'stm-float-step-label', '自动收纳底栏外挂按钮'),
+        el('span', 'stm-float-step-hint', '关掉后只保留侧边翻楼球，不碰底栏美化与快捷按钮'),
+      );
+      const absorbToggle = el('label', 'stm-switch-toggle-wrap');
+      const absorbInput = el('input', 'stm-switch-input stm-float-absorb-input');
+      absorbInput.type = 'checkbox';
+      absorbInput.checked = absorbBottomOn;
+      absorbInput.dataset.stmFloatAbsorbBottom = '1';
+      absorbInput.setAttribute('aria-label', '自动收纳底栏外挂按钮');
+      absorbInput.addEventListener('change', () => {
+        updateStoreFromDialog({ floatCapsuleAbsorbBottom: absorbInput.checked });
+      });
+      absorbToggle.append(absorbInput, el('span', 'stm-switch-track'));
+      absorbCopy.addEventListener('click', () => {
+        absorbInput.checked = !absorbInput.checked;
+        updateStoreFromDialog({ floatCapsuleAbsorbBottom: absorbInput.checked });
+      });
+      absorbRow.append(absorbCopy, absorbToggle);
+
+      stepFold.append(stepHead, stepCtrl, absorbRow);
       floatCapsuleRow.append(stepFold);
     }
 

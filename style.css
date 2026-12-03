@@ -306,10 +306,14 @@ html body.stm-shell-active:not(.movingUI):not(.waifuMode):not(.stm-home-cloak) #
   touch-action: manipulation;
 }
 
+/* 零权重默认定位与安全区兜底：普通主题照常贴底居中；悬浮底栏美化自带的 bottom / margin-bottom / padding-bottom / left / right / width 均 100% 优先保留 */
+:where(html body.stm-shell-active:not(.movingUI):not(.waifuMode):not(.stm-home-cloak) #form_sheld) {
+  padding-bottom: var(--stm-safe-bottom);
+}
+
 html body.stm-shell-active:not(.movingUI):not(.waifuMode):not(.stm-home-cloak) #form_sheld,
 html body.stm-shell-active:not(.movingUI):not(.waifuMode):not(.stm-home-cloak) #form_sheld#form_sheld {
   flex-shrink: 0;
-  padding-bottom: var(--stm-safe-bottom);
   z-index: 40 !important;
   transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.14s ease;
 }
@@ -323,13 +327,16 @@ html body.stm-shell-active.stm-tap-pure-enabled:not(.movingUI):not(.waifuMode):n
   scroll-padding-bottom: calc(var(--stm-composer-space, 64px) + 12px);
 }
 
+:where(html body.stm-shell-active.stm-tap-pure-enabled:not(.movingUI):not(.waifuMode):not(.stm-home-cloak) #form_sheld) {
+  left: 0;
+  right: 0;
+  bottom: 0;
+  margin: 0 auto;
+}
+
 html body.stm-shell-active.stm-tap-pure-enabled:not(.movingUI):not(.waifuMode):not(.stm-home-cloak) #form_sheld,
 html body.stm-shell-active.stm-tap-pure-enabled:not(.movingUI):not(.waifuMode):not(.stm-home-cloak) #form_sheld#form_sheld {
   position: absolute !important;
-  left: 0 !important;
-  right: 0 !important;
-  bottom: 0 !important;
-  margin: 0 auto !important;
   transform: translate3d(0, 0, 0);
   will-change: transform, opacity;
 }
@@ -358,11 +365,14 @@ html body.stm-shell-active.stm-tap-pure-enabled:not(.movingUI):not(.waifuMode):n
     flex: 1 1 auto !important;
   }
 
+  :where(html body.stm-shell-active.stm-tap-pure-enabled:not(.waifuMode):not(.stm-home-cloak) #form_sheld) {
+    left: 0;
+    right: 0;
+    bottom: 0;
+  }
+
   html body.stm-shell-active.stm-tap-pure-enabled:not(.waifuMode):not(.stm-home-cloak) #form_sheld#form_sheld {
     position: absolute !important;
-    left: 0 !important;
-    right: 0 !important;
-    bottom: 0 !important;
   }
 }
 
@@ -451,12 +461,15 @@ html body.stm-shell-active.stm-pure-reading:not(.stm-home-cloak) #chat#chat:not(
   margin-bottom: 0 !important;
 }
 
+:where(body.stm-shell-active.stm-pure-reading #form_sheld) {
+  left: 0;
+  right: 0;
+  bottom: 0;
+}
+
 body.stm-shell-active.stm-pure-reading #form_sheld,
 html body.stm-shell-active.stm-pure-reading:not(.stm-home-cloak) #form_sheld#form_sheld {
   position: absolute !important;
-  left: 0 !important;
-  right: 0 !important;
-  bottom: 0 !important;
   opacity: 0 !important;
   transform: scale(0.985) translateZ(0) !important;
   pointer-events: none !important;
@@ -12385,6 +12398,24 @@ html[data-stm-ui-tone="light"] .stm-wi-switch-input:checked + .stm-wi-switch-tra
   padding: 10px 12px 12px;
   gap: 8px;
   background: var(--stm-sub-bg);
+}
+
+.stm-float-subswitch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 9px;
+  margin-top: 2px;
+  border-top: 1px dashed var(--stm-border);
+}
+
+.stm-float-subswitch-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
 }
 
 .stm-float-step-head {

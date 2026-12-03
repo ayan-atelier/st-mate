@@ -17751,3 +17751,160 @@ test('v0.9.45 fixes: 输入栏非纯享态防叠压透字与毛玻璃保留、�
     globalThis.window = prevWin;
   }
 });
+
+test('v0.9.46 fixes: 悬浮底栏美化兼容轻触正文全屏不再强按贴底 + 悬浮快捷栏与底栏自动收纳独立开关', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { createTapImmersive } = await import('../src/shell/tap-immersive.js');
+  const { createFloatCapsule } = await import('../src/shell/float-capsule.js');
+  const { createSettingsDialog } = await import('../src/shell/settings-dialog.js');
+  const { createModuleBridge } = await import('../src/core/registry.js');
+
+  // 1. style.css 悬浮底栏零权重兜底校验：stm-tap-pure-enabled 与 stm-pure-reading 严禁对 #form_sheld 强写 bottom:0 !important
+  const cssText = readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  const cssNoComments = cssText.replace(/\/\*[\s\S]*?\*\//g, '');
+  const tapPureBlockMatch = cssNoComments.match(
+    /html body\.stm-shell-active\.stm-tap-pure-enabled:not\(\.movingUI\):not\(\.waifuMode\):not\(\.stm-home-cloak\) #form_sheld#form_sheld\s*\{([^}]*)\}/,
+  );
+  assert.ok(tapPureBlockMatch, '应保留 stm-tap-pure-enabled #form_sheld 绝对定位规则');
+  assert.equal(
+    /bottom\s*:\s*0\s*!important/.test(tapPureBlockMatch[1]),
+    false,
+    '开启轻触正文全屏时不应强锁 bottom: 0 !important，防止悬浮底栏美化被压贴底',
+  );
+  assert.equal(
+    /margin\s*:\s*0\s+auto\s*!important/.test(tapPureBlockMatch[1]),
+    false,
+    '开启轻触正文全屏时不应强锁 margin: 0 auto !important，保留主题悬浮边距',
+  );
+  assert.ok(
+    cssNoComments.includes(
+      ':where(html body.stm-shell-active.stm-tap-pure-enabled:not(.movingUI):not(.waifuMode):not(.stm-home-cloak) #form_sheld)',
+    ),
+    '普通非悬浮主题仍通过零权重 :where() 兜底稳居底部居中',
+  );
+
+  // 2. schema 默认值与归一化校验
+  assert.equal(DEFAULT_SETTINGS.floatCapsuleAbsorbBottom, true);
+  assert.equal(normalizeSettings({}).floatCapsuleAbsorbBottom, true);
+  assert.equal(normalizeSettings({ floatCapsuleAbsorbBottom: false }).floatCapsuleAbsorbBottom, false);
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const { doc, win } = createMiniDomHarness();
+  globalThis.document = doc;
+  globalThis.window = win;
+
+  try {
+    // 3. tap-immersive 计算 --stm-composer-space 时自动计入悬浮底栏距底留白
+    const sheld = doc.createElement('div');
+    sheld.id = 'sheld';
+    sheld.getBoundingClientRect = () => ({ top: 0, bottom: 800, left: 0, right: 390, width: 390, height: 800 });
+    const chatEl = doc.createElement('div');
+    chatEl.id = 'chat';
+    const formSheld = doc.createElement('div');
+    formSheld.id = 'form_sheld';
+    formSheld.offsetHeight = 56;
+    formSheld.getBoundingClientRect = () => ({ top: 726, bottom: 782, left: 12, right: 378, width: 366, height: 56 });
+    const sendForm = doc.createElement('div');
+    sendForm.id = 'send_form';
+    const qrBar = doc.createElement('div');
+    qrBar.id = 'qr--bar';
+    const qrBtn = doc.createElement('button');
+    qrBtn.className = 'qr--button';
+    qrBtn.textContent = '美化快捷钮';
+    qrBar.append(qrBtn);
+    const nonQR = doc.createElement('div');
+    nonQR.id = 'nonQRFormItems';
+    const rightSend = doc.createElement('div');
+    rightSend.id = 'rightSendForm';
+    const themedExtBtn = doc.createElement('button');
+    themedExtBtn.id = 'custom_theme_btn';
+    themedExtBtn.textContent = '美化按钮';
+    rightSend.append(themedExtBtn);
+    nonQR.append(rightSend);
+    sendForm.append(qrBar, nonQR);
+    formSheld.append(sendForm);
+    sheld.append(chatEl, formSheld);
+    doc.body.append(sheld);
+
+    const ctx = {
+      characterId: 0,
+      characters: [{ name: '测试角色', avatar: 'v46.png' }],
+      extensionSettings: {
+        st_mate: {
+          shellEnabled: true,
+          tapPureReading: true,
+          floatCapsuleEnabled: true,
+          floatCapsuleAbsorbBottom: true,
+        },
+      },
+      saveSettingsDebounced() {},
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+
+    const tapImm = createTapImmersive({
+      getContext: () => ctx,
+      store,
+      isHomeCloaked: () => false,
+      shouldSuppressTap: () => false,
+    });
+    tapImm.refresh();
+    assert.equal(
+      sheld.style.getPropertyValue('--stm-composer-space'),
+      '74px',
+      '悬浮底栏距底 18px + 自身 56px 应共同计入 --stm-composer-space (74px)，避免底栏挡住最后一楼',
+    );
+    tapImm.destroy();
+
+    // 4. 悬浮快捷栏与底栏收纳拆分：开启底栏收纳时收起底栏按钮，关闭后立即还原原位且保留侧边翻楼球
+    const capsule = createFloatCapsule({
+      root: { ...win, document: doc },
+      getContext: () => ctx,
+      store,
+      isHomeCloaked: () => false,
+    });
+    capsule.refresh();
+
+    const capEl = doc.getElementById('stm-float-capsule');
+    assert.ok(capEl && !capEl.hidden, '侧边悬浮翻楼球应正常挂载显示');
+    assert.equal(qrBar.dataset.stmClutterHidden, '1', '默认开启底栏收纳时应收起 #qr--bar');
+    assert.equal(themedExtBtn.dataset.stmClutterHidden, '1', '默认开启底栏收纳时应收起底栏外挂按钮');
+
+    // 通过设置中心「悬浮快捷栏与底栏收纳 → 设置」关掉「自动收纳底栏外挂按钮」
+    const dlg = createSettingsDialog({
+      getContext: () => ctx,
+      store,
+      moduleBridge: createModuleBridge({ root: win, getContext: () => ctx, store }),
+      onToggleShell() {},
+      onPreviewAtmosphere() {},
+    });
+    dlg.open('modules');
+    const dialogEl = doc.getElementById('stm-settings-dialog');
+    const floatCard = dialogEl
+      .querySelectorAll('.stm-switch-card')
+      .find(c => c.querySelector('.stm-switch-title')?.textContent === '悬浮快捷栏与底栏收纳');
+    floatCard.querySelector('.stm-row-inline-btn').click();
+
+    const absorbCheckbox = dialogEl.querySelector('.stm-float-absorb-input');
+    assert.ok(absorbCheckbox, '悬浮快捷栏设置展开后应展示「自动收纳底栏外挂按钮」独立开关');
+    assert.equal(absorbCheckbox.checked, true);
+    absorbCheckbox.checked = false;
+    absorbCheckbox.dispatchEvent({ type: 'change', target: absorbCheckbox });
+
+    assert.equal(store.get().floatCapsuleAbsorbBottom, false);
+    capsule.refresh();
+
+    assert.equal(capEl.hidden, false, '关闭底栏收纳后，侧边悬浮翻楼球仍应保持显示可用');
+    assert.equal(qrBar.dataset.stmClutterHidden, undefined, '关闭底栏收纳后 #qr--bar 应立即原位恢复');
+    assert.equal(themedExtBtn.dataset.stmClutterHidden, undefined, '关闭底栏收纳后底栏美化按钮应立即原位恢复');
+    const bagBtn = capEl.querySelector('.stm-float-bag');
+    assert.equal(bagBtn.hidden, true, '无底栏收纳项且无野生悬浮球时，中间收纳袋圆球应自动隐去，只留上下翻楼球');
+
+    dlg.destroy();
+    capsule.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});

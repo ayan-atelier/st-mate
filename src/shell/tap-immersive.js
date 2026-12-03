@@ -6,8 +6,8 @@
  *   确保切换时文字 0 像素跳动、百楼长聊天与前端美化卡片 60fps 零重排！
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.45';
-import { shouldTogglePureReading } from '../core/tap-guard.js?v=0.9.45';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.46';
+import { shouldTogglePureReading } from '../core/tap-guard.js?v=0.9.46';
 
 export function createTapImmersive({ getContext, store, isHomeCloaked, shouldSuppressTap }) {
   let active = false;
@@ -56,7 +56,20 @@ export function createTapImmersive({ getContext, store, isHomeCloaked, shouldSup
       return;
     }
 
-    const h = Math.round(formSheld.offsetHeight || 0);
+    let h = Math.round(formSheld.offsetHeight || 0);
+    if (
+      typeof sheld.getBoundingClientRect === 'function' &&
+      typeof formSheld.getBoundingClientRect === 'function'
+    ) {
+      const sheldRect = sheld.getBoundingClientRect();
+      const formRect = formSheld.getBoundingClientRect();
+      if (sheldRect?.height > 0 && formRect?.height > 0) {
+        const bottomGap = Math.max(0, Math.round(sheldRect.bottom - formRect.bottom));
+        if (bottomGap > 0 && bottomGap < 240) {
+          h = Math.max(h, Math.round(formRect.height + bottomGap));
+        }
+      }
+    }
     if (h > 0 && Math.abs(h - lastComposerHeight) >= 2) {
       lastComposerHeight = h;
       sheld.style.setProperty('--stm-composer-space', `${h}px`);
