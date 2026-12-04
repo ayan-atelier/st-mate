@@ -6885,7 +6885,7 @@ test('v0.8.0 settings overhaul: SillyTavern 伴侣权威命名 + 双卡顶栏选
     const diskExtensions = new Map([
       ['third-party/st-mate', { type: 'local', version: '0.8.0' }],
       ['third-party/yantai-bookshelf', { type: 'local', version: '1.5.5', isUpToDate: false }],
-      ['third-party/yantai-persona-studio', { type: 'local', version: '1.2.2', isUpToDate: true }],
+      ['third-party/yantai-persona-studio', { type: 'local', version: '1.2.3', isUpToDate: true }],
       ['third-party/yantai-echoes', { type: 'local', version: '1.0.4', isUpToDate: true }],
       ['third-party/yantai-memory', { type: 'local', version: '0.4.3', isUpToDate: true }],
     ]);
@@ -16107,7 +16107,7 @@ test('v0.9.38 diagnostics include TavernHelper scripts (global/preset/char, zero
   } = await import('../src/core/suite-guard.js');
 
   const personaSpec = COMPANION_PLUGINS.find(p => p.registryId === 'yantai-persona-studio');
-  assert.equal(personaSpec?.minVersion, '1.2.2', '砚台·人设馆自动同步水位线应升至 1.2.2');
+  assert.equal(personaSpec?.minVersion, '1.2.3', '砚台·人设馆自动同步水位线应升至 1.2.3');
 
   const ctx = {
     characterId: 0,
