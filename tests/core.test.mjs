@@ -6885,7 +6885,7 @@ test('v0.8.0 settings overhaul: SillyTavern 伴侣权威命名 + 双卡顶栏选
     const diskExtensions = new Map([
       ['third-party/st-mate', { type: 'local', version: '0.8.0' }],
       ['third-party/yantai-bookshelf', { type: 'local', version: '1.5.5', isUpToDate: false }],
-      ['third-party/yantai-persona-studio', { type: 'local', version: '1.1.14', isUpToDate: true }],
+      ['third-party/yantai-persona-studio', { type: 'local', version: '1.2.0', isUpToDate: true }],
       ['third-party/yantai-echoes', { type: 'local', version: '1.0.4', isUpToDate: true }],
       ['third-party/yantai-memory', { type: 'local', version: '0.4.3', isUpToDate: true }],
     ]);
@@ -16107,7 +16107,7 @@ test('v0.9.38 diagnostics include TavernHelper scripts (global/preset/char, zero
   } = await import('../src/core/suite-guard.js');
 
   const personaSpec = COMPANION_PLUGINS.find(p => p.registryId === 'yantai-persona-studio');
-  assert.equal(personaSpec?.minVersion, '1.1.14', '砚台·人设馆自动同步水位线应升至 1.1.14');
+  assert.equal(personaSpec?.minVersion, '1.2.0', '砚台·人设馆自动同步水位线应升至 1.2.0');
 
   const ctx = {
     characterId: 0,
@@ -18501,6 +18501,257 @@ test('v0.9.48 fixes & preset drag-drop: 发送/停止键防遮挡 + 扩展标题
     assert.ok(filteredHandles.length > 0);
     assert.equal(filteredHandles.every(h => h.disabled === true), true, '搜索筛选态应禁用拖拽排序把手');
     pDock.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});
+
+test('v0.9.49 features: 预设列表当前选中项置顶首行 + 角色档案专属局部正则/状态栏美化管理', async () => {
+  const { partitionPresetsByArchive } = await import('../src/modules/preset-backend.js');
+  const { createPresetDock } = await import('../src/modules/preset-dock.js');
+  const {
+    adoptGlobalRegexScriptsToCharacter,
+    importScopedRegexScriptsToCharacter,
+    parseImportedRegexScriptsJson,
+    readCharacterScopedRegexState,
+    setCharacterScopedRegexAllowed,
+    summarizeRegexScriptScope,
+  } = await import('../src/modules/char-world-backend.js');
+  const { createCharWorldDock } = await import('../src/modules/char-world-dock.js');
+
+  // 1) 预设列表当前选中项自动置顶第一行（常用预设与仓库各自置顶）
+  const pPart = partitionPresetsByArchive(
+    ['A预设', 'B预设', 'C正在用预设', 'D预设', 'E仓库预设'],
+    { archivedPresets: ['E仓库预设'] },
+    { activePresetName: 'C正在用预设' },
+  );
+  assert.equal(pPart.commonPresets[0].name, 'C正在用预设', '当前使用中的预设应自动置顶到常用列表第 1 行');
+  assert.equal(pPart.commonPresets[0].isActive, true);
+  assert.deepEqual(
+    pPart.commonPresets.map(x => x.name),
+    ['C正在用预设', 'A预设', 'B预设', 'D预设'],
+    '其余预设保持原有相对顺序',
+  );
+
+  // 2) 解析真实单条气泡正则 JSON（王爱英「泡啊啊啊」）+ 拦截误导入角色卡/预设 JSON
+  const bubbleJson = JSON.stringify({
+    id: '19591cea-9fab-4b94-9af3-119d150342f1',
+    scriptName: '泡啊啊啊',
+    findRegex: '/<message>([\\s\\S]*?)<\\/message>/g',
+    replaceString: '<label class="msg-glass"><input type="checkbox"><span>$1</span></label>',
+    trimStrings: [],
+    placement: [2],
+    disabled: false,
+    markdownOnly: true,
+    promptOnly: false,
+    runOnEdit: true,
+    substituteRegex: 0,
+    minDepth: null,
+    maxDepth: null,
+  });
+  const parsedBubbles = parseImportedRegexScriptsJson(bubbleJson);
+  assert.equal(parsedBubbles.length, 1);
+  assert.equal(parsedBubbles[0].scriptName, '泡啊啊啊');
+  assert.deepEqual(summarizeRegexScriptScope(parsedBubbles[0]), {
+    modeLabel: '仅显示',
+    modeKind: 'display',
+    placementLabels: ['AI回复'],
+  });
+  assert.throws(
+    () => parseImportedRegexScriptsJson(JSON.stringify({ spec: 'chara_card_v2', data: {} })),
+    /角色卡/,
+  );
+  assert.throws(
+    () => parseImportedRegexScriptsJson(JSON.stringify({ prompts: [], prompt_order: [] })),
+    /预设/,
+  );
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const { doc, win } = createMiniDomHarness();
+  try {
+    globalThis.document = doc;
+    globalThis.window = win;
+
+    // 验证 PresetDock 渲染的预设列表中当前激活预设排在首行且带「使用中」角标
+    const presetSelect = doc.createElement('select');
+    presetSelect.id = 'settings_preset_openai';
+    for (const [idx, name] of ['甲预设', '乙预设', '丙激活预设'].entries()) {
+      const opt = doc.createElement('option');
+      opt.value = String(idx);
+      opt.textContent = name;
+      opt.selected = name === '丙激活预设';
+      presetSelect.append(opt);
+    }
+    doc.body.append(presetSelect);
+
+    const pCtx = {
+      characterId: 0,
+      groupId: null,
+      characters: [{ avatar: 'aiying.png', name: '王爱英', data: { extensions: {} } }],
+      chat: [{ is_user: false, mes: '<message>你好</message>' }],
+      chatId: 'chat_1',
+      extensionSettings: { st_mate: {} },
+      chatCompletionSettings: { prompts: [], prompt_order: [] },
+      saveSettingsDebounced() {},
+      getPresetManager: () => ({
+        getPresetList: () => ({
+          presets: [{}, {}, {}],
+          preset_names: { 甲预设: 0, 乙预设: 1, 丙激活预设: 2 },
+        }),
+        getSelectedPresetName: () => '丙激活预设',
+      }),
+    };
+    const pStore = createSettingsStore({ getContext: () => pCtx });
+    pStore.hydrate();
+    const pDock = createPresetDock({ getContext: () => pCtx, store: pStore });
+    pDock.open();
+    const pDockEl = doc.getElementById('stm-preset-dock');
+    const renderedPresetNames = pDockEl
+      .querySelectorAll('.stm-preset-item-name')
+      .map(el => el.textContent);
+    assert.equal(renderedPresetNames[0], '丙激活预设', '预设面板首行必须置顶显示当前使用中的预设');
+    assert.ok(pDockEl.querySelector('.stm-preset-badge.is-active-pin'), '首行置顶项应显示「使用中」角标');
+    pDock.destroy();
+
+    // 3) 角色局部正则导入 + 去重 + 自动开启 character_allowed_regex + 刷新当前聊天 + 从全局收编状态栏并关闭全局原条
+    let reloadCount = 0;
+    let savedSettingsCount = 0;
+    const writtenFields = [];
+    const nativeScopedToggle = doc.createElement('input');
+    nativeScopedToggle.id = 'regex_scoped_toggle';
+    nativeScopedToggle.type = 'checkbox';
+    nativeScopedToggle.checked = false;
+    doc.body.append(nativeScopedToggle);
+
+    const cwCtx = {
+      characterId: 0,
+      groupId: null,
+      chatId: 'aiying_chat_1',
+      characters: [
+        {
+          avatar: 'aiying.png',
+          name: '王爱英',
+          first_mes: '<message>今天也在认真写代码吗？</message>',
+          description: '角色设定',
+          data: {
+            name: '王爱英',
+            first_mes: '<message>今天也在认真写代码吗？</message>',
+            description: '角色设定',
+            alternate_greetings: [],
+            extensions: { regex_scripts: [] },
+          },
+        },
+      ],
+      chat: [{ is_user: false, mes: '<message>今天也在认真写代码吗？</message>' }],
+      extensionSettings: {
+        st_mate: { shellEnabled: true, modules: { charWorld: true } },
+        character_allowed_regex: [],
+        regex: [
+          {
+            id: 'glob-status-1',
+            scriptName: '赛博霓虹状态栏',
+            findRegex: '/<status>([\\s\\S]*?)<\\/status>/g',
+            replaceString: '<div class="cyber-status">$1</div>',
+            placement: [2],
+            disabled: false,
+            markdownOnly: true,
+            promptOnly: false,
+            runOnEdit: true,
+          },
+        ],
+      },
+      saveSettingsDebounced() {
+        savedSettingsCount += 1;
+      },
+      async writeExtensionField(chid, key, val) {
+        writtenFields.push({ chid, key, len: Array.isArray(val) ? val.length : 0 });
+        cwCtx.characters[chid].data.extensions[key] = val;
+      },
+      async reloadCurrentChat() {
+        reloadCount += 1;
+      },
+    };
+
+    // 导入「泡啊啊啊」气泡 JSON
+    const imp1 = await importScopedRegexScriptsToCharacter(bubbleJson, {
+      getContext: () => cwCtx,
+      doc,
+      autoAllow: true,
+      reloadChat: true,
+    });
+    assert.equal(imp1.ok, true);
+    assert.equal(imp1.added.length, 1);
+    assert.equal(imp1.autoEnabled, true, '导入局部正则后应自动为该角色开启允许局部正则');
+    assert.equal(imp1.reloaded, true, '导入后应触发当前对话重渲染预览');
+    assert.equal(cwCtx.extensionSettings.character_allowed_regex.includes('aiying.png'), true);
+    assert.equal(nativeScopedToggle.checked, true, '同步勾选原生 #regex_scoped_toggle');
+    assert.equal(writtenFields.length, 1);
+
+    // 重复导入同一条气泡应安全跳过不重复堆叠
+    const impDup = await importScopedRegexScriptsToCharacter(bubbleJson, {
+      getContext: () => cwCtx,
+      doc,
+    });
+    assert.equal(impDup.added.length, 0);
+    assert.equal(impDup.skippedCount, 1);
+
+    // 从全局正则收编「赛博霓虹状态栏」到王爱英本卡，并顺手关闭全局原条防串台
+    const adoptRes = await adoptGlobalRegexScriptsToCharacter(['glob-status-1'], {
+      getContext: () => cwCtx,
+      disableInGlobal: true,
+      doc,
+    });
+    assert.equal(adoptRes.ok, true);
+    assert.equal(adoptRes.added.length, 1);
+    assert.notEqual(adoptRes.added[0].id, 'glob-status-1', '复制进本卡的局部正则应生成独立 ID 与全局解耦');
+    assert.equal(adoptRes.disabledGlobalCount, 1);
+    assert.equal(cwCtx.extensionSettings.regex[0].disabled, true, '应顺手停用全局原条防止串台到其他角色卡');
+    assert.equal(reloadCount >= 2, true);
+    assert.equal(savedSettingsCount >= 2, true);
+
+    const scopedState = readCharacterScopedRegexState(cwCtx);
+    assert.equal(scopedState.totalCount, 2);
+    assert.equal(scopedState.enabledCount, 2);
+    assert.equal(scopedState.allowed, true);
+
+    // 关闭总开关并验证同步
+    const offRes = await setCharacterScopedRegexAllowed(false, { getContext: () => cwCtx, doc });
+    assert.equal(offRes.allowed, false);
+    assert.equal(cwCtx.extensionSettings.character_allowed_regex.includes('aiying.png'), false);
+    assert.equal(nativeScopedToggle.checked, false);
+
+    // 再打开总开关，验证 CharWorldDock 角色档案面板渲染「局部正则与美化」折叠区与条目卡片
+    await setCharacterScopedRegexAllowed(true, { getContext: () => cwCtx, doc });
+    const cwStore = createSettingsStore({ getContext: () => cwCtx });
+    cwStore.hydrate();
+    const cwDock = createCharWorldDock({ getContext: () => cwCtx, store: cwStore });
+    cwDock.open('char');
+    const cwEl = doc.getElementById('stm-char-world-dock');
+    const foldBtn = cwEl.querySelector('.stm-cw-regex-fold-head');
+    assert.ok(foldBtn, '角色档案页应呈现「局部正则与美化」折叠入口');
+    assert.equal(
+      foldBtn.querySelector('.stm-cw-char-count')?.textContent,
+      '已启 2/2',
+      '折叠头应准确显示局部正则启用统计',
+    );
+    foldBtn.click();
+    const cards = cwEl.querySelectorAll('.stm-cw-regex-card');
+    assert.equal(cards.length, 2, '展开后应列出全部 2 条本卡局部正则');
+    assert.equal(cards[0].querySelector('.stm-cw-regex-name')?.textContent, '泡啊啊啊');
+    assert.equal(cards[0].querySelector('.stm-cw-regex-badge.is-display')?.textContent, '仅显示');
+    assert.equal(cards[1].querySelector('.stm-cw-regex-name')?.textContent, '赛博霓虹状态栏');
+
+    // 点击「编辑」展开内联编辑器
+    cards[0].querySelector('.stm-cw-regex-edit-btn').click();
+    assert.ok(cwEl.querySelector('.stm-cw-regex-editor'), '点击编辑应就地展开内联正则编辑器');
+    assert.equal(cwEl.querySelector('.stm-cw-regex-ed-name').value, '泡啊啊啊');
+
+    // 点击「从全局绑定」展开全局正则挑选器
+    cwEl.querySelector('.stm-cw-regex-adopt-toggle').click();
+    assert.ok(cwEl.querySelector('.stm-cw-regex-picker'), '点击从全局绑定应展开全局正则多选器');
+    cwDock.destroy();
   } finally {
     globalThis.document = prevDoc;
     globalThis.window = prevWin;

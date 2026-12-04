@@ -7,16 +7,16 @@
  * 4. 核心参数调节（上下文快捷档位自动解锁高上限 / 最大回复 / 温度）+ 提示词条目开关、上下微调与内联编辑，350ms 防抖自动落盘。
  */
 
-import { saveExportBlob } from '../core/file-saver.js?v=0.9.48';
-import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.48';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.48';
+import { saveExportBlob } from '../core/file-saver.js?v=0.9.49';
+import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.49';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.49';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,
   openNativeDrawer,
   toastMessage,
-} from '../shell/host-actions.js?v=0.9.48';
-import { createPresetAssistantPanel } from './preset-assistant.js?v=0.9.48';
+} from '../shell/host-actions.js?v=0.9.49';
+import { createPresetAssistantPanel } from './preset-assistant.js?v=0.9.49';
 import {
   CONTEXT_QUICK_TIERS,
   MAX_TOKENS_QUICK_TIERS,
@@ -72,7 +72,7 @@ import {
   togglePromptEntryEnabled,
   toggleTtPresetGroupFavorite,
   updatePromptEntryFields,
-} from './preset-backend.js?v=0.9.48';
+} from './preset-backend.js?v=0.9.49';
 import {
   applyDiffItemToCurrent,
   computeLineDiff,
@@ -80,7 +80,7 @@ import {
   parseLocalPresetJsonForStitch,
   readPresetEntriesForStitch,
   stitchPromptEntriesIntoCurrent,
-} from './preset-stitch.js?v=0.9.48';
+} from './preset-stitch.js?v=0.9.49';
 
 const AUTO_SAVE_DEBOUNCE_MS = 350;
 
@@ -736,18 +736,25 @@ export function createPresetDock({
       ttpgFilter = 'all';
     }
 
+    const pinActiveItemFirst = items => {
+      const idx = items.findIndex(it => it.isActive);
+      if (idx <= 0) return items;
+      return [items[idx], ...items.slice(0, idx), ...items.slice(idx + 1)];
+    };
     const itemByName = new Map(list.map(it => [it.name, it]));
-    const favItems = ttpg.available ? list.filter(it => ttpg.favoriteSet.has(it.name)) : [];
+    const favItems = ttpg.available
+      ? pinActiveItemFirst(list.filter(it => ttpg.favoriteSet.has(it.name)))
+      : [];
     const groupedBuckets = ttpg.available
       ? ttpg.groups
           .map(g => ({
             ...g,
-            items: g.members.map(name => itemByName.get(name)).filter(Boolean),
+            items: pinActiveItemFirst(g.members.map(name => itemByName.get(name)).filter(Boolean)),
           }))
           .filter(g => g.items.length > 0)
       : [];
     const uncatItems = ttpg.available
-      ? ttpg.uncategorized.map(name => itemByName.get(name)).filter(Boolean)
+      ? pinActiveItemFirst(ttpg.uncategorized.map(name => itemByName.get(name)).filter(Boolean))
       : [];
 
     // 清理已失效或已变为当前激活态的勾选，防止误删当前预设或跨页签残留
@@ -1038,8 +1045,14 @@ export function createPresetDock({
       }
 
       const rightMeta = el('div', 'stm-preset-row-meta');
-      if (vaultBatchMode && item.isActive) {
-        rightMeta.append(el('span', 'stm-preset-badge is-subtle', '使用中 · 已锁定'));
+      if (item.isActive) {
+        rightMeta.append(
+          el(
+            'span',
+            vaultBatchMode ? 'stm-preset-badge is-subtle' : 'stm-preset-badge is-active-pin',
+            vaultBatchMode ? '使用中 · 已锁定' : '使用中',
+          ),
+        );
       }
       if (!vaultBatchMode && ttpg.available) {
         const isFav = ttpg.favoriteSet.has(item.name);
@@ -1443,7 +1456,12 @@ export function createPresetDock({
         folders.push({ id: '__uncategorized__', name: '未分类', items: uncatItems });
       }
       const searching = Boolean(presetSearchQuery.trim());
-      const anyHasActive = folders.some(f => f.items.some(it => it.isActive));
+      const activeFolderIdx = folders.findIndex(f => f.items.some(it => it.isActive));
+      if (activeFolderIdx > 0) {
+        const [activeFolder] = folders.splice(activeFolderIdx, 1);
+        folders.unshift(activeFolder);
+      }
+      const anyHasActive = activeFolderIdx >= 0;
 
       for (let idx = 0; idx < folders.length; idx += 1) {
         const folder = folders[idx];

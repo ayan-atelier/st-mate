@@ -7,8 +7,8 @@
  * 4. 核心生成参数（上下文自动破除锁定上限 / 最大回复 / 温度）与提示词条目 (`prompts` + `prompt_order`) 开关、排序、增删改与防白改自动落盘。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.48';
-import { STM_NAMESPACE, normalizePresetStudio } from '../core/schema.js?v=0.9.48';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.49';
+import { STM_NAMESPACE, normalizePresetStudio } from '../core/schema.js?v=0.9.49';
 
 export const UNLOCKED_MAX_CONTEXT = 2000000;
 
@@ -763,10 +763,15 @@ export function partitionPresetsByArchive(
   }
 
   const matchFn = item => (!q ? true : item.name.toLowerCase().includes(q));
+  const pinActiveFirst = items => {
+    const idx = items.findIndex(it => it.isActive);
+    if (idx <= 0) return items;
+    return [items[idx], ...items.slice(0, idx), ...items.slice(idx + 1)];
+  };
 
   return {
-    commonPresets: allCommon.filter(matchFn),
-    archivedPresets: allArchived.filter(matchFn),
+    commonPresets: pinActiveFirst(allCommon.filter(matchFn)),
+    archivedPresets: pinActiveFirst(allArchived.filter(matchFn)),
     totalCommonCount: allCommon.length,
     totalArchivedCount: allArchived.length,
     totalCount: allCommon.length + allArchived.length,

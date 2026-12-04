@@ -8,8 +8,8 @@
  * 5. 人话蓝绿灯切换、中英文逗号关键词解析、条目增删改搜与 300ms 锁死 `{ bookName, dataSnapshot }` 防串书自动落盘队列。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.48';
-import { saveExportBlob } from '../core/file-saver.js?v=0.9.48';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.49';
+import { saveExportBlob } from '../core/file-saver.js?v=0.9.49';
 import {
   captureCurrentPresetSnapshot,
   getEntityBindingKey,
@@ -19,7 +19,7 @@ import {
   saveHostPreset,
   syncHostPromptManagerAndSettings,
   togglePromptEntryEnabled,
-} from './preset-backend.js?v=0.9.48';
+} from './preset-backend.js?v=0.9.49';
 
 export const WORLD_INFO_AUTO_SAVE_MS = 300;
 export const CHAR_PROFILE_AUTO_SAVE_MS = 350;
@@ -5148,4 +5148,672 @@ export async function deleteCharacterGalleryItem(
     randomCover: remaining.length > 0 ? current.randomCover : false,
     selectedId: current.selectedId === itemId ? 'primary' : current.selectedId,
   });
+}
+
+// ============================================================================
+// 六、角色专属「局部正则 / 状态栏美化」原生读写、导入、全局收编与实时预览引擎
+// ============================================================================
+
+export const REGEX_PLACEMENT_OPTIONS = Object.freeze([
+  { value: 2, id: 'ai', label: 'AI回复' },
+  { value: 1, id: 'user', label: '用户输入' },
+  { value: 5, id: 'world', label: '世界书' },
+  { value: 6, id: 'reasoning', label: '思考过程' },
+  { value: 3, id: 'slash', label: '命令' },
+]);
+
+const VALID_REGEX_PLACEMENTS = new Set(REGEX_PLACEMENT_OPTIONS.map(o => o.value));
+
+function generateRegexScriptId(usedIds = null) {
+  const mkUuid = () => {
+    try {
+      if (typeof globalThis.crypto?.randomUUID === 'function') {
+        return globalThis.crypto.randomUUID();
+      }
+    } catch {
+      // fallback below
+    }
+    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, ch => {
+      const r = (Math.random() * 16) | 0;
+      const v = ch === 'x' ? r : (r & 0x3) | 0x8;
+      return v.toString(16);
+    });
+  };
+  let id = mkUuid();
+  let guard = 0;
+  while (usedIds?.has?.(id) && guard < 32) {
+    id = mkUuid();
+    guard += 1;
+  }
+  usedIds?.add?.(id);
+  return id;
+}
+
+function normalizeRegexDepthValue(raw) {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return null;
+  return Math.max(0, Math.trunc(n));
+}
+
+export function normalizeRegexScriptEntry(
+  raw = {},
+  { fallbackName = '未命名正则', usedIds = null, forceNewId = false } = {},
+) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const rawId = typeof src.id === 'string' ? src.id.trim() : '';
+  let id = !forceNewId && rawId && !usedIds?.has?.(rawId) ? rawId : '';
+  if (!id) {
+    id = generateRegexScriptId(usedIds);
+  } else {
+    usedIds?.add?.(id);
+  }
+
+  const rawPlacement = Array.isArray(src.placement) ? src.placement : [];
+  const placement = [];
+  for (const val of rawPlacement) {
+    const num = Number(val);
+    if (VALID_REGEX_PLACEMENTS.has(num) && !placement.includes(num)) {
+      placement.push(num);
+    }
+  }
+  if (placement.length === 0) {
+    placement.push(2);
+  }
+
+  const trimStrings = Array.isArray(src.trimStrings)
+    ? src.trimStrings.map(s => String(s ?? ''))
+    : [];
+
+  const subRaw = Number(src.substituteRegex);
+  const substituteRegex = subRaw === 1 || subRaw === 2 ? subRaw : 0;
+
+  return {
+    id,
+    scriptName: String(src.scriptName ?? '').trim() || fallbackName,
+    findRegex: String(src.findRegex ?? ''),
+    replaceString: String(src.replaceString ?? ''),
+    trimStrings,
+    placement,
+    disabled: Boolean(src.disabled),
+    markdownOnly: src.markdownOnly !== undefined ? Boolean(src.markdownOnly) : true,
+    promptOnly: Boolean(src.promptOnly),
+    runOnEdit: src.runOnEdit !== undefined ? Boolean(src.runOnEdit) : true,
+    substituteRegex,
+    minDepth: normalizeRegexDepthValue(src.minDepth),
+    maxDepth: normalizeRegexDepthValue(src.maxDepth),
+  };
+}
+
+export function summarizeRegexScriptScope(script = {}) {
+  const placement = Array.isArray(script?.placement) ? script.placement : [];
+  const placementLabels = REGEX_PLACEMENT_OPTIONS.filter(o => placement.includes(o.value)).map(
+    o => o.label,
+  );
+  if (placementLabels.length === 0) {
+    placementLabels.push('AI回复');
+  }
+
+  let modeLabel = '显示+AI';
+  let modeKind = 'both';
+  if (script?.markdownOnly && !script?.promptOnly) {
+    modeLabel = '仅显示';
+    modeKind = 'display';
+  } else if (script?.promptOnly && !script?.markdownOnly) {
+    modeLabel = '仅发给AI';
+    modeKind = 'prompt';
+  }
+
+  return {
+    modeLabel,
+    modeKind,
+    placementLabels,
+  };
+}
+
+function isLikelyRegexScriptObject(obj) {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return false;
+  const hasFind = typeof obj.findRegex === 'string';
+  const hasName = typeof obj.scriptName === 'string';
+  const hasReplace = typeof obj.replaceString === 'string';
+  return hasFind || (hasName && (hasReplace || Array.isArray(obj.placement)));
+}
+
+/**
+ * 解析导入的正则 JSON（兼容单条酒馆正则文件如 `regex-泡啊啊啊.json`、正则数组，或含 `regex_scripts`/`scripts` 包装对象）。
+ */
+export function parseImportedRegexScriptsJson(rawInput) {
+  let parsed = rawInput;
+  if (typeof rawInput === 'string') {
+    const trimmed = rawInput.trim().replace(/^\uFEFF/, '');
+    if (!trimmed) {
+      throw new Error('导入的正则文件为空');
+    }
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      throw new Error('无法解析 JSON 格式，请确认导入的是酒馆正则 .json 文件');
+    }
+  }
+
+  if (!parsed || typeof parsed !== 'object') {
+    throw new Error('文件内容不是有效的正则配置对象');
+  }
+
+  if (!Array.isArray(parsed)) {
+    if (
+      parsed.spec === 'chara_card_v2' ||
+      parsed.spec === 'chara_card_v3' ||
+      (typeof parsed.first_mes === 'string' && typeof parsed.description === 'string')
+    ) {
+      throw new Error('这是角色卡 JSON，不是正则脚本文件');
+    }
+    if (Array.isArray(parsed.prompts) && Array.isArray(parsed.prompt_order)) {
+      throw new Error('这是预设 JSON，不是正则脚本文件（请在预设面板中导入）');
+    }
+    if (parsed.entries && typeof parsed.entries === 'object' && !Array.isArray(parsed.entries)) {
+      throw new Error('这是世界书 JSON，不是正则脚本文件（请在世界书面板中导入）');
+    }
+  }
+
+  let rawList = [];
+  if (Array.isArray(parsed)) {
+    rawList = parsed;
+  } else if (Array.isArray(parsed.regex_scripts)) {
+    rawList = parsed.regex_scripts;
+  } else if (Array.isArray(parsed.scripts)) {
+    rawList = parsed.scripts;
+  } else if (isLikelyRegexScriptObject(parsed)) {
+    rawList = [parsed];
+  } else {
+    throw new Error('未在文件中找到正则脚本字段（需包含 scriptName / findRegex）');
+  }
+
+  const validRaw = rawList.filter(isLikelyRegexScriptObject);
+  if (validRaw.length === 0) {
+    throw new Error('文件中没有有效的正则脚本条目');
+  }
+
+  const usedIds = new Set();
+  return validRaw.map((item, idx) =>
+    normalizeRegexScriptEntry(item, {
+      fallbackName: `导入正则 #${idx + 1}`,
+      usedIds,
+    }),
+  );
+}
+
+function resolveTargetCharacterForRegex(ctx, { chid = null, avatar = '' } = {}) {
+  if (!ctx || typeof ctx !== 'object') return { supported: false, char: null, chid: null };
+  if (ctx.groupId && chid === null && !avatar) {
+    return { supported: false, char: null, chid: null, reason: 'group' };
+  }
+  const characters = Array.isArray(ctx.characters) ? ctx.characters : [];
+  let targetChid = chid !== null && chid !== undefined ? chid : ctx.characterId;
+  let char = targetChid !== undefined && targetChid !== null ? characters[targetChid] : null;
+
+  if ((!char || (avatar && char.avatar !== avatar)) && avatar) {
+    const foundIdx = characters.findIndex(item => item && item.avatar === avatar);
+    if (foundIdx >= 0) {
+      targetChid = foundIdx;
+      char = characters[foundIdx];
+    }
+  }
+
+  if (!char || typeof char !== 'object' || !char.avatar) {
+    return { supported: false, char: null, chid: null, reason: 'no_char' };
+  }
+
+  return {
+    supported: true,
+    char,
+    chid: targetChid,
+    avatar: String(char.avatar),
+    charName: String(char.name || char.avatar || '当前角色'),
+  };
+}
+
+export function readCharacterScopedRegexState(ctx, { chid = null, avatar = '' } = {}) {
+  const resolved = resolveTargetCharacterForRegex(ctx, { chid, avatar });
+  if (!resolved.supported) {
+    return {
+      supported: false,
+      reason: resolved.reason || 'no_char',
+      chid: null,
+      avatar: '',
+      charName: '',
+      allowed: false,
+      scripts: [],
+      enabledCount: 0,
+      totalCount: 0,
+    };
+  }
+
+  const rawAllowed = ctx?.extensionSettings?.character_allowed_regex;
+  const allowed = Array.isArray(rawAllowed) && rawAllowed.includes(resolved.avatar);
+  const rawScripts = resolved.char?.data?.extensions?.regex_scripts;
+  const usedIds = new Set();
+  const scripts = Array.isArray(rawScripts)
+    ? rawScripts
+        .filter(item => item && typeof item === 'object')
+        .map((item, idx) =>
+          normalizeRegexScriptEntry(item, { fallbackName: `局部正则 #${idx + 1}`, usedIds }),
+        )
+    : [];
+  const enabledCount = scripts.filter(s => !s.disabled).length;
+
+  return {
+    supported: true,
+    chid: resolved.chid,
+    avatar: resolved.avatar,
+    charName: resolved.charName,
+    allowed,
+    scripts,
+    enabledCount,
+    totalCount: scripts.length,
+  };
+}
+
+export function readGlobalRegexScripts(ctx) {
+  const raw = ctx?.extensionSettings?.regex;
+  if (!Array.isArray(raw)) return [];
+  const usedIds = new Set();
+  return raw
+    .filter(item => item && typeof item === 'object')
+    .map((item, idx) =>
+      normalizeRegexScriptEntry(item, { fallbackName: `全局正则 #${idx + 1}`, usedIds }),
+    );
+}
+
+async function syncRegexRuntimeAndChat({
+  ctx,
+  targetChid,
+  doc = globalThis.document,
+  reloadChat = true,
+  regexModule = null,
+  coreModule = null,
+} = {}) {
+  try {
+    const rMod = regexModule || cachedHostRegexMod || (await primeHostRegexModule({ doc }));
+    rMod?.RegexProvider?.instance?.clear?.();
+  } catch {
+    // ignore regex cache clear error
+  }
+
+  if (!reloadChat) return false;
+  const isCurrentActiveChar =
+    ctx && !ctx.groupId && String(ctx.characterId) === String(targetChid);
+  const hasChatNow = Boolean(
+    ctx?.chatId ||
+      (typeof ctx?.getCurrentChatId === 'function' && ctx.getCurrentChatId()) ||
+      (Array.isArray(ctx?.chat) && ctx.chat.length > 0),
+  );
+  if (!isCurrentActiveChar || !hasChatNow) return false;
+
+  try {
+    if (typeof ctx?.reloadCurrentChat === 'function') {
+      await ctx.reloadCurrentChat();
+      return true;
+    }
+    const cMod = coreModule || cachedHostCoreMod || (await primeHostCoreModule({ doc }));
+    if (typeof cMod?.reloadCurrentChat === 'function') {
+      await cMod.reloadCurrentChat();
+      return true;
+    }
+  } catch {
+    // ignore reload failure in headless/test runtime
+  }
+  return false;
+}
+
+function applyScopedAllowedFlagToContext(ctx, avatar, allowed, doc = globalThis.document) {
+  if (!ctx || !avatar) return false;
+  if (!ctx.extensionSettings || typeof ctx.extensionSettings !== 'object') {
+    ctx.extensionSettings = {};
+  }
+  if (!Array.isArray(ctx.extensionSettings.character_allowed_regex)) {
+    ctx.extensionSettings.character_allowed_regex = [];
+  }
+  const list = ctx.extensionSettings.character_allowed_regex;
+  const idx = list.indexOf(avatar);
+  let changed = false;
+  if (allowed && idx < 0) {
+    list.push(avatar);
+    changed = true;
+  } else if (!allowed && idx >= 0) {
+    list.splice(idx, 1);
+    changed = true;
+  }
+
+  const nativeToggle = doc?.getElementById?.('regex_scoped_toggle');
+  if (nativeToggle && 'checked' in nativeToggle) {
+    nativeToggle.checked = Boolean(allowed);
+  }
+  if (changed) {
+    ctx.saveSettingsDebounced?.();
+  }
+  return changed;
+}
+
+export async function setCharacterScopedRegexAllowed(
+  allowed,
+  {
+    getContext,
+    chid = null,
+    avatar = '',
+    doc = globalThis.document,
+    reloadChat = true,
+    regexModule = null,
+    coreModule = null,
+  } = {},
+) {
+  const ctx = getContext?.();
+  const resolved = resolveTargetCharacterForRegex(ctx, { chid, avatar });
+  if (!resolved.supported) {
+    return { ok: false, reason: resolved.reason || 'no_char' };
+  }
+
+  const changed = applyScopedAllowedFlagToContext(ctx, resolved.avatar, Boolean(allowed), doc);
+  const reloaded = await syncRegexRuntimeAndChat({
+    ctx,
+    targetChid: resolved.chid,
+    doc,
+    reloadChat,
+    regexModule,
+    coreModule,
+  });
+
+  return {
+    ok: true,
+    allowed: Boolean(allowed),
+    changed,
+    reloaded,
+  };
+}
+
+export async function saveCharacterScopedRegexScripts(
+  nextScripts = [],
+  {
+    getContext,
+    chid = null,
+    avatar = '',
+    fetchImpl = globalThis.fetch,
+    doc = globalThis.document,
+    ensureAllowed = false,
+    reloadChat = true,
+    regexModule = null,
+    coreModule = null,
+  } = {},
+) {
+  await ensureCharacterUnshallowed({ getContext, chid, avatar, fetchImpl, doc });
+  const ctx = getContext?.();
+  const resolved = resolveTargetCharacterForRegex(ctx, { chid, avatar });
+  if (!resolved.supported) {
+    throw new Error('当前未选中单人角色卡，无法保存局部正则');
+  }
+
+  const usedIds = new Set();
+  const normalized = (Array.isArray(nextScripts) ? nextScripts : []).map((item, idx) =>
+    normalizeRegexScriptEntry(item, { fallbackName: `局部正则 #${idx + 1}`, usedIds }),
+  );
+
+  if (typeof ctx?.writeExtensionField === 'function') {
+    await ctx.writeExtensionField(resolved.chid, 'regex_scripts', normalized);
+    if (!resolved.char.data || typeof resolved.char.data !== 'object') {
+      resolved.char.data = {};
+    }
+    if (!resolved.char.data.extensions || typeof resolved.char.data.extensions !== 'object') {
+      resolved.char.data.extensions = {};
+    }
+    resolved.char.data.extensions.regex_scripts = normalized;
+  } else {
+    if (typeof fetchImpl !== 'function') {
+      throw new Error('当前环境缺少保存接口，无法写入局部正则');
+    }
+    const headers =
+      typeof ctx?.getRequestHeaders === 'function'
+        ? ctx.getRequestHeaders()
+        : { 'Content-Type': 'application/json' };
+    const res = await fetchImpl(resolveEndpointHref('api/characters/merge-attributes', doc), {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        avatar: resolved.avatar,
+        data: {
+          extensions: {
+            regex_scripts: normalized,
+          },
+        },
+      }),
+    });
+    if (!res?.ok) {
+      throw new Error(`保存局部正则失败 (HTTP ${res?.status || 'ERR'})`);
+    }
+    if (!resolved.char.data || typeof resolved.char.data !== 'object') {
+      resolved.char.data = {};
+    }
+    if (!resolved.char.data.extensions || typeof resolved.char.data.extensions !== 'object') {
+      resolved.char.data.extensions = {};
+    }
+    resolved.char.data.extensions.regex_scripts = normalized;
+  }
+
+  let autoEnabled = false;
+  if (ensureAllowed) {
+    autoEnabled = applyScopedAllowedFlagToContext(ctx, resolved.avatar, true, doc);
+  }
+
+  const reloaded = await syncRegexRuntimeAndChat({
+    ctx,
+    targetChid: resolved.chid,
+    doc,
+    reloadChat,
+    regexModule,
+    coreModule,
+  });
+
+  return {
+    ok: true,
+    scripts: normalized,
+    autoEnabled,
+    reloaded,
+  };
+}
+
+function buildRegexFingerprint(script) {
+  return `${String(script?.scriptName || '').trim()}\u0000${String(script?.findRegex || '')}\u0000${String(script?.replaceString || '')}`;
+}
+
+export async function importScopedRegexScriptsToCharacter(
+  rawInput,
+  {
+    getContext,
+    chid = null,
+    avatar = '',
+    fetchImpl = globalThis.fetch,
+    doc = globalThis.document,
+    autoAllow = true,
+    reloadChat = true,
+    regexModule = null,
+    coreModule = null,
+  } = {},
+) {
+  const incoming = parseImportedRegexScriptsJson(rawInput);
+  const ctx = getContext?.();
+  const state = readCharacterScopedRegexState(ctx, { chid, avatar });
+  if (!state.supported) {
+    throw new Error('请先打开一张单人角色卡后再导入局部正则');
+  }
+
+  const existingIds = new Set(state.scripts.map(s => s.id));
+  const existingFingerprints = new Set(state.scripts.map(buildRegexFingerprint));
+  const added = [];
+  let skippedCount = 0;
+
+  for (const item of incoming) {
+    const fp = buildRegexFingerprint(item);
+    if (existingFingerprints.has(fp)) {
+      skippedCount += 1;
+      continue;
+    }
+    const normalized = normalizeRegexScriptEntry(item, {
+      fallbackName: item.scriptName || '导入正则',
+      usedIds: existingIds,
+      forceNewId: existingIds.has(item.id),
+    });
+    existingFingerprints.add(fp);
+    added.push(normalized);
+  }
+
+  if (added.length === 0) {
+    return {
+      ok: true,
+      added: [],
+      skippedCount,
+      totalCount: state.scripts.length,
+      autoEnabled: false,
+      reloaded: false,
+    };
+  }
+
+  const nextScripts = [...state.scripts, ...added];
+  const saveRes = await saveCharacterScopedRegexScripts(nextScripts, {
+    getContext,
+    chid: state.chid,
+    avatar: state.avatar,
+    fetchImpl,
+    doc,
+    ensureAllowed: autoAllow,
+    reloadChat,
+    regexModule,
+    coreModule,
+  });
+
+  return {
+    ok: true,
+    added,
+    skippedCount,
+    totalCount: saveRes.scripts.length,
+    autoEnabled: saveRes.autoEnabled,
+    reloaded: saveRes.reloaded,
+  };
+}
+
+/**
+ * 从酒馆「全局正则」挑选指定条目复制到当前角色的「局部正则」（可选顺手关闭全局原条，杜绝串台到其他角色卡）。
+ */
+export async function adoptGlobalRegexScriptsToCharacter(
+  globalIds = [],
+  {
+    getContext,
+    chid = null,
+    avatar = '',
+    disableInGlobal = true,
+    fetchImpl = globalThis.fetch,
+    doc = globalThis.document,
+    autoAllow = true,
+    reloadChat = true,
+    regexModule = null,
+    coreModule = null,
+  } = {},
+) {
+  const idSet = new Set(
+    (Array.isArray(globalIds) ? globalIds : []).map(x => String(x || '').trim()).filter(Boolean),
+  );
+  if (idSet.size === 0) {
+    return { ok: false, added: [], disabledGlobalCount: 0, skippedCount: 0 };
+  }
+
+  const ctx = getContext?.();
+  const state = readCharacterScopedRegexState(ctx, { chid, avatar });
+  if (!state.supported) {
+    throw new Error('请先进入单人角色卡后再从全局正则绑定');
+  }
+
+  const rawGlobal = Array.isArray(ctx?.extensionSettings?.regex) ? ctx.extensionSettings.regex : [];
+  const existingIds = new Set(state.scripts.map(s => s.id));
+  const existingFingerprints = new Set(state.scripts.map(buildRegexFingerprint));
+  const added = [];
+  let skippedCount = 0;
+  let disabledGlobalCount = 0;
+
+  for (const rawItem of rawGlobal) {
+    if (!rawItem || !idSet.has(String(rawItem.id || '').trim())) continue;
+    const cloned = normalizeRegexScriptEntry(
+      { ...rawItem, disabled: false },
+      { fallbackName: rawItem.scriptName || '全局正则', usedIds: existingIds, forceNewId: true },
+    );
+    const fp = buildRegexFingerprint(cloned);
+    if (existingFingerprints.has(fp)) {
+      skippedCount += 1;
+    } else {
+      existingFingerprints.add(fp);
+      added.push(cloned);
+    }
+
+    if (disableInGlobal && !rawItem.disabled) {
+      rawItem.disabled = true;
+      disabledGlobalCount += 1;
+    }
+  }
+
+  if (disabledGlobalCount > 0) {
+    ctx?.saveSettingsDebounced?.();
+  }
+
+  if (added.length === 0 && disabledGlobalCount === 0) {
+    return {
+      ok: true,
+      added: [],
+      skippedCount,
+      disabledGlobalCount: 0,
+      totalCount: state.scripts.length,
+      autoEnabled: false,
+      reloaded: false,
+    };
+  }
+
+  const nextScripts = [...state.scripts, ...added];
+  const saveRes = await saveCharacterScopedRegexScripts(nextScripts, {
+    getContext,
+    chid: state.chid,
+    avatar: state.avatar,
+    fetchImpl,
+    doc,
+    ensureAllowed: autoAllow,
+    reloadChat,
+    regexModule,
+    coreModule,
+  });
+
+  return {
+    ok: true,
+    added,
+    skippedCount,
+    disabledGlobalCount,
+    totalCount: saveRes.scripts.length,
+    autoEnabled: saveRes.autoEnabled,
+    reloaded: saveRes.reloaded,
+  };
+}
+
+export async function exportRegexScriptToJsonFile(script, { doc = globalThis.document } = {}) {
+  if (!script || typeof script !== 'object') {
+    throw new Error('未找到要导出的正则脚本');
+  }
+  const normalized = normalizeRegexScriptEntry(script);
+  const stem = sanitizeExportFileStem(normalized.scriptName, 'script');
+  const fileName = `regex-${stem}.json`;
+  const jsonText = JSON.stringify(normalized, null, 4);
+  const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8' });
+  const saveRes = await saveExportBlob(blob, fileName, {
+    doc,
+    title: `导出正则「${normalized.scriptName}」`,
+  });
+  return {
+    ok: true,
+    fileName,
+    saveMode: saveRes?.mode || 'download',
+    cancelled: Boolean(saveRes?.cancelled),
+  };
 }

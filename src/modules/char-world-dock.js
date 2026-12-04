@@ -7,16 +7,16 @@
  * 4. Tab 2「清爽世界书」：四源生效聚合、未启用世界书强预警一键绑定、预设世界书槽位双关自检修复、人话蓝绿灯切换、绿灯空词预警、中英文逗号关键词解析与 300ms 防串书自动落盘。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.48';
-import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.48';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.48';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.49';
+import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.49';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.49';
 import {
   closeAllNativeDrawers,
   openNativeDrawer,
   resolveAssetHref,
   returnToHomeScreen,
   toastMessage,
-} from '../shell/host-actions.js?v=0.9.48';
+} from '../shell/host-actions.js?v=0.9.49';
 import {
   formatSubtleImportTime,
   getBoundPresetForEntity,
@@ -24,18 +24,20 @@ import {
   primeHostOpenAiModule,
   selectHostPresetByName,
   setBoundPresetForEntity,
-} from './preset-backend.js?v=0.9.48';
+} from './preset-backend.js?v=0.9.49';
 import {
   getAppearanceBindingForEntity,
   getHostThemeState,
   setBoundThemeForEntity,
-} from './theme-binding.js?v=0.9.48';
-import { importWorldBookFileToHost } from './smart-importer.js?v=0.9.48';
+} from './theme-binding.js?v=0.9.49';
+import { importWorldBookFileToHost } from './smart-importer.js?v=0.9.49';
 import {
   CHAR_PROFILE_AUTO_SAVE_MS,
+  REGEX_PLACEMENT_OPTIONS,
   WI_DEPTH_ROLE_OPTIONS,
   WI_POSITION_OPTIONS,
   WORLD_INFO_AUTO_SAVE_MS,
+  adoptGlobalRegexScriptsToCharacter,
   applyGreetingToFirstChatFloor,
   assignWorldInfoEntryToGroup,
   batchDeleteWorldInfoBookEntries,
@@ -59,19 +61,24 @@ import {
   enablePresetWorldInfoSlots,
   ensureCharacterUnshallowed,
   exportActiveCharacterCard,
+  exportRegexScriptToJsonFile,
   filterWorldInfoEntries,
   formatWorldInfoKeywords,
   getCoverCacheRevision,
+  importScopedRegexScriptsToCharacter,
   inspectEmbeddedCharacterBook,
   inspectPresetWorldInfoSlots,
   inspectWorldBookActivation,
   loadHostWorldBook,
   moveWorldInfoEntryGroupOrder,
+  normalizeRegexScriptEntry,
   parseCharacterAddedAt,
   primeHostWorldInfoModule,
   readActiveCharacterProfile,
   readCharacterCoverGallery,
+  readCharacterScopedRegexState,
   readExternalWorldbookLibraryGroups,
+  readGlobalRegexScripts,
   readWorldInfoEntries,
   readWorldInfoEntryGroupToggleMemory,
   readWorldInfoEntryGroups,
@@ -83,17 +90,20 @@ import {
   resolveWorldInfoActivationState,
   sanitizeHostWorldBookName,
   saveCharacterProfilePatch,
+  saveCharacterScopedRegexScripts,
   saveHostWorldBook,
   setAllWorldInfoEntriesDoubleRecursion,
   setAllWorldInfoEntryGroupsCollapsed,
+  setCharacterScopedRegexAllowed,
   setGlobalWorldBookEnabled,
   setWorldInfoEntryGroupCollapsed,
   setWorldInfoEntryGroupEnabled,
+  summarizeRegexScriptScope,
   toggleWorldInfoEntryEnabled,
   updateWorldInfoBookEntry,
   uploadCharacterGalleryFiles,
   writeCharacterCoverGallery,
-} from './char-world-backend.js?v=0.9.48';
+} from './char-world-backend.js?v=0.9.49';
 
 const CORE_FIELD_DEFS = Object.freeze([
   {
@@ -171,6 +181,16 @@ export function createCharWorldDock({
   let exportingFormat = '';
   let coverStudioOpen = false;
   let uploadingCoverBusy = false;
+  let scopedRegexSectionOpen = false;
+  let scopedRegexBusy = false;
+  let scopedRegexReloading = false;
+  let editingRegexId = '';
+  let regexEditorDraft = null;
+  let confirmDeleteRegexId = '';
+  let globalRegexPickerOpen = false;
+  let globalRegexQuery = '';
+  let adoptDisableGlobal = true;
+  const selectedGlobalRegexIds = new Set();
   const openFieldSections = new Set(); // 核心设定默认全部折叠，保持角色画册感与防剧透
   const expandedEditorIds = new Set(); // 长文本编辑框「展开大框」态记忆
   const charDraftMap = new Map(); // avatar -> unsaved patch overlay
@@ -2174,6 +2194,12 @@ export function createCharWorldDock({
 
     sheetList.append(greetItem);
 
+    // 4.15 第 1.5 项：本角色专属「局部正则与美化」（状态栏 / 对话框气泡，导出角色卡自动随卡打包）
+    const scopedRegexItem = buildScopedRegexSheetItem(ctx, profile);
+    if (scopedRegexItem) {
+      sheetList.append(scopedRegexItem);
+    }
+
     // 4.2 第 2~7 项：核心设定折叠查看与编辑（自动双写 V1 + V2）
     for (const def of CORE_FIELD_DEFS) {
       const isExpanded = openFieldSections.has(def.id);
@@ -2310,6 +2336,683 @@ export function createCharWorldDock({
     }
 
     container.append(sheetList);
+  }
+
+  function resetScopedRegexUiState({ keepSectionOpen = false } = {}) {
+    if (!keepSectionOpen) {
+      scopedRegexSectionOpen = false;
+    }
+    editingRegexId = '';
+    regexEditorDraft = null;
+    confirmDeleteRegexId = '';
+    globalRegexPickerOpen = false;
+    globalRegexQuery = '';
+    selectedGlobalRegexIds.clear();
+  }
+
+  function buildScopedRegexSheetItem(ctx, profile) {
+    const doc = globalThis.document;
+    const state = readCharacterScopedRegexState(ctx, {
+      chid: profile?.chid,
+      avatar: profile?.avatar,
+    });
+    if (!state.supported) return null;
+
+    const runScopedRegexOp = async fn => {
+      if (scopedRegexBusy) return;
+      scopedRegexBusy = true;
+      scopedRegexReloading = true;
+      try {
+        await flushAllPendingSaves();
+        return await fn();
+      } finally {
+        scopedRegexBusy = false;
+        setTimeout(() => {
+          scopedRegexReloading = false;
+        }, 120);
+        if (isOpen) renderBodyPreservingScroll();
+      }
+    };
+
+    const itemEl = el(
+      'div',
+      `stm-cw-sheet-item stm-cw-regex-item${scopedRegexSectionOpen ? ' is-open' : ''}`,
+    );
+
+    const headBtn = el('button', 'stm-cw-regex-fold-head');
+    headBtn.type = 'button';
+    headBtn.setAttribute('aria-expanded', String(scopedRegexSectionOpen));
+
+    const leftSpan = el('span', 'stm-cw-field-title', '局部正则与美化');
+    const rightMeta = el('span', 'stm-cw-field-meta');
+    const summaryText =
+      state.totalCount === 0
+        ? '未绑定'
+        : !state.allowed
+          ? `未启用 · ${state.totalCount} 条`
+          : `已启 ${state.enabledCount}/${state.totalCount}`;
+    const summaryClass =
+      state.totalCount === 0
+        ? 'stm-cw-char-count'
+        : !state.allowed
+          ? 'stm-cw-char-count is-warn'
+          : 'stm-cw-char-count has-text';
+    rightMeta.append(
+      el('span', summaryClass, summaryText),
+      createIconNode(doc, 'chevron', 'stm-cw-chevron'),
+    );
+    headBtn.append(leftSpan, rightMeta);
+    headBtn.addEventListener('click', () => {
+      scopedRegexSectionOpen = !scopedRegexSectionOpen;
+      confirmDeleteRegexId = '';
+      renderBodyPreservingScroll();
+    });
+    itemEl.append(headBtn);
+
+    if (!scopedRegexSectionOpen) {
+      return itemEl;
+    }
+
+    const bodyBox = el('div', 'stm-cw-field-body stm-cw-regex-body');
+
+    // 顶部控制条：本卡局部正则总开关 + 导入 JSON / 从全局绑定 / 新建
+    const topBar = el('div', 'stm-cw-regex-topbar');
+    const allowLabel = el('label', 'stm-cw-regex-allow-toggle');
+    allowLabel.title = '对应酒馆原生「允许局部正则」开关；开启后仅对当前角色生效，切卡自动隔离';
+    const allowSwitch = el('span', 'stm-switch');
+    const allowInput = el('input', 'stm-switch-input stm-cw-regex-allow-input');
+    allowInput.type = 'checkbox';
+    allowInput.checked = Boolean(state.allowed);
+    allowInput.disabled = scopedRegexBusy;
+    allowInput.addEventListener('change', () => {
+      const nextAllowed = allowInput.checked;
+      void runScopedRegexOp(async () => {
+        await setCharacterScopedRegexAllowed(nextAllowed, {
+          getContext,
+          chid: state.chid,
+          avatar: state.avatar,
+          doc,
+        });
+        toastMessage(
+          nextAllowed
+            ? `已启用「${state.charName}」局部正则`
+            : `已暂停「${state.charName}」局部正则`,
+          nextAllowed ? 'success' : 'info',
+        );
+      });
+    });
+    allowSwitch.append(allowInput, el('span', 'stm-switch-track'));
+    allowLabel.append(allowSwitch, el('span', 'stm-cw-regex-allow-text', '允许本卡局部正则'));
+
+    const actionsWrap = el('div', 'stm-cw-regex-top-actions');
+
+    const fileInput = el('input', 'stm-cw-regex-file-input');
+    fileInput.type = 'file';
+    fileInput.accept = '.json,application/json';
+    fileInput.multiple = true;
+    fileInput.hidden = true;
+    fileInput.addEventListener('change', async () => {
+      const files = Array.from(fileInput.files || []);
+      fileInput.value = '';
+      if (files.length === 0) return;
+      await runScopedRegexOp(async () => {
+        let totalAdded = 0;
+        let totalSkipped = 0;
+        let autoEnabledAny = false;
+        const errors = [];
+        for (const f of files) {
+          try {
+            const text = await f.text();
+            const res = await importScopedRegexScriptsToCharacter(text, {
+              getContext,
+              chid: state.chid,
+              avatar: state.avatar,
+              doc,
+              autoAllow: true,
+              reloadChat: false,
+            });
+            totalAdded += res.added.length;
+            totalSkipped += res.skippedCount;
+            if (res.autoEnabled) autoEnabledAny = true;
+          } catch (err) {
+            errors.push(`${f.name}: ${err?.message || '导入失败'}`);
+          }
+        }
+        if (totalAdded > 0) {
+          const fresh = readCharacterScopedRegexState(getContext?.(), {
+            chid: state.chid,
+            avatar: state.avatar,
+          });
+          await setCharacterScopedRegexAllowed(fresh.allowed || true, {
+            getContext,
+            chid: state.chid,
+            avatar: state.avatar,
+            doc,
+            reloadChat: true,
+          });
+          setSaveBadge('ok', `已导入 ${totalAdded} 条局部正则`);
+          toastMessage(
+            `已为「${state.charName}」导入 ${totalAdded} 条局部正则${autoEnabledAny ? '（已自动开启局部正则开关）' : ''}${totalSkipped > 0 ? `，跳过 ${totalSkipped} 条重复` : ''}`,
+            'success',
+          );
+        } else if (totalSkipped > 0 && errors.length === 0) {
+          toastMessage(`文件中的 ${totalSkipped} 条正则已存在于本卡中`, 'info');
+        }
+        if (errors.length > 0) {
+          toastMessage(errors[0], 'error');
+        }
+      });
+    });
+
+    const importBtn = el('button', 'stm-cw-mini-btn is-accent stm-cw-regex-import-btn');
+    importBtn.type = 'button';
+    importBtn.disabled = scopedRegexBusy;
+    importBtn.title = '导入本地酒馆正则 .json 文件（如状态栏美化、角色对话框气泡），仅绑定给当前角色';
+    importBtn.append(createIconNode(doc, 'download', 'stm-inline-svg'), el('span', '', '导入 JSON'));
+    importBtn.addEventListener('click', () => {
+      if (!scopedRegexBusy) fileInput.click();
+    });
+
+    const globalScripts = readGlobalRegexScripts(ctx);
+    const adoptToggleBtn = el(
+      'button',
+      `stm-cw-mini-btn stm-cw-regex-adopt-toggle${globalRegexPickerOpen ? ' is-active' : ''}`,
+      globalScripts.length > 0 ? `从全局绑定 (${globalScripts.length})` : '从全局绑定',
+    );
+    adoptToggleBtn.type = 'button';
+    adoptToggleBtn.disabled = scopedRegexBusy;
+    adoptToggleBtn.title = '从酒馆全局正则里挑选状态栏或美化复制到本卡，支持顺手关闭全局原条防串台';
+    adoptToggleBtn.addEventListener('click', () => {
+      globalRegexPickerOpen = !globalRegexPickerOpen;
+      if (!globalRegexPickerOpen) {
+        selectedGlobalRegexIds.clear();
+        globalRegexQuery = '';
+      }
+      renderBodyPreservingScroll();
+    });
+
+    const newBtn = el('button', 'stm-cw-mini-btn stm-cw-regex-new-btn');
+    newBtn.type = 'button';
+    newBtn.disabled = scopedRegexBusy;
+    newBtn.append(createIconNode(doc, 'plus', 'stm-inline-svg'), el('span', '', '新建'));
+    newBtn.addEventListener('click', () => {
+      const freshEntry = normalizeRegexScriptEntry(
+        {
+          scriptName: '新局部正则',
+          findRegex: '',
+          replaceString: '',
+          placement: [2],
+          markdownOnly: true,
+          promptOnly: false,
+          runOnEdit: true,
+          disabled: false,
+        },
+        { usedIds: new Set(state.scripts.map(s => s.id)) },
+      );
+      editingRegexId = freshEntry.id;
+      regexEditorDraft = { ...freshEntry, __isNew: true };
+      globalRegexPickerOpen = false;
+      confirmDeleteRegexId = '';
+      renderBodyPreservingScroll();
+    });
+
+    actionsWrap.append(importBtn, fileInput, adoptToggleBtn, newBtn);
+    topBar.append(allowLabel, actionsWrap);
+    bodyBox.append(topBar);
+
+    if (state.totalCount > 0 && !state.allowed) {
+      bodyBox.append(
+        el(
+          'div',
+          'stm-cw-regex-warn-banner',
+          '当前已关闭本卡「允许局部正则」，下方状态栏/气泡正则暂不生效；拨开左上角开关即可立刻启用。',
+        ),
+      );
+    }
+
+    // 按需展开：从全局正则挑选复制到本卡
+    if (globalRegexPickerOpen) {
+      const pickerBox = el('div', 'stm-cw-regex-picker');
+      const pHead = el('div', 'stm-cw-regex-picker-head');
+      pHead.append(
+        el('strong', 'stm-cw-regex-picker-title', `从全局正则复制到「${state.charName}」`),
+      );
+      const closePickerBtn = el('button', 'stm-ghost-link', '收起');
+      closePickerBtn.type = 'button';
+      closePickerBtn.addEventListener('click', () => {
+        globalRegexPickerOpen = false;
+        selectedGlobalRegexIds.clear();
+        renderBodyPreservingScroll();
+      });
+      pHead.append(closePickerBtn);
+      pickerBox.append(pHead);
+
+      if (globalScripts.length === 0) {
+        pickerBox.append(
+          el('div', 'stm-cw-empty-inline', '当前酒馆全局正则列表为空，可直接点上方「导入 JSON」载入文件。'),
+        );
+      } else {
+        const qInput = el('input', 'stm-cw-input stm-cw-regex-picker-search');
+        qInput.type = 'text';
+        qInput.placeholder = '搜索全局正则名称（如：状态栏 / 气泡 / 美化）…';
+        qInput.value = globalRegexQuery;
+
+        const listBox = el('div', 'stm-cw-regex-picker-list');
+        const submitBtn = el('button', 'stm-cw-primary-btn stm-cw-regex-adopt-submit', '');
+        submitBtn.type = 'button';
+
+        const updateSubmitLabel = () => {
+          const n = selectedGlobalRegexIds.size;
+          submitBtn.textContent = n > 0 ? `绑定已选 (${n})` : '请先勾选条目';
+          submitBtn.disabled = n === 0 || scopedRegexBusy;
+        };
+
+        const renderPickerList = () => {
+          listBox.replaceChildren();
+          const q = String(globalRegexQuery || '').trim().toLowerCase();
+          const filtered = globalScripts.filter(
+            gs =>
+              !q ||
+              gs.scriptName.toLowerCase().includes(q) ||
+              gs.findRegex.toLowerCase().includes(q),
+          );
+          if (filtered.length === 0) {
+            listBox.append(el('div', 'stm-cw-empty-inline', `未找到包含「${globalRegexQuery}」的全局正则`));
+          } else {
+            for (const gs of filtered) {
+              const row = el(
+                'label',
+                `stm-cw-regex-pick-row${selectedGlobalRegexIds.has(gs.id) ? ' is-selected' : ''}`,
+              );
+              const cb = el('input', 'stm-cw-regex-pick-check');
+              cb.type = 'checkbox';
+              cb.checked = selectedGlobalRegexIds.has(gs.id);
+              cb.addEventListener('change', () => {
+                if (cb.checked) selectedGlobalRegexIds.add(gs.id);
+                else selectedGlobalRegexIds.delete(gs.id);
+                row.classList.toggle('is-selected', cb.checked);
+                updateSubmitLabel();
+              });
+              const meta = summarizeRegexScriptScope(gs);
+              const info = el('span', 'stm-cw-regex-pick-info');
+              info.append(
+                el('span', 'stm-cw-regex-pick-name', gs.scriptName),
+                el(
+                  'span',
+                  'stm-cw-regex-pick-sub',
+                  `${meta.modeLabel} · ${meta.placementLabels.join('/')} · ${gs.disabled ? '全局已关' : '全局开启中'}`,
+                ),
+              );
+              row.append(cb, info);
+              listBox.append(row);
+            }
+          }
+          updateSubmitLabel();
+        };
+
+        qInput.addEventListener('input', () => {
+          globalRegexQuery = qInput.value;
+          renderPickerList();
+        });
+
+        const pFoot = el('div', 'stm-cw-regex-picker-foot');
+        const disableGlobLabel = el('label', 'stm-cw-regex-disable-glob');
+        const disableGlobCb = el('input', '');
+        disableGlobCb.type = 'checkbox';
+        disableGlobCb.checked = adoptDisableGlobal;
+        disableGlobCb.addEventListener('change', () => {
+          adoptDisableGlobal = disableGlobCb.checked;
+        });
+        disableGlobLabel.append(
+          disableGlobCb,
+          el('span', '', '绑定后顺手关闭全局原条目（防串台到其他角色）'),
+        );
+
+        submitBtn.addEventListener('click', () => {
+          const ids = Array.from(selectedGlobalRegexIds);
+          if (ids.length === 0) return;
+          void runScopedRegexOp(async () => {
+            const res = await adoptGlobalRegexScriptsToCharacter(ids, {
+              getContext,
+              chid: state.chid,
+              avatar: state.avatar,
+              disableInGlobal: adoptDisableGlobal,
+              doc,
+              autoAllow: true,
+              reloadChat: true,
+            });
+            selectedGlobalRegexIds.clear();
+            globalRegexPickerOpen = false;
+            const addedN = res.added.length;
+            const offN = res.disabledGlobalCount;
+            if (addedN > 0) {
+              setSaveBadge('ok', `已绑定 ${addedN} 条局部正则`);
+              toastMessage(
+                `已绑定 ${addedN} 条正则到「${state.charName}」${offN > 0 ? `，并自动关闭全局原条目 (${offN})` : ''}`,
+                'success',
+              );
+            } else if (offN > 0) {
+              toastMessage(`本卡已有相同正则，已顺手关闭全局重复项 (${offN})`, 'info');
+            } else {
+              toastMessage('所选正则已存在于本卡局部正则中', 'info');
+            }
+          });
+        });
+
+        pFoot.append(disableGlobLabel, submitBtn);
+        pickerBox.append(qInput, listBox, pFoot);
+        renderPickerList();
+      }
+      bodyBox.append(pickerBox);
+    }
+
+    // 渲染内联编辑器构造器（复用于「新建」与「编辑已有」）
+    const buildRegexEditorPanel = (draft, { isNew = false } = {}) => {
+      const edBox = el('div', 'stm-cw-regex-editor');
+
+      const nameRow = el('div', 'stm-cw-regex-ed-field');
+      nameRow.append(el('label', 'stm-cw-sublabel', '正则名称'));
+      const nameInput = el('input', 'stm-cw-input stm-cw-regex-ed-name');
+      nameInput.type = 'text';
+      nameInput.placeholder = '例如：角色对话框气泡 / 状态栏美化';
+      nameInput.value = draft.scriptName || '';
+      nameInput.addEventListener('input', () => {
+        draft.scriptName = nameInput.value;
+      });
+      nameRow.append(nameInput);
+
+      const findRow = el('div', 'stm-cw-regex-ed-field');
+      findRow.append(el('label', 'stm-cw-sublabel', '查找正则 (Find Regex)'));
+      const findInput = el('input', 'stm-cw-input stm-cw-mono-input stm-cw-regex-ed-find');
+      findInput.type = 'text';
+      findInput.placeholder = '例如：/<message>([\\s\\S]*?)<\\/message>/g';
+      findInput.value = draft.findRegex || '';
+      findInput.addEventListener('input', () => {
+        draft.findRegex = findInput.value;
+      });
+      findRow.append(findInput);
+
+      const repRow = el('div', 'stm-cw-regex-ed-field');
+      const repHead = el('div', 'stm-cw-editor-head-row');
+      repHead.append(el('label', 'stm-cw-sublabel', '替换为 (Replace With · 支持 HTML / CSS)'));
+      const fsBtn = el('button', 'stm-cw-expand-editor-btn', '全屏编辑');
+      fsBtn.type = 'button';
+      const repArea = el('textarea', 'stm-cw-textarea stm-cw-mono-input stm-cw-regex-ed-replace');
+      repArea.rows = 6;
+      repArea.placeholder = '输入替换后的文本或 HTML/CSS 片段（可用 $1 引用捕获组）…';
+      repArea.value = draft.replaceString || '';
+      repArea.addEventListener('input', () => {
+        draft.replaceString = repArea.value;
+      });
+      fsBtn.addEventListener('click', () => {
+        openFullscreenTextEditor({
+          doc,
+          title: `编辑替换内容 · ${draft.scriptName || '局部正则'}`,
+          subtitle: '支持 HTML / CSS 模板，$1 引用捕获组',
+          initialValue: draft.replaceString || '',
+          onCommit: nextText => {
+            draft.replaceString = nextText;
+            repArea.value = nextText;
+          },
+        });
+      });
+      repHead.append(fsBtn);
+      repRow.append(repHead, repArea);
+
+      // 作用目标多选药丸
+      const placeRow = el('div', 'stm-cw-regex-ed-field');
+      placeRow.append(el('label', 'stm-cw-sublabel', '作用位置'));
+      const placePills = el('div', 'stm-cw-regex-chip-group');
+      for (const opt of REGEX_PLACEMENT_OPTIONS) {
+        const active = Array.isArray(draft.placement) && draft.placement.includes(opt.value);
+        const pBtn = el('button', `stm-cw-filter-pill${active ? ' is-active' : ''}`, opt.label);
+        pBtn.type = 'button';
+        pBtn.addEventListener('click', () => {
+          const cur = Array.isArray(draft.placement) ? [...draft.placement] : [2];
+          const idx = cur.indexOf(opt.value);
+          if (idx >= 0) {
+            if (cur.length > 1) cur.splice(idx, 1);
+          } else {
+            cur.push(opt.value);
+          }
+          draft.placement = cur;
+          pBtn.classList.toggle('is-active', cur.includes(opt.value));
+        });
+        placePills.append(pBtn);
+      }
+      placeRow.append(placePills);
+
+      // 生效范围布尔药丸
+      const flagRow = el('div', 'stm-cw-regex-ed-field');
+      flagRow.append(el('label', 'stm-cw-sublabel', '生效范围'));
+      const flagPills = el('div', 'stm-cw-regex-chip-group');
+      const flagDefs = [
+        ['markdownOnly', '仅影响显示（不改发给AI）'],
+        ['promptOnly', '仅影响发给AI（不改显示）'],
+        ['runOnEdit', '编辑消息时也生效'],
+      ];
+      for (const [key, label] of flagDefs) {
+        const fBtn = el('button', `stm-cw-filter-pill${draft[key] ? ' is-active' : ''}`, label);
+        fBtn.type = 'button';
+        fBtn.addEventListener('click', () => {
+          draft[key] = !draft[key];
+          fBtn.classList.toggle('is-active', Boolean(draft[key]));
+        });
+        flagPills.append(fBtn);
+      }
+      flagRow.append(flagPills);
+
+      const edFoot = el('div', 'stm-cw-regex-ed-foot');
+      const saveBtn = el('button', 'stm-cw-primary-btn stm-cw-regex-ed-save', '保存并刷新预览');
+      saveBtn.type = 'button';
+      saveBtn.disabled = scopedRegexBusy;
+      saveBtn.addEventListener('click', () => {
+        const cleanName = String(draft.scriptName || '').trim();
+        if (!cleanName) {
+          toastMessage('请先填写正则名称', 'warning');
+          return;
+        }
+        const { __isNew, ...cleanDraft } = draft;
+        void runScopedRegexOp(async () => {
+          const fresh = readCharacterScopedRegexState(getContext?.(), {
+            chid: state.chid,
+            avatar: state.avatar,
+          });
+          const nextList = isNew
+            ? [...fresh.scripts, normalizeRegexScriptEntry(cleanDraft)]
+            : fresh.scripts.map(s =>
+                s.id === cleanDraft.id ? normalizeRegexScriptEntry(cleanDraft) : s,
+              );
+          await saveCharacterScopedRegexScripts(nextList, {
+            getContext,
+            chid: state.chid,
+            avatar: state.avatar,
+            doc,
+            ensureAllowed: isNew,
+            reloadChat: true,
+          });
+          editingRegexId = '';
+          regexEditorDraft = null;
+          setSaveBadge('ok', `已保存局部正则：${cleanName}`);
+          toastMessage(`已保存「${cleanName}」并刷新对话预览`, 'success');
+        });
+      });
+
+      const cancelBtn = el('button', 'stm-cw-mini-btn', '取消');
+      cancelBtn.type = 'button';
+      cancelBtn.addEventListener('click', () => {
+        editingRegexId = '';
+        regexEditorDraft = null;
+        renderBodyPreservingScroll();
+      });
+
+      edFoot.append(saveBtn, cancelBtn);
+      edBox.append(nameRow, findRow, repRow, placeRow, flagRow, edFoot);
+      return edBox;
+    };
+
+    if (regexEditorDraft?.__isNew) {
+      bodyBox.append(buildRegexEditorPanel(regexEditorDraft, { isNew: true }));
+    }
+
+    const listWrap = el('div', 'stm-cw-regex-list');
+    if (state.scripts.length === 0 && !regexEditorDraft?.__isNew) {
+      listWrap.append(
+        el(
+          'div',
+          'stm-cw-empty-inline',
+          '暂未给此角色绑定局部正则。可点上方「导入 JSON」载入专属气泡/状态栏美化，或点「从全局绑定」把常用状态栏收编进本卡（切卡自动生效，互不串台，导出角色卡也会一起打包）。',
+        ),
+      );
+    } else {
+      for (const script of state.scripts) {
+        const isEditingThis =
+          editingRegexId === script.id && regexEditorDraft && !regexEditorDraft.__isNew;
+        const isConfirmDel = confirmDeleteRegexId === script.id;
+        const scopeMeta = summarizeRegexScriptScope(script);
+
+        const card = el(
+          'div',
+          `stm-cw-regex-card${script.disabled ? ' is-disabled' : ''}${isEditingThis ? ' is-editing' : ''}`,
+        );
+        card.dataset.regexId = script.id;
+
+        const row = el('div', 'stm-cw-regex-row');
+
+        const toggleWrap = el('label', 'stm-switch stm-cw-regex-item-switch');
+        toggleWrap.title = script.disabled ? '启用这条局部正则' : '停用这条局部正则';
+        const toggleInput = el('input', 'stm-switch-input');
+        toggleInput.type = 'checkbox';
+        toggleInput.checked = !script.disabled;
+        toggleInput.disabled = scopedRegexBusy;
+        toggleInput.addEventListener('change', () => {
+          const nextDisabled = !toggleInput.checked;
+          void runScopedRegexOp(async () => {
+            const fresh = readCharacterScopedRegexState(getContext?.(), {
+              chid: state.chid,
+              avatar: state.avatar,
+            });
+            const nextList = fresh.scripts.map(s =>
+              s.id === script.id ? { ...s, disabled: nextDisabled } : s,
+            );
+            await saveCharacterScopedRegexScripts(nextList, {
+              getContext,
+              chid: state.chid,
+              avatar: state.avatar,
+              doc,
+              ensureAllowed: !nextDisabled,
+              reloadChat: true,
+            });
+            setSaveBadge('ok', `${nextDisabled ? '已停用' : '已启用'}：${script.scriptName}`);
+          });
+        });
+        toggleWrap.append(toggleInput, el('span', 'stm-switch-track'));
+
+        const infoCol = el('div', 'stm-cw-regex-info');
+        const titleLine = el('div', 'stm-cw-regex-title-line');
+        titleLine.append(el('span', 'stm-cw-regex-name', script.scriptName));
+        titleLine.append(
+          el('span', `stm-cw-regex-badge is-${scopeMeta.modeKind}`, scopeMeta.modeLabel),
+        );
+        for (const plLabel of scopeMeta.placementLabels.slice(0, 2)) {
+          titleLine.append(el('span', 'stm-cw-regex-badge', plLabel));
+        }
+        infoCol.append(titleLine);
+
+        if (script.findRegex && !isEditingThis) {
+          const patternPreview =
+            script.findRegex.length > 52 ? `${script.findRegex.slice(0, 52)}…` : script.findRegex;
+          infoCol.append(el('code', 'stm-cw-regex-pattern', patternPreview));
+        }
+
+        const itemActions = el('div', 'stm-cw-regex-item-actions');
+        const editBtn = el(
+          'button',
+          `stm-cw-mini-btn stm-cw-regex-edit-btn${isEditingThis ? ' is-active' : ''}`,
+          isEditingThis ? '收起' : '编辑',
+        );
+        editBtn.type = 'button';
+        editBtn.addEventListener('click', () => {
+          confirmDeleteRegexId = '';
+          if (isEditingThis) {
+            editingRegexId = '';
+            regexEditorDraft = null;
+          } else {
+            editingRegexId = script.id;
+            regexEditorDraft = {
+              ...script,
+              placement: [...script.placement],
+              trimStrings: [...script.trimStrings],
+            };
+          }
+          renderBodyPreservingScroll();
+        });
+
+        const expBtn = el('button', 'stm-cw-mini-btn stm-cw-regex-export-btn', '导出');
+        expBtn.type = 'button';
+        expBtn.title = `导出「${script.scriptName}」为独立 .json 正则文件`;
+        expBtn.addEventListener('click', async () => {
+          try {
+            const res = await exportRegexScriptToJsonFile(script, { doc });
+            if (!res.cancelled && res.saveMode !== 'tauri-fallback') {
+              toastMessage(`已导出正则：${res.fileName}`, 'success');
+            }
+          } catch (err) {
+            toastMessage(err?.message || '导出正则失败', 'error');
+          }
+        });
+
+        const delBtn = el(
+          'button',
+          `stm-cw-mini-btn stm-cw-regex-del-btn${isConfirmDel ? ' is-danger is-confirm' : ''}`,
+          isConfirmDel ? '确认删?' : '删除',
+        );
+        delBtn.type = 'button';
+        delBtn.disabled = scopedRegexBusy;
+        delBtn.addEventListener('click', () => {
+          if (!isConfirmDel) {
+            confirmDeleteRegexId = script.id;
+            renderBodyPreservingScroll();
+            return;
+          }
+          void runScopedRegexOp(async () => {
+            const fresh = readCharacterScopedRegexState(getContext?.(), {
+              chid: state.chid,
+              avatar: state.avatar,
+            });
+            const nextList = fresh.scripts.filter(s => s.id !== script.id);
+            await saveCharacterScopedRegexScripts(nextList, {
+              getContext,
+              chid: state.chid,
+              avatar: state.avatar,
+              doc,
+              reloadChat: true,
+            });
+            if (editingRegexId === script.id) {
+              editingRegexId = '';
+              regexEditorDraft = null;
+            }
+            confirmDeleteRegexId = '';
+            setSaveBadge('ok', `已删除局部正则：${script.scriptName}`);
+            toastMessage(`已移除本卡局部正则「${script.scriptName}」`, 'info');
+          });
+        });
+
+        itemActions.append(editBtn, expBtn, delBtn);
+        row.append(toggleWrap, infoCol, itemActions);
+        card.append(row);
+
+        if (isEditingThis) {
+          card.append(buildRegexEditorPanel(regexEditorDraft, { isNew: false }));
+        }
+
+        listWrap.append(card);
+      }
+    }
+
+    bodyBox.append(listWrap);
+    itemEl.append(bodyBox);
+    return itemEl;
   }
 
   function buildHomeDirectoryItems(ctx, doc) {
@@ -5076,6 +5779,7 @@ export function createCharWorldDock({
       editingGreeting = false;
       confirmDeleteGreeting = false;
       exportMenuOpen = false;
+      resetScopedRegexUiState();
       expandedEditorIds.clear();
       const act = resolveWorldInfoActivationState({ getContext });
       selectedWorldBook = act.defaultBookName || '';
@@ -5355,6 +6059,7 @@ export function createCharWorldDock({
     confirmDeleteGreeting = false;
     exportMenuOpen = false;
     coverStudioOpen = false;
+    resetScopedRegexUiState();
     confirmDeleteEntryUid = null;
     pointerInsideDown = false;
     pendingRefreshAfterPointerUp = false;
@@ -5371,6 +6076,9 @@ export function createCharWorldDock({
    * 3. 若面板正处于打开状态且切换到了新角色/新聊天分支，平滑刷新为新角色档案与生效世界书。
    */
   async function handleChatChanged() {
+    if (scopedRegexReloading) {
+      return;
+    }
     closePortraitLightbox();
     renamingCharName = false;
     charSwitcherOpen = false;
@@ -5386,6 +6094,7 @@ export function createCharWorldDock({
     confirmDeleteGreeting = false;
     exportMenuOpen = false;
     coverStudioOpen = false;
+    resetScopedRegexUiState();
     confirmDeleteEntryUid = null;
 
     await flushAllPendingSaves();
