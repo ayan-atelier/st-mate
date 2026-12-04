@@ -16,19 +16,20 @@ import {
   isMoonNoteThemeName,
   listSavedMoonNoteThemes,
   removeSavedMoonNoteThemes,
-} from '../core/companion-kit.js?v=0.9.53';
-import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.53';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.53';
+} from '../core/companion-kit.js?v=0.9.54';
+import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.54';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.54';
 import {
   DEFAULT_RP_TOPBAR_RIGHT_ICONS,
   NATIVE_TOPBAR_DRAWER_ITEMS,
   RP_TOPBAR_ICON_ITEMS,
-} from '../core/schema.js?v=0.9.53';
-import { createVersionManager } from '../core/version-manager.js?v=0.9.53';
-import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.53';
-import { discoverOptionsMenuEntries } from './atmosphere.js?v=0.9.53';
-import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.53';
-import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.53';
+} from '../core/schema.js?v=0.9.54';
+import { createVersionManager } from '../core/version-manager.js?v=0.9.54';
+import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.54';
+import { discoverOptionsMenuEntries } from './atmosphere.js?v=0.9.54';
+import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.54';
+import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.54';
+import { discoverExternalTopbarDrawers } from './topbar.js?v=0.9.54';
 
 const TABS = Object.freeze([
   { id: 'modules', icon: 'spark', label: '扩展功能' },
@@ -41,7 +42,7 @@ const TOPBAR_GUIDE_ITEMS = Object.freeze([
   ['切换与绑定预设', '点角色名旁的「预设名 ▾」秒切预设或呼叫预设助手'],
   ['API 与模型配置', '点右侧「插头」管理多站子密钥、拉取与收藏模型'],
   ['人设与排版背景', '点右侧「小人」进入人设馆，点「Aa」调字号边距与背景'],
-  ['美化主题与扩展', '切至上方「原生与设置」可直达主题、扩展与高级格式化（推理自动解析）；也可在下方「伴侣顶栏右侧图标设置」里把「扩展管理」「界面主题」「推理与格式」请上顶栏 1 步打开'],
+  ['美化主题与扩展', '切至上方「原生与设置」可直达主题、扩展、原版背景与高级格式化（推理自动解析）；也可在下方「伴侣顶栏右侧图标设置」里把「扩展管理」「界面主题」「原版背景」「推理与格式」请上顶栏 1 步打开'],
 ]);
 
 const UI_THEME_PILL_MODES = Object.freeze([
@@ -2408,6 +2409,13 @@ export function createSettingsDialog({
         trailingActionNode: helperActionBtn,
       }),
       makeNativeShortcutRow(doc, {
+        key: 'backgrounds',
+        drawerId: 'backgrounds-button',
+        icon: 'image',
+        title: '背景图与原版背景库',
+        desc: '打开酒馆原生「背景图（山景图标）」抽屉，可直接选用/上传原版背景、锁定当前聊天背景或管理原版背景合集；也可在「伴侣顶栏右侧图标设置」里将「原版背景」常驻顶栏。',
+      }),
+      makeNativeShortcutRow(doc, {
         key: 'format',
         drawerId: 'advanced-formatting-button',
         icon: 'code',
@@ -2415,6 +2423,17 @@ export function createSettingsDialog({
         desc: '打开酒馆原生「AI 回复格式化（A 图标）」抽屉，用于设置推理自动解析（Auto-Parse）、思维链自动展开与前缀/后缀、分词器与上下文模板。',
       }),
     );
+    for (const extDrawer of discoverExternalTopbarDrawers(doc)) {
+      topShortcutGroup.append(
+        makeNativeShortcutRow(doc, {
+          key: `ext_drawer_${extDrawer.id}`,
+          drawerId: extDrawer.id,
+          icon: extDrawer.icon,
+          title: extDrawer.label,
+          desc: extDrawer.desc,
+        }),
+      );
+    }
     container.append(topShortcutGroup);
 
     // 2. 预设行内置《砚台预设 V2.1》导入/启用按钮

@@ -815,6 +815,17 @@ body.stm-shell-active.jd-bookshelf-home-active #chat.jd-bookshelf-home:has(> .hp
   flex: 0 0 auto;
 }
 
+.stm-topbar-ext-drawers {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+}
+
+.stm-topbar-ext-drawers[hidden] {
+  display: none !important;
+}
+
 .stm-topbar-btn {
   appearance: none;
   box-sizing: border-box;
@@ -8830,6 +8841,7 @@ body.stm-shell-active.stm-pure-reading .stm-char-world-dock {
 .stm-cw-dock-body {
   gap: 12px;
   overflow-x: hidden;
+  overflow-anchor: none;
 }
 
 .stm-cw-dock-body > * {

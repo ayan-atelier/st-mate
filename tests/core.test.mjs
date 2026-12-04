@@ -34,6 +34,7 @@ import { ICON_NAMES, svgMarkup } from '../src/core/icons.js';
 import {
   CHAT_COMPLETION_SOURCE_IDS,
   DEFAULT_SETTINGS,
+  RP_TOPBAR_ICON_ITEMS,
   STM_SCHEMA_VERSION,
   createSettingsStore,
   normalizeApiStation,
@@ -207,7 +208,7 @@ import { createApiDock } from '../src/modules/api-dock.js';
 import { createPresetDock } from '../src/modules/preset-dock.js';
 import { createCharWorldDock } from '../src/modules/char-world-dock.js';
 import { createReaderDock } from '../src/shell/reader-dock.js';
-import { createTopbar } from '../src/shell/topbar.js';
+import { createTopbar, discoverExternalTopbarDrawers } from '../src/shell/topbar.js';
 import { createSettingsDialog } from '../src/shell/settings-dialog.js';
 import { classifyExtensionEntry, createExtensionsTidy, discoverWandEntries } from '../src/shell/extensions-tidy.js';
 import {
@@ -6884,7 +6885,7 @@ test('v0.8.0 settings overhaul: SillyTavern 伴侣权威命名 + 双卡顶栏选
 
     const diskExtensions = new Map([
       ['third-party/st-mate', { type: 'local', version: '0.8.0' }],
-      ['third-party/yantai-bookshelf', { type: 'local', version: '1.5.5', isUpToDate: false }],
+      ['third-party/yantai-bookshelf', { type: 'local', version: '1.5.8', isUpToDate: false }],
       ['third-party/yantai-persona-studio', { type: 'local', version: '1.2.5', isUpToDate: true }],
       ['third-party/yantai-echoes', { type: 'local', version: '1.0.4', isUpToDate: true }],
       ['third-party/yantai-memory', { type: 'local', version: '0.4.3', isUpToDate: true }],
@@ -17051,13 +17052,13 @@ test('rp topbar right-side icon customization: 默认极简 3+1，支持按需�
     assert.ok(rpFold, '伴侣顶栏模式下应显示对称的「伴侣顶栏右侧图标设置」折叠条');
     const foldToggle = rpFold.querySelector('.stm-native-bar-fold-btn');
     assert.ok(
-      foldToggle.querySelector('.stm-native-bar-fold-title')?.textContent?.includes('3/6'),
-      '默认应提示已选 3/6',
+      foldToggle.querySelector('.stm-native-bar-fold-title')?.textContent?.includes('3/7'),
+      '默认应提示已选 3/7',
     );
     foldToggle.click();
 
     const pills = dialogEl.querySelector('.stm-rp-bar-fold').querySelectorAll('.stm-native-icon-pill');
-    assert.equal(pills.length, 6, '应展示 6 枚可自选图标胶囊');
+    assert.equal(pills.length, 7, '应展示 7 枚可自选图标胶囊');
     const extPill = pills.find(p => p.dataset.rpIconId === 'extensions');
     const formatPill = pills.find(p => p.dataset.rpIconId === 'format');
     const readerPill = pills.find(p => p.dataset.rpIconId === 'reader');
@@ -19069,4 +19070,298 @@ test('v0.9.53 嘎嘎资源分组 (SillyTavern-SmartGroups) 预设/世界书/美�
   assert.equal(Boolean(checkRes.latest), true, '远端主线领先时仍允许更新');
   assert.equal(checkRes.catalogBehindRemote, true, '远端清单版本落后于当前版本时必须标记 catalogBehindRemote');
   assert.equal(checkRes.latest.catalogBehindRemote, true);
+});
+
+test('v0.9.54: Horae 等第三方顶栏抽屉透传适配、原生与设置原版背景入口与世界书点开防滚顶', async () => {
+  const { doc, win } = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevMO = globalThis.MutationObserver;
+  const prevRAF = globalThis.requestAnimationFrame;
+  const prevFetch = globalThis.fetch;
+
+  const observerRecords = [];
+  class FakeMutationObserver {
+    constructor(cb) {
+      this.cb = cb;
+      this.targets = [];
+      observerRecords.push(this);
+    }
+    observe(target, opts) {
+      this.targets.push({ target, opts });
+    }
+    disconnect() {
+      this.targets = [];
+    }
+    trigger() {
+      this.cb([], this);
+    }
+  }
+
+  const rafQueue = [];
+  globalThis.document = doc;
+  globalThis.window = win;
+  globalThis.MutationObserver = FakeMutationObserver;
+  globalThis.requestAnimationFrame = fn => {
+    rafQueue.push(fn);
+    return rafQueue.length;
+  };
+
+  try {
+    const holder = doc.createElement('div');
+    holder.id = 'top-settings-holder';
+    doc.body.appendChild(holder);
+
+    const makeDrawer = (id, titleText = '') => {
+      const drawer = doc.createElement('div');
+      drawer.id = id;
+      drawer.className = 'drawer';
+      const toggle = doc.createElement('div');
+      toggle.className = 'drawer-toggle';
+      const icon = doc.createElement('div');
+      icon.className = 'drawer-icon closedIcon';
+      if (titleText) icon.setAttribute('title', titleText);
+      toggle.appendChild(icon);
+      const content = doc.createElement('div');
+      content.className = 'drawer-content closedDrawer';
+      toggle.addEventListener('click', () => {
+        const isOpen = content.classList.contains('openDrawer');
+        content.classList.toggle('openDrawer', !isOpen);
+        content.classList.toggle('closedDrawer', isOpen);
+      });
+      drawer.append(toggle, content);
+      holder.appendChild(drawer);
+      return { drawer, toggle, icon, content };
+    };
+
+    // 内置抽屉（含 backgrounds-button）
+    makeDrawer('user-settings-button', 'User Settings');
+    makeDrawer('extensions-settings-button', 'Extensions');
+    const bgDrawer = makeDrawer('backgrounds-button', 'Backgrounds');
+    makeDrawer('advanced-formatting-button', 'Advanced Formatting');
+    makeDrawer('persona-management-button', 'Persona');
+    makeDrawer('rightNavHolder', 'Characters');
+    makeDrawer('WI-SP-button', 'World Info');
+
+    const ctx = {
+      extensionSettings: {
+        st_mate: { shellEnabled: true, topbarMode: 'rp' },
+      },
+      mainApi: 'openai',
+      characterId: 0,
+      groupId: null,
+      characters: [{ avatar: 'alice.png', name: '林栖', description: '角色设定' }],
+      chat: [{ name: '林栖', is_user: false, mes: '你好' }],
+      saveSettingsDebounced() {},
+    };
+
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+    store.update({ shellEnabled: true, topbarMode: 'rp' }, { silent: true });
+    const moduleBridge = createModuleBridge({ root: win, getContext: () => ctx, store });
+
+    // 1. 初始无第三方顶栏抽屉
+    assert.deepEqual(discoverExternalTopbarDrawers(doc), []);
+    assert.ok(
+      RP_TOPBAR_ICON_ITEMS.some(item => item.id === 'backgrounds' && item.defaultVisible === false),
+      'RP_TOPBAR_ICON_ITEMS 包含默认收起、可自选常驻的「原版背景」图标',
+    );
+
+    const topbar = createTopbar({
+      getContext: () => ctx,
+      store,
+      moduleBridge,
+    });
+    topbar.refresh();
+
+    const topbarEl = doc.getElementById('stm-topbar');
+    const extWrap = topbarEl.querySelector('.stm-topbar-ext-drawers');
+    assert.ok(extWrap && extWrap.hidden === true, '无第三方顶栏抽屉时外挂区隐藏零占位');
+
+    // 2. 模拟 Horae 时光记忆晚加载动态插入 `#horae_drawer` + 另一个第三方顶栏插件
+    const horae = makeDrawer('horae_drawer', 'Horae 时光记忆');
+    const customExt = makeDrawer('my_custom_topbar_drawer', '自定义顶栏插件');
+    for (const obs of observerRecords) {
+      if (obs.targets.some(t => t.target === holder && t.opts?.childList)) {
+        obs.trigger();
+      }
+    }
+
+    const discovered = discoverExternalTopbarDrawers(doc);
+    assert.equal(discovered.length, 2, '自动发现 Horae 与其他第三方标准顶栏抽屉');
+    assert.equal(discovered[0].id, 'horae_drawer');
+    assert.equal(discovered[0].label, 'Horae 时光记忆');
+    assert.equal(discovered[0].icon, 'memory');
+    assert.equal(discovered[1].id, 'my_custom_topbar_drawer');
+    assert.equal(discovered[1].label, '自定义顶栏插件');
+    assert.equal(discovered[1].icon, 'layers');
+
+    assert.equal(extWrap.hidden, false, '晚加载注入 Horae 后自动在伴侣顶栏右侧显现入口');
+    const extBtns = extWrap.findAll(n => n.classList.contains('stm-topbar-ext-drawer-btn'));
+    assert.equal(extBtns.length, 2);
+    assert.equal(extBtns[0].dataset.drawerId, 'horae_drawer');
+
+    // 点击伴侣顶栏的 Horae 图标可开合原生抽屉并同步高亮
+    extBtns[0].click();
+    assert.equal(horae.content.classList.contains('openDrawer'), true, '点按伴侣顶栏 Horae 图标打开抽屉');
+    for (const obs of observerRecords) {
+      if (obs.targets.some(t => t.target === horae.content)) obs.trigger();
+    }
+    assert.equal(extBtns[0].classList.contains('is-active'), true, 'Horae 抽屉展开时顶栏图标同步高亮');
+
+    extBtns[0].click();
+    assert.equal(horae.content.classList.contains('openDrawer'), false, '再次点按可顺滑收起 Horae 抽屉');
+
+    // 尊重 Horae 自身「隐藏顶部图标」开关（style.display = 'none'）
+    horae.drawer.style.display = 'none';
+    for (const obs of observerRecords) {
+      if (obs.targets.some(t => t.target === horae.drawer)) obs.trigger();
+    }
+    assert.equal(
+      extWrap.findAll(n => n.classList.contains('stm-topbar-ext-drawer-btn')).length,
+      1,
+      'Horae 自身关闭顶栏图标后伴侣顶栏同步隐藏它',
+    );
+    horae.drawer.style.display = '';
+    for (const obs of observerRecords) {
+      if (obs.targets.some(t => t.target === horae.drawer)) obs.trigger();
+    }
+    assert.equal(extWrap.findAll(n => n.classList.contains('stm-topbar-ext-drawer-btn')).length, 2);
+
+    // 3. 验证「原生与设置」包含「背景图与原版背景库」以及自动发现的 Horae 入口
+    const settingsDialog = createSettingsDialog({
+      getContext: () => ctx,
+      store,
+      moduleBridge,
+    });
+    settingsDialog.open('native');
+    const dlg = doc.getElementById('stm-settings-dialog');
+    const shortcuts = dlg.findAll(n => n.classList.contains('stm-shortcut-item'));
+    const shortcutTitles = shortcuts.map(n => n.querySelector('.stm-switch-title')?.textContent);
+    assert.equal(shortcutTitles[0], '用户设置与导入美化主题');
+    assert.equal(shortcutTitles[1], '扩展程序、正则、酒馆助手');
+    assert.ok(shortcutTitles.includes('背景图与原版背景库'), '原生与设置新增「背景图与原版背景库」直达入口');
+    assert.ok(shortcutTitles.includes('Horae 时光记忆'), '原生与设置同步透传已检测到的 Horae 抽屉入口');
+
+    const bgShortcut = shortcuts.find(
+      n => n.querySelector('.stm-switch-title')?.textContent === '背景图与原版背景库',
+    );
+    bgShortcut.querySelector('.stm-shortcut-bar').click();
+    assert.equal(bgDrawer.content.classList.contains('openDrawer'), true, '点击「背景图与原版背景库」直接打开原生背景抽屉');
+    bgDrawer.toggle.click();
+
+    // 4. 开启「伴侣顶栏右侧图标设置」的「原版背景」常驻图标
+    store.update({ rpTopbarRightIcons: ['api', 'persona', 'reader', 'backgrounds'] }, { silent: true });
+    topbar.refresh();
+    const bgTopBtn = topbarEl.querySelector('.stm-topbar-bg-btn');
+    assert.ok(bgTopBtn && bgTopBtn.hidden === false, '勾选后伴侣顶栏直接出现「原版背景」快捷图标');
+    bgTopBtn.click();
+    assert.equal(bgDrawer.content.classList.contains('openDrawer'), true);
+    for (const obs of observerRecords) {
+      if (obs.targets.some(t => t.target === bgDrawer.content)) obs.trigger();
+    }
+    assert.equal(bgTopBtn.classList.contains('is-active'), true);
+    assert.equal(
+      topbarEl.querySelector('.stm-topbar-settings-btn').classList.contains('is-active'),
+      false,
+      '原版背景已上顶栏时不再让设置图标代亮',
+    );
+    bgTopBtn.click();
+    topbar.destroy();
+    customExt.drawer.remove();
+
+    // 5. 世界书条目点开防滚顶：模拟 TT 手机端 WebView 替换子节点时强制把 scrollTop 归零，验证锚定与恢复生效
+    const mockBookData = {
+      entries: {
+        0: { uid: 0, comment: '序章总纲', content: '设定零', constant: true, disable: false, position: 0, order: 100 },
+        1: { uid: 1, comment: '城邦风物', content: '设定一', constant: true, disable: false, position: 0, order: 99 },
+        2: { uid: 2, comment: '隐藏线索', content: '设定二', constant: false, key: ['线索'], disable: false, position: 0, order: 98 },
+      },
+    };
+    globalThis.fetch = async url => {
+      const u = String(url || '');
+      if (u.includes('/api/worldinfo/get')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => structuredClone(mockBookData),
+          text: async () => JSON.stringify(mockBookData),
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true }), text: async () => '{"ok":true}' };
+    };
+    ctx.getRequestHeaders = () => ({ 'Content-Type': 'application/json' });
+    ctx.worldInfo = { world_names: ['长卷世界书'] };
+    ctx.extensionSettings.world_info = { world_names: ['长卷世界书'] };
+    ctx.characters[0].data = { name: '林栖', extensions: { world: '长卷世界书' } };
+    ctx.chatMetadata = { world_info: '长卷世界书' };
+
+    const charWorldDock = createCharWorldDock({ getContext: () => ctx, store });
+    charWorldDock.open('world');
+    await new Promise(resolve => setTimeout(resolve, 20));
+
+    const cwRoot = doc.getElementById('stm-char-world-dock');
+    const cwBody = cwRoot.querySelector('.stm-cw-dock-body');
+    const entriesList = cwRoot.querySelector('.stm-wi-entries-list');
+    assert.ok(cwBody && entriesList);
+
+    // 拦截 replaceChildren 模拟 Android WebView 在节点替换瞬间把 scrollTop 强制重置为 0
+    const origReplace = entriesList.replaceChildren.bind(entriesList);
+    entriesList.replaceChildren = (...nodes) => {
+      origReplace(...nodes);
+      cwBody.scrollTop = 0;
+    };
+
+    cwBody.scrollTop = 640;
+    const cardsBefore = entriesList.findAll(n => n.classList.contains('stm-wi-entry-card'));
+    assert.equal(cardsBefore.length, 3);
+    // 模拟展开第 3 条（uid = 2）
+    cardsBefore[2].querySelector('.stm-wi-entry-main').click();
+    assert.equal(cwBody.scrollTop, 640, '点开世界书条目后同步立即恢复原 scrollTop，绝不滚回顶部 0');
+
+    // 模拟 Android WebView 在下一帧前再次意外归零，验证 rAF 锚定纠偏能拉回
+    cwBody.scrollTop = 0;
+    while (rafQueue.length > 0) {
+      const fn = rafQueue.shift();
+      fn();
+    }
+    assert.equal(cwBody.scrollTop, 640, 'rAF 纠偏兜底再次防止 TT / Android WebView 异步滚回顶部');
+    assert.ok(
+      entriesList.findAll(n => n.classList.contains('stm-wi-entry-card'))[2].classList.contains('is-expanded'),
+      '被点击条目正常展开内联编辑区',
+    );
+
+    // 模拟真实几何视口偏移：收起上方展开条目导致下方条目 Y 坐标变动时，自动锚定被点击条目不飞出屏幕
+    let simulatedCollapsedShift = 0;
+    cwBody.getBoundingClientRect = () => ({ top: 100, height: 600 });
+    const attachMockRects = () => {
+      const liveCards = entriesList.findAll(n => n.classList.contains('stm-wi-entry-card'));
+      liveCards.forEach((c, idx) => {
+        c.getBoundingClientRect = () => ({
+          top: 100 + idx * 140 - cwBody.scrollTop + (idx === 1 ? simulatedCollapsedShift : 0),
+          height: 120,
+        });
+      });
+    };
+    const origReplace2 = entriesList.replaceChildren;
+    entriesList.replaceChildren = (...nodes) => {
+      origReplace2(...nodes);
+      simulatedCollapsedShift = -80;
+      attachMockRects();
+    };
+    cwBody.scrollTop = 400;
+    attachMockRects();
+    const cardsNow = entriesList.findAll(n => n.classList.contains('stm-wi-entry-card'));
+    cardsNow[1].querySelector('.stm-wi-expand-btn').click();
+    assert.equal(cwBody.scrollTop, 320, '上方高度变化时按被点条目视口位置精准锚定 scrollTop');
+
+    charWorldDock.destroy();
+    resetCachedHostWorldInfoModule();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.MutationObserver = prevMO;
+    globalThis.requestAnimationFrame = prevRAF;
+    globalThis.fetch = prevFetch;
+  }
 });

@@ -6,17 +6,17 @@
  * - 性能铁律：窄屏（<= 1000px）跳过 #sheld 几何观察器，桌面宽屏采用 rAF 合批读取，杜绝强制同步回流。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.53';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.54';
 import {
   isQuietRoomActive,
   isQuietRoomSidebarOpen,
   toggleQuietRoomSidebar,
-} from '../core/compat-bridges.js?v=0.9.53';
-import { svgMarkup } from '../core/icons.js?v=0.9.53';
+} from '../core/compat-bridges.js?v=0.9.54';
+import { svgMarkup } from '../core/icons.js?v=0.9.54';
 import {
   DEFAULT_RP_TOPBAR_RIGHT_ICONS,
   NATIVE_TOPBAR_DRAWER_ITEMS,
-} from '../core/schema.js?v=0.9.53';
+} from '../core/schema.js?v=0.9.54';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,
@@ -25,7 +25,7 @@ import {
   openNativeDrawer,
   returnToHomeScreen,
   toastMessage,
-} from './host-actions.js?v=0.9.53';
+} from './host-actions.js?v=0.9.54';
 
 const PRESET_WATCH_IDS = new Set([
   'main_api',
@@ -41,6 +41,69 @@ const SETTINGS_LAUNCHED_DRAWER_IDS = new Set([
   'backgrounds-button',
   'advanced-formatting-button',
 ]);
+
+const BUILTIN_TOPBAR_DRAWER_IDS = new Set([
+  ...NATIVE_TOPBAR_DRAWER_ITEMS.map(item => item.id),
+  'stm-native-reader-button',
+]);
+
+const KNOWN_EXTERNAL_TOPBAR_DRAWERS = Object.freeze({
+  horae_drawer: {
+    label: 'Horae 时光记忆',
+    icon: 'memory',
+    desc: '打开已安装的第三方顶栏插件「Horae 时光记忆」抽屉面板。',
+  },
+});
+
+function isNodeExplicitlyHidden(node) {
+  if (!node) return true;
+  if (node.hidden || node.hasAttribute?.('hidden')) return true;
+  if (node.classList?.contains?.('displayNone') || node.classList?.contains?.('hidden')) {
+    return true;
+  }
+  const inlineDisplay = String(node.style?.display || '').trim().toLowerCase();
+  if (inlineDisplay === 'none') return true;
+  if (node.getAttribute?.('data-stm-native-hidden') === '1') return true;
+  return false;
+}
+
+/**
+ * 发现第三方扩展直接挂载到 `#top-settings-holder` 的标准 `.drawer` 抽屉（如 Horae 时光记忆 `#horae_drawer`），
+ * 以便在「伴侣顶栏」模式及「原生与设置」里自动透传清爽入口，不因切换布局而消失。
+ */
+export function discoverExternalTopbarDrawers(doc = globalThis.document) {
+  const holder = doc?.getElementById?.('top-settings-holder');
+  if (!holder || typeof holder.querySelectorAll !== 'function') return [];
+  const results = [];
+  const seen = new Set();
+  for (const drawer of holder.querySelectorAll(':scope > .drawer')) {
+    const id = String(drawer?.id || '').trim();
+    if (!id || seen.has(id) || BUILTIN_TOPBAR_DRAWER_IDS.has(id)) continue;
+    const toggle = drawer.querySelector?.(':scope > .drawer-toggle');
+    const content = drawer.querySelector?.(':scope > .drawer-content');
+    if (!toggle || !content) continue;
+    if (isNodeExplicitlyHidden(drawer) || isNodeExplicitlyHidden(toggle)) continue;
+    seen.add(id);
+
+    const known = KNOWN_EXTERNAL_TOPBAR_DRAWERS[id];
+    const iconEl = toggle.querySelector?.('.drawer-icon') || toggle;
+    const rawTitle = String(
+      iconEl?.getAttribute?.('title') ||
+        iconEl?.title ||
+        toggle?.getAttribute?.('title') ||
+        toggle?.title ||
+        drawer?.getAttribute?.('title') ||
+        drawer?.getAttribute?.('aria-label') ||
+        '',
+    ).trim();
+    const label = known?.label || rawTitle || id;
+    const icon = known?.icon || 'layers';
+    const desc =
+      known?.desc || `打开第三方顶栏插件「${label}」的抽屉面板（由 SillyTavern 伴侣自动透传适配）。`;
+    results.push({ id, label, icon, desc });
+  }
+  return results;
+}
 
 export function createTopbar({
   getContext,
@@ -75,9 +138,17 @@ export function createTopbar({
   let btnReader = null;
   let btnExtensions = null;
   let btnUserSettings = null;
+  let btnBackgrounds = null;
   let btnFormat = null;
+  let extDrawersWrap = null;
+  let extDrawerButtons = new Map();
+  let lastExtDrawerSig = '';
   let btnSettings = null;
   let drawerObserver = null;
+  let holderChildrenObserver = null;
+  let extDrawerAttrObserver = null;
+  let observedDrawerContents = new WeakSet();
+  let observedExtDrawers = new WeakSet();
   let presetSelectObserver = null;
   let bodyCompatObserver = null;
   let topBarResizeObserver = null;
@@ -186,6 +257,9 @@ export function createTopbar({
       return false;
     }
     if (drawerId === 'user-settings-button' && btnUserSettings && !btnUserSettings.hidden) {
+      return false;
+    }
+    if (drawerId === 'backgrounds-button' && btnBackgrounds && !btnBackgrounds.hidden) {
       return false;
     }
     if (drawerId === 'advanced-formatting-button' && btnFormat && !btnFormat.hidden) {
@@ -876,11 +950,21 @@ export function createTopbar({
     });
     btnUserSettings.classList.add('stm-topbar-theme-btn');
     btnUserSettings.hidden = true;
+    btnBackgrounds = makeIconBtn('image', '背景图与原版背景库', () => {
+      toggleDirectNativeDrawer('backgrounds-button');
+    });
+    btnBackgrounds.classList.add('stm-topbar-bg-btn');
+    btnBackgrounds.hidden = true;
     btnFormat = makeIconBtn('code', '高级格式化与推理自动解析', () => {
       toggleDirectNativeDrawer('advanced-formatting-button');
     });
     btnFormat.classList.add('stm-topbar-format-btn');
     btnFormat.hidden = true;
+    extDrawersWrap = doc.createElement('div');
+    extDrawersWrap.className = 'stm-topbar-ext-drawers';
+    extDrawersWrap.hidden = true;
+    extDrawerButtons = new Map();
+    lastExtDrawerSig = '';
     btnSettings = makeIconBtn('settings', 'ST伴侣设置中心', () => {
       const openIds = getOpenNativeDrawerIds();
       if (openIds.some(id => isDrawerOwnedBySettingsBtn(id))) {
@@ -900,7 +984,9 @@ export function createTopbar({
       btnReader,
       btnExtensions,
       btnUserSettings,
+      btnBackgrounds,
       btnFormat,
+      extDrawersWrap,
       btnSettings,
     );
     inner.append(left, right);
@@ -914,6 +1000,59 @@ export function createTopbar({
     }
 
     observeNativeDrawersAndPresets();
+    syncExternalTopbarDrawers(doc);
+  }
+
+  function observeHolderDrawerNodes(holder) {
+    if (!holder || typeof holder.querySelectorAll !== 'function') return;
+    if (drawerObserver) {
+      for (const content of holder.querySelectorAll(':scope > .drawer > .drawer-content')) {
+        if (content && !observedDrawerContents.has(content)) {
+          observedDrawerContents.add(content);
+          drawerObserver.observe(content, { attributes: true, attributeFilter: ['class'] });
+        }
+      }
+    }
+    if (extDrawerAttrObserver) {
+      for (const drawer of holder.querySelectorAll(':scope > .drawer')) {
+        const id = String(drawer?.id || '').trim();
+        if (!id || BUILTIN_TOPBAR_DRAWER_IDS.has(id)) continue;
+        if (!observedExtDrawers.has(drawer)) {
+          observedExtDrawers.add(drawer);
+          extDrawerAttrObserver.observe(drawer, {
+            attributes: true,
+            attributeFilter: ['style', 'class', 'hidden'],
+          });
+        }
+      }
+    }
+  }
+
+  function syncExternalTopbarDrawers(doc = globalThis.document) {
+    if (!doc) return;
+    const holder = doc.getElementById?.('top-settings-holder');
+    if (holder) {
+      observeHolderDrawerNodes(holder);
+    }
+    if (!extDrawersWrap) return;
+
+    const extItems = discoverExternalTopbarDrawers(doc);
+    const sig = extItems.map(item => `${item.id}::${item.label}::${item.icon}`).join('|');
+    if (sig !== lastExtDrawerSig) {
+      lastExtDrawerSig = sig;
+      extDrawerButtons.clear();
+      extDrawersWrap.replaceChildren();
+      for (const item of extItems) {
+        const btn = makeIconBtn(item.icon, item.label, () => {
+          toggleDirectNativeDrawer(item.id);
+        });
+        btn.classList.add('stm-topbar-ext-drawer-btn');
+        btn.dataset.drawerId = item.id;
+        extDrawersWrap.append(btn);
+        extDrawerButtons.set(item.id, btn);
+      }
+      extDrawersWrap.hidden = extItems.length === 0;
+    }
   }
 
   function syncQuietRoomTopbarBtn(doc = globalThis.document) {
@@ -937,11 +1076,17 @@ export function createTopbar({
 
   function observeNativeDrawersAndPresets() {
     drawerObserver?.disconnect();
+    holderChildrenObserver?.disconnect();
+    extDrawerAttrObserver?.disconnect();
     presetSelectObserver?.disconnect();
     bodyCompatObserver?.disconnect();
     topBarResizeObserver?.disconnect();
     sheldResizeObserver?.disconnect();
     sheldAttrObserver?.disconnect();
+    holderChildrenObserver = null;
+    extDrawerAttrObserver = null;
+    observedDrawerContents = new WeakSet();
+    observedExtDrawers = new WeakSet();
     bodyCompatObserver = null;
     topBarResizeObserver = null;
     desktopBoundsActive = false;
@@ -990,9 +1135,17 @@ export function createTopbar({
       syncActiveDrawerHighlights();
     });
 
-    for (const content of holder.querySelectorAll(':scope > .drawer > .drawer-content')) {
-      drawerObserver.observe(content, { attributes: true, attributeFilter: ['class'] });
-    }
+    extDrawerAttrObserver = new globalThis.MutationObserver(() => {
+      syncExternalTopbarDrawers(doc);
+      syncActiveDrawerHighlights();
+    });
+
+    holderChildrenObserver = new globalThis.MutationObserver(() => {
+      syncExternalTopbarDrawers(doc);
+      syncActiveDrawerHighlights();
+    });
+    holderChildrenObserver.observe(holder, { childList: true });
+    observeHolderDrawerNodes(holder);
 
     presetSelectObserver = new globalThis.MutationObserver(() => {
       syncPresetBadge();
@@ -1051,7 +1204,11 @@ export function createTopbar({
     btnReader?.classList.toggle('is-active', Boolean(isReaderDockOpen?.()));
     btnExtensions?.classList.toggle('is-active', openIds.includes('extensions-settings-button'));
     btnUserSettings?.classList.toggle('is-active', openIds.includes('user-settings-button'));
+    btnBackgrounds?.classList.toggle('is-active', openIds.includes('backgrounds-button'));
     btnFormat?.classList.toggle('is-active', openIds.includes('advanced-formatting-button'));
+    for (const [extId, extBtn] of extDrawerButtons.entries()) {
+      extBtn?.classList?.toggle?.('is-active', openIds.includes(extId));
+    }
     btnSettings?.classList.toggle(
       'is-active',
       openIds.some(id => isDrawerOwnedBySettingsBtn(id)),
@@ -1133,9 +1290,13 @@ export function createTopbar({
     if (btnUserSettings) {
       btnUserSettings.hidden = !visibleRpIcons.has('userSettings');
     }
+    if (btnBackgrounds) {
+      btnBackgrounds.hidden = !visibleRpIcons.has('backgrounds');
+    }
     if (btnFormat) {
       btnFormat.hidden = !visibleRpIcons.has('format');
     }
+    syncExternalTopbarDrawers(doc);
 
     const meta = getCurrentEntityMeta(ctx);
     const showIdentity = hasChat && meta.active;
@@ -1172,12 +1333,22 @@ export function createTopbar({
     desktopBoundsActive = false;
     lastHadOpenNativeDrawer = false;
     drawerObserver?.disconnect();
+    holderChildrenObserver?.disconnect();
+    extDrawerAttrObserver?.disconnect();
     presetSelectObserver?.disconnect();
     bodyCompatObserver?.disconnect();
     topBarResizeObserver?.disconnect();
     sheldResizeObserver?.disconnect();
     sheldAttrObserver?.disconnect();
     drawerObserver = null;
+    holderChildrenObserver = null;
+    extDrawerAttrObserver = null;
+    observedDrawerContents = new WeakSet();
+    observedExtDrawers = new WeakSet();
+    extDrawerButtons.clear();
+    lastExtDrawerSig = '';
+    extDrawersWrap = null;
+    btnBackgrounds = null;
     presetSelectObserver = null;
     bodyCompatObserver = null;
     topBarResizeObserver = null;

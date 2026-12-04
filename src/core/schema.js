@@ -30,6 +30,7 @@ export const RP_TOPBAR_ICON_ITEMS = Object.freeze([
   { id: 'reader', label: '排版与背景', icon: 'typography', defaultVisible: true },
   { id: 'extensions', label: '扩展管理', icon: 'grid', defaultVisible: false },
   { id: 'userSettings', label: '界面主题', icon: 'palette', defaultVisible: false },
+  { id: 'backgrounds', label: '原版背景', icon: 'image', defaultVisible: false },
   { id: 'format', label: '推理与格式', icon: 'code', defaultVisible: false },
 ]);
 export const DEFAULT_RP_TOPBAR_RIGHT_ICONS = Object.freeze(

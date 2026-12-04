@@ -7,16 +7,16 @@
  * 4. Tab 2「清爽世界书」：四源生效聚合、未启用世界书强预警一键绑定、预设世界书槽位双关自检修复、人话蓝绿灯切换、绿灯空词预警、中英文逗号关键词解析与 300ms 防串书自动落盘。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.53';
-import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.53';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.53';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.54';
+import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.54';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.54';
 import {
   closeAllNativeDrawers,
   openNativeDrawer,
   resolveAssetHref,
   returnToHomeScreen,
   toastMessage,
-} from '../shell/host-actions.js?v=0.9.53';
+} from '../shell/host-actions.js?v=0.9.54';
 import {
   formatSubtleImportTime,
   getBoundPresetForEntity,
@@ -26,13 +26,13 @@ import {
   readTtPresetGroupsState,
   selectHostPresetByName,
   setBoundPresetForEntity,
-} from './preset-backend.js?v=0.9.53';
+} from './preset-backend.js?v=0.9.54';
 import {
   getAppearanceBindingForEntity,
   getHostThemeState,
   setBoundThemeForEntity,
-} from './theme-binding.js?v=0.9.53';
-import { importWorldBookFileToHost } from './smart-importer.js?v=0.9.53';
+} from './theme-binding.js?v=0.9.54';
+import { importWorldBookFileToHost } from './smart-importer.js?v=0.9.54';
 import {
   CHAR_PROFILE_AUTO_SAVE_MS,
   REGEX_PLACEMENT_OPTIONS,
@@ -105,7 +105,7 @@ import {
   updateWorldInfoBookEntry,
   uploadCharacterGalleryFiles,
   writeCharacterCoverGallery,
-} from './char-world-backend.js?v=0.9.53';
+} from './char-world-backend.js?v=0.9.54';
 
 function appendGroupedBindOptions(doc, select, names, groupsState, { formatLabel, isSelected }) {
   const list = Array.isArray(names) ? names : [];
@@ -3575,17 +3575,133 @@ export function createCharWorldDock({
   // Tab 2：「永不假生效的清爽世界书」渲染
   // ==========================================================================
 
-  function renderWorldEntriesInto(listContainer, filterBarContainer, bookName) {
+  function renderWorldEntriesInto(
+    listContainer,
+    filterBarContainer,
+    bookName,
+    { preserveScroll = true, anchorUid = null } = {},
+  ) {
     const doc = globalThis.document;
-    listContainer.replaceChildren();
+    const scrollHost = bodyEl;
+    const prevScrollTop = preserveScroll && scrollHost ? Number(scrollHost.scrollTop) || 0 : 0;
+    const anchorKey =
+      preserveScroll && anchorUid !== null && anchorUid !== undefined && anchorUid !== ''
+        ? String(anchorUid)
+        : '';
+    let prevAnchorOffset = null;
+
+    if (
+      anchorKey &&
+      scrollHost &&
+      typeof scrollHost.getBoundingClientRect === 'function' &&
+      typeof listContainer?.querySelectorAll === 'function'
+    ) {
+      const existingCards = listContainer.querySelectorAll('.stm-wi-entry-card');
+      const anchorCard = Array.from(existingCards).find(
+        node => String(node?.dataset?.entryUid ?? '') === anchorKey,
+      );
+      if (anchorCard && typeof anchorCard.getBoundingClientRect === 'function') {
+        const hostRect = scrollHost.getBoundingClientRect();
+        const cardRect = anchorCard.getBoundingClientRect();
+        if (
+          hostRect &&
+          cardRect &&
+          Number.isFinite(hostRect.top) &&
+          Number.isFinite(cardRect.top) &&
+          (hostRect.height > 0 || cardRect.height > 0)
+        ) {
+          prevAnchorOffset = cardRect.top - hostRect.top;
+        }
+      }
+    }
+
+    const outNodes = [];
+    const commitNodes = ({ restoreScroll = preserveScroll } = {}) => {
+      // 移动端 / TauriTavern WebView 在移除当前聚焦按钮时容易触发容器强制回滚到顶部，
+      // 原子替换前仅对按钮/复选框轻度失焦（保留文本输入框焦点不打断打字）。
+      const activeEl = doc?.activeElement;
+      if (
+        restoreScroll &&
+        activeEl &&
+        typeof listContainer?.contains === 'function' &&
+        listContainer.contains(activeEl)
+      ) {
+        const tag = String(activeEl.tagName || '').toUpperCase();
+        const inputType = String(activeEl.type || '').toLowerCase();
+        if (tag === 'BUTTON' || (tag === 'INPUT' && (inputType === 'checkbox' || inputType === 'radio'))) {
+          activeEl.blur?.();
+        }
+      }
+
+      listContainer.replaceChildren(...outNodes);
+
+      if (!restoreScroll || !scrollHost) return;
+      if (!anchorKey && prevScrollTop <= 0) return;
+
+      let lockedScrollTop = prevScrollTop;
+      const applyScrollAnchor = () => {
+        if (!scrollHost) return;
+        // 若 WebView / Android 引擎在帧间暴力将 scrollTop 归零，先还原到已锁定位置再做几何纠偏
+        if (lockedScrollTop > 0 && (Number(scrollHost.scrollTop) || 0) === 0) {
+          scrollHost.scrollTop = lockedScrollTop;
+        }
+        if (
+          anchorKey &&
+          prevAnchorOffset !== null &&
+          typeof scrollHost.getBoundingClientRect === 'function' &&
+          typeof listContainer?.querySelectorAll === 'function'
+        ) {
+          const nextCards = listContainer.querySelectorAll('.stm-wi-entry-card');
+          const nextAnchorCard = Array.from(nextCards).find(
+            node => String(node?.dataset?.entryUid ?? '') === anchorKey,
+          );
+          if (nextAnchorCard && typeof nextAnchorCard.getBoundingClientRect === 'function') {
+            const hostRect = scrollHost.getBoundingClientRect();
+            const cardRect = nextAnchorCard.getBoundingClientRect();
+            if (
+              hostRect &&
+              cardRect &&
+              Number.isFinite(hostRect.top) &&
+              Number.isFinite(cardRect.top)
+            ) {
+              const delta = cardRect.top - hostRect.top - prevAnchorOffset;
+              const currentTop = Number(scrollHost.scrollTop) || 0;
+              const nextTop = Math.max(0, currentTop + delta);
+              scrollHost.scrollTop = nextTop;
+              lockedScrollTop = nextTop;
+              return;
+            }
+          }
+        }
+        if (lockedScrollTop > 0) {
+          scrollHost.scrollTop = lockedScrollTop;
+        }
+      };
+
+      applyScrollAnchor();
+
+      const req = globalThis.requestAnimationFrame;
+      if (typeof req === 'function') {
+        req(() => {
+          if (!isOpen || !scrollHost || !listContainer?.isConnected || pointerInsideDown) return;
+          applyScrollAnchor();
+          req(() => {
+            if (!isOpen || !scrollHost || !listContainer?.isConnected || pointerInsideDown) return;
+            applyScrollAnchor();
+          });
+        });
+      }
+    };
 
     if (loadingBookName === bookName && loadedBookName !== bookName) {
-      listContainer.append(el('div', 'stm-cw-empty-inline', `正在读取世界书「${bookName}」…`));
+      outNodes.push(el('div', 'stm-cw-empty-inline', `正在读取世界书「${bookName}」…`));
+      commitNodes({ restoreScroll: false });
       return;
     }
 
     if (!loadedBookData || loadedBookName !== bookName) {
-      listContainer.append(el('div', 'stm-cw-empty-inline', '正在准备世界书数据…'));
+      outNodes.push(el('div', 'stm-cw-empty-inline', '正在准备世界书数据…'));
+      commitNodes({ restoreScroll: false });
       return;
     }
 
@@ -3629,7 +3745,9 @@ export function createCharWorldDock({
         pill.addEventListener('click', () => {
           if (wiFilterMode === f.id) return;
           wiFilterMode = f.id;
-          renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+          renderWorldEntriesInto(listContainer, filterBarContainer, bookName, {
+            preserveScroll: false,
+          });
         });
         filterBarContainer.append(pill);
       }
@@ -3772,7 +3890,7 @@ export function createCharWorldDock({
       }
 
       gBar.append(gInput, createBtn, barActions);
-      listContainer.append(gBar);
+      outNodes.push(gBar);
     }
 
     const visibleEntries = filterWorldInfoEntries(stats.entries, {
@@ -3905,7 +4023,7 @@ export function createCharWorldDock({
       }
 
       batchBar.append(batchLeft, batchRight);
-      listContainer.append(batchBar);
+      outNodes.push(batchBar);
     }
 
     if (stats.totalCount === 0) {
@@ -3918,14 +4036,16 @@ export function createCharWorldDock({
           '点击右上方「+ 新增条目」即可添加设定：蓝灯代表每次对话一直发送，绿灯代表对话提到关键词时自动触发。',
         ),
       );
-      listContainer.append(emptyBox);
+      outNodes.push(emptyBox);
+      commitNodes({ restoreScroll: false });
       return;
     }
 
     if (visibleEntries.length === 0) {
-      listContainer.append(
+      outNodes.push(
         el('div', 'stm-cw-empty-inline', '没有匹配的条目，试试清空搜索词或切回「全部」筛选'),
       );
+      commitNodes({ restoreScroll: false });
       return;
     }
 
@@ -3948,7 +4068,9 @@ export function createCharWorldDock({
         } else {
           wiSelectedEntryUids.add(uidKey);
         }
-        renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+        renderWorldEntriesInto(listContainer, filterBarContainer, bookName, {
+          anchorUid: item.uid,
+        });
       };
 
       // 行头部：多选框（多选态）+ 大热区总开关 + 蓝绿灯一键切换胶囊 + 标题/空词预警/触发词预览 + 展开箭头
@@ -3983,7 +4105,9 @@ export function createCharWorldDock({
       switchInput.addEventListener('change', () => {
         toggleWorldInfoEntryEnabled(loadedBookData, item.uid, switchInput.checked);
         worldAutoSaver.schedule(bookName, loadedBookData);
-        renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+        renderWorldEntriesInto(listContainer, filterBarContainer, bookName, {
+          anchorUid: item.uid,
+        });
       });
 
       const modePill = el('button', `stm-wi-mode-pill is-${item.triggerMode}`);
@@ -4003,7 +4127,9 @@ export function createCharWorldDock({
         evt.stopPropagation();
         cycleWorldInfoEntryTriggerMode(loadedBookData, item.uid);
         worldAutoSaver.schedule(bookName, loadedBookData);
-        renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+        renderWorldEntriesInto(listContainer, filterBarContainer, bookName, {
+          anchorUid: item.uid,
+        });
       });
 
       const mainInfoBtn = el('button', 'stm-wi-entry-main');
@@ -4050,7 +4176,9 @@ export function createCharWorldDock({
         }
         expandedEntryUid = isExpanded ? null : item.uid;
         confirmDeleteEntryUid = null;
-        renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+        renderWorldEntriesInto(listContainer, filterBarContainer, bookName, {
+          anchorUid: item.uid,
+        });
       });
 
       const expandBtn = el('button', 'stm-wi-expand-btn');
@@ -4060,7 +4188,9 @@ export function createCharWorldDock({
       expandBtn.addEventListener('click', () => {
         expandedEntryUid = isExpanded ? null : item.uid;
         confirmDeleteEntryUid = null;
-        renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+        renderWorldEntriesInto(listContainer, filterBarContainer, bookName, {
+          anchorUid: item.uid,
+        });
       });
 
       const headRightGroup = el('div', 'stm-wi-head-right');
@@ -4098,7 +4228,9 @@ export function createCharWorldDock({
               setWorldInfoEntryGroupCollapsed(loadedBookData, grpSelect.value, false);
             }
             worldAutoSaver.schedule(bookName, loadedBookData);
-            renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+            renderWorldEntriesInto(listContainer, filterBarContainer, bookName, {
+              anchorUid: item.uid,
+            });
           });
           assignRow.append(grpSelect);
           editor.append(assignRow);
@@ -4133,7 +4265,9 @@ export function createCharWorldDock({
             quickConstBtn.addEventListener('click', () => {
               updateWorldInfoBookEntry(loadedBookData, item.uid, { triggerMode: 'constant' });
               worldAutoSaver.schedule(bookName, loadedBookData);
-              renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+              renderWorldEntriesInto(listContainer, filterBarContainer, bookName, {
+                anchorUid: item.uid,
+              });
             });
             alertBar.append(alertText, quickConstBtn);
             editorWarnSlot.append(alertBar);
@@ -4174,7 +4308,9 @@ export function createCharWorldDock({
             if (item.triggerMode === mId) return;
             updateWorldInfoBookEntry(loadedBookData, item.uid, { triggerMode: mId });
             worldAutoSaver.schedule(bookName, loadedBookData);
-            renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+            renderWorldEntriesInto(listContainer, filterBarContainer, bookName, {
+              anchorUid: item.uid,
+            });
           });
           modeSeg.append(segBtn);
         }
@@ -4238,7 +4374,9 @@ export function createCharWorldDock({
             position: Number(posSelect.value),
           });
           worldAutoSaver.schedule(bookName, loadedBookData);
-          renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+          renderWorldEntriesInto(listContainer, filterBarContainer, bookName, {
+            anchorUid: item.uid,
+          });
         });
         posField.append(posSelect);
         posRow.append(posField);
@@ -4314,7 +4452,9 @@ export function createCharWorldDock({
             updateWorldInfoBookEntry(loadedBookData, item.uid, { [fieldKey]: cb.checked });
             worldAutoSaver.schedule(bookName, loadedBookData);
             chip.classList.toggle('is-checked', cb.checked);
-            renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+            renderWorldEntriesInto(listContainer, filterBarContainer, bookName, {
+              anchorUid: item.uid,
+            });
           });
           chip.append(cb, el('span', '', labelText));
           return chip;
@@ -4412,7 +4552,9 @@ export function createCharWorldDock({
         delBtn.addEventListener('click', () => {
           if (!isConfirmDel) {
             confirmDeleteEntryUid = item.uid;
-            renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+            renderWorldEntriesInto(listContainer, filterBarContainer, bookName, {
+              anchorUid: item.uid,
+            });
             return;
           }
           deleteWorldInfoBookEntry(loadedBookData, item.uid);
@@ -4432,8 +4574,9 @@ export function createCharWorldDock({
 
     if (!wiHasGroups) {
       for (const item of visibleEntries) {
-        listContainer.append(buildWorldEntryCard(item));
+        outNodes.push(buildWorldEntryCard(item));
       }
+      commitNodes();
       return;
     }
 
@@ -4676,17 +4819,18 @@ export function createCharWorldDock({
           renderedPtGroups.add(gid);
           const meta = groupById.get(gid);
           const sec = buildWiEntryGroupSection(meta.group, meta.idx);
-          if (sec) listContainer.append(sec);
+          if (sec) outNodes.push(sec);
         } else {
-          listContainer.append(buildWorldEntryCard(item));
+          outNodes.push(buildWorldEntryCard(item));
         }
       }
+      commitNodes();
       return;
     }
 
     wiGroupState.groups.forEach((group, gIdx) => {
       const sec = buildWiEntryGroupSection(group, gIdx);
-      if (sec) listContainer.append(sec);
+      if (sec) outNodes.push(sec);
     });
 
     if (visibleUngrouped.length > 0) {
@@ -4715,8 +4859,9 @@ export function createCharWorldDock({
         }
         unSec.append(unBody);
       }
-      listContainer.append(unSec);
+      outNodes.push(unSec);
     }
+    commitNodes();
   }
 
   function renderWorldTab(container) {
@@ -5783,7 +5928,9 @@ export function createCharWorldDock({
 
     searchInput.addEventListener('input', () => {
       wiSearchQuery = searchInput.value;
-      renderWorldEntriesInto(entriesList, filterBar, selectedWorldBook);
+      renderWorldEntriesInto(entriesList, filterBar, selectedWorldBook, {
+        preserveScroll: false,
+      });
     });
 
     addEntryBtn.addEventListener('click', async () => {
@@ -5804,13 +5951,17 @@ export function createCharWorldDock({
       expandedEntryUid = created.uid;
       confirmDeleteEntryUid = null;
       worldAutoSaver.schedule(selectedWorldBook, loadedBookData);
-      renderWorldEntriesInto(entriesList, filterBar, selectedWorldBook);
+      renderWorldEntriesInto(entriesList, filterBar, selectedWorldBook, {
+        preserveScroll: false,
+      });
     });
 
     entriesWorkspace.append(wsToolbar, filterBar, entriesList);
     container.append(entriesWorkspace);
 
-    renderWorldEntriesInto(entriesList, filterBar, selectedWorldBook);
+    renderWorldEntriesInto(entriesList, filterBar, selectedWorldBook, {
+      preserveScroll: false,
+    });
   }
 
   // ==========================================================================
