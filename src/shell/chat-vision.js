@@ -7,8 +7,8 @@
  * 4. 在输入框上方附件条实时展示小缩略图预览，支持纯发表情包免打字直接发送。
  */
 
-import { detectPlatform, hasActiveChatSelection } from '../core/env.js?v=0.9.52';
-import { svgMarkup } from '../core/icons.js?v=0.9.52';
+import { detectPlatform, hasActiveChatSelection } from '../core/env.js?v=0.9.53';
+import { svgMarkup } from '../core/icons.js?v=0.9.53';
 
 export const IMAGE_COMPRESS_THRESHOLD_BYTES = 380 * 1024;
 export const DESKTOP_IMAGE_MAX_EDGE = 1440;
@@ -410,7 +410,8 @@ export function createChatVision({
   function syncTextareaClearance(doc = root?.document) {
     const textarea = doc?.getElementById?.('send_textarea') || boundTextarea;
     if (!textarea?.classList) return;
-    if (!btnEl || btnEl.hidden) {
+    const nonQR = doc?.getElementById?.('nonQRFormItems') || null;
+    if (!btnEl || btnEl.hidden || nonQR?.classList?.contains?.('stm-composer-expanded')) {
       clearTextareaClearance(textarea);
       return;
     }
@@ -462,25 +463,36 @@ export function createChatVision({
   }
 
   function isHostGeneratingNow(doc = root?.document) {
-    if (hostGeneratingFlag) return true;
     const ctx = getContext?.();
+    const stopBtn = doc?.getElementById?.('mes_stop') || null;
+    const stopVisible = Boolean(stopBtn && isElementVisiblyShown(stopBtn));
+    if (stopVisible) {
+      return true;
+    }
     if (typeof ctx?.isGenerating === 'function') {
       try {
         if (ctx.isGenerating()) return true;
+        // 若宿主明确不在生成中且 #mes_stop 已隐藏，自动自愈可能卡住的 hostGeneratingFlag
+        hostGeneratingFlag = false;
+        return false;
       } catch {
         // ignore
       }
     }
-    const stopBtn = doc?.getElementById?.('mes_stop') || null;
-    if (stopBtn && isElementVisiblyShown(stopBtn)) {
-      return true;
+    // 当 #mes_stop 存在且当前不可见时（例如后台 quiet/dryRun 触发了 GENERATION_STARTED 却未走 hideStopButton），自动自愈
+    if (stopBtn && !stopVisible) {
+      hostGeneratingFlag = false;
+      return false;
     }
-    return false;
+    return Boolean(hostGeneratingFlag);
   }
 
   function syncButtonOffset(doc = root?.document) {
     if (!btnEl || btnEl.hidden || !doc) return;
     const nonQR = doc.getElementById?.('nonQRFormItems');
+    if (nonQR?.classList?.contains?.('stm-composer-expanded')) {
+      return;
+    }
     const textarea = doc.getElementById?.('send_textarea');
     if (
       !nonQR ||

@@ -133,6 +133,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   rpTopbarRightIcons: DEFAULT_RP_TOPBAR_RIGHT_ICONS, // 伴侣顶栏右侧自选图标（默认保持 API / 人设 / 排版 3 项 + 最右侧固定设置中心；可按需勾选「扩展管理 / 界面主题 / 推理与格式」1 步直达）
   hideHomeComposer: true, // 默认开启：在角色书架首页隐藏酒馆原生底部输入栏，关闭即可在首页使用底部魔法棒与快捷指令
   chatImageButton: true,
+  composerAutoExpand: true, // 默认开启：平时保持单行瘦身底栏，点进打字或框内有草稿时自动展开为上排满宽输入框 + 下排图标行
   floorActionsBottom: true, // 默认开启：将每楼顶部「··· / 编辑」与长段编辑保存栏挪至楼层底部，并升级为手机看得懂的人话菜单
   floatCapsuleEnabled: false, // 默认关闭：对话侧边独立圆球快捷组（上翻 N 楼 / 动态收纳球 / 下翻 N 楼，连戳两下浮出到顶到底）
   floatCapsuleAbsorbBottom: true, // 默认开启：开启悬浮快捷栏时自动收纳底栏外挂按钮；关闭后仅保留侧边翻楼球，不触碰底栏美化按钮
@@ -718,6 +719,7 @@ export function normalizeSettings(raw = {}) {
     rpTopbarRightIcons,
     hideHomeComposer: pickBool(src.hideHomeComposer, DEFAULT_SETTINGS.hideHomeComposer),
     chatImageButton: pickBool(src.chatImageButton, DEFAULT_SETTINGS.chatImageButton),
+    composerAutoExpand: pickBool(src.composerAutoExpand, DEFAULT_SETTINGS.composerAutoExpand),
     floorActionsBottom: pickBool(src.floorActionsBottom, DEFAULT_SETTINGS.floorActionsBottom),
     floatCapsuleEnabled: pickBool(src.floatCapsuleEnabled, DEFAULT_SETTINGS.floatCapsuleEnabled),
     floatCapsuleAbsorbBottom: pickBool(

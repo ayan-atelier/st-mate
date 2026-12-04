@@ -7,30 +7,32 @@
  * 4. Tab 2「清爽世界书」：四源生效聚合、未启用世界书强预警一键绑定、预设世界书槽位双关自检修复、人话蓝绿灯切换、绿灯空词预警、中英文逗号关键词解析与 300ms 防串书自动落盘。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.52';
-import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.52';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.52';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.53';
+import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.53';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.53';
 import {
   closeAllNativeDrawers,
   openNativeDrawer,
   resolveAssetHref,
   returnToHomeScreen,
   toastMessage,
-} from '../shell/host-actions.js?v=0.9.52';
+} from '../shell/host-actions.js?v=0.9.53';
 import {
   formatSubtleImportTime,
   getBoundPresetForEntity,
   getHostPresetState,
   primeHostOpenAiModule,
+  readSmartGroupsThemeGroups,
+  readTtPresetGroupsState,
   selectHostPresetByName,
   setBoundPresetForEntity,
-} from './preset-backend.js?v=0.9.52';
+} from './preset-backend.js?v=0.9.53';
 import {
   getAppearanceBindingForEntity,
   getHostThemeState,
   setBoundThemeForEntity,
-} from './theme-binding.js?v=0.9.52';
-import { importWorldBookFileToHost } from './smart-importer.js?v=0.9.52';
+} from './theme-binding.js?v=0.9.53';
+import { importWorldBookFileToHost } from './smart-importer.js?v=0.9.53';
 import {
   CHAR_PROFILE_AUTO_SAVE_MS,
   REGEX_PLACEMENT_OPTIONS,
@@ -103,7 +105,54 @@ import {
   updateWorldInfoBookEntry,
   uploadCharacterGalleryFiles,
   writeCharacterCoverGallery,
-} from './char-world-backend.js?v=0.9.52';
+} from './char-world-backend.js?v=0.9.53';
+
+function appendGroupedBindOptions(doc, select, names, groupsState, { formatLabel, isSelected }) {
+  const list = Array.isArray(names) ? names : [];
+  if (groupsState?.available && Array.isArray(groupsState.groups) && groupsState.groups.length > 0) {
+    const validSet = new Set(list);
+    const emitted = new Set();
+    for (const grp of groupsState.groups) {
+      const members = (Array.isArray(grp.members) ? grp.members : []).filter(
+        name => validSet.has(name) && !emitted.has(name),
+      );
+      if (members.length === 0) continue;
+      const optGroup = doc.createElement('optgroup');
+      optGroup.label = `${grp.name} (${members.length})`;
+      for (const name of members) {
+        emitted.add(name);
+        const opt = doc.createElement('option');
+        opt.textContent = formatLabel(name);
+        opt.value = name;
+        opt.selected = Boolean(isSelected(name));
+        optGroup.append(opt);
+      }
+      select.append(optGroup);
+    }
+    const remaining = list.filter(name => !emitted.has(name));
+    if (remaining.length > 0) {
+      const uncatGroup = doc.createElement('optgroup');
+      uncatGroup.label = `未分组 (${remaining.length})`;
+      for (const name of remaining) {
+        const opt = doc.createElement('option');
+        opt.textContent = formatLabel(name);
+        opt.value = name;
+        opt.selected = Boolean(isSelected(name));
+        uncatGroup.append(opt);
+      }
+      select.append(uncatGroup);
+    }
+    return;
+  }
+
+  for (const name of list) {
+    const opt = doc.createElement('option');
+    opt.textContent = formatLabel(name);
+    opt.value = name;
+    opt.selected = Boolean(isSelected(name));
+    select.append(opt);
+  }
+}
 
 const CORE_FIELD_DEFS = Object.freeze([
   {
@@ -856,16 +905,11 @@ export function createCharWorldDock({
       select.append(missingOpt);
     }
 
-    for (const pName of names) {
-      const opt = el(
-        'option',
-        '',
+    appendGroupedBindOptions(doc, select, names, readTtPresetGroupsState(ctx, names), {
+      formatLabel: pName =>
         pName === hostPresetState.activePreset ? `${pName}（当前使用）` : pName,
-      );
-      opt.value = pName;
-      opt.selected = boundPreset === pName;
-      select.append(opt);
-    }
+      isSelected: pName => boundPreset === pName,
+    });
 
     select.addEventListener('change', async () => {
       const targetPreset = select.value;
@@ -947,16 +991,11 @@ export function createCharWorldDock({
       select.append(missingOpt);
     }
 
-    for (const tName of names) {
-      const opt = el(
-        'option',
-        '',
+    appendGroupedBindOptions(doc, select, names, readSmartGroupsThemeGroups(ctx, names), {
+      formatLabel: tName =>
         tName === hostThemeState.activeTheme ? `${tName}（当前使用）` : tName,
-      );
-      opt.value = tName;
-      opt.selected = boundTheme === tName;
-      select.append(opt);
-    }
+      isSelected: tName => boundTheme === tName,
+    });
 
     select.addEventListener('change', () => {
       const targetTheme = select.value;
@@ -1267,16 +1306,11 @@ export function createCharWorldDock({
       select.append(missingOpt);
     }
 
-    for (const pName of names) {
-      const opt = el(
-        'option',
-        '',
+    appendGroupedBindOptions(doc, select, names, readTtPresetGroupsState(ctx, names), {
+      formatLabel: pName =>
         pName === hostPresetState.activePreset ? `${pName}（当前）` : pName,
-      );
-      opt.value = pName;
-      opt.selected = boundPreset === pName;
-      select.append(opt);
-    }
+      isSelected: pName => boundPreset === pName,
+    });
 
     select.addEventListener('change', async () => {
       const targetPreset = select.value;
@@ -1355,16 +1389,11 @@ export function createCharWorldDock({
       select.append(missingOpt);
     }
 
-    for (const tName of names) {
-      const opt = el(
-        'option',
-        '',
+    appendGroupedBindOptions(doc, select, names, readSmartGroupsThemeGroups(ctx, names), {
+      formatLabel: tName =>
         tName === hostThemeState.activeTheme ? `${tName}（当前）` : tName,
-      );
-      opt.value = tName;
-      opt.selected = boundTheme === tName;
-      select.append(opt);
-    }
+      isSelected: tName => boundTheme === tName,
+    });
 
     select.addEventListener('change', () => {
       const targetTheme = select.value;

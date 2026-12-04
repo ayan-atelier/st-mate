@@ -8,8 +8,8 @@
  * 5. 人话蓝绿灯切换、中英文逗号关键词解析、条目增删改搜与 300ms 锁死 `{ bookName, dataSnapshot }` 防串书自动落盘队列。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.52';
-import { saveExportBlob } from '../core/file-saver.js?v=0.9.52';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.53';
+import { saveExportBlob } from '../core/file-saver.js?v=0.9.53';
 import {
   captureCurrentPresetSnapshot,
   getEntityBindingKey,
@@ -19,7 +19,7 @@ import {
   saveHostPreset,
   syncHostPromptManagerAndSettings,
   togglePromptEntryEnabled,
-} from './preset-backend.js?v=0.9.52';
+} from './preset-backend.js?v=0.9.53';
 
 export const WORLD_INFO_AUTO_SAVE_MS = 300;
 export const CHAR_PROFILE_AUTO_SAVE_MS = 350;
@@ -4116,9 +4116,129 @@ export function readWorldbookOrganizerGroups({
   };
 }
 
+export const SMART_RESOURCE_GROUPS_MODULE_NAME = 'smart_resource_groups';
+
+function normalizeSmartGroupWorldKey(value) {
+  return String(value ?? '').normalize('NFKC').replace(/\s+/g, ' ').trim();
+}
+
 /**
- * 统一探测外部世界书书库分组来源：优先读取「世界书使用优化插件 (worldbook-organizer)」，
- * 未安装或无分组时自动回退兼容「预设转移工具 (Preset Transfer)」。
+ * 读取并解析「嘎嘎资源分组 (SillyTavern-SmartGroups)」的世界书书库分组（纯读零篡改）。
+ */
+export function readSmartGroupsWorldbookGroups({
+  getContext,
+  worldNames = [],
+} = {}) {
+  const empty = {
+    available: false,
+    items: [],
+    groups: [],
+    metaByBook: {},
+    source: 'none',
+    sourceLabel: '',
+  };
+  const cleanWorldNames = (Array.isArray(worldNames) ? worldNames : [])
+    .map(n => String(n ?? '').trim())
+    .filter(Boolean);
+  if (cleanWorldNames.length === 0) return empty;
+
+  const ctx = typeof getContext === 'function' ? getContext() : null;
+  const bag =
+    ctx?.extensionSettings?.[SMART_RESOURCE_GROUPS_MODULE_NAME] ||
+    ctx?.extension_settings?.[SMART_RESOURCE_GROUPS_MODULE_NAME] ||
+    null;
+  if (!bag || typeof bag !== 'object' || Array.isArray(bag)) return empty;
+  if (bag.enabled === false || bag.enhanceWorldInfo === false) return empty;
+
+  const res =
+    bag.resources && typeof bag.resources === 'object' && !Array.isArray(bag.resources)
+      ? bag.resources['world-info']
+      : null;
+  if (!res || typeof res !== 'object' || Array.isArray(res)) return empty;
+
+  const rawGroups = Array.isArray(res.groups) ? res.groups : [];
+  const customGroups = [];
+  const groupById = new Map();
+  for (const g of rawGroups) {
+    if (!g || typeof g !== 'object') continue;
+    const id = String(g.id ?? '').trim();
+    const name = normalizeSmartGroupWorldKey(g.name).slice(0, 60);
+    if (!id || !name || groupById.has(id)) continue;
+    const norm = { id, name, isAuto: Boolean(g.auto) };
+    customGroups.push(norm);
+    groupById.set(id, norm);
+  }
+  if (customGroups.length === 0) return empty;
+
+  const rawAssignments =
+    res.assignments && typeof res.assignments === 'object' && !Array.isArray(res.assignments)
+      ? res.assignments
+      : {};
+  const normalizedAssignments = new Map();
+  for (const [rawKey, gid] of Object.entries(rawAssignments)) {
+    const cleanGid = String(gid ?? '').trim();
+    if (!cleanGid || !groupById.has(cleanGid)) continue;
+    const normKey = normalizeSmartGroupWorldKey(rawKey);
+    if (normKey && !normalizedAssignments.has(normKey)) {
+      normalizedAssignments.set(normKey, cleanGid);
+    }
+  }
+
+  const membersByGroupId = new Map();
+  for (const g of customGroups) membersByGroupId.set(g.id, []);
+  const ungrouped = [];
+
+  for (const wName of cleanWorldNames) {
+    const directGid = String(rawAssignments[wName] ?? '').trim();
+    const gid =
+      (directGid && groupById.has(directGid) ? directGid : '') ||
+      normalizedAssignments.get(normalizeSmartGroupWorldKey(wName)) ||
+      '';
+    if (gid && membersByGroupId.has(gid)) {
+      membersByGroupId.get(gid).push(wName);
+    } else {
+      ungrouped.push(wName);
+    }
+  }
+
+  const items = [];
+  for (const g of customGroups) {
+    const books = membersByGroupId.get(g.id) || [];
+    if (books.length === 0) continue;
+    items.push({
+      type: 'group',
+      key: g.id,
+      name: g.name,
+      color: '',
+      books,
+      isAuto: false,
+    });
+  }
+  if (items.length === 0) return empty;
+
+  if (ungrouped.length > 0) {
+    items.push({
+      type: 'group',
+      key: '__srg_ungrouped__',
+      name: '未分组',
+      books: ungrouped,
+      isAuto: true,
+    });
+  }
+
+  return {
+    available: true,
+    items,
+    groups: items.filter(it => it.type === 'group'),
+    metaByBook: {},
+    source: 'smartGroups',
+    sourceLabel: '嘎嘎资源分组',
+  };
+}
+
+/**
+ * 统一探测外部世界书书库分组来源：兼容「世界书使用优化插件 (worldbook-organizer)」、
+ * 「嘎嘎资源分组 (SillyTavern-SmartGroups)」与「预设转移工具 (Preset Transfer)」。
  */
 export function readExternalWorldbookLibraryGroups({
   getContext,
@@ -4126,7 +4246,21 @@ export function readExternalWorldbookLibraryGroups({
   storage = null,
 } = {}) {
   const wbo = readWorldbookOrganizerGroups({ getContext, worldNames });
+  const srg = readSmartGroupsWorldbookGroups({ getContext, worldNames });
+  if (wbo.available && srg.available) {
+    const doc = globalThis.document;
+    const srgMounted = Boolean(
+      doc?.getElementById?.('srg-menu-entry') || doc?.getElementById?.('srg-settings'),
+    );
+    const wboMounted = Boolean(
+      doc?.getElementById?.('wbo-settings-container') ||
+        doc?.querySelector?.('[data-wbo-managed], .wbo-book-group, #wbo_panel'),
+    );
+    if (srgMounted && !wboMounted) return srg;
+    return wbo;
+  }
   if (wbo.available) return wbo;
+  if (srg.available) return srg;
   const pt = readPresetTransferWorldbookGroups({ getContext, worldNames, storage });
   if (pt.available) return pt;
   return {

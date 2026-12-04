@@ -3104,13 +3104,90 @@ body.stm-turbo-mobile .popup {
   position: relative;
 }
 
-/* 智能避让输入文字：单行时右侧留出图标宽，多行/语音长段切满宽并在底边留出 34px 专属底槽，避免选末尾改错字误触发图 */
-body.stm-shell-active #nonQRFormItems:has(> .stm-send-image-btn:not([hidden])) #send_textarea.stm-vision-pad-right {
+/* 智能避让输入文字：单行时右侧留出图标宽，多行/语音长段切满宽并在底边留出 34px 专属底槽，避免选末尾改错字误触发图；已展开为上文下键时无需额外留白 */
+body.stm-shell-active #nonQRFormItems:not(.stm-composer-expanded):has(> .stm-send-image-btn:not([hidden])) #send_textarea.stm-vision-pad-right {
   padding-right: 36px !important;
 }
 
-body.stm-shell-active #nonQRFormItems:has(> .stm-send-image-btn:not([hidden])) #send_textarea.stm-vision-pad-bottom {
+body.stm-shell-active #nonQRFormItems:not(.stm-composer-expanded):has(> .stm-send-image-btn:not([hidden])) #send_textarea.stm-vision-pad-bottom {
   padding-bottom: 34px !important;
+}
+
+/* ==========================================================================
+   底栏输入框「打字自动满宽展开」（方案 A · 动静分离）：
+   - 平时未打字保持单行瘦身底栏；
+   - 聚焦或有草稿时展开为「上排 100% 满宽打字区 + 下排左(菜单/魔法棒) 右(发图/替笔/发送)」。
+   ========================================================================== */
+body.stm-shell-active.stm-composer-auto-expand #send_form #nonQRFormItems.stm-composer-expanded {
+  display: grid !important;
+  grid-template-columns: auto minmax(0, 1fr) auto !important;
+  grid-template-rows: auto auto !important;
+  align-items: center !important;
+  column-gap: 4px !important;
+  row-gap: 4px !important;
+}
+
+body.stm-shell-active.stm-composer-auto-expand #send_form #nonQRFormItems.stm-composer-expanded::after {
+  content: none !important;
+  display: none !important;
+  opacity: 0 !important;
+}
+
+body.stm-shell-active.stm-composer-auto-expand #send_form #nonQRFormItems.stm-composer-expanded > #send_textarea {
+  grid-area: 1 / 1 / 2 / 4 !important;
+  grid-column: 1 / -1 !important;
+  grid-row: 1 !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  min-height: 44px !important;
+  padding: 6px 8px 4px !important;
+  box-sizing: border-box !important;
+  resize: none !important;
+}
+
+body.stm-shell-active.stm-composer-auto-expand #send_form #nonQRFormItems.stm-composer-expanded > #leftSendForm {
+  grid-area: 2 / 1 / 3 / 2 !important;
+  grid-column: 1 !important;
+  grid-row: 2 !important;
+  justify-self: start !important;
+  align-self: center !important;
+  display: inline-flex !important;
+  align-items: center !important;
+}
+
+body.stm-shell-active.stm-composer-auto-expand #send_form #nonQRFormItems.stm-composer-expanded > #rightSendForm {
+  grid-area: 2 / 3 / 3 / 4 !important;
+  grid-column: 3 !important;
+  grid-row: 2 !important;
+  justify-self: end !important;
+  align-self: center !important;
+  display: inline-flex !important;
+  align-items: center !important;
+}
+
+body.stm-shell-active.stm-composer-auto-expand #send_form #nonQRFormItems.stm-composer-expanded > .stm-send-image-btn:not([hidden]) {
+  position: static !important;
+  display: inline-flex !important;
+  visibility: visible !important;
+  right: auto !important;
+  bottom: auto !important;
+  grid-area: 2 / 2 / 3 / 3 !important;
+  grid-column: 2 !important;
+  grid-row: 2 !important;
+  justify-self: end !important;
+  align-self: center !important;
+  width: clamp(32px, var(--nt-control, var(--bottomFormBlockSize, 34px)), 38px) !important;
+  min-width: 32px !important;
+  height: clamp(32px, var(--nt-control, var(--bottomFormBlockSize, 34px)), 38px) !important;
+  margin: 0 !important;
+  color: var(--SmartThemeBodyColor, var(--stm-ink)) !important;
+  opacity: 0.76 !important;
+}
+
+body.stm-shell-active.stm-composer-auto-expand #send_form #nonQRFormItems.stm-composer-expanded > .stm-send-image-btn:not([hidden]) svg {
+  width: 16px;
+  height: 16px;
 }
 
 .stm-send-image-btn {

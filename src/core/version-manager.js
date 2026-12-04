@@ -144,7 +144,7 @@ export function createVersionManager({
   store,
   moduleURL = import.meta.url,
   apiRoot = globalThis.location?.href || 'http://127.0.0.1:8000/',
-  currentVersion = '0.9.52',
+  currentVersion = '0.9.53',
   beforeChange = async () => {},
   fetcher = (...args) => globalThis.fetch(...args),
 } = {}) {
@@ -353,6 +353,7 @@ export function createVersionManager({
           latestEntry && compareVersions(latestEntry.version, currentVersion) > 0,
         );
         const remoteAhead = currentBranchName === 'main' && install.isUpToDate === false;
+        const catalogBehindRemote = Boolean(remoteAhead && !newerVersion && !needsMainSwitch);
         const canUpdate = Boolean(
           latestEntry && latestCompatible && (needsMainSwitch || newerVersion || remoteAhead),
         );
@@ -370,11 +371,13 @@ export function createVersionManager({
           currentVersion,
           currentBranchName,
           needsMainSwitch,
+          catalogBehindRemote,
           latest: canUpdate
             ? {
                 ...latestEntry,
                 action: 'update',
                 targetBranch: 'main',
+                catalogBehindRemote,
               }
             : null,
           latestInfo: latestEntry,

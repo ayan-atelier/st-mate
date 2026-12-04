@@ -7,16 +7,16 @@
  * 4. 核心参数调节（上下文快捷档位自动解锁高上限 / 最大回复 / 温度）+ 提示词条目开关、上下微调与内联编辑，350ms 防抖自动落盘。
  */
 
-import { saveExportBlob } from '../core/file-saver.js?v=0.9.52';
-import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.52';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.52';
+import { saveExportBlob } from '../core/file-saver.js?v=0.9.53';
+import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.53';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.53';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,
   openNativeDrawer,
   toastMessage,
-} from '../shell/host-actions.js?v=0.9.52';
-import { createPresetAssistantPanel } from './preset-assistant.js?v=0.9.52';
+} from '../shell/host-actions.js?v=0.9.53';
+import { createPresetAssistantPanel } from './preset-assistant.js?v=0.9.53';
 import {
   CONTEXT_QUICK_TIERS,
   MAX_TOKENS_QUICK_TIERS,
@@ -72,7 +72,7 @@ import {
   togglePromptEntryEnabled,
   toggleTtPresetGroupFavorite,
   updatePromptEntryFields,
-} from './preset-backend.js?v=0.9.52';
+} from './preset-backend.js?v=0.9.53';
 import {
   applyDiffItemToCurrent,
   computeLineDiff,
@@ -80,7 +80,7 @@ import {
   parseLocalPresetJsonForStitch,
   readPresetEntriesForStitch,
   stitchPromptEntriesIntoCurrent,
-} from './preset-stitch.js?v=0.9.52';
+} from './preset-stitch.js?v=0.9.53';
 
 const AUTO_SAVE_DEBOUNCE_MS = 350;
 
@@ -726,12 +726,14 @@ export function createPresetDock({
 
     const list = activeVaultTab === 'archived' ? part.archivedPresets : part.commonPresets;
     const ttpg = readTtPresetGroupsState(ctx, hostState.presetNames);
+    const supportsFavorites = ttpg.supportsFavorites !== false;
 
     if (
-      ttpgFilter !== 'all' &&
-      ttpgFilter !== 'fav' &&
-      ttpgFilter !== '__uncategorized__' &&
-      !ttpg.groups.some(g => g.id === ttpgFilter)
+      (ttpgFilter === 'fav' && !supportsFavorites) ||
+      (ttpgFilter !== 'all' &&
+        ttpgFilter !== 'fav' &&
+        ttpgFilter !== '__uncategorized__' &&
+        !ttpg.groups.some(g => g.id === ttpgFilter))
     ) {
       ttpgFilter = 'all';
     }
@@ -803,10 +805,10 @@ export function createPresetDock({
           return btn;
         };
 
-        pillsRow.append(
-          makeFilterChip('all', `全部 (${list.length})`),
-          makeFilterChip('fav', `收藏 (${favItems.length})`, { icon: 'star' }),
-        );
+        pillsRow.append(makeFilterChip('all', `全部 (${list.length})`));
+        if (supportsFavorites) {
+          pillsRow.append(makeFilterChip('fav', `收藏 (${favItems.length})`, { icon: 'star' }));
+        }
         for (const g of groupedBuckets) {
           pillsRow.append(makeFilterChip(g.id, `${g.name} (${g.items.length})`));
         }
@@ -815,6 +817,7 @@ export function createPresetDock({
         }
 
         const toolsRow = el('div', 'stm-ttpg-tools');
+        const groupSourceLabel = ttpg.sourceLabel || '预设分组';
         if (ttpgFilter === 'all' && ttpg.hasGroups) {
           const viewBtn = el(
             'button',
@@ -822,7 +825,7 @@ export function createPresetDock({
             ttpgGroupedView ? '分组视图' : '平铺视图',
           );
           viewBtn.type = 'button';
-          viewBtn.title = '切换按「预设分组」折叠显示或平铺显示全部预设';
+          viewBtn.title = `切换按「${groupSourceLabel}」折叠显示或平铺显示全部预设`;
           viewBtn.addEventListener('click', () => {
             ttpgGroupedView = !ttpgGroupedView;
             renderPresetListOnly();
@@ -830,16 +833,27 @@ export function createPresetDock({
           toolsRow.append(viewBtn);
         }
 
+        const srgTrigger = doc.getElementById?.('srg-menu-entry');
         const pgTrigger =
-          doc.getElementById?.('pg-menu-entry') || doc.getElementById?.('pg-floating');
+          ttpg.source === 'smartGroups'
+            ? srgTrigger || doc.getElementById?.('pg-menu-entry') || doc.getElementById?.('pg-floating')
+            : doc.getElementById?.('pg-menu-entry') || doc.getElementById?.('pg-floating') || srgTrigger;
         if (pgTrigger) {
           const manageGroupsBtn = el('button', 'stm-ttpg-tool-btn', '管理分组');
           manageGroupsBtn.type = 'button';
-          manageGroupsBtn.title = '打开「预设分组」插件面板以编辑分组、自动分类或排序';
+          manageGroupsBtn.title = `打开「${groupSourceLabel}」插件面板以编辑分组、智能整理或排序`;
           manageGroupsBtn.addEventListener('click', () => {
             close();
             setTimeout(() => {
-              (doc.getElementById?.('pg-menu-entry') || doc.getElementById?.('pg-floating'))?.click?.();
+              const targetTrigger =
+                ttpg.source === 'smartGroups'
+                  ? doc.getElementById?.('srg-menu-entry') ||
+                    doc.getElementById?.('pg-menu-entry') ||
+                    doc.getElementById?.('pg-floating')
+                  : doc.getElementById?.('pg-menu-entry') ||
+                    doc.getElementById?.('pg-floating') ||
+                    doc.getElementById?.('srg-menu-entry');
+              targetTrigger?.click?.();
             }, 30);
           });
           toolsRow.append(manageGroupsBtn);
@@ -1054,7 +1068,7 @@ export function createPresetDock({
           ),
         );
       }
-      if (!vaultBatchMode && ttpg.available) {
+      if (!vaultBatchMode && ttpg.available && supportsFavorites) {
         const isFav = ttpg.favoriteSet.has(item.name);
         const starBtn = el('button', `stm-ttpg-star-btn${isFav ? ' is-fav' : ''}`);
         starBtn.type = 'button';

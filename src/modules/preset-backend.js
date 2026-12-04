@@ -7,8 +7,8 @@
  * 4. 核心生成参数（上下文自动破除锁定上限 / 最大回复 / 温度）与提示词条目 (`prompts` + `prompt_order`) 开关、排序、增删改与防白改自动落盘。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.52';
-import { STM_NAMESPACE, normalizePresetStudio } from '../core/schema.js?v=0.9.52';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.53';
+import { STM_NAMESPACE, normalizePresetStudio } from '../core/schema.js?v=0.9.53';
 
 export const UNLOCKED_MAX_CONTEXT = 2000000;
 
@@ -4011,17 +4011,159 @@ export async function syncHostPromptManagerAndSettings({
 }
 
 // ============================================================================
-// 十、第三方「预设分组 (TT-Preset-Groups)」无损只读/轻同步兼容层
-// 仅在检测到 extensionSettings.tt_preset_groups_v1 存在分组或收藏时自动激活，
-// 零侵入原始插件数据结构，重命名/删除/星标收藏双向保持同步。
+// 十、第三方「预设分组 (TT-Preset-Groups)」与「嘎嘎资源分组 (SillyTavern-SmartGroups)」无损只读/轻同步兼容层
+// 仅在检测到 extensionSettings.tt_preset_groups_v1 或 extensionSettings.smart_resource_groups 存在分组时自动激活，
+// 零侵入原始插件数据结构，重命名/删除/星标收藏保持同步。
 // ============================================================================
 
 export const TT_PRESET_GROUPS_SLUG = 'tt_preset_groups_v1';
+export const SMART_RESOURCE_GROUPS_SLUG = 'smart_resource_groups';
 
 const TT_PG_COLLATOR = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' });
 
+function normalizeSmartGroupsName(value) {
+  return String(value ?? '').normalize('NFKC').replace(/\s+/g, ' ').trim();
+}
+
+function readSmartGroupsBag(ctx) {
+  const raw =
+    ctx?.extensionSettings?.[SMART_RESOURCE_GROUPS_SLUG] ||
+    ctx?.extension_settings?.[SMART_RESOURCE_GROUPS_SLUG] ||
+    null;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  if (raw.enabled === false) return null;
+  return raw;
+}
+
+function readSmartGroupsResource(ctx, resourceKey, itemNames = [], { featureFlag = '' } = {}) {
+  const empty = {
+    available: false,
+    hasGroups: false,
+    groups: [],
+    favorites: [],
+    favoriteSet: new Set(),
+    uncategorized: [],
+    membershipsByPreset: {},
+    source: 'none',
+    sourceLabel: '',
+    supportsFavorites: false,
+  };
+
+  const bag = readSmartGroupsBag(ctx);
+  if (!bag) return empty;
+  if (featureFlag && bag[featureFlag] === false) return empty;
+  const res =
+    bag.resources && typeof bag.resources === 'object' && !Array.isArray(bag.resources)
+      ? bag.resources[resourceKey]
+      : null;
+  if (!res || typeof res !== 'object' || Array.isArray(res)) return empty;
+
+  const validNames = [];
+  const validSet = new Set();
+  for (const name of Array.isArray(itemNames) ? itemNames : []) {
+    const clean = typeof name === 'string' ? name.trim() : '';
+    if (!clean || validSet.has(clean)) continue;
+    validSet.add(clean);
+    validNames.push(clean);
+  }
+  if (validNames.length === 0) return empty;
+
+  const rawGroups = Array.isArray(res.groups) ? res.groups : [];
+  const rawGroupMap = new Map();
+  const orderedGroupIds = [];
+  for (const g of rawGroups) {
+    if (!g || typeof g !== 'object') continue;
+    const id = typeof g.id === 'string' ? g.id.trim() : '';
+    const name = normalizeSmartGroupsName(g.name);
+    if (!id || !name || rawGroupMap.has(id)) continue;
+    rawGroupMap.set(id, {
+      id,
+      name,
+      type: g.auto ? 'auto' : 'manual',
+      anchor: '',
+    });
+    orderedGroupIds.push(id);
+  }
+  if (orderedGroupIds.length === 0) return empty;
+
+  const rawAssignments =
+    res.assignments && typeof res.assignments === 'object' && !Array.isArray(res.assignments)
+      ? res.assignments
+      : {};
+  const normalizedAssignments = new Map();
+  for (const [rawKey, gid] of Object.entries(rawAssignments)) {
+    const cleanGid = typeof gid === 'string' ? gid.trim() : '';
+    if (!cleanGid || !rawGroupMap.has(cleanGid)) continue;
+    const normKey = normalizeSmartGroupsName(rawKey);
+    if (normKey && !normalizedAssignments.has(normKey)) {
+      normalizedAssignments.set(normKey, cleanGid);
+    }
+  }
+
+  const membersByGroup = new Map();
+  for (const gid of orderedGroupIds) {
+    membersByGroup.set(gid, []);
+  }
+  const membershipsByPreset = {};
+  const uncategorized = [];
+
+  for (const itemName of validNames) {
+    const directGid = typeof rawAssignments[itemName] === 'string' ? rawAssignments[itemName].trim() : '';
+    const gid =
+      (directGid && rawGroupMap.has(directGid) ? directGid : '') ||
+      normalizedAssignments.get(normalizeSmartGroupsName(itemName)) ||
+      '';
+    if (gid && membersByGroup.has(gid)) {
+      membersByGroup.get(gid).push(itemName);
+      membershipsByPreset[itemName] = [gid];
+    } else {
+      uncategorized.push(itemName);
+    }
+  }
+
+  const groups = orderedGroupIds
+    .map(gid => ({
+      ...rawGroupMap.get(gid),
+      members: membersByGroup.get(gid) || [],
+    }))
+    .filter(g => g.members.length > 0);
+
+  if (groups.length === 0) return empty;
+
+  return {
+    available: true,
+    hasGroups: true,
+    groups,
+    favorites: [],
+    favoriteSet: new Set(),
+    uncategorized,
+    membershipsByPreset,
+    source: 'smartGroups',
+    sourceLabel: '嘎嘎资源分组',
+    supportsFavorites: false,
+  };
+}
+
 /**
- * 读取第三方「预设分组 (TT-Preset-Groups)」的分组、排序与收藏状态（纯读零篡改）。
+ * 读取「嘎嘎资源分组 (SillyTavern-SmartGroups)」的 Chat Completion 预设分组（纯读零篡改）。
+ */
+export function readSmartGroupsPresetState(ctx, presetNames = []) {
+  return readSmartGroupsResource(ctx, 'preset:openai', presetNames, {
+    featureFlag: 'enhancePresets',
+  });
+}
+
+/**
+ * 读取「嘎嘎资源分组 (SillyTavern-SmartGroups)」的美化 / UI 主题分组（纯读零篡改）。
+ */
+export function readSmartGroupsThemeGroups(ctx, themeNames = []) {
+  return readSmartGroupsResource(ctx, 'themes', themeNames, {
+    featureFlag: 'enhanceThemes',
+  });
+}
+
+/**
+ * 统一读取外部预设分组状态：兼容「预设分组 (TT-Preset-Groups)」与「嘎嘎资源分组 (SillyTavern-SmartGroups)」（纯读零篡改）。
  */
 export function readTtPresetGroupsState(ctx, presetNames = []) {
   const empty = {
@@ -4032,11 +4174,15 @@ export function readTtPresetGroupsState(ctx, presetNames = []) {
     favoriteSet: new Set(),
     uncategorized: [],
     membershipsByPreset: {},
+    source: 'none',
+    sourceLabel: '',
+    supportsFavorites: false,
   };
 
+  const srgState = readSmartGroupsPresetState(ctx, presetNames);
   const raw = ctx?.extensionSettings?.[TT_PRESET_GROUPS_SLUG];
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    return empty;
+    return srgState.available ? srgState : empty;
   }
 
   const validNames = [];
@@ -4161,6 +4307,24 @@ export function readTtPresetGroupsState(ctx, presetNames = []) {
   const hasGroups = groups.length > 0;
   const available = Boolean(hasGroups || favorites.length > 0);
 
+  if (!available) {
+    return srgState.available ? srgState : empty;
+  }
+
+  // 若两者同时残留数据，优先采信当前实际挂载在页面中的那一个插件
+  if (srgState.available) {
+    const doc = globalThis.document;
+    const srgMounted = Boolean(
+      doc?.getElementById?.('srg-menu-entry') || doc?.getElementById?.('srg-settings'),
+    );
+    const ttpgMounted = Boolean(
+      doc?.getElementById?.('pg-menu-entry') || doc?.getElementById?.('pg-floating'),
+    );
+    if (srgMounted && !ttpgMounted) {
+      return srgState;
+    }
+  }
+
   return {
     available,
     hasGroups,
@@ -4169,6 +4333,9 @@ export function readTtPresetGroupsState(ctx, presetNames = []) {
     favoriteSet,
     uncategorized,
     membershipsByPreset,
+    source: 'ttPresetGroups',
+    sourceLabel: '预设分组',
+    supportsFavorites: true,
   };
 }
 
@@ -4197,58 +4364,94 @@ export function toggleTtPresetGroupFavorite(ctx, presetName) {
 }
 
 /**
- * 在伴侣内重命名或删除预设时，顺手同步迁移/清理 TT-Preset-Groups 的分组归属、收藏与排序，避免断链。
+ * 在伴侣内重命名或删除预设时，顺手同步迁移/清理 TT-Preset-Groups 与「嘎嘎资源分组」的分组归属、收藏与排序，避免断链。
  */
 export function syncTtPresetGroupsOnRenameOrDelete(ctx, oldName, newName = '') {
   const from = typeof oldName === 'string' ? oldName.trim() : '';
   const to = typeof newName === 'string' ? newName.trim() : '';
-  const bag = ctx?.extensionSettings?.[TT_PRESET_GROUPS_SLUG];
-  if (!from || !bag || typeof bag !== 'object') return false;
+  if (!from) return false;
 
   let touched = false;
-
-  if (bag.memberships && typeof bag.memberships === 'object' && from in bag.memberships) {
-    const ids = bag.memberships[from];
-    delete bag.memberships[from];
-    if (to) bag.memberships[to] = ids;
-    touched = true;
-  }
-
-  if (bag.manualOverrides && typeof bag.manualOverrides === 'object' && from in bag.manualOverrides) {
-    const val = bag.manualOverrides[from];
-    delete bag.manualOverrides[from];
-    if (to) bag.manualOverrides[to] = val;
-    touched = true;
-  }
-
-  for (const arrKey of ['favorites', 'newPresets', 'knownPresets']) {
-    if (Array.isArray(bag[arrKey]) && bag[arrKey].includes(from)) {
-      const next = [];
-      const seen = new Set();
-      for (const item of bag[arrKey]) {
-        const mapped = item === from ? to : item;
-        if (!mapped || seen.has(mapped)) continue;
-        seen.add(mapped);
-        next.push(mapped);
-      }
-      bag[arrKey] = next;
+  const bag = ctx?.extensionSettings?.[TT_PRESET_GROUPS_SLUG];
+  if (bag && typeof bag === 'object') {
+    if (bag.memberships && typeof bag.memberships === 'object' && from in bag.memberships) {
+      const ids = bag.memberships[from];
+      delete bag.memberships[from];
+      if (to) bag.memberships[to] = ids;
       touched = true;
+    }
+
+    if (bag.manualOverrides && typeof bag.manualOverrides === 'object' && from in bag.manualOverrides) {
+      const val = bag.manualOverrides[from];
+      delete bag.manualOverrides[from];
+      if (to) bag.manualOverrides[to] = val;
+      touched = true;
+    }
+
+    for (const arrKey of ['favorites', 'newPresets', 'knownPresets']) {
+      if (Array.isArray(bag[arrKey]) && bag[arrKey].includes(from)) {
+        const next = [];
+        const seen = new Set();
+        for (const item of bag[arrKey]) {
+          const mapped = item === from ? to : item;
+          if (!mapped || seen.has(mapped)) continue;
+          seen.add(mapped);
+          next.push(mapped);
+        }
+        bag[arrKey] = next;
+        touched = true;
+      }
+    }
+
+    if (bag.presetOrder && typeof bag.presetOrder === 'object') {
+      for (const [gid, arr] of Object.entries(bag.presetOrder)) {
+        if (!Array.isArray(arr) || !arr.includes(from)) continue;
+        const next = [];
+        const seen = new Set();
+        for (const item of arr) {
+          const mapped = item === from ? to : item;
+          if (!mapped || seen.has(mapped)) continue;
+          seen.add(mapped);
+          next.push(mapped);
+        }
+        bag.presetOrder[gid] = next;
+        touched = true;
+      }
     }
   }
 
-  if (bag.presetOrder && typeof bag.presetOrder === 'object') {
-    for (const [gid, arr] of Object.entries(bag.presetOrder)) {
-      if (!Array.isArray(arr) || !arr.includes(from)) continue;
-      const next = [];
-      const seen = new Set();
-      for (const item of arr) {
-        const mapped = item === from ? to : item;
-        if (!mapped || seen.has(mapped)) continue;
-        seen.add(mapped);
-        next.push(mapped);
+  // 同步迁移/清理「嘎嘎资源分组 (SillyTavern-SmartGroups)」中的 Chat Completion 预设归属
+  const srgBag =
+    ctx?.extensionSettings?.[SMART_RESOURCE_GROUPS_SLUG] ||
+    ctx?.extension_settings?.[SMART_RESOURCE_GROUPS_SLUG] ||
+    null;
+  const srgPresetRes =
+    srgBag?.resources && typeof srgBag.resources === 'object'
+      ? srgBag.resources['preset:openai']
+      : null;
+  if (srgPresetRes && typeof srgPresetRes === 'object') {
+    const normFrom = normalizeSmartGroupsName(from);
+    const normTo = normalizeSmartGroupsName(to);
+    for (const mapKey of ['assignments', 'manualAssignments']) {
+      const mapObj = srgPresetRes[mapKey];
+      if (!mapObj || typeof mapObj !== 'object' || Array.isArray(mapObj)) continue;
+      const matchedKey =
+        from in mapObj
+          ? from
+          : normFrom in mapObj
+            ? normFrom
+            : Object.keys(mapObj).find(k => normalizeSmartGroupsName(k) === normFrom) || '';
+      if (matchedKey) {
+        const val = mapObj[matchedKey];
+        delete mapObj[matchedKey];
+        if (normTo) {
+          mapObj[normTo] = val;
+        }
+        touched = true;
       }
-      bag.presetOrder[gid] = next;
-      touched = true;
+    }
+    if (touched) {
+      srgPresetRes.fingerprint = '';
     }
   }
 

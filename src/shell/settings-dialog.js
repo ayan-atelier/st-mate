@@ -16,19 +16,19 @@ import {
   isMoonNoteThemeName,
   listSavedMoonNoteThemes,
   removeSavedMoonNoteThemes,
-} from '../core/companion-kit.js?v=0.9.52';
-import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.52';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.52';
+} from '../core/companion-kit.js?v=0.9.53';
+import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.53';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.53';
 import {
   DEFAULT_RP_TOPBAR_RIGHT_ICONS,
   NATIVE_TOPBAR_DRAWER_ITEMS,
   RP_TOPBAR_ICON_ITEMS,
-} from '../core/schema.js?v=0.9.52';
-import { createVersionManager } from '../core/version-manager.js?v=0.9.52';
-import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.52';
-import { discoverOptionsMenuEntries } from './atmosphere.js?v=0.9.52';
-import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.52';
-import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.52';
+} from '../core/schema.js?v=0.9.53';
+import { createVersionManager } from '../core/version-manager.js?v=0.9.53';
+import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.53';
+import { discoverOptionsMenuEntries } from './atmosphere.js?v=0.9.53';
+import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.53';
+import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.53';
 
 const TABS = Object.freeze([
   { id: 'modules', icon: 'spark', label: '扩展功能' },
@@ -1861,6 +1861,16 @@ export function createSettingsDialog({
         },
       }),
       makeSwitchRow({
+        helpKey: 'composer_auto_expand',
+        icon: 'edit',
+        title: '有替笔时打字满宽展开',
+        desc: '检测到已启用「砚台 · 替笔」时，平时保持单行瘦身底栏，点进打字或填入草稿后自动展开为「上排满宽打字区 ＋ 下排图标行（发图图标排在替笔左侧）」；未装替笔时保持原版经典单行排法（若遇第三方绝对定位悬浮发送键主题也会自动避让）。',
+        checked: current.composerAutoExpand !== false,
+        onChange: val => {
+          updateStoreFromDialog({ composerAutoExpand: val });
+        },
+      }),
+      makeSwitchRow({
         helpKey: 'floor_actions_bottom',
         icon: 'more',
         title: '楼层底部操作与人话菜单',
@@ -2609,7 +2619,9 @@ export function createSettingsDialog({
         if (res.latest) {
           versionUi.notice = res.needsMainSwitch
             ? `当前停留在历史分支 ${res.currentBranchName}，可一键回到最新版 v${res.latest.version}。`
-            : `发现新版 v${res.latest.version}，可点击下方按钮更新。`;
+            : res.latest.catalogBehindRemote
+              ? '发现 main 主线新提交，可点击下方按钮更新到最新版。'
+              : `发现新版 v${res.latest.version}，可点击下方按钮更新。`;
         } else if (res.unavailableLatest) {
           versionUi.notice = '仓库已有更新版本，但需要较新版酒馆客户端支持。';
         } else {
@@ -2626,7 +2638,9 @@ export function createSettingsDialog({
     const updateBtn = el(
       'button',
       'stm-ver-btn is-primary',
-      checked?.latest ? `更新到 v${checked.latest.version}` : '更新到最新版',
+      checked?.latest && !checked.latest.catalogBehindRemote
+        ? `更新到 v${checked.latest.version}`
+        : '更新到最新版',
     );
     updateBtn.type = 'button';
     updateBtn.dataset.versionAction = 'update';
@@ -2667,12 +2681,16 @@ export function createSettingsDialog({
         el(
           'strong',
           'stm-ver-confirm-title',
-          isUpgrade ? `确认更新到最新版 v${target.version}？` : `确认回退到历史版本 v${target.version}？`,
+          isUpgrade
+            ? target.catalogBehindRemote
+              ? '确认更新到 main 主线最新版？'
+              : `确认更新到最新版 v${target.version}？`
+            : `确认回退到历史版本 v${target.version}？`,
         ),
         el(
           'p',
           'stm-ver-confirm-desc',
-          target.notes ||
+          (!target.catalogBehindRemote && target.notes) ||
             '切换前会自动保存当前伴侣设置快照；角色卡、世界书与聊天存档保持原样，完成后点击刷新即可生效。',
         ),
       );
@@ -2691,7 +2709,9 @@ export function createSettingsDialog({
       okBtn.addEventListener('click', async () => {
         versionUi.error = '';
         versionUi.notice = isUpgrade
-          ? `正在更新到 v${target.version}，请勿关闭页面…`
+          ? target.catalogBehindRemote
+            ? '正在更新到 main 主线最新版，请勿关闭页面…'
+            : `正在更新到 v${target.version}，请勿关闭页面…`
           : `正在回退到 v${target.version}，请勿关闭页面…`;
         render();
         try {

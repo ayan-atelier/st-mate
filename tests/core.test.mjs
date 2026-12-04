@@ -6885,7 +6885,7 @@ test('v0.8.0 settings overhaul: SillyTavern 伴侣权威命名 + 双卡顶栏选
     const diskExtensions = new Map([
       ['third-party/st-mate', { type: 'local', version: '0.8.0' }],
       ['third-party/yantai-bookshelf', { type: 'local', version: '1.5.5', isUpToDate: false }],
-      ['third-party/yantai-persona-studio', { type: 'local', version: '1.2.3', isUpToDate: true }],
+      ['third-party/yantai-persona-studio', { type: 'local', version: '1.2.5', isUpToDate: true }],
       ['third-party/yantai-echoes', { type: 'local', version: '1.0.4', isUpToDate: true }],
       ['third-party/yantai-memory', { type: 'local', version: '0.4.3', isUpToDate: true }],
     ]);
@@ -16107,7 +16107,7 @@ test('v0.9.38 diagnostics include TavernHelper scripts (global/preset/char, zero
   } = await import('../src/core/suite-guard.js');
 
   const personaSpec = COMPANION_PLUGINS.find(p => p.registryId === 'yantai-persona-studio');
-  assert.equal(personaSpec?.minVersion, '1.2.3', '砚台·人设馆自动同步水位线应升至 1.2.3');
+  assert.equal(personaSpec?.minVersion, '1.2.5', '砚台·人设馆自动同步水位线应升至 1.2.5');
 
   const ctx = {
     characterId: 0,
@@ -18773,4 +18773,300 @@ test('v0.9.49 features: 预设列表当前选中项置顶首行 + 角色档案�
     globalThis.document = prevDoc;
     globalThis.window = prevWin;
   }
+});
+
+test('底栏输入框「有替笔时打字自动满宽展开」（方案 A）：无替笔保持原单行、有替笔聚焦/有草稿展开满宽、失焦缓冲防点偏、发完收起且避让悬浮发送键主题', async () => {
+  const { createComposerExpand, hasFloatingSendButtons, hasGhostpenTrigger } = await import('../src/shell/composer-expand.js');
+  const { doc } = createMiniDomHarness();
+  const sendForm = doc.createElement('div');
+  sendForm.id = 'send_form';
+  const nonQR = doc.createElement('div');
+  nonQR.id = 'nonQRFormItems';
+  const leftSend = doc.createElement('div');
+  leftSend.id = 'leftSendForm';
+  const textarea = doc.createElement('textarea');
+  textarea.id = 'send_textarea';
+  textarea.value = '';
+  const rightSend = doc.createElement('div');
+  rightSend.id = 'rightSendForm';
+  const sendBut = doc.createElement('div');
+  sendBut.id = 'send_but';
+  rightSend.append(sendBut);
+  nonQR.append(leftSend, textarea, rightSend);
+  sendForm.append(nonQR);
+  doc.body.append(sendForm);
+
+  let sendButPos = 'static';
+  const scheduled = [];
+  const fakeRoot = {
+    document: doc,
+    getComputedStyle: el => ({ position: el === sendBut ? sendButPos : 'static' }),
+    setTimeout: fn => {
+      const id = scheduled.length + 1;
+      scheduled.push({ id, fn, cleared: false });
+      return id;
+    },
+    clearTimeout: id => {
+      const item = scheduled.find(t => t.id === id);
+      if (item) item.cleared = true;
+    },
+  };
+
+  const ctx = {
+    characterId: 0,
+    characters: [{ avatar: 'char.png', name: '宋仲庭' }],
+    extensionSettings: {},
+    saveSettingsDebounced() {},
+  };
+  const store = createSettingsStore({ getContext: () => ctx });
+  store.hydrate();
+
+  let expandChanges = 0;
+  const ctrl = createComposerExpand({
+    root: fakeRoot,
+    getContext: () => ctx,
+    store,
+    onExpandChange: () => {
+      expandChanges += 1;
+    },
+  });
+
+  // 0. 未安装替笔时：即便聚焦或打字也完全保持原版经典单行排法
+  ctrl.refresh();
+  assert.equal(hasGhostpenTrigger(doc, fakeRoot), false);
+  doc.activeElement = textarea;
+  textarea.value = '没有替笔时保持单行';
+  textarea.dispatchEvent({ type: 'focus' });
+  textarea.dispatchEvent({ type: 'input' });
+  assert.equal(nonQR.classList.contains('stm-composer-expanded'), false, '无替笔时不得切换双排，保持经典单行');
+  textarea.value = '';
+  doc.activeElement = doc.body;
+
+  // 挂载替笔按钮 #yt-gp-trigger
+  const gpBtn = doc.createElement('button');
+  gpBtn.id = 'yt-gp-trigger';
+  rightSend.prepend(gpBtn);
+  assert.equal(hasGhostpenTrigger(doc, fakeRoot), true);
+
+  // 1. 有替笔但平时空框未聚焦：不展开，保持纤薄单行
+  ctrl.refresh();
+  assert.equal(doc.body.classList.contains('stm-composer-auto-expand'), true);
+  assert.equal(nonQR.classList.contains('stm-composer-expanded'), false);
+  assert.equal(hasFloatingSendButtons(doc, fakeRoot), false);
+
+  // 2. 点击输入框聚焦：立刻展开为上文下键
+  doc.activeElement = textarea;
+  textarea.dispatchEvent({ type: 'focus' });
+  assert.equal(nonQR.classList.contains('stm-composer-expanded'), true);
+  assert.equal(expandChanges, 1);
+
+  // 3. 空框失焦（例如点替笔/发图）：缓冲期内保持展开不偏移按钮，缓冲结束后自动收回单行
+  doc.activeElement = doc.body;
+  textarea.dispatchEvent({ type: 'blur' });
+  assert.equal(nonQR.classList.contains('stm-composer-expanded'), true, 'blur 瞬间应保持展开防点偏');
+  const pendingTimer = scheduled.find(t => !t.cleared);
+  assert.ok(pendingTimer, '应登记失焦收起缓冲定时器');
+  pendingTimer.fn();
+  assert.equal(nonQR.classList.contains('stm-composer-expanded'), false, '缓冲结束且仍为空框时应自动收起');
+
+  // 4. 替笔程序写入草稿（手机端不强制 focus）：立即展开且失焦也保持满宽
+  textarea.value = '药味儿闻着挺提神的，没别的意思。淮安，明早真的能走吗？';
+  textarea.dispatchEvent({ type: 'input' });
+  assert.equal(nonQR.classList.contains('stm-composer-expanded'), true, '有草稿时即使未聚焦也应保持满宽展开');
+
+  // 5. 发送后输入框被清空且未聚焦：立即收起回纤薄单行
+  textarea.value = '';
+  textarea.dispatchEvent({ type: 'input' });
+  assert.equal(nonQR.classList.contains('stm-composer-expanded'), false, '发送清空后应立刻收回单行');
+
+  // 6. 第三方悬浮绝对定位发送键主题：自动检测避让不强行展开
+  sendButPos = 'absolute';
+  assert.equal(hasFloatingSendButtons(doc, fakeRoot), true);
+  textarea.value = '这是一段草稿';
+  textarea.dispatchEvent({ type: 'input' });
+  assert.equal(nonQR.classList.contains('stm-composer-expanded'), false, '遇到绝对定位发送键主题应自动避让');
+
+  // 7. 恢复普通主题后关闭设置开关：应彻底撤回状态与 body 类
+  sendButPos = 'static';
+  ctrl.refresh();
+  assert.equal(nonQR.classList.contains('stm-composer-expanded'), true);
+  store.update({ composerAutoExpand: false });
+  ctrl.refresh();
+  assert.equal(doc.body.classList.contains('stm-composer-auto-expand'), false);
+  assert.equal(nonQR.classList.contains('stm-composer-expanded'), false);
+
+  ctrl.destroy();
+});
+
+test('v0.9.53 嘎嘎资源分组 (SillyTavern-SmartGroups) 预设/世界书/美化全量适配 + versions.json 同步与滞后文案保护', async () => {
+  const {
+    readSmartGroupsPresetState,
+    readSmartGroupsThemeGroups,
+    readTtPresetGroupsState,
+    syncTtPresetGroupsOnRenameOrDelete,
+  } = await import('../src/modules/preset-backend.js');
+  const {
+    readExternalWorldbookLibraryGroups,
+    readSmartGroupsWorldbookGroups,
+  } = await import('../src/modules/char-world-backend.js');
+  const { parseReleaseCatalog, createVersionManager } = await import('../src/core/version-manager.js');
+
+  let savedCount = 0;
+  const ctx = {
+    extensionSettings: {
+      smart_resource_groups: {
+        schemaVersion: 2,
+        enabled: true,
+        enhancePresets: true,
+        enhanceThemes: true,
+        enhanceWorldInfo: true,
+        resources: {
+          'preset:openai': {
+            groups: [
+              { id: 'g-gu', name: '古风系列', auto: false },
+              { id: 'g-mod', name: '现代日常', auto: true },
+            ],
+            assignments: {
+              '书砚预设 v2': 'g-gu',
+              '白鹿古风': 'g-gu',
+              '都市漫游': 'g-mod',
+            },
+            manualAssignments: {
+              '书砚预设 v2': true,
+            },
+          },
+          'world-info': {
+            groups: [
+              { id: 'w-main', name: '主线世界观', auto: false },
+            ],
+            assignments: {
+              '大雍风物志': 'w-main',
+              '长街旧事': 'w-main',
+            },
+          },
+          themes: {
+            groups: [
+              { id: 't-ink', name: '文学纸感', auto: false },
+            ],
+            assignments: {
+              '观月札记 · 静夜 (WWW)': 't-ink',
+            },
+          },
+        },
+      },
+    },
+    saveSettingsDebounced() {
+      savedCount += 1;
+    },
+  };
+
+  // 1. 预设分组读取（包含未分类项、supportsFavorites: false）
+  const presetNames = ['书砚预设 v2', '白鹿古风', '都市漫游', '随手散装预设'];
+  const srgPreset = readSmartGroupsPresetState(ctx, presetNames);
+  assert.equal(srgPreset.available, true);
+  assert.equal(srgPreset.source, 'smartGroups');
+  assert.equal(srgPreset.sourceLabel, '嘎嘎资源分组');
+  assert.equal(srgPreset.supportsFavorites, false);
+  assert.equal(srgPreset.groups.length, 2);
+  assert.deepEqual(srgPreset.groups[0].members, ['书砚预设 v2', '白鹿古风']);
+  assert.deepEqual(srgPreset.groups[1].members, ['都市漫游']);
+  assert.deepEqual(srgPreset.uncategorized, ['随手散装预设']);
+
+  // 统一入口在未装 TT-Preset-Groups 时自动接管嘎嘎资源分组
+  const unifiedPreset = readTtPresetGroupsState(ctx, presetNames);
+  assert.equal(unifiedPreset.available, true);
+  assert.equal(unifiedPreset.source, 'smartGroups');
+  assert.equal(unifiedPreset.groups.length, 2);
+
+  // 重命名 & 删除同步回写嘎嘎资源分组
+  const renamed = syncTtPresetGroupsOnRenameOrDelete(ctx, '书砚预设 v2', '书砚预设 v3');
+  assert.equal(renamed, true);
+  assert.equal(ctx.extensionSettings.smart_resource_groups.resources['preset:openai'].assignments['书砚预设 v3'], 'g-gu');
+  assert.equal(ctx.extensionSettings.smart_resource_groups.resources['preset:openai'].manualAssignments['书砚预设 v3'], true);
+  assert.equal('书砚预设 v2' in ctx.extensionSettings.smart_resource_groups.resources['preset:openai'].assignments, false);
+  assert.ok(savedCount >= 1);
+
+  const deleted = syncTtPresetGroupsOnRenameOrDelete(ctx, '白鹿古风', '');
+  assert.equal(deleted, true);
+  assert.equal('白鹿古风' in ctx.extensionSettings.smart_resource_groups.resources['preset:openai'].assignments, false);
+
+  // 2. 世界书分组读取
+  const worldNames = ['大雍风物志', '长街旧事', '临时测试书'];
+  const srgWorld = readSmartGroupsWorldbookGroups({ getContext: () => ctx, worldNames });
+  assert.equal(srgWorld.available, true);
+  assert.equal(srgWorld.source, 'smartGroups');
+  assert.equal(srgWorld.sourceLabel, '嘎嘎资源分组');
+  assert.equal(srgWorld.groups.length, 2);
+  assert.deepEqual(srgWorld.groups[0].books, ['大雍风物志', '长街旧事']);
+  assert.deepEqual(srgWorld.groups[1].books, ['临时测试书']);
+
+  const extWorld = readExternalWorldbookLibraryGroups({ getContext: () => ctx, worldNames });
+  assert.equal(extWorld.available, true);
+  assert.equal(extWorld.source, 'smartGroups');
+
+  // 3. 美化主题分组读取
+  const themeGroups = readSmartGroupsThemeGroups(ctx, ['观月札记 · 静夜 (WWW)', '默认深色']);
+  assert.equal(themeGroups.available, true);
+  assert.equal(themeGroups.groups.length, 1);
+  assert.equal(themeGroups.groups[0].name, '文学纸感');
+  assert.deepEqual(themeGroups.groups[0].members, ['观月札记 · 静夜 (WWW)']);
+  assert.deepEqual(themeGroups.uncategorized, ['默认深色']);
+
+  // 4. versions.json 与 manifest.json 保持一致，且在远端清单滞后时正确标记 catalogBehindRemote 防止显示旧版本号
+  const { readFileSync } = await import('node:fs');
+  const manifest = JSON.parse(readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'));
+  const catalogRaw = JSON.parse(readFileSync(new URL('../versions.json', import.meta.url), 'utf8'));
+  const parsedCatalog = parseReleaseCatalog(catalogRaw);
+  assert.equal(parsedCatalog.latest, manifest.version, 'versions.json latest 必须与 manifest.json 版本一致');
+
+  const vm = createVersionManager({
+    getContext: () => ({ getRequestHeaders: () => ({}) }),
+    store: { get: () => ({}) },
+    moduleURL: 'http://127.0.0.1:8000/scripts/extensions/third-party/st-mate/src/core/version-manager.js',
+    apiRoot: 'http://127.0.0.1:8000/',
+    currentVersion: '0.9.50',
+    fetcher: async url => {
+      const href = String(url);
+      if (href.includes('/api/extensions/discover')) {
+        return { ok: true, status: 200, text: async () => JSON.stringify([{ name: 'third-party/st-mate', type: 'local' }]) };
+      }
+      if (href.includes('/api/extensions/version')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            remoteUrl: 'https://github.com/ayan-atelier/st-mate',
+            currentBranchName: 'main',
+            currentCommitHash: 'abc123',
+            isUpToDate: false,
+          }),
+        };
+      }
+      if (href.includes('/api/extensions/branches')) {
+        return { ok: true, status: 200, text: async () => JSON.stringify([]) };
+      }
+      if (href.includes('versions.json')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            schema: 1,
+            extension: 'st-mate',
+            latest: '0.9.45',
+            releases: [
+              { version: '0.9.45', branch: 'release-0.9.45', settings_schema: 1, minimum_client_version: '1.12.0', notes: 'old' },
+            ],
+          }),
+        };
+      }
+      if (href.endsWith('/version')) {
+        return { ok: true, status: 200, text: async () => JSON.stringify({ pkgVersion: '1.19.0' }) };
+      }
+      return { ok: false, status: 404, text: async () => '' };
+    },
+  });
+  const checkRes = await vm.check();
+  assert.equal(Boolean(checkRes.latest), true, '远端主线领先时仍允许更新');
+  assert.equal(checkRes.catalogBehindRemote, true, '远端清单版本落后于当前版本时必须标记 catalogBehindRemote');
+  assert.equal(checkRes.latest.catalogBehindRemote, true);
 });
