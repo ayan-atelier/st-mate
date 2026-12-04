@@ -7,13 +7,13 @@
  * 4. 零 Emoji、1.5px 纯色细线图标内嵌助手 UI（支持窄屏独立顺滑滚动、16px 输入框防缩放、Enter 发送与流中随时停止）。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.54';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.54';
-import { toastMessage } from '../shell/host-actions.js?v=0.9.54';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.55';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.55';
+import { toastMessage } from '../shell/host-actions.js?v=0.9.55';
 import {
   createAssistantSession,
   resolveAssistantRuntimeChannel,
-} from './assistant-core.js?v=0.9.54';
+} from './assistant-core.js?v=0.9.55';
 import {
   PROMPT_ROLE_OPTIONS,
   UNLOCKED_MAX_CONTEXT,
@@ -34,11 +34,14 @@ import {
   syncHostPromptManagerAndSettings,
   togglePromptEntryEnabled,
   updatePromptEntryFields,
-} from './preset-backend.js?v=0.9.54';
+} from './preset-backend.js?v=0.9.55';
 
 export const MAX_UNDO_STEPS = 10;
+export const MAX_PERSISTED_UNDO_STEPS = 5;
 export const MAX_PERSISTED_ASSISTANT_ROUNDS = 6;
 export const PRESET_ASSISTANT_STORAGE_KEY = 'stm_preset_assistant_cache_v1';
+export const PRESET_ASSISTANT_UNDO_STORAGE_KEY = 'stm_preset_assistant_undo_v1';
+const MAX_UNDO_STORAGE_CHARS = 1800000;
 export const DEFAULT_ENTRY_MAX_CHARS = 1800;
 export const FOCUSED_ENTRY_MAX_CHARS = 8000;
 export const MAX_FOCUSED_LONG_ENTRIES = 6;
@@ -1293,13 +1296,56 @@ export function validateAndPreviewPresetOperations(
 // ============================================================================
 
 /**
- * 创建预设修改多步撤回栈（默认最多保留 10 步完整预设快照）。
+ * 计算当前预设状态轻量指纹（用于检测应用助手方案后用户是否手动编辑过其他条目，
+ * 以便撤回时启用精准合并还原，避免误伤期间的手动修改）。
+ */
+function computePresetStateFingerprint(oai) {
+  if (!oai || typeof oai !== 'object') return '';
+  const prompts = Array.isArray(oai.prompts)
+    ? oai.prompts.map(p => ({
+        id: String(p?.identifier || ''),
+        n: String(p?.name || ''),
+        r: String(p?.role || ''),
+        c: String(p?.content || ''),
+        ip: Number(p?.injection_position) || 0,
+        idph: Number(p?.injection_depth) || 0,
+        io: Number(p?.injection_order) || 0,
+      }))
+    : [];
+  const order = Array.isArray(oai.prompt_order)
+    ? oai.prompt_order.map(b => ({
+        cid: String(b?.character_id ?? ''),
+        o: Array.isArray(b?.order)
+          ? b.order.map(x => `${x?.identifier || ''}:${x?.enabled ? 1 : 0}`)
+          : [],
+      }))
+    : [];
+  const params = {
+    ctx: oai.openai_max_context,
+    tok: oai.openai_max_tokens,
+    temp: oai.temp_openai,
+  };
+  const rx = Array.isArray(oai.extensions?.regex_scripts) ? oai.extensions.regex_scripts : [];
+  const raw = JSON.stringify({ prompts, order, params, rx });
+  let h1 = 2166136261;
+  let h2 = 5381;
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 16777619) >>> 0;
+    h2 = ((h2 << 5) + h2 + ch) >>> 0;
+  }
+  return `${raw.length}:${h1.toString(36)}:${h2.toString(36)}`;
+}
+
+/**
+ * 创建预设修改多步撤回栈（默认最多保留 10 步完整预设快照，支持导出/导入跨刷新持久化）。
  */
 export function createPresetUndoStack({ maxSteps = MAX_UNDO_STEPS } = {}) {
   const limit = clampInt(maxSteps, 1, 30, MAX_UNDO_STEPS);
   const stack = [];
 
-  function push(snapshot, { summary = '', turnId = '', uiMsgId = '' } = {}) {
+  function push(snapshot, { summary = '', turnId = '', uiMsgId = '', afterFingerprint = '', touchedMeta = null } = {}) {
     if (!snapshot?.payload || typeof snapshot.payload !== 'object') return false;
     stack.push({
       id: `undo_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
@@ -1309,8 +1355,31 @@ export function createPresetUndoStack({ maxSteps = MAX_UNDO_STEPS } = {}) {
       summary: String(summary || '').trim(),
       turnId: String(turnId || '').trim(),
       uiMsgId: String(uiMsgId || '').trim(),
+      afterFingerprint: String(afterFingerprint || ''),
+      touchedMeta: touchedMeta ? structuredClone(touchedMeta) : null,
       snapshot: structuredClone(snapshot),
     });
+    if (stack.length > limit) {
+      stack.splice(0, stack.length - limit);
+    }
+    return true;
+  }
+
+  function updateTopMeta({ afterFingerprint, touchedMeta } = {}) {
+    if (stack.length === 0) return false;
+    const top = stack[stack.length - 1];
+    if (typeof afterFingerprint === 'string') {
+      top.afterFingerprint = afterFingerprint;
+    }
+    if (touchedMeta !== undefined) {
+      top.touchedMeta = touchedMeta ? structuredClone(touchedMeta) : null;
+    }
+    return true;
+  }
+
+  function restoreRecord(record) {
+    if (!record?.snapshot?.payload || typeof record.snapshot.payload !== 'object') return false;
+    stack.push(structuredClone(record));
     if (stack.length > limit) {
       stack.splice(0, stack.length - limit);
     }
@@ -1329,11 +1398,42 @@ export function createPresetUndoStack({ maxSteps = MAX_UNDO_STEPS } = {}) {
     stack.length = 0;
   }
 
+  function exportRecords(maxCount = limit) {
+    const cap = clampInt(maxCount, 1, limit, limit);
+    return stack.slice(-cap).map(item => structuredClone(item));
+  }
+
+  function importRecords(rawRecords = []) {
+    stack.length = 0;
+    if (!Array.isArray(rawRecords)) return 0;
+    for (const rec of rawRecords.slice(-limit)) {
+      if (!rec || typeof rec !== 'object') continue;
+      if (!rec.snapshot?.payload || typeof rec.snapshot.payload !== 'object') continue;
+      stack.push({
+        id: String(rec.id || `undo_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`),
+        presetName: cleanPresetName(rec.presetName || rec.snapshot.presetName || ''),
+        isGuiPreset: Boolean(rec.isGuiPreset || rec.snapshot.isGuiPreset),
+        capturedAt: Number(rec.capturedAt) || Date.now(),
+        summary: String(rec.summary || '').trim(),
+        turnId: String(rec.turnId || '').trim(),
+        uiMsgId: String(rec.uiMsgId || '').trim(),
+        afterFingerprint: String(rec.afterFingerprint || ''),
+        touchedMeta: rec.touchedMeta && typeof rec.touchedMeta === 'object' ? structuredClone(rec.touchedMeta) : null,
+        snapshot: structuredClone(rec.snapshot),
+      });
+    }
+    return stack.length;
+  }
+
   return {
     push,
+    updateTopMeta,
+    restoreRecord,
     peek,
     pop,
     clear,
+    exportRecords,
+    importRecords,
     size: () => stack.length,
     list: () => stack.map(item => ({ ...item, snapshot: undefined })),
   };
@@ -1509,7 +1609,10 @@ export async function applySelectedPresetOperations({
   let appliedCount = 0;
   let structuralChange = false;
   let touchedRegex = false;
+  let hasMove = false;
   const createdIds = [];
+  const touchedPromptIds = new Set();
+  const touchedParamOaiKeys = new Set();
 
   for (const item of chosen) {
     const op = item.normalizedOp;
@@ -1546,24 +1649,36 @@ export async function applySelectedPresetOperations({
         const toggled = togglePromptEntryEnabled(oai, op.identifier, op.enabled, { promptManager });
         if (toggled !== null) changed = true;
       }
-      if (changed) appliedCount += 1;
+      if (changed) {
+        touchedPromptIds.add(op.identifier);
+        appliedCount += 1;
+      }
     } else if (op.type === 'toggle_entry') {
       const res = togglePromptEntryEnabled(oai, op.identifier, op.enabled, { promptManager });
-      if (res !== null) appliedCount += 1;
+      if (res !== null) {
+        touchedPromptIds.add(op.identifier);
+        appliedCount += 1;
+      }
     } else if (op.type === 'move_entry') {
       const bucket = resolveActivePromptOrderBucket(oai, { promptManager, ensureIfMissing: true });
       const toIdx = computeTargetIndexForMove(bucket, op.identifier, op.placement);
       if (toIdx >= 0 && movePromptEntryOrder(oai, op.identifier, toIdx, { promptManager })) {
+        touchedPromptIds.add(op.identifier);
+        hasMove = true;
         appliedCount += 1;
       }
     } else if (op.type === 'delete_entry') {
       const res = deleteCustomPromptEntry(oai, op.identifier);
       if (res.ok) {
+        touchedPromptIds.add(op.identifier);
         appliedCount += 1;
         structuralChange = true;
       }
     } else if (op.type === 'update_params') {
       applyGenerationParams(op.paramPatch, { getContext, doc });
+      if (op.paramPatch?.maxContext !== undefined) touchedParamOaiKeys.add('openai_max_context');
+      if (op.paramPatch?.maxTokens !== undefined) touchedParamOaiKeys.add('openai_max_tokens');
+      if (op.paramPatch?.temperature !== undefined) touchedParamOaiKeys.add('temp_openai');
       appliedCount += 1;
     } else if (op.type === 'upsert_regex' && op.script) {
       if (!oai.extensions || typeof oai.extensions !== 'object' || Array.isArray(oai.extensions)) {
@@ -1596,7 +1711,7 @@ export async function applySelectedPresetOperations({
     return { ok: false, appliedCount: 0, message: '所选目标状态已变化，未产生实际改动' };
   }
 
-  // 3. 同步宿主原生 promptManager 并自动落盘写回预设 .json
+  // 3. 同步宿主原生 promptManager 并真正等待落盘写回预设 .json（杜绝「已应用」假生效）
   await syncHostPromptManagerAndSettings({
     getContext,
     promptManager,
@@ -1606,21 +1721,78 @@ export async function applySelectedPresetOperations({
     doc,
   });
 
-  if (autoSaver && typeof autoSaver.schedule === 'function') {
-    autoSaver.schedule();
-  } else if (persistImmediately && beforeSnapshot.presetName && !beforeSnapshot.isGuiPreset) {
-    const afterSnap = captureCurrentPresetSnapshot({ getContext, openAiModule, doc });
-    await saveHostPreset(afterSnap.presetName, afterSnap.payload, {
+  const isGui = Boolean(beforeSnapshot.isGuiPreset || !beforeSnapshot.presetName);
+  let persistFailed = false;
+  let persistErrMsg = '';
+  if (!isGui) {
+    if (autoSaver && typeof autoSaver.schedule === 'function') {
+      const scheduled = autoSaver.schedule();
+      if (scheduled !== false && typeof autoSaver.flush === 'function') {
+        try {
+          const flushRes = await autoSaver.flush();
+          if (flushRes === false) {
+            persistFailed = true;
+          }
+        } catch (err) {
+          persistFailed = true;
+          persistErrMsg = err?.message || '';
+        }
+      }
+    } else if (persistImmediately && beforeSnapshot.presetName) {
+      try {
+        const afterSnap = captureCurrentPresetSnapshot({ getContext, openAiModule, doc });
+        const saved = await saveHostPreset(afterSnap.presetName, afterSnap.payload, {
+          getContext,
+          openAiModule,
+          fetchImpl,
+          updateDropdown: false,
+          selectSaved: false,
+          doc,
+        });
+        if (saved && saved.ok === false) {
+          persistFailed = true;
+        }
+      } catch (err) {
+        persistFailed = true;
+        persistErrMsg = err?.message || '';
+      }
+    }
+  }
+
+  if (persistFailed) {
+    // 落盘失败时立即回滚内存并弹出快照，确保内存与磁盘一致，绝不伪造「已应用」假象
+    await applyPresetSnapshotToHost(beforeSnapshot, {
       getContext,
+      persistToFile: false,
       openAiModule,
       fetchImpl,
-      updateDropdown: false,
-      selectSaved: false,
       doc,
+    });
+    undoStack?.pop?.();
+    return {
+      ok: false,
+      appliedCount: 0,
+      reason: 'persist_failed',
+      message: persistErrMsg
+        ? `预设落盘保存失败（${persistErrMsg}），已自动还原避免假生效`
+        : '预设落盘保存失败，请检查酒馆后端连接后重试',
+    };
+  }
+
+  // 落盘确认完成后记录本步的修改指纹与影响范围，供后续撤回精准还原（避免误伤期间手动修改）
+  if (undoStack && typeof undoStack.updateTopMeta === 'function') {
+    undoStack.updateTopMeta({
+      afterFingerprint: computePresetStateFingerprint(oai),
+      touchedMeta: {
+        createdIds: [...createdIds],
+        touchedPromptIds: [...touchedPromptIds],
+        hasMove,
+        touchedParamOaiKeys: [...touchedParamOaiKeys],
+        touchedRegex,
+      },
     });
   }
 
-  const isGui = Boolean(beforeSnapshot.isGuiPreset || !beforeSnapshot.presetName);
   if (touchedRegex) {
     await syncHostPresetRegexRuntime(ctx, beforeSnapshot.presetName || '', {
       isGuiPreset: isGui,
@@ -1637,8 +1809,147 @@ export async function applySelectedPresetOperations({
     undoAvailableSteps: undoStack?.size?.() ?? 0,
     message: isGui
       ? `已内存应用 ${appliedCount} 项修改（默认预设刷新会丢失，建议另存为新预设）`
-      : `已应用 ${appliedCount} 项预设修改`,
+      : `已应用并保存 ${appliedCount} 项预设修改`,
   };
+}
+
+/**
+ * 精准合并撤回：当玩家在应用助手方案之后又手动编辑过其他条目时，
+ * 仅把本步助手改动过的条目/参数/正则退回修改前状态，完整保留玩家期间的手动修改。
+ */
+async function applySurgicalUndoToHost(
+  beforeSnapshot,
+  touchedMeta,
+  {
+    getContext,
+    persistToFile = true,
+    openAiModule = null,
+    fetchImpl = globalThis.fetch,
+    doc = globalThis.document,
+  } = {},
+) {
+  const ctx = getContext?.();
+  const oai = ctx?.chatCompletionSettings;
+  if (!oai || typeof oai !== 'object' || !beforeSnapshot?.payload) {
+    return { ok: false, reason: 'invalid_state' };
+  }
+
+  const beforePayload = beforeSnapshot.payload;
+  const createdSet = new Set(Array.isArray(touchedMeta?.createdIds) ? touchedMeta.createdIds : []);
+  const touchedIds = Array.isArray(touchedMeta?.touchedPromptIds) ? touchedMeta.touchedPromptIds : [];
+  const paramKeys = Array.isArray(touchedMeta?.touchedParamOaiKeys) ? touchedMeta.touchedParamOaiKeys : [];
+  const touchedRegex = Boolean(touchedMeta?.touchedRegex);
+
+  if (!Array.isArray(oai.prompts)) oai.prompts = [];
+  if (!Array.isArray(oai.prompt_order)) oai.prompt_order = [];
+
+  let structuralChange = false;
+
+  // 1. 移除本步新增的条目
+  if (createdSet.size > 0) {
+    oai.prompts = oai.prompts.filter(p => !(p && createdSet.has(p.identifier)));
+    for (const b of oai.prompt_order) {
+      if (b && Array.isArray(b.order)) {
+        b.order = b.order.filter(item => !(item && createdSet.has(item.identifier)));
+      }
+    }
+    structuralChange = true;
+  }
+
+  // 2. 还原被本步修改 / 开关 / 删除的原条目（不影响其他未触碰条目）
+  const liveBucket = resolveActivePromptOrderBucket(oai, { ensureIfMissing: true });
+  const beforePrompts = Array.isArray(beforePayload.prompts) ? beforePayload.prompts : [];
+  const beforeOrders = Array.isArray(beforePayload.prompt_order) ? beforePayload.prompt_order : [];
+  const liveCharId = liveBucket?.character_id;
+  const beforeBucket =
+    beforeOrders.find(b => b && String(b.character_id) === String(liveCharId)) ||
+    beforeOrders.find(b => b && String(b.character_id) === '100001') ||
+    beforeOrders.find(b => b && String(b.character_id) === '100000') ||
+    beforeOrders[0] ||
+    null;
+
+  for (const id of touchedIds) {
+    if (!id || createdSet.has(id)) continue;
+    const prevPrompt = beforePrompts.find(p => p && p.identifier === id);
+    if (prevPrompt) {
+      const liveIdx = oai.prompts.findIndex(p => p && p.identifier === id);
+      if (liveIdx >= 0) {
+        oai.prompts[liveIdx] = structuredClone(prevPrompt);
+      } else {
+        oai.prompts.push(structuredClone(prevPrompt));
+        structuralChange = true;
+      }
+    }
+
+    if (liveBucket && Array.isArray(liveBucket.order) && Array.isArray(beforeBucket?.order)) {
+      const prevOrderIdx = beforeBucket.order.findIndex(item => item && item.identifier === id);
+      const prevOrderRef = prevOrderIdx >= 0 ? beforeBucket.order[prevOrderIdx] : null;
+      if (prevOrderRef) {
+        const liveRef = liveBucket.order.find(item => item && item.identifier === id);
+        if (liveRef) {
+          liveRef.enabled = Boolean(prevOrderRef.enabled);
+        } else {
+          const insertAt = Math.max(0, Math.min(prevOrderIdx, liveBucket.order.length));
+          liveBucket.order.splice(insertAt, 0, {
+            identifier: id,
+            enabled: Boolean(prevOrderRef.enabled),
+          });
+          structuralChange = true;
+        }
+      }
+    }
+  }
+
+  // 3. 还原被本步修改的核心生成参数
+  if (paramKeys.length > 0) {
+    const paramPatch = {};
+    if (paramKeys.includes('openai_max_context') && beforePayload.openai_max_context !== undefined) {
+      paramPatch.maxContext = beforePayload.openai_max_context;
+    }
+    if (paramKeys.includes('openai_max_tokens') && beforePayload.openai_max_tokens !== undefined) {
+      paramPatch.maxTokens = beforePayload.openai_max_tokens;
+    }
+    if (paramKeys.includes('temp_openai') && beforePayload.temperature !== undefined) {
+      paramPatch.temperature = beforePayload.temperature;
+    }
+    if (Object.keys(paramPatch).length > 0) {
+      applyGenerationParams(paramPatch, { getContext, doc });
+    }
+  }
+
+  // 4. 还原被本步触碰的预设正则
+  if (touchedRegex) {
+    if (!oai.extensions || typeof oai.extensions !== 'object' || Array.isArray(oai.extensions)) {
+      oai.extensions = {};
+    }
+    if (Array.isArray(beforePayload.extensions?.regex_scripts)) {
+      oai.extensions.regex_scripts = structuredClone(beforePayload.extensions.regex_scripts);
+    } else {
+      delete oai.extensions.regex_scripts;
+    }
+  }
+
+  await syncHostPromptManagerAndSettings({
+    getContext,
+    openAiModule,
+    immediateRender: true,
+    structuralChange,
+    doc,
+  });
+
+  if (persistToFile && beforeSnapshot.presetName) {
+    const mergedSnap = captureCurrentPresetSnapshot({ getContext, openAiModule, doc });
+    await saveHostPreset(beforeSnapshot.presetName, mergedSnap.payload, {
+      getContext,
+      openAiModule,
+      fetchImpl,
+      updateDropdown: false,
+      selectSaved: false,
+      doc,
+    });
+  }
+
+  return { ok: true, presetName: beforeSnapshot.presetName || '', surgicalMerge: true };
 }
 
 /**
@@ -1706,22 +2017,58 @@ export async function undoLastPresetOperation({
   }
 
   const popped = undoStack.pop();
-  const prevRegexJson = JSON.stringify(
-    getContext?.()?.chatCompletionSettings?.extensions?.regex_scripts || [],
-  );
+  const liveOai = getContext?.()?.chatCompletionSettings;
+  const prevRegexJson = JSON.stringify(liveOai?.extensions?.regex_scripts || []);
   const nextRegexJson = JSON.stringify(popped.snapshot?.payload?.extensions?.regex_scripts || []);
-  const res = await applyPresetSnapshotToHost(popped.snapshot, {
-    getContext,
-    persistToFile: Boolean(popped.presetName && !popped.isGuiPreset),
-    openAiModule,
-    fetchImpl,
-    doc,
-  });
 
-  if (!res.ok) {
+  // 检测自应用该步后用户是否手动编辑过预设：若有手动改动且本步无顺序大搬家，启用精准合并撤回以保护手动修改！
+  const liveFingerprint = computePresetStateFingerprint(liveOai);
+  const canSurgicalUndo = Boolean(
+    popped.afterFingerprint &&
+      liveFingerprint &&
+      liveFingerprint !== popped.afterFingerprint &&
+      popped.touchedMeta &&
+      !popped.touchedMeta.hasMove,
+  );
+
+  let res = null;
+  let surgicalMerge = false;
+  try {
+    if (canSurgicalUndo) {
+      res = await applySurgicalUndoToHost(popped.snapshot, popped.touchedMeta, {
+        getContext,
+        persistToFile: Boolean(popped.presetName && !popped.isGuiPreset),
+        openAiModule,
+        fetchImpl,
+        doc,
+      });
+      surgicalMerge = Boolean(res?.surgicalMerge);
+    } else {
+      res = await applyPresetSnapshotToHost(popped.snapshot, {
+        getContext,
+        persistToFile: Boolean(popped.presetName && !popped.isGuiPreset),
+        openAiModule,
+        fetchImpl,
+        doc,
+      });
+    }
+  } catch (err) {
+    undoStack?.restoreRecord?.(popped);
     return {
       ok: false,
-      reason: res.reason || 'restore_failed',
+      reason: 'persist_failed',
+      remainingSteps: undoStack.size(),
+      message: err?.message
+        ? `撤回写回预设失败（${err.message}），记录已保留可重试`
+        : '撤回写回预设文件失败，请检查后端连接后重试',
+    };
+  }
+
+  if (!res?.ok) {
+    undoStack?.restoreRecord?.(popped);
+    return {
+      ok: false,
+      reason: res?.reason || 'restore_failed',
       remainingSteps: undoStack.size(),
       message: '还原预设快照失败',
     };
@@ -1735,17 +2082,22 @@ export async function undoLastPresetOperation({
   }
 
   const targetTitle = popped.presetName || '默认预设';
+  const remaining = undoStack.size();
+  const remainHint = remaining > 0 ? ` · 还可退 ${remaining} 步` : '';
   return {
     ok: true,
     presetName: targetTitle,
     isGuiPreset: Boolean(popped.isGuiPreset || !popped.presetName),
     switchedPreset,
-    remainingSteps: undoStack.size(),
+    surgicalMerge,
+    remainingSteps: remaining,
     undoneTurnId: popped.turnId || '',
     undoneUiMsgId: popped.uiMsgId || '',
-    message: switchedPreset
-      ? `已切回「${targetTitle}」并撤回上一步修改`
-      : `已撤回上一步修改（${targetTitle}）`,
+    message: surgicalMerge
+      ? `已精准撤回最近 1 步助手修改（${targetTitle}${remainHint}），期间手动改动的其他条目已保留`
+      : switchedPreset
+        ? `已切回「${targetTitle}」并撤回最近 1 步修改${remainHint}`
+        : `已撤回最近 1 步修改（${targetTitle}${remainHint}）`,
   };
 }
 
@@ -1886,7 +2238,55 @@ export function createPresetAssistantPanel({
   let uiMessages = [];
   let draftInput = '';
   let confirmClear = false;
+  let applyBusy = false;
+  let undoBusy = false;
   let destroyed = false;
+
+  function persistUndoStack() {
+    if (!backingStorage || typeof backingStorage.setItem !== 'function') return;
+    try {
+      const records = undoStack.exportRecords(MAX_PERSISTED_UNDO_STEPS);
+      if (records.length === 0) {
+        backingStorage.removeItem?.(PRESET_ASSISTANT_UNDO_STORAGE_KEY);
+        return;
+      }
+      // 配额自适应裁剪：超大预设时从最老快照开始逐条裁减，保障最近步数稳妥落盘且绝不挤压聊天缓存
+      let candidate = records;
+      while (candidate.length > 0) {
+        const serialized = JSON.stringify({
+          version: 1,
+          updatedAt: Date.now(),
+          records: candidate,
+        });
+        if (serialized.length <= MAX_UNDO_STORAGE_CHARS) {
+          try {
+            backingStorage.setItem(PRESET_ASSISTANT_UNDO_STORAGE_KEY, serialized);
+            return;
+          } catch {
+            // QuotaExceededError：裁去最早一步后继续尝试
+          }
+        }
+        candidate = candidate.slice(1);
+      }
+      backingStorage.removeItem?.(PRESET_ASSISTANT_UNDO_STORAGE_KEY);
+    } catch {
+      // 存储不可用时保留内存栈
+    }
+  }
+
+  function hydrateUndoStack() {
+    if (!backingStorage || typeof backingStorage.getItem !== 'function') return;
+    try {
+      const raw = backingStorage.getItem(PRESET_ASSISTANT_UNDO_STORAGE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (parsed && Array.isArray(parsed.records)) {
+        undoStack.importRecords(parsed.records);
+      }
+    } catch {
+      // 损坏缓存静默忽略
+    }
+  }
 
   function persistState() {
     if (!backingStorage || typeof backingStorage.setItem !== 'function') return;
@@ -1944,6 +2344,7 @@ export function createPresetAssistantPanel({
   }
 
   hydratePersistedState();
+  hydrateUndoStack();
 
   let rootEl = null;
   let channelBadgeBtn = null;
@@ -1986,18 +2387,27 @@ export function createPresetAssistantPanel({
 
     if (undoBtn) {
       const steps = undoStack.size();
-      const busy = session.isBusy();
+      const busy = session.isBusy() || undoBusy || applyBusy;
       undoBtn.disabled = steps === 0 || busy;
-      undoBtn.className = `stm-ast-undo-btn${steps > 0 ? ' is-ready' : ''}`;
+      undoBtn.className = `stm-ast-undo-btn${steps > 0 && !busy ? ' is-ready' : ''}`;
       undoBtn.replaceChildren(
         createIconNode(doc, 'undo', 'stm-inline-svg'),
-        el('span', '', steps > 0 ? `撤回修改 (可退 ${steps} 步)` : '撤回修改 (0)'),
+        el(
+          'span',
+          '',
+          undoBusy
+            ? '正在撤回…'
+            : steps > 0
+              ? `撤回上一步 (可退 ${steps} 步)`
+              : '撤回修改 (0)',
+        ),
       );
       const topSnap = undoStack.peek();
+      const stepDetail = topSnap?.summary ? `：${topSnap.summary.slice(0, 48)}` : '';
       undoBtn.title =
         steps > 0
-          ? `撤回最近一次修改${topSnap?.presetName ? `（所属预设：${topSnap.presetName}）` : ''}`
-          : '应用助手修改前会自动拍下快照，随时可在此一键悔棋还原';
+          ? `仅撤回最近 1 步修改（${topSnap?.presetName || '当前预设'}${stepDetail}），不会一次清空更早步骤`
+          : '应用助手修改前会自动拍下快照并持久化保存，刷新重进酒馆后仍可逐步悔棋';
     }
 
     if (clearBtn) {
@@ -2253,28 +2663,38 @@ export function createPresetAssistantPanel({
       } else {
         const applyBtn = el('button', 'stm-ast-apply-btn');
         applyBtn.type = 'button';
-        applyBtn.disabled = selectedCount === 0 || session.isBusy();
+        applyBtn.disabled = selectedCount === 0 || session.isBusy() || applyBusy || undoBusy;
         applyBtn.append(
           createIconNode(doc, 'check', 'stm-inline-svg'),
-          el('span', '', `应用已勾选修改 (${selectedCount} 项)`),
+          el('span', '', applyBusy ? '正在应用并保存…' : `应用已勾选修改 (${selectedCount} 项)`),
         );
         applyBtn.addEventListener('click', async () => {
-          if (msg.applied || selectedCount === 0) return;
+          if (msg.applied || selectedCount === 0 || applyBusy || undoBusy) return;
+          applyBusy = true;
           applyBtn.disabled = true;
-          const res = await applySelectedPresetOperations({
-            previewItems: plan.items,
-            selectedOpIds: msg.selectedIds,
-            targetPresetName: msg.targetPresetName || '',
-            targetIsGuiPreset: Boolean(msg.targetIsGuiPreset),
-            turnId: msg.turnId || '',
-            uiMsgId: msg.id || '',
-            undoStack,
-            getContext,
-            autoSaver,
-          });
+          syncToolbarStatus();
+          let res = null;
+          try {
+            res = await applySelectedPresetOperations({
+              previewItems: plan.items,
+              selectedOpIds: msg.selectedIds,
+              targetPresetName: msg.targetPresetName || '',
+              targetIsGuiPreset: Boolean(msg.targetIsGuiPreset),
+              turnId: msg.turnId || '',
+              uiMsgId: msg.id || '',
+              undoStack,
+              getContext,
+              autoSaver,
+              persistImmediately: !autoSaver,
+            });
+          } finally {
+            applyBusy = false;
+          }
+          if (destroyed) return;
 
-          if (!res.ok) {
-            toastMessage(res.message, 'warning');
+          if (!res?.ok) {
+            toastMessage(res?.message || '应用预设修改失败', 'warning');
+            syncToolbarStatus();
             renderLogOnly({ stickBottom: false });
             return;
           }
@@ -2286,10 +2706,11 @@ export function createPresetAssistantPanel({
             session.markTurnApplied(msg.turnId, `用户已采纳并应用 ${res.appliedCount} 项修改`);
           }
           persistState();
+          persistUndoStack();
           toastMessage(
             res.isGuiPreset
               ? res.message
-              : `${res.message}（可随时点击「撤回修改」悔棋）`,
+              : `${res.message}（刷新重进后仍可点「撤回上一步」悔棋）`,
             res.isGuiPreset ? 'info' : 'success',
           );
           syncToolbarStatus();
@@ -2487,15 +2908,22 @@ export function createPresetAssistantPanel({
   }
 
   async function handleUndoClick() {
-    if (session.isBusy() || undoStack.size() === 0) return;
-    const res = await undoLastPresetOperation({
-      undoStack,
-      getContext,
-      autoSaver,
-    });
+    if (session.isBusy() || undoBusy || applyBusy || undoStack.size() === 0) return;
+    undoBusy = true;
+    syncToolbarStatus();
+    let res = null;
+    try {
+      res = await undoLastPresetOperation({
+        undoStack,
+        getContext,
+        autoSaver,
+      });
+    } finally {
+      undoBusy = false;
+    }
     if (destroyed) return;
 
-    if (res.ok) {
+    if (res?.ok) {
       if (res.undoneUiMsgId) {
         const hitMsg = uiMessages.find(m => m && m.id === res.undoneUiMsgId);
         if (hitMsg) {
@@ -2507,12 +2935,13 @@ export function createPresetAssistantPanel({
         session.markTurnApplied(res.undoneTurnId, '用户已撤回本轮修改');
       }
       persistState();
+      persistUndoStack();
       renderLogOnly({ stickBottom: false });
     }
 
-    toastMessage(res.message, res.ok ? 'success' : 'warning');
+    toastMessage(res?.message || '撤回失败', res?.ok ? 'success' : 'warning');
     syncToolbarStatus();
-    if (res.ok) {
+    if (res?.ok) {
       onAppliedOrUndone?.({ type: 'undo', result: res });
     }
   }

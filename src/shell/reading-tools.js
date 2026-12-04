@@ -5,8 +5,8 @@
  * 2. 自动滚动从顶栏「Aa → 其它」一键触发，仅在运行时于屏幕右下角浮出单颗极简半透明药丸（暂停/调速/关闭），触屏/滚轮/切后台/到底自动暂停，绝不抢手。
  */
 
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.54';
-import { closeAllNativeDrawers, toastMessage } from './host-actions.js?v=0.9.54';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.55';
+import { closeAllNativeDrawers, toastMessage } from './host-actions.js?v=0.9.55';
 
 export const AUTOSCROLL_SPEEDS = Object.freeze([
   { id: 'slow', label: '慢', pxPerSec: 28 },

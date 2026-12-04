@@ -19365,3 +19365,332 @@ test('v0.9.54: Horae 等第三方顶栏抽屉透传适配、原生与设置原�
     globalThis.fetch = prevFetch;
   }
 });
+
+test('v0.9.55: 预设伴侣助手实盘落盘防假生效、精准合并撤回护手动改动、防连点锁与跨刷新持久化撤回栈', async () => {
+  const {
+    PRESET_ASSISTANT_UNDO_STORAGE_KEY,
+    createPresetAssistantPanel,
+  } = await import('../src/modules/preset-assistant.js');
+
+  const { doc, win } = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevFetch = globalThis.fetch;
+  globalThis.document = doc;
+  globalThis.window = win;
+
+  try {
+    const presetSel = doc.getElementById('settings_preset_openai');
+    if (presetSel?.options?.[0]) {
+      presetSel.options[0].textContent = '测试主力预设';
+    }
+    const diskPresets = {
+      测试主力预设: {
+        temperature: 1.0,
+        openai_max_context: 32768,
+        openai_max_tokens: 4096,
+        prompts: [
+          { identifier: 'main', name: 'Main Prompt', role: 'system', system_prompt: true, marker: false, content: '原始Main' },
+          { identifier: 'custom_keep', name: '自留文风', role: 'system', system_prompt: false, marker: false, content: '原始文风' },
+        ],
+        prompt_order: [
+          {
+            character_id: 100001,
+            order: [
+              { identifier: 'main', enabled: true },
+              { identifier: 'custom_keep', enabled: true },
+            ],
+          },
+        ],
+      },
+    };
+
+    const mockOai = {
+      preset_settings_openai: '测试主力预设',
+      chat_completion_source: 'custom',
+      custom_url: 'https://example.test/v1',
+      custom_model: 'gpt-4o',
+      temp_openai: 1.0,
+      openai_max_context: 32768,
+      openai_max_tokens: 4096,
+      prompts: structuredClone(diskPresets.测试主力预设.prompts),
+      prompt_order: structuredClone(diskPresets.测试主力预设.prompt_order),
+    };
+
+    let failSaveOnce = false;
+    let saveDelayMs = 0;
+    let saveCallCount = 0;
+
+    const mockFetch = async (url, init = {}) => {
+      const href = String(url || '');
+      if (href.includes('/api/presets/save')) {
+        saveCallCount += 1;
+        if (saveDelayMs > 0) {
+          await new Promise(r => setTimeout(r, saveDelayMs));
+        }
+        if (failSaveOnce) {
+          failSaveOnce = false;
+          return { ok: false, status: 500, json: async () => ({ error: 'disk full' }) };
+        }
+        const body = JSON.parse(init.body || '{}');
+        diskPresets[body.name] = structuredClone(body.preset);
+        return { ok: true, status: 200, json: async () => ({ name: body.name }) };
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    };
+    globalThis.fetch = mockFetch;
+
+    const pm = {
+      apiId: 'openai',
+      getSelectedPresetName: () => mockOai.preset_settings_openai,
+      getPresetSettings: name => diskPresets[name] || null,
+      findPreset: name => (diskPresets[name] ? '0' : undefined),
+      selectPreset: async () => {},
+    };
+
+    const ctx = {
+      chatCompletionSettings: mockOai,
+      getPresetManager: () => pm,
+      getRequestHeaders: () => ({ 'Content-Type': 'application/json' }),
+      saveSettingsDebounced() {},
+      extensionSettings: {
+        st_mate: {
+          shellEnabled: true,
+          api: {
+            activeStationId: 'st1',
+            stations: [
+              { id: 'st1', name: '测试站', source: 'custom', endpoint: 'https://example.test/v1', model: 'gpt-4o', secretKey: 'api_key_custom' },
+            ],
+          },
+        },
+      },
+    };
+
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+
+    const autoSaver = createPresetAutoSaver({
+      debounceMs: 300,
+      captureSnapshot: () => captureCurrentPresetSnapshot({ getContext: () => ctx, doc }),
+      persistSnapshot: async (targetName, payload) =>
+        saveHostPreset(targetName, payload, {
+          getContext: () => ctx,
+          fetchImpl: mockFetch,
+          updateDropdown: false,
+          selectSaved: false,
+          doc,
+        }),
+    });
+
+    // 1. 落盘失败时绝不假生效：自动回滚内存并弹出快照
+    const stack1 = createPresetUndoStack();
+    const failPlan = validateAndPreviewPresetOperations(
+      [{ type: 'update_entry', identifier: 'main', content: '不应假生效的Main' }],
+      mockOai,
+    );
+    failSaveOnce = true;
+    const failRes = await applySelectedPresetOperations({
+      previewItems: failPlan.items,
+      undoStack: stack1,
+      getContext: () => ctx,
+      autoSaver,
+      fetchImpl: mockFetch,
+      doc,
+    });
+    assert.equal(failRes.ok, false, '后端写盘失败时必须明确返回失败而非假成功');
+    assert.equal(failRes.reason, 'persist_failed');
+    assert.equal(stack1.size(), 0, '失败回滚后不残留空撤回步数');
+    assert.equal(
+      readOrderedPromptEntries(mockOai).entries[0].content,
+      '原始Main',
+      '落盘失败自动回滚内存，保持内存与磁盘一致',
+    );
+
+    // 2. 正常应用时自动 flush 写盘完成（不等 300ms 防抖），磁盘立即可见最新内容
+    const okPlan1 = validateAndPreviewPresetOperations(
+      [
+        { type: 'update_entry', identifier: 'main', content: '助手第1步Main' },
+        { type: 'add_entry', name: '助手新增防抢话', content: '禁止替user发言', enabled: true },
+      ],
+      mockOai,
+    );
+    const okRes1 = await applySelectedPresetOperations({
+      previewItems: okPlan1.items,
+      undoStack: stack1,
+      getContext: () => ctx,
+      autoSaver,
+      fetchImpl: mockFetch,
+      doc,
+    });
+    assert.equal(okRes1.ok, true);
+    assert.equal(
+      diskPresets.测试主力预设.prompts.find(p => p.identifier === 'main')?.content,
+      '助手第1步Main',
+      '应用返回成功那一刻，预设文件已真正写盘完成（绝无350ms窗口假生效）',
+    );
+    assert.equal(stack1.size(), 1);
+
+    // 3. 精准合并撤回：应用后玩家手动改了另一条条目并手工加了新条目，点撤回只退助手改的那步，不抹掉玩家手动改动！
+    mockOai.prompts.find(p => p.identifier === 'custom_keep').content = '玩家自己手写的宝贝文风';
+    createCustomPromptEntry(mockOai, { name: '玩家手动新条目', content: '手写内容', enabled: true });
+
+    const surgicalRes = await undoLastPresetOperation({
+      undoStack: stack1,
+      getContext: () => ctx,
+      autoSaver,
+      fetchImpl: mockFetch,
+      doc,
+    });
+    assert.equal(surgicalRes.ok, true);
+    assert.equal(surgicalRes.surgicalMerge, true, '检测到期间手动改动后应启用精准合并撤回');
+    const afterSurgicalEntries = readOrderedPromptEntries(mockOai).entries;
+    assert.equal(
+      afterSurgicalEntries.find(e => e.identifier === 'main')?.content,
+      '原始Main',
+      '助手修改的 Main 已还原',
+    );
+    assert.equal(
+      afterSurgicalEntries.some(e => e.name === '助手新增防抢话'),
+      false,
+      '助手新增的条目已移除',
+    );
+    assert.equal(
+      afterSurgicalEntries.find(e => e.identifier === 'custom_keep')?.content,
+      '玩家自己手写的宝贝文风',
+      '玩家期间手动编辑的条目必须完好保留，绝不被全量快照误伤',
+    );
+    assert.equal(
+      afterSurgicalEntries.some(e => e.name === '玩家手动新条目'),
+      true,
+      '玩家期间手动新建的条目必须完好保留',
+    );
+
+    // 清理回干净状态用于测试 UI 面板防连点锁 + 跨刷新持久化撤回栈
+    mockOai.prompts = structuredClone(diskPresets.测试主力预设.prompts.filter(p => p.name !== '玩家手动新条目'));
+    mockOai.prompts.find(p => p.identifier === 'custom_keep').content = '原始文风';
+    mockOai.prompt_order = [
+      {
+        character_id: 100001,
+        order: [
+          { identifier: 'main', enabled: true },
+          { identifier: 'custom_keep', enabled: true },
+        ],
+      },
+    ];
+    diskPresets.测试主力预设.prompts = structuredClone(mockOai.prompts);
+    diskPresets.测试主力预设.prompt_order = structuredClone(mockOai.prompt_order);
+
+    const backingMap = new Map();
+    const mockStorage = {
+      getItem: k => (backingMap.has(k) ? backingMap.get(k) : null),
+      setItem: (k, v) => backingMap.set(k, String(v)),
+      removeItem: k => backingMap.delete(k),
+    };
+
+    // 通过助手面板模拟 2 轮应用 -> 销毁重建（重进酒馆）-> 连点撤回按钮防重入
+    let replyRound = 0;
+    globalThis.fetch = async (url, init = {}) => {
+      const href = String(url || '');
+      if (href.includes('/api/secrets/read')) {
+        return { ok: true, status: 200, json: async () => ({ api_key_custom: true }) };
+      }
+      if (href.includes('/api/presets/save')) {
+        return mockFetch(url, init);
+      }
+      replyRound += 1;
+      const opPayload =
+        replyRound === 1
+          ? { reply: '第1轮方案', operations: [{ type: 'update_entry', identifier: 'main', content: '第1轮Main' }] }
+          : { reply: '第2轮方案', operations: [{ type: 'update_entry', identifier: 'custom_keep', content: '第2轮文风' }] };
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        json: async () => ({
+          choices: [{ message: { content: JSON.stringify(opPayload) } }],
+        }),
+      };
+    };
+
+    const panel1 = createPresetAssistantPanel({
+      getContext: () => ctx,
+      store,
+      autoSaver,
+      storage: mockStorage,
+    });
+    const el1 = panel1.getElement();
+    doc.body.append(el1);
+
+    // 第 1 轮发送并应用
+    const input1 = el1.querySelector('.stm-ast-input');
+    input1.value = '第1轮改Main';
+    input1.dispatchEvent({ type: 'input' });
+    el1.querySelector('.stm-ast-send-btn').click();
+    await new Promise(r => setTimeout(r, 30));
+    el1.querySelector('.stm-ast-apply-btn').click();
+    await new Promise(r => setTimeout(r, 30));
+    assert.equal(panel1.getUndoCount(), 1);
+    assert.equal(mockOai.prompts.find(p => p.identifier === 'main').content, '第1轮Main');
+
+    // 第 2 轮发送并应用
+    input1.value = '第2轮改文风';
+    input1.dispatchEvent({ type: 'input' });
+    el1.querySelector('.stm-ast-send-btn').click();
+    await new Promise(r => setTimeout(r, 30));
+    const applyBtns = el1.findAll(n => n.classList.contains('stm-ast-apply-btn') && !n.classList.contains('is-done'));
+    assert.equal(applyBtns.length, 1);
+    applyBtns[0].click();
+    await new Promise(r => setTimeout(r, 30));
+    assert.equal(panel1.getUndoCount(), 2);
+    assert.ok(mockStorage.getItem(PRESET_ASSISTANT_UNDO_STORAGE_KEY), '撤回栈已自动持久化至独立缓存键');
+
+    // 4. 模拟关闭并重进酒馆：销毁 panel1，重建 panel2，验证可撤回步数依然为 2 步而非 0 步！
+    panel1.destroy();
+    assert.ok(mockStorage.getItem(PRESET_ASSISTANT_UNDO_STORAGE_KEY), '页面卸载重进绝不清空持久化撤回栈');
+
+    const panel2 = createPresetAssistantPanel({
+      getContext: () => ctx,
+      store,
+      autoSaver,
+      storage: mockStorage,
+    });
+    assert.equal(panel2.getUndoCount(), 2, '重进酒馆后自动恢复全部 2 步可撤回记录，不再归 0！');
+    const el2 = panel2.getElement();
+    doc.body.append(el2);
+
+    // 5. 连点 3 次「撤回上一步」（后端故意慢 40ms），验证防重入锁严格只撤回 1 步（绝不把 2 步全撤空）
+    saveDelayMs = 40;
+    const undoBtn2 = el2.querySelector('.stm-ast-undo-btn');
+    undoBtn2.click();
+    undoBtn2.click();
+    undoBtn2.click();
+    await new Promise(r => setTimeout(r, 90));
+    saveDelayMs = 0;
+
+    assert.equal(panel2.getUndoCount(), 1, '并发连点撤回按钮必须受忙碌锁保护，每次严格只退 1 步');
+    assert.equal(
+      mockOai.prompts.find(p => p.identifier === 'custom_keep').content,
+      '原始文风',
+      '第2步改动已撤回',
+    );
+    assert.equal(
+      mockOai.prompts.find(p => p.identifier === 'main').content,
+      '第1轮Main',
+      '第1步改动完好保留，绝不会被一次全撤回',
+    );
+
+    // 再点 1 次撤回按钮，彻底退回第 1 步前并清理持久化撤回键
+    undoBtn2.click();
+    await new Promise(r => setTimeout(r, 30));
+    assert.equal(panel2.getUndoCount(), 0);
+    assert.equal(mockOai.prompts.find(p => p.identifier === 'main').content, '原始Main');
+    assert.equal(mockStorage.getItem(PRESET_ASSISTANT_UNDO_STORAGE_KEY), null, '全部撤回完毕后自动清理持久化撤回键');
+
+    panel2.destroy();
+    assert.ok(saveCallCount >= 4);
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.fetch = prevFetch;
+  }
+});
