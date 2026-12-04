@@ -29,7 +29,7 @@
   "expand_message_actions": false,
   "enableZenSliders": false,
   "enableLabMode": false,
-  "hotswap_enabled": true,
+  "hotswap_enabled": false,
   "bogus_folders": false,
   "zoomed_avatar_magnification": false,
   "reduced_motion": false,

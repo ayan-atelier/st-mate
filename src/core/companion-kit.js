@@ -11,7 +11,7 @@ import {
   getHostPresetState,
   importPresetItems,
   selectHostPresetByName,
-} from '../modules/preset-backend.js?v=0.9.50';
+} from '../modules/preset-backend.js?v=0.9.51';
 
 export const COMPANION_THEME_NIGHT_NAME = '伴侣主题 · 静夜';
 export const COMPANION_THEME_DAY_NAME = '伴侣主题 · 浅昼';
@@ -131,6 +131,7 @@ export function buildMoonNoteThemeVariant(
   return {
     ...baseTheme,
     ...baseColors,
+    hotswap_enabled: false,
     name: modeMeta.name,
     custom_css: css,
   };
@@ -1507,6 +1508,15 @@ async function persistAndActivateHostTheme(
       } catch {
         // ignore
       }
+    }
+  }
+
+  // 同步酒馆「角色卡热切换」DOM 与开关状态（内置伴侣主题与观月札记统一默认关闭热切换圆圈栏）
+  if (typeof themePayload.hotswap_enabled === 'boolean') {
+    doc?.body?.classList?.toggle?.('no-hotswap', !themePayload.hotswap_enabled);
+    const hsEl = doc?.getElementById?.('hotswapEnabled');
+    if (hsEl && 'checked' in hsEl) {
+      hsEl.checked = themePayload.hotswap_enabled;
     }
   }
 

@@ -7,7 +7,7 @@
  * 4. 养蛊排障逃生舱：支持 ?stm_safe=1 URL 安全模式挂起启动，以及零隐私泄漏的「一键复制环境排障体检单」。
  */
 
-import { detectPlatform } from './env.js?v=0.9.50';
+import { detectPlatform } from './env.js?v=0.9.51';
 
 export const TAVERN_HELPER_SPEC = Object.freeze({
   folderName: 'JS-Slash-Runner',
@@ -33,7 +33,7 @@ export const COMPANION_PLUGINS = Object.freeze([
     folderName: 'yantai-persona-studio',
     displayName: '砚台 · 人设馆',
     repoUrl: 'https://github.com/ayan-atelier/yantai-persona-studio',
-    minVersion: '1.2.1',
+    minVersion: '1.2.2',
     defaultEnabled: true,
     legacyDomSelector: '#yt-persona-native-workspace',
   },
@@ -475,7 +475,7 @@ export function buildEnvironmentDiagnosticReport({
   getContext,
   store,
   auditState = null,
-  stmVersion = '0.9.50',
+  stmVersion = '0.9.51',
 } = {}) {
   const ctx = getContext?.();
   const s = store?.get?.() || {};
