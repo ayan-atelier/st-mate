@@ -6885,7 +6885,7 @@ test('v0.8.0 settings overhaul: SillyTavern 伴侣权威命名 + 双卡顶栏选
     const diskExtensions = new Map([
       ['third-party/st-mate', { type: 'local', version: '0.8.0' }],
       ['third-party/yantai-bookshelf', { type: 'local', version: '1.5.5', isUpToDate: false }],
-      ['third-party/yantai-persona-studio', { type: 'local', version: '1.2.0', isUpToDate: true }],
+      ['third-party/yantai-persona-studio', { type: 'local', version: '1.2.1', isUpToDate: true }],
       ['third-party/yantai-echoes', { type: 'local', version: '1.0.4', isUpToDate: true }],
       ['third-party/yantai-memory', { type: 'local', version: '0.4.3', isUpToDate: true }],
     ]);
@@ -16107,7 +16107,7 @@ test('v0.9.38 diagnostics include TavernHelper scripts (global/preset/char, zero
   } = await import('../src/core/suite-guard.js');
 
   const personaSpec = COMPANION_PLUGINS.find(p => p.registryId === 'yantai-persona-studio');
-  assert.equal(personaSpec?.minVersion, '1.2.0', '砚台·人设馆自动同步水位线应升至 1.2.0');
+  assert.equal(personaSpec?.minVersion, '1.2.1', '砚台·人设馆自动同步水位线应升至 1.2.1');
 
   const ctx = {
     characterId: 0,
@@ -18748,9 +18748,16 @@ test('v0.9.49 features: 预设列表当前选中项置顶首行 + 角色档案�
     assert.ok(cwEl.querySelector('.stm-cw-regex-editor'), '点击编辑应就地展开内联正则编辑器');
     assert.equal(cwEl.querySelector('.stm-cw-regex-ed-name').value, '泡啊啊啊');
 
-    // 点击「从全局绑定」展开全局正则挑选器
+    // 点击「从全局绑定」展开全局正则多选器
     cwEl.querySelector('.stm-cw-regex-adopt-toggle').click();
     assert.ok(cwEl.querySelector('.stm-cw-regex-picker'), '点击从全局绑定应展开全局正则多选器');
+
+    // 验证全局 .stm-switch 样式修复（杜绝 span 塌成竖线导致圆点压字）
+    const { readFileSync } = await import('node:fs');
+    const stCss = readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+    assert.ok(/\.stm-switch\s*\{[^}]*display:\s*inline-flex/.test(stCss), '.stm-switch 必须声明 display: inline-flex');
+    assert.ok(/\.stm-switch-track\s*\{[^}]*display:\s*inline-block\s*!important/.test(stCss), '.stm-switch-track 必须声明 display: inline-block !important');
+
     cwDock.destroy();
   } finally {
     globalThis.document = prevDoc;

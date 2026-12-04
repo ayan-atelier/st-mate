@@ -7,16 +7,16 @@
  * 4. Tab 2「清爽世界书」：四源生效聚合、未启用世界书强预警一键绑定、预设世界书槽位双关自检修复、人话蓝绿灯切换、绿灯空词预警、中英文逗号关键词解析与 300ms 防串书自动落盘。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.49';
-import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.49';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.49';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.50';
+import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.50';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.50';
 import {
   closeAllNativeDrawers,
   openNativeDrawer,
   resolveAssetHref,
   returnToHomeScreen,
   toastMessage,
-} from '../shell/host-actions.js?v=0.9.49';
+} from '../shell/host-actions.js?v=0.9.50';
 import {
   formatSubtleImportTime,
   getBoundPresetForEntity,
@@ -24,13 +24,13 @@ import {
   primeHostOpenAiModule,
   selectHostPresetByName,
   setBoundPresetForEntity,
-} from './preset-backend.js?v=0.9.49';
+} from './preset-backend.js?v=0.9.50';
 import {
   getAppearanceBindingForEntity,
   getHostThemeState,
   setBoundThemeForEntity,
-} from './theme-binding.js?v=0.9.49';
-import { importWorldBookFileToHost } from './smart-importer.js?v=0.9.49';
+} from './theme-binding.js?v=0.9.50';
+import { importWorldBookFileToHost } from './smart-importer.js?v=0.9.50';
 import {
   CHAR_PROFILE_AUTO_SAVE_MS,
   REGEX_PLACEMENT_OPTIONS,
@@ -103,7 +103,7 @@ import {
   updateWorldInfoBookEntry,
   uploadCharacterGalleryFiles,
   writeCharacterCoverGallery,
-} from './char-world-backend.js?v=0.9.49';
+} from './char-world-backend.js?v=0.9.50';
 
 const CORE_FIELD_DEFS = Object.freeze([
   {
@@ -189,6 +189,7 @@ export function createCharWorldDock({
   let confirmDeleteRegexId = '';
   let globalRegexPickerOpen = false;
   let globalRegexQuery = '';
+  let scopedRegexQuery = '';
   let adoptDisableGlobal = true;
   const selectedGlobalRegexIds = new Set();
   const openFieldSections = new Set(); // 核心设定默认全部折叠，保持角色画册感与防剧透
@@ -2347,6 +2348,7 @@ export function createCharWorldDock({
     confirmDeleteRegexId = '';
     globalRegexPickerOpen = false;
     globalRegexQuery = '';
+    scopedRegexQuery = '';
     selectedGlobalRegexIds.clear();
   }
 
@@ -2856,16 +2858,34 @@ export function createCharWorldDock({
     }
 
     const listWrap = el('div', 'stm-cw-regex-list');
-    if (state.scripts.length === 0 && !regexEditorDraft?.__isNew) {
-      listWrap.append(
-        el(
-          'div',
-          'stm-cw-empty-inline',
-          '暂未给此角色绑定局部正则。可点上方「导入 JSON」载入专属气泡/状态栏美化，或点「从全局绑定」把常用状态栏收编进本卡（切卡自动生效，互不串台，导出角色卡也会一起打包）。',
-        ),
+
+    const renderScopedRegexCardsInto = targetWrap => {
+      targetWrap.replaceChildren();
+      const q = String(scopedRegexQuery || '').trim().toLowerCase();
+      const visibleScripts = state.scripts.filter(
+        sc =>
+          !q ||
+          sc.scriptName.toLowerCase().includes(q) ||
+          sc.findRegex.toLowerCase().includes(q),
       );
-    } else {
-      for (const script of state.scripts) {
+      if (state.scripts.length === 0 && !regexEditorDraft?.__isNew) {
+        targetWrap.append(
+          el(
+            'div',
+            'stm-cw-empty-inline',
+            '暂未给此角色绑定局部正则。可点上方「导入 JSON」载入专属气泡/状态栏美化，或点「从全局绑定」把常用状态栏收编进本卡（切卡自动生效，互不串台，导出角色卡也会一起打包）。',
+          ),
+        );
+        return;
+      }
+      if (visibleScripts.length === 0) {
+        targetWrap.append(
+          el('div', 'stm-cw-empty-inline', `未找到包含「${scopedRegexQuery}」的局部正则`),
+        );
+        return;
+      }
+
+      for (const script of visibleScripts) {
         const isEditingThis =
           editingRegexId === script.id && regexEditorDraft && !regexEditorDraft.__isNew;
         const isConfirmDel = confirmDeleteRegexId === script.id;
@@ -2909,20 +2929,15 @@ export function createCharWorldDock({
         toggleWrap.append(toggleInput, el('span', 'stm-switch-track'));
 
         const infoCol = el('div', 'stm-cw-regex-info');
-        const titleLine = el('div', 'stm-cw-regex-title-line');
-        titleLine.append(el('span', 'stm-cw-regex-name', script.scriptName));
-        titleLine.append(
+        infoCol.append(el('div', 'stm-cw-regex-name', script.scriptName));
+
+        const subRow = el('div', 'stm-cw-regex-subrow');
+        const badgesWrap = el('div', 'stm-cw-regex-badges');
+        badgesWrap.append(
           el('span', `stm-cw-regex-badge is-${scopeMeta.modeKind}`, scopeMeta.modeLabel),
         );
         for (const plLabel of scopeMeta.placementLabels.slice(0, 2)) {
-          titleLine.append(el('span', 'stm-cw-regex-badge', plLabel));
-        }
-        infoCol.append(titleLine);
-
-        if (script.findRegex && !isEditingThis) {
-          const patternPreview =
-            script.findRegex.length > 52 ? `${script.findRegex.slice(0, 52)}…` : script.findRegex;
-          infoCol.append(el('code', 'stm-cw-regex-pattern', patternPreview));
+          badgesWrap.append(el('span', 'stm-cw-regex-badge', plLabel));
         }
 
         const itemActions = el('div', 'stm-cw-regex-item-actions');
@@ -2999,17 +3014,34 @@ export function createCharWorldDock({
         });
 
         itemActions.append(editBtn, expBtn, delBtn);
-        row.append(toggleWrap, infoCol, itemActions);
+        subRow.append(badgesWrap, itemActions);
+        infoCol.append(subRow);
+        row.append(toggleWrap, infoCol);
         card.append(row);
 
         if (isEditingThis) {
           card.append(buildRegexEditorPanel(regexEditorDraft, { isNew: false }));
         }
 
-        listWrap.append(card);
+        targetWrap.append(card);
       }
+    };
+
+    if (state.scripts.length > 5) {
+      const sRow = el('div', 'stm-cw-regex-search-row');
+      const sInput = el('input', 'stm-cw-input stm-cw-regex-search-input');
+      sInput.type = 'text';
+      sInput.placeholder = `搜索本卡 ${state.scripts.length} 条局部正则…`;
+      sInput.value = scopedRegexQuery;
+      sInput.addEventListener('input', () => {
+        scopedRegexQuery = sInput.value;
+        renderScopedRegexCardsInto(listWrap);
+      });
+      sRow.append(sInput);
+      bodyBox.append(sRow);
     }
 
+    renderScopedRegexCardsInto(listWrap);
     bodyBox.append(listWrap);
     itemEl.append(bodyBox);
     return itemEl;
