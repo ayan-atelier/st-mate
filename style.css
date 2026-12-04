@@ -4341,9 +4341,9 @@ body.stm-shell-active.stm-pure-reading .stm-pure-aa-pill:not([hidden]):active {
 /* ============================================================================
  * 对话侧边一体联动独立圆球快捷组 & 底栏/野生悬浮物无损收纳 (.stm-float-capsule)
  * ============================================================================ */
-html:has(> body.stm-shell-active.stm-float-capsule-on:not(.stm-home-cloak))
+html:has(> body.stm-shell-active.stm-float-capsule-on)
   > [data-stm-clutter-hidden="1"]:not([data-stm-clicking="1"]):not([data-stm-host-popup-live="1"]),
-body.stm-shell-active.stm-float-capsule-on:not(.stm-home-cloak)
+body.stm-shell-active.stm-float-capsule-on
   [data-stm-clutter-hidden="1"]:not([data-stm-clicking="1"]):not([data-stm-host-popup-live="1"]) {
   display: none !important;
 }
@@ -4371,7 +4371,7 @@ body.stm-shell-active [data-stm-clicking="1"] {
 }
 
 body.stm-pure-reading .stm-float-capsule,
-body.stm-home-cloak .stm-float-capsule {
+body.stm-home-cloak .stm-float-capsule:not(.is-home-bag-only) {
   opacity: 0 !important;
   pointer-events: none !important;
 }
@@ -7282,6 +7282,94 @@ body.stm-shell-active.stm-pure-reading .stm-preset-dock {
   font-size: 11px;
   padding: 2px 7px;
   color: var(--stm-danger, #c45656);
+}
+
+.stm-prompt-drag-handle {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  min-width: 20px;
+  height: 28px;
+  padding: 0 !important;
+  margin: 0 -2px 0 -4px !important;
+  border: 0 !important;
+  border-radius: 5px;
+  background: transparent !important;
+  color: var(--stm-muted);
+  opacity: 0.52;
+  cursor: grab;
+  touch-action: none;
+  flex-shrink: 0;
+  transition: opacity 0.14s ease, color 0.14s ease, background-color 0.14s ease;
+}
+
+.stm-prompt-drag-handle svg {
+  width: 13px;
+  height: 13px;
+}
+
+.stm-prompt-drag-handle:hover:not(:disabled) {
+  opacity: 0.95;
+  color: var(--stm-ink);
+  background: color-mix(in srgb, var(--stm-accent) 12%, transparent) !important;
+}
+
+.stm-prompt-drag-handle:active:not(:disabled) {
+  cursor: grabbing;
+}
+
+.stm-prompt-drag-handle:disabled {
+  opacity: 0.2;
+  cursor: not-allowed;
+}
+
+.stm-prompt-list.is-prompt-dragging {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.stm-prompt-card.is-dragging-src {
+  opacity: 0.36;
+  border-style: dashed;
+}
+
+.stm-prompt-card.is-drop-before {
+  box-shadow: inset 0 2.5px 0 0 var(--stm-accent);
+}
+
+.stm-prompt-card.is-drop-after {
+  box-shadow: inset 0 -2.5px 0 0 var(--stm-accent);
+}
+
+.stm-entry-group-head.is-drop-into {
+  outline: 1.5px dashed var(--stm-accent);
+  background: color-mix(in srgb, var(--stm-accent) 18%, var(--stm-card-bg));
+}
+
+.stm-prompt-drag-ghost {
+  position: fixed;
+  z-index: 3200;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 220px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--stm-accent);
+  background: var(--stm-surface);
+  color: var(--stm-ink);
+  font-size: 12px;
+  font-weight: 600;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.22);
+}
+
+.stm-prompt-drag-ghost-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .stm-entry-group-rename-row {
@@ -11206,15 +11294,12 @@ body.stm-shell-active.stm-pure-reading .stm-char-world-dock {
   body.stm-shell-active #rm_extensions_block .inline-drawer-header {
     min-width: 0 !important;
     overflow-wrap: anywhere;
-    min-height: 40px !important;
-    padding: 8px 10px !important;
   }
 
   body.stm-shell-active #rm_extensions_block .inline-drawer-content {
     min-width: 0 !important;
     max-width: 100% !important;
     overflow-x: hidden;
-    padding-inline: 10px !important;
   }
 }
 

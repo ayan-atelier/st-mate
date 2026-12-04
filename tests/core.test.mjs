@@ -18187,3 +18187,322 @@ test('v0.9.47 fixes: 缝合空分组自动清理与删组不复活 + 多条归�
     globalThis.window = prevWin;
   }
 });
+
+test('v0.9.48 fixes & preset drag-drop: 发送/停止键防遮挡 + 扩展标题美化防挤字 + 首页悬浮球持续收纳 + 预设条目拖拽跨组重排', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { createFloatCapsule } = await import('../src/shell/float-capsule.js');
+  const {
+    cleanupEmptyStitchGroup,
+    readPresetPromptGroups,
+    relocatePromptEntry,
+  } = await import('../src/modules/preset-backend.js');
+  const { stitchPromptEntriesIntoCurrent } = await import('../src/modules/preset-stitch.js');
+  const { createPresetDock } = await import('../src/modules/preset-dock.js');
+
+  // 1) CSS 护栏（莉莉娅 & 姜雨灵）：
+  //    - #rm_extensions_block .inline-drawer-header 不得强压 padding !important 吃掉美化左侧 ::before 符号
+  //    - 悬浮收纳隐藏规则不得把 .stm-home-cloak 排除在外，且首页单球态 .is-home-bag-only 不被 stm-home-cloak 隐身
+  const cssText = readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  const extHeaderMatch = cssText.match(
+    /body\.stm-shell-active\s+#rm_extensions_block\s+\.inline-drawer-header\s*\{([^}]*)\}/,
+  );
+  assert.ok(extHeaderMatch, '应保留扩展抽屉标题块的基础样式选择器');
+  assert.equal(
+    /padding\s*:/i.test(extHeaderMatch[1]),
+    false,
+    '#rm_extensions_block .inline-drawer-header 不得强覆写 padding，以免挤掉第三方美化的左侧装饰符号',
+  );
+  assert.equal(
+    /min-height\s*:/i.test(extHeaderMatch[1]),
+    false,
+    '#rm_extensions_block .inline-drawer-header 不得强覆写 min-height',
+  );
+  assert.equal(
+    cssText.includes('stm-float-capsule-on:not(.stm-home-cloak)'),
+    false,
+    '悬浮球隐藏规则不应再排除首页 stm-home-cloak',
+  );
+  assert.equal(
+    cssText.includes('body.stm-home-cloak .stm-float-capsule:not(.is-home-bag-only)'),
+    true,
+    '首页仅留单颗收纳球 (.is-home-bag-only) 时不应被 stm-home-cloak 压成不可见',
+  );
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const { doc, win } = createMiniDomHarness();
+  try {
+    globalThis.document = doc;
+    globalThis.window = win;
+
+    // 2) 在哪安装插件 Bug：悬浮发送/停止键叠在输入框右侧时，发图按钮自动左移避让；生成中 (#mes_stop 显示或 setGenerating(true)) 自动隐藏发图按钮
+    const sendForm = doc.createElement('form');
+    sendForm.id = 'send_form';
+    const nonQR = doc.createElement('div');
+    nonQR.id = 'nonQRFormItems';
+    nonQR.getBoundingClientRect = () => ({ left: 0, right: 390, top: 700, bottom: 760, width: 390, height: 60 });
+    const textarea = doc.createElement('textarea');
+    textarea.id = 'send_textarea';
+    textarea.getBoundingClientRect = () => ({ left: 56, right: 374, top: 708, bottom: 752, width: 318, height: 44 });
+    const rightForm = doc.createElement('div');
+    rightForm.id = 'rightSendForm';
+    // 模拟美化把 #rightSendForm 悬浮压在输入框最右段 (332~374)
+    rightForm.getBoundingClientRect = () => ({ left: 332, right: 374, top: 710, bottom: 750, width: 42, height: 40 });
+    const sendBut = doc.createElement('div');
+    sendBut.id = 'send_but';
+    sendBut.getBoundingClientRect = () => ({ left: 336, right: 372, top: 712, bottom: 748, width: 36, height: 36 });
+    const mesStop = doc.createElement('div');
+    mesStop.id = 'mes_stop';
+    mesStop.className = 'displayNone';
+    mesStop.getBoundingClientRect = () => ({ left: 336, right: 372, top: 712, bottom: 748, width: 36, height: 36 });
+    rightForm.append(sendBut, mesStop);
+    nonQR.append(textarea, rightForm);
+    sendForm.append(nonQR);
+    doc.body.append(sendForm);
+
+    const visionCtx = {
+      characterId: 0,
+      groupId: null,
+      characters: [{ avatar: 'c.png', name: '测试角色' }],
+      chat: [{ is_user: false, mes: 'hi' }],
+      mainApi: 'openai',
+      chatCompletionSettings: { media_inlining: true },
+      extensionSettings: { st_mate: { shellEnabled: true } },
+      saveSettingsDebounced() {},
+    };
+    const visionStore = createSettingsStore({ getContext: () => visionCtx });
+    visionStore.hydrate();
+    const chatVision = createChatVision({ root: win, getContext: () => visionCtx, store: visionStore });
+    chatVision.refresh();
+
+    const imgBtn = doc.getElementById('stm-send-image-btn');
+    assert.ok(imgBtn, '应挂载发图按钮');
+    assert.equal(imgBtn.hidden, false, '非生成态应正常显示发图按钮');
+    const rightOffsetPx = Number.parseFloat(imgBtn.style.getPropertyValue('--stm-img-btn-right'));
+    // formRight(390) - rightForm.left(332) + 10 = 68px，远大于单纯 textarea 右侧 26px
+    assert.ok(rightOffsetPx >= 64, `发图按钮应自动避让悬浮在输入框右侧的发送键 (got ${rightOffsetPx}px)`);
+
+    // 模拟酒馆进入生成中（#mes_stop 显现 + setGenerating(true)）
+    mesStop.className = '';
+    chatVision.setGenerating(true);
+    assert.equal(imgBtn.hidden, true, '生成中必须隐藏发图按钮，绝不拦截取消生成点击');
+
+    // 模拟生成结束
+    mesStop.className = 'displayNone';
+    chatVision.setGenerating(false);
+    assert.equal(imgBtn.hidden, false, '生成结束后应自动恢复发图按钮');
+    chatVision.destroy();
+
+    // 3) 姜雨灵 Bug：重进酒馆停在首页不进卡时，已开启悬浮窗收纳应持续吞住野生悬浮球，仅露单颗收纳球（且不吞底栏、不露翻楼键）
+    const qrBar = doc.createElement('div');
+    qrBar.id = 'qr--bar';
+    const qrBtn = doc.createElement('button');
+    qrBtn.className = 'qr--button';
+    qrBtn.textContent = '快捷回复';
+    qrBar.append(qrBtn);
+    sendForm.append(qrBar);
+
+    let inChatNow = false;
+    const capCtx = {
+      characterId: undefined,
+      groupId: null,
+      characters: [{ avatar: 'c.png', name: '测试角色' }],
+      chat: [],
+      extensionSettings: {
+        st_mate: {
+          shellEnabled: true,
+          floatCapsuleEnabled: true,
+          floatCapsuleAbsorbBottom: true,
+          floatTuckedSelectors: { __global__: ['id:third-party-home-orb'] },
+        },
+      },
+      saveSettingsDebounced() {},
+    };
+    const capStore = createSettingsStore({ getContext: () => capCtx });
+    capStore.hydrate();
+
+    const capsule = createFloatCapsule({
+      root: win,
+      getContext: () => capCtx,
+      store: capStore,
+      isHomeCloaked: () => !inChatNow,
+    });
+    // 首页无任何野生悬浮球时：整条胶囊隐藏，零打扰
+    capsule.refresh();
+    const capEl = doc.getElementById('stm-float-capsule');
+    assert.ok(capEl);
+    assert.equal(capEl.hidden, true, '首页无野生悬浮球时应保持隐藏零视觉打扰');
+    assert.equal(qrBar.dataset.stmClutterHidden, undefined, '首页不得误吞底栏按钮');
+
+    // 首页出现已被收纳记忆的第三方悬浮球
+    const wildOrb = doc.createElement('button');
+    wildOrb.id = 'third-party-home-orb';
+    wildOrb.title = '第三方小挂件';
+    wildOrb.style.position = 'fixed';
+    wildOrb.style.pointerEvents = 'auto';
+    wildOrb.offsetWidth = 44;
+    wildOrb.offsetHeight = 44;
+    wildOrb.getBoundingClientRect = () => ({ left: 330, top: 240, right: 374, bottom: 284, width: 44, height: 44 });
+    doc.body.append(wildOrb);
+
+    capsule.refresh();
+    assert.equal(wildOrb.dataset.stmClutterHidden, '1', '首页不进卡也必须持续收纳已记住的第三方悬浮球');
+    assert.equal(capEl.hidden, false, '首页存在已收纳/野生悬浮球时应展示单颗收纳球方便随时放出或点开');
+    assert.equal(capEl.classList.contains('is-home-bag-only'), true, '首页应标记 is-home-bag-only 单球模式');
+    assert.equal(capEl.querySelector('.stm-float-up').hidden, true, '首页隐藏上翻楼按钮');
+    assert.equal(capEl.querySelector('.stm-float-down').hidden, true, '首页隐藏下翻楼按钮');
+    assert.equal(capEl.querySelector('.stm-float-bag').hidden, false, '首页保留中间收纳球');
+    assert.equal(qrBar.dataset.stmClutterHidden, undefined, '首页仍不得吞掉底栏');
+
+    // 切进角色对话后，恢复完整三球 + 底栏收纳
+    inChatNow = true;
+    capCtx.characterId = 0;
+    capCtx.chat = [{ is_user: false, mes: 'hello' }];
+    capsule.refresh();
+    assert.equal(capEl.classList.contains('is-home-bag-only'), false, '进入对话后退出首页单球模式');
+    assert.equal(capEl.querySelector('.stm-float-up').hidden, false, '进入对话后恢复上翻楼按钮');
+    assert.equal(capEl.querySelector('.stm-float-down').hidden, false, '进入对话后恢复下翻楼按钮');
+    assert.equal(wildOrb.dataset.stmClutterHidden, '1', '进卡后已收纳悬浮球继续保持隐身');
+    capsule.destroy();
+
+    // 4) 绿豆冰需求：预设条目拖拽跨组/同组重排 (relocatePromptEntry + 拖拽把手 UI)
+    const dragOai = {
+      prompts: [
+        { identifier: 'main', name: '主系统', system_prompt: true, marker: false, enabled: true, role: 'system', content: 'M' },
+        { identifier: 's1', name: '原文风1', system_prompt: false, marker: false, enabled: true, role: 'system', content: 'S1' },
+        { identifier: 's2', name: '原文风2', system_prompt: false, marker: false, enabled: true, role: 'system', content: 'S2' },
+        { identifier: 'tail', name: '尾注', system_prompt: false, marker: false, enabled: true, role: 'system', content: 'T' },
+      ],
+      prompt_order: [
+        {
+          character_id: 100001,
+          order: [
+            { identifier: 'main', enabled: true },
+            { identifier: 's1', enabled: true },
+            { identifier: 's2', enabled: true },
+            { identifier: 'tail', enabled: true },
+          ],
+        },
+      ],
+      extensions: {
+        baibaiToolkit: {
+          presetPromptGroups: {
+            version: 1,
+            groups: [
+              { id: 'g_style', name: '文风', order: 0, collapsed: false, enabled: true },
+              { id: 'g_extra', name: '折叠组', order: 1, collapsed: true, enabled: true },
+            ],
+            prompts: {
+              s1: { groupId: 'g_style' },
+              s2: { groupId: 'g_style' },
+            },
+          },
+        },
+        entryGrouping: [
+          { id: 'g_style', name: '文风', mode: 'inclusive', startIdentifier: 's1', endIdentifier: 's2' },
+        ],
+      },
+    };
+    const dragFallback = structuredClone(dragOai);
+    const stitchedDrag = stitchPromptEntriesIntoCurrent(
+      dragOai,
+      [{ identifier: 'src_new', name: '缝入新文风', role: 'system', enabled: true, content: 'NEW' }],
+      { placement: 'end', createGroup: true, groupName: '缝合 · 外部预设', fallbackPreset: dragFallback },
+    );
+    const newId = stitchedDrag.createdIdentifiers[0];
+
+    // 把缝入的新条目直接拖到「文风」组第一条 (s1) 之前
+    const moveRes1 = relocatePromptEntry(
+      dragOai,
+      newId,
+      { kind: 'entry', targetId: 's1', position: 'before' },
+      { fallbackPreset: dragFallback },
+    );
+    assert.equal(moveRes1.ok, true);
+    assert.equal(moveRes1.changed, true);
+    assert.equal(moveRes1.nextGroupId, 'g_style', '拖到组内条目前应自动并入该分组');
+    assert.deepEqual(
+      dragOai.prompt_order[0].order.map(x => x.identifier),
+      ['main', newId, 's1', 's2', 'tail'],
+      'prompt_order 应精准落位在目标条目正上方',
+    );
+    assert.equal(
+      dragOai.extensions.entryGrouping[0].startIdentifier,
+      newId,
+      '插到区间型 entryGrouping 首锚点之前时应同步扩展 startIdentifier',
+    );
+    assert.equal(
+      dragFallback.extensions.baibaiToolkit.presetPromptGroups.prompts[newId]?.groupId,
+      'g_style',
+      '拖拽改组应同步镜像到 fallbackPreset',
+    );
+
+    // 移空后的「缝合 · 外部预设」空分组自动清理
+    const cleanAfterDrag = cleanupEmptyStitchGroup(dragOai, moveRes1.prevGroupId, { fallbackPreset: dragFallback });
+    assert.equal(cleanAfterDrag.cleaned, true, '拖走缝合组最后一条后应自动清理空缝合组');
+
+    // 直接拖到折叠分组标题行 { kind: 'group', groupId: 'g_extra' }
+    const moveRes2 = relocatePromptEntry(
+      dragOai,
+      newId,
+      { kind: 'group', groupId: 'g_extra' },
+      { fallbackPreset: dragFallback },
+    );
+    assert.equal(moveRes2.ok, true);
+    assert.equal(readPresetPromptGroups(dragOai, { fallbackPreset: dragFallback }).prompts[newId]?.groupId, 'g_extra');
+
+    // 再拖到未分组条目 tail 之后 -> 自动移出分组并落位到 tail 后
+    const moveRes3 = relocatePromptEntry(
+      dragOai,
+      newId,
+      { kind: 'entry', targetId: 'tail', position: 'after' },
+      { fallbackPreset: dragFallback },
+    );
+    assert.equal(moveRes3.ok, true);
+    assert.equal(moveRes3.nextGroupId, '');
+    assert.equal(readPresetPromptGroups(dragOai, { fallbackPreset: dragFallback }).prompts[newId], undefined);
+    assert.deepEqual(
+      dragOai.prompt_order[0].order.map(x => x.identifier),
+      ['main', 's1', 's2', 'tail', newId],
+    );
+
+    // 验证 PresetDock 渲染每张条目卡片的拖拽把手，并在搜索过滤时禁用把手防误拖
+    const dockCtx = {
+      characterId: 0,
+      groupId: null,
+      characters: [{ avatar: 'c.png', name: '测试角色', data: {} }],
+      chat: [],
+      chatMetadata: {},
+      extensionSettings: { st_mate: {} },
+      chatCompletionSettings: dragOai,
+      saveSettingsDebounced() {},
+      getPresetManager: () => ({
+        getPresetList: () => ({ presets: [dragFallback], preset_names: { 拖拽预设: 0 } }),
+        getSelectedPresetName: () => '拖拽预设',
+      }),
+    };
+    const dockStore = createSettingsStore({ getContext: () => dockCtx });
+    dockStore.hydrate();
+    const pDock = createPresetDock({ getContext: () => dockCtx, store: dockStore });
+    pDock.open();
+    const pDockEl = doc.getElementById('stm-preset-dock');
+    const handles = pDockEl.querySelectorAll('.stm-prompt-drag-handle');
+    assert.ok(handles.length >= 4, '条目卡片应渲染拖拽排序把手');
+    assert.equal(handles.every(h => h.disabled === false), true, '常规列表下拖拽把手可自由拖动');
+
+    // 输入搜索词后把手禁用
+    const searchInput = pDockEl
+      .querySelectorAll('input')
+      .find(node => String(node.placeholder || '').includes('搜索条目'));
+    assert.ok(searchInput);
+    searchInput.value = '文风';
+    searchInput.dispatchEvent({ type: 'input', target: searchInput });
+    const filteredHandles = pDockEl.querySelectorAll('.stm-prompt-drag-handle');
+    assert.ok(filteredHandles.length > 0);
+    assert.equal(filteredHandles.every(h => h.disabled === true), true, '搜索筛选态应禁用拖拽排序把手');
+    pDock.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});

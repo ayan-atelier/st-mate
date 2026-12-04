@@ -11,9 +11,9 @@
  *    - 页面上若有角色卡或外部脚本挂出的小型 position:fixed 野生悬浮球（如大梁邸报卷轴球、柏宝书、千千结、两三事等），按住它直接拖到伴侣圆球上松手即可「吞入收纳」（亦支持在收纳面板内一键吸纳或点选收纳，全局跨角色卡自动记忆，随时可点「放出」还原）。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.47';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.47';
-import { toastMessage } from './host-actions.js?v=0.9.47';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.48';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.48';
+import { toastMessage } from './host-actions.js?v=0.9.48';
 
 export const DEFAULT_STEP_FLOORS = 5;
 export const DOUBLE_TAP_WINDOW_MS = 750;
@@ -1798,11 +1798,20 @@ export function createFloatCapsule({
     tempOpenHostNodes.clear();
   }
 
-  function isActiveInChat() {
+  function isCapsuleEnabled() {
     const s = store.get();
-    if (!s.shellEnabled || !s.floatCapsuleEnabled) return false;
+    return Boolean(s.shellEnabled && s.floatCapsuleEnabled);
+  }
+
+  function isInChatView() {
+    if (!isCapsuleEnabled()) return false;
     const ctx = getContext?.();
     return Boolean(hasActiveChatSelection(ctx) && !isHomeCloaked?.());
+  }
+
+  // 悬浮窗收纳在首页与对话内均保持常驻运行；仅上下翻楼按钮与底栏收纳按对话态启用
+  function isActiveInChat() {
+    return isCapsuleEnabled();
   }
 
   /**
@@ -1812,8 +1821,9 @@ export function createFloatCapsule({
     if (!capsuleEl || capsuleEl.hidden) return;
     const doc = root?.document;
     const vp = readViewportBox();
+    const inChat = isInChatView();
     const bagVisible = Boolean(bagBtn && !bagBtn.hidden);
-    const estH = Number(capsuleEl.offsetHeight) || (bagVisible ? 100 : 66);
+    const estH = Number(capsuleEl.offsetHeight) || (inChat ? (bagVisible ? 100 : 66) : 36);
     const estW = Number(capsuleEl.offsetWidth) || 32;
 
     const minTop = Math.round(vp.oy + 58);
@@ -2076,7 +2086,8 @@ export function createFloatCapsule({
     const doc = root?.document;
     if (!doc) return;
 
-    const active = isActiveInChat();
+    const active = isCapsuleEnabled();
+    const inChat = isInChatView();
     doc.body?.classList?.toggle?.('stm-float-capsule-on', Boolean(active && !bypassClutterHide));
 
     if (!active) {
@@ -2101,7 +2112,8 @@ export function createFloatCapsule({
       }
     }
 
-    const absorbBottom = store.get()?.floatCapsuleAbsorbBottom !== false;
+    // 仅在对话内收纳底栏外挂按钮；在首页仍保持第三方悬浮窗常驻收纳，不破坏首页底栏
+    const absorbBottom = inChat && store.get()?.floatCapsuleAbsorbBottom !== false;
     const { hostNodes, items: barItems } = absorbBottom
       ? discoverInputClutterItems(doc)
       : { hostNodes: [], items: [] };
@@ -2205,11 +2217,27 @@ export function createFloatCapsule({
       pickModeActive ||
       Boolean(wildDragState?.moved);
 
+    if (upBtn) {
+      upBtn.hidden = !inChat;
+    }
+    if (downBtn) {
+      downBtn.hidden = !inChat;
+    }
     if (bagBtn) {
       const prevHidden = bagBtn.hidden;
       bagBtn.hidden = !shouldShowBagSphere;
       if (prevHidden !== bagBtn.hidden) {
         scheduleBoundsSync();
+      }
+    }
+    if (capsuleEl) {
+      capsuleEl.classList.toggle('is-home-bag-only', !inChat);
+      const nextCapHidden = !inChat && !shouldShowBagSphere;
+      if (capsuleEl.hidden !== nextCapHidden) {
+        capsuleEl.hidden = nextCapHidden;
+        if (!nextCapHidden) {
+          scheduleBoundsSync();
+        }
       }
     }
 
@@ -3493,7 +3521,7 @@ export function createFloatCapsule({
     const doc = root?.document;
     if (!doc) return;
 
-    const active = isActiveInChat();
+    const active = isCapsuleEnabled();
     if (!active) {
       clearDelayedScanTimers();
       wildDragState = null;
@@ -3513,23 +3541,35 @@ export function createFloatCapsule({
       return;
     }
 
+    const inChat = isInChatView();
     ensureDom();
+    if (!inChat) {
+      clearQuickJump();
+      tapTracker.reset();
+    }
     syncStepButtonLabels();
     bindHostObservers(doc);
+    if (upBtn) upBtn.hidden = !inChat;
+    if (downBtn) downBtn.hidden = !inChat;
     if (capsuleEl) {
-      capsuleEl.hidden = false;
+      capsuleEl.classList.toggle('is-home-bag-only', !inChat);
+      if (inChat) {
+        capsuleEl.hidden = false;
+      }
     }
     syncClutterNow();
-    syncPositionAndBoundsNow();
+    if (capsuleEl && !capsuleEl.hidden) {
+      syncPositionAndBoundsNow();
+    }
 
     // 为异步挂载的 Shadow DOM / Vue / React 悬浮球（如柏宝书、构画、千千结）安排两次轻量延迟补扫
     clearDelayedScanTimers();
     delayedScanTimers.push(
       setTimeout(() => {
-        if (isActiveInChat()) syncClutterNow();
+        if (isCapsuleEnabled()) syncClutterNow();
       }, 600),
       setTimeout(() => {
-        if (isActiveInChat()) syncClutterNow();
+        if (isCapsuleEnabled()) syncClutterNow();
       }, 1800),
     );
   }

@@ -7,16 +7,16 @@
  * 4. 核心参数调节（上下文快捷档位自动解锁高上限 / 最大回复 / 温度）+ 提示词条目开关、上下微调与内联编辑，350ms 防抖自动落盘。
  */
 
-import { saveExportBlob } from '../core/file-saver.js?v=0.9.47';
-import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.47';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.47';
+import { saveExportBlob } from '../core/file-saver.js?v=0.9.48';
+import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.48';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.48';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,
   openNativeDrawer,
   toastMessage,
-} from '../shell/host-actions.js?v=0.9.47';
-import { createPresetAssistantPanel } from './preset-assistant.js?v=0.9.47';
+} from '../shell/host-actions.js?v=0.9.48';
+import { createPresetAssistantPanel } from './preset-assistant.js?v=0.9.48';
 import {
   CONTEXT_QUICK_TIERS,
   MAX_TOKENS_QUICK_TIERS,
@@ -57,6 +57,7 @@ import {
   readStoredPresetByName,
   readTtPresetGroupsState,
   recordPresetImportedAt,
+  relocatePromptEntry,
   renameHostPreset,
   renamePresetPromptGroup,
   saveHostPreset,
@@ -71,7 +72,7 @@ import {
   togglePromptEntryEnabled,
   toggleTtPresetGroupFavorite,
   updatePromptEntryFields,
-} from './preset-backend.js?v=0.9.47';
+} from './preset-backend.js?v=0.9.48';
 import {
   applyDiffItemToCurrent,
   computeLineDiff,
@@ -79,7 +80,7 @@ import {
   parseLocalPresetJsonForStitch,
   readPresetEntriesForStitch,
   stitchPromptEntriesIntoCurrent,
-} from './preset-stitch.js?v=0.9.47';
+} from './preset-stitch.js?v=0.9.48';
 
 const AUTO_SAVE_DEBOUNCE_MS = 350;
 
@@ -152,6 +153,15 @@ export function createPresetDock({
   const promptGroupCollapseOverrides = new Map(); // `${presetName}::${groupId}` -> boolean (collapsed)，防第三方插件或重绘把已展开分组弹回折叠态
   let typingSyncTimer = 0;
   let typingPendingPromptId = '';
+  let promptDragCleanup = null;
+
+  function cancelPromptDrag() {
+    if (typeof promptDragCleanup === 'function') {
+      const fn = promptDragCleanup;
+      promptDragCleanup = null;
+      fn();
+    }
+  }
 
   // 预设「新旧对比 / 挑条缝合」局部状态
   let stitchPanelOpen = false;
@@ -1816,6 +1826,225 @@ export function createPresetDock({
       }
     };
 
+    const startPromptCardDrag = (evt, entry, itemBox) => {
+      if (!canReorderDirectly) return;
+      if (evt.pointerType === 'mouse' && evt.button !== 0) return;
+      evt.stopPropagation?.();
+      evt.preventDefault?.();
+      cancelPromptDrag();
+
+      const win = globalThis.window || globalThis;
+      const pointerId = evt.pointerId;
+      const startX = Number(evt.clientX) || 0;
+      const startY = Number(evt.clientY) || 0;
+      let lastX = startX;
+      let lastY = startY;
+      let started = false;
+      let ghostEl = null;
+      let currentTarget = null;
+      let autoScrollRaf = 0;
+
+      const clearDropHighlight = () => {
+        if (!currentTarget?.el) return;
+        currentTarget.el.classList?.remove?.('is-drop-before', 'is-drop-after', 'is-drop-into');
+      };
+
+      const computeDropTarget = cy => {
+        // 1) 优先命中分组标题栏（便于直接把条目拖进折叠分组或空分组）
+        const groupHeads = Array.from(wrap.querySelectorAll?.('.stm-entry-group-head') || []);
+        for (const head of groupHeads) {
+          const sec = head.parentElement;
+          const gid = sec?.dataset?.stmGroupId || '';
+          if (!gid || typeof head.getBoundingClientRect !== 'function') continue;
+          const r = head.getBoundingClientRect();
+          if (r.height > 0 && cy >= r.top - 2 && cy <= r.bottom + 2) {
+            return { kind: 'group', groupId: gid, el: head };
+          }
+        }
+
+        // 2) 其次命中最近的提示词卡片（上半区插到前面，下半区插到后面）
+        const cards = Array.from(wrap.querySelectorAll?.('.stm-prompt-card') || []);
+        let bestCard = null;
+        let bestDist = Number.POSITIVE_INFINITY;
+        let bestPos = 'after';
+        for (const card of cards) {
+          const pid = card?.dataset?.promptId || '';
+          if (!pid || pid === entry.identifier || typeof card.getBoundingClientRect !== 'function') {
+            continue;
+          }
+          const r = card.getBoundingClientRect();
+          if (r.height <= 0) continue;
+          const mid = r.top + r.height / 2;
+          if (cy >= r.top && cy <= r.bottom) {
+            return {
+              kind: 'entry',
+              targetId: pid,
+              position: cy < mid ? 'before' : 'after',
+              el: card,
+            };
+          }
+          const dist = Math.abs(cy - mid);
+          if (dist < bestDist) {
+            bestDist = dist;
+            bestCard = card;
+            bestPos = cy < mid ? 'before' : 'after';
+          }
+        }
+        if (bestCard && bestDist <= 120) {
+          return {
+            kind: 'entry',
+            targetId: bestCard.dataset.promptId,
+            position: bestPos,
+            el: bestCard,
+          };
+        }
+        return null;
+      };
+
+      const applyDropTarget = nextTarget => {
+        const same =
+          currentTarget &&
+          nextTarget &&
+          currentTarget.kind === nextTarget.kind &&
+          currentTarget.el === nextTarget.el &&
+          currentTarget.position === nextTarget.position;
+        if (same) return;
+        clearDropHighlight();
+        currentTarget = nextTarget;
+        if (!currentTarget?.el) return;
+        if (currentTarget.kind === 'group') {
+          currentTarget.el.classList?.add?.('is-drop-into');
+        } else {
+          currentTarget.el.classList?.add?.(
+            currentTarget.position === 'before' ? 'is-drop-before' : 'is-drop-after',
+          );
+        }
+      };
+
+      const tickAutoScroll = () => {
+        autoScrollRaf = 0;
+        if (!started) return;
+        const scroller =
+          wrap && wrap.scrollHeight > wrap.clientHeight + 8
+            ? wrap
+            : bodyEl && bodyEl.scrollHeight > bodyEl.clientHeight + 8
+              ? bodyEl
+              : null;
+        if (scroller && typeof scroller.getBoundingClientRect === 'function') {
+          const sr = scroller.getBoundingClientRect();
+          const edge = 50;
+          let delta = 0;
+          if (lastY < sr.top + edge) {
+            delta = -Math.max(4, Math.round(((sr.top + edge - lastY) / edge) * 14));
+          } else if (lastY > sr.bottom - edge) {
+            delta = Math.max(4, Math.round(((lastY - (sr.bottom - edge)) / edge) * 14));
+          }
+          if (delta !== 0) {
+            scroller.scrollTop = Math.max(0, (scroller.scrollTop || 0) + delta);
+            applyDropTarget(computeDropTarget(lastY));
+            const req = win.requestAnimationFrame || (fn => setTimeout(fn, 16));
+            autoScrollRaf = req(tickAutoScroll);
+          }
+        }
+      };
+
+      const positionGhost = (cx, cy) => {
+        if (!ghostEl) return;
+        const vw = Number(win.innerWidth) || 390;
+        const left = Math.max(12, Math.min(vw - 232, Math.round(cx - 28)));
+        const top = Math.max(12, Math.round(cy - 18));
+        ghostEl.style.left = `${left}px`;
+        ghostEl.style.top = `${top}px`;
+      };
+
+      const cleanupListeners = () => {
+        if (autoScrollRaf) {
+          if (typeof win.cancelAnimationFrame === 'function') win.cancelAnimationFrame(autoScrollRaf);
+          else clearTimeout(autoScrollRaf);
+          autoScrollRaf = 0;
+        }
+        win.removeEventListener?.('pointermove', onMove, true);
+        win.removeEventListener?.('pointerup', onUp, true);
+        win.removeEventListener?.('pointercancel', onCancel, true);
+        clearDropHighlight();
+        currentTarget = null;
+        itemBox.classList?.remove?.('is-dragging-src');
+        wrap.classList?.remove?.('is-prompt-dragging');
+        ghostEl?.remove?.();
+        ghostEl = null;
+        if (promptDragCleanup === cleanupListeners) {
+          promptDragCleanup = null;
+        }
+      };
+
+      const onMove = moveEvt => {
+        if (pointerId !== undefined && moveEvt.pointerId !== undefined && moveEvt.pointerId !== pointerId) {
+          return;
+        }
+        lastX = Number(moveEvt.clientX) || 0;
+        lastY = Number(moveEvt.clientY) || 0;
+        if (!started) {
+          if (Math.hypot(lastX - startX, lastY - startY) < 6) return;
+          started = true;
+          flushTypingSync({ immediateRender: false });
+          itemBox.classList?.add?.('is-dragging-src');
+          wrap.classList?.add?.('is-prompt-dragging');
+          ghostEl = el('div', 'stm-prompt-drag-ghost');
+          ghostEl.append(
+            createIconNode(doc, 'grip', 'stm-inline-svg'),
+            el('span', 'stm-prompt-drag-ghost-text', entry.name),
+          );
+          doc.body?.append?.(ghostEl);
+        }
+        moveEvt.preventDefault?.();
+        positionGhost(lastX, lastY);
+        applyDropTarget(computeDropTarget(lastY));
+        if (!autoScrollRaf) {
+          const req = win.requestAnimationFrame || (fn => setTimeout(fn, 16));
+          autoScrollRaf = req(tickAutoScroll);
+        }
+      };
+
+      const onUp = upEvt => {
+        if (pointerId !== undefined && upEvt.pointerId !== undefined && upEvt.pointerId !== pointerId) {
+          return;
+        }
+        const finalTarget = started ? currentTarget : null;
+        cleanupListeners();
+        if (!finalTarget) return;
+
+        const moveRes = relocatePromptEntry(oai, entry.identifier, finalTarget, { fallbackPreset });
+        if (moveRes?.ok && moveRes.changed) {
+          if (moveRes.nextGroupId) {
+            promptGroupCollapseOverrides.set(`${activePresetName}::${moveRes.nextGroupId}`, false);
+            setPresetPromptGroupCollapsed(oai, moveRes.nextGroupId, false, { fallbackPreset });
+          }
+          let cleanedStitch = { cleaned: false };
+          if (moveRes.prevGroupId && moveRes.prevGroupId !== moveRes.nextGroupId) {
+            cleanedStitch = cleanupEmptyStitchGroup(oai, moveRes.prevGroupId, { fallbackPreset });
+            if (cleanedStitch.cleaned) {
+              promptGroupCollapseOverrides.delete(`${activePresetName}::${cleanedStitch.groupId}`);
+            }
+          }
+          void syncHostPromptManagerAndSettings({ getContext, immediateRender: false });
+          scheduleAutoPersist();
+          if (cleanedStitch.cleaned) {
+            toastMessage(`已调整顺序，并自动清理空缝合分组「${cleanedStitch.groupName}」`, 'info');
+          }
+          renderPromptListOnly();
+        }
+      };
+
+      const onCancel = () => {
+        cleanupListeners();
+      };
+
+      promptDragCleanup = cleanupListeners;
+      win.addEventListener?.('pointermove', onMove, true);
+      win.addEventListener?.('pointerup', onUp, true);
+      win.addEventListener?.('pointercancel', onCancel, true);
+    };
+
     const buildPromptCard = entry => {
       let cardExpanded = expandedPromptId === entry.identifier;
       const itemBox = el(
@@ -1825,6 +2054,18 @@ export function createPresetDock({
       itemBox.dataset.promptId = entry.identifier;
 
       const bar = el('div', 'stm-prompt-bar');
+
+      // 0) 轻巧拖拽把手（独立触控区 touch-action:none，桌面鼠标与手机单指均可直接拖动排序/拖入分组，不干扰列表滑动）
+      const dragHandleBtn = el('button', 'stm-prompt-drag-handle');
+      dragHandleBtn.type = 'button';
+      dragHandleBtn.disabled = !canReorderDirectly;
+      dragHandleBtn.title = canReorderDirectly
+        ? '按住拖动调整顺序，或直接拖进目标分组'
+        : '请先切回「全部」且清空搜索框再拖动排序';
+      dragHandleBtn.setAttribute('aria-label', dragHandleBtn.title);
+      dragHandleBtn.innerHTML = svgMarkup('grip');
+      dragHandleBtn.addEventListener('pointerdown', evt => startPromptCardDrag(evt, entry, itemBox));
+      dragHandleBtn.addEventListener('click', evt => evt.stopPropagation?.());
 
       // 1) 左侧大触控热区开关（含分组内原地热更新，绝不销毁整表、绝不跳出或折叠分组）
       const toggleBtn = el('button', `stm-prompt-toggle${entry.enabled ? ' is-on' : ''}`);
@@ -2048,7 +2289,7 @@ export function createPresetDock({
       });
 
       rightCtrl.append(copyBtn, upBtn, downBtn, expandBtn);
-      bar.append(toggleBtn, mainBtn, rightCtrl);
+      bar.append(dragHandleBtn, toggleBtn, mainBtn, rightCtrl);
       itemBox.append(bar);
 
       let editorEl = null;
@@ -4406,6 +4647,11 @@ export function createPresetDock({
       };
       const onDocKeyDown = evt => {
         if (isOpen && evt.key === 'Escape') {
+          if (promptDragState) {
+            evt.stopPropagation();
+            cancelPromptDrag();
+            return;
+          }
           if (doc.getElementById?.('stm-fs-editor-overlay')) {
             return;
           }
@@ -4489,6 +4735,7 @@ export function createPresetDock({
 
   function close() {
     if (!isOpen) return;
+    cancelPromptDrag();
     void flushPendingPersistIfAny();
     isOpen = false;
     pointerInsideDown = false;
@@ -4594,6 +4841,7 @@ export function createPresetDock({
   }
 
   function destroy() {
+    cancelPromptDrag();
     clearNativeTokensPending();
     if (typingSyncTimer) {
       clearTimeout(typingSyncTimer);

@@ -7,8 +7,8 @@
  * 4. 在输入框上方附件条实时展示小缩略图预览，支持纯发表情包免打字直接发送。
  */
 
-import { detectPlatform, hasActiveChatSelection } from '../core/env.js?v=0.9.47';
-import { svgMarkup } from '../core/icons.js?v=0.9.47';
+import { detectPlatform, hasActiveChatSelection } from '../core/env.js?v=0.9.48';
+import { svgMarkup } from '../core/icons.js?v=0.9.48';
 
 export const IMAGE_COMPRESS_THRESHOLD_BYTES = 380 * 1024;
 export const DESKTOP_IMAGE_MAX_EDGE = 1440;
@@ -276,9 +276,12 @@ export function createChatVision({
   let boundTextarea = null;
   let rightFormObserver = null;
   let observedRightForm = null;
+  let stopBtnObserver = null;
+  let observedStopBtn = null;
   let textareaObserver = null;
   let observedTextarea = null;
   let resizeBound = false;
+  let hostGeneratingFlag = false;
   let inliningNoticeShown = false;
   let busy = false;
   const activePreviewUrls = new Set();
@@ -442,6 +445,39 @@ export function createChatVision({
     textarea.classList.toggle('stm-vision-pad-right', !wantBottom);
   }
 
+  function isElementVisiblyShown(node) {
+    if (!node || node.hidden === true) return false;
+    if (node.classList?.contains?.('displayNone')) return false;
+    const inlineDisp = String(node.style?.display || '').trim().toLowerCase();
+    if (inlineDisp === 'none') return false;
+    try {
+      const comp = root?.getComputedStyle?.(node);
+      if (comp && (comp.display === 'none' || comp.visibility === 'hidden')) {
+        return false;
+      }
+    } catch {
+      // ignore
+    }
+    return true;
+  }
+
+  function isHostGeneratingNow(doc = root?.document) {
+    if (hostGeneratingFlag) return true;
+    const ctx = getContext?.();
+    if (typeof ctx?.isGenerating === 'function') {
+      try {
+        if (ctx.isGenerating()) return true;
+      } catch {
+        // ignore
+      }
+    }
+    const stopBtn = doc?.getElementById?.('mes_stop') || null;
+    if (stopBtn && isElementVisiblyShown(stopBtn)) {
+      return true;
+    }
+    return false;
+  }
+
   function syncButtonOffset(doc = root?.document) {
     if (!btnEl || btnEl.hidden || !doc) return;
     const nonQR = doc.getElementById?.('nonQRFormItems');
@@ -460,8 +496,28 @@ export function createChatVision({
     const taRect = textarea.getBoundingClientRect();
     if (!wrapRect || !taRect || wrapRect.width <= 0 || taRect.width <= 0) return;
 
-    // 精准悬浮于 #send_textarea 右下角内侧（紧贴右下斜纹左侧，输入框多行撑高时停在底部专属留白槽右下角）
-    const rightInset = Math.max(8, Math.round(wrapRect.right - taRect.right + 10));
+    // 兼容把 #rightSendForm / #send_but / #mes_stop 绝对定位浮在输入框右侧的胶囊/气泡主题：
+    // 若右侧发送区视觉上压入 #send_textarea 区域内，自动把发图微标整体左移到其左侧，杜绝遮挡发送键或取消生成键！
+    let anchorRight = taRect.right;
+    const rightCandidates = [
+      doc.getElementById?.('rightSendForm'),
+      doc.getElementById?.('send_but'),
+      doc.getElementById?.('mes_stop'),
+    ];
+    for (const candidate of rightCandidates) {
+      if (!candidate || !isElementVisiblyShown(candidate) || typeof candidate.getBoundingClientRect !== 'function') {
+        continue;
+      }
+      const r = candidate.getBoundingClientRect();
+      if (!r || r.width <= 0 || r.height <= 0) continue;
+      const verticalOverlap = r.bottom > taRect.top - 8 && r.top < taRect.bottom + 8;
+      if (verticalOverlap && r.left > wrapRect.left + 44 && r.left < anchorRight) {
+        anchorRight = r.left;
+      }
+    }
+
+    // 精准悬浮于安全右界内侧（常规主题紧贴 #send_textarea 右下角内侧，悬浮发送键主题自动左移避让）
+    const rightInset = Math.max(8, Math.round(wrapRect.right - anchorRight + 10));
     const bottomInset = Math.max(4, Math.round(wrapRect.bottom - taRect.bottom + 6));
     btnEl.style.setProperty('--stm-img-btn-right', `${rightInset}px`);
     btnEl.style.setProperty('--stm-img-btn-bottom', `${bottomInset}px`);
@@ -530,6 +586,20 @@ export function createChatVision({
       observedRightForm = rightSend;
     }
 
+    const stopBtn = doc?.getElementById?.('mes_stop') || null;
+    if (stopBtn !== observedStopBtn) {
+      stopBtnObserver?.disconnect?.();
+      stopBtnObserver = null;
+      if (stopBtn && typeof root?.MutationObserver === 'function') {
+        stopBtnObserver = new root.MutationObserver(() => refresh());
+        stopBtnObserver.observe(stopBtn, {
+          attributes: true,
+          attributeFilter: ['class', 'style', 'hidden'],
+        });
+      }
+      observedStopBtn = stopBtn;
+    }
+
     if (!resizeBound && typeof root?.addEventListener === 'function') {
       root.addEventListener('resize', onViewportResize, { passive: true });
       resizeBound = true;
@@ -590,8 +660,12 @@ export function createChatVision({
     bindHostFormListeners(doc);
 
     const s = store.get();
+    const generatingNow = isHostGeneratingNow(doc);
     const shouldShow = Boolean(
-      s.shellEnabled && s.chatImageButton && hasActiveChatSelection(getContext?.()),
+      s.shellEnabled &&
+        s.chatImageButton &&
+        hasActiveChatSelection(getContext?.()) &&
+        !generatingNow,
     );
 
     if (!shouldShow) {
@@ -617,13 +691,23 @@ export function createChatVision({
     }
   }
 
+  function setGenerating(isGen) {
+    hostGeneratingFlag = Boolean(isGen);
+    refresh();
+  }
+
   function handleChatChanged() {
+    hostGeneratingFlag = false;
     clearThumbnailStrip();
     refresh();
   }
 
   function destroy() {
+    hostGeneratingFlag = false;
     clearThumbnailStrip();
+    stopBtnObserver?.disconnect?.();
+    stopBtnObserver = null;
+    observedStopBtn = null;
     rightFormObserver?.disconnect?.();
     rightFormObserver = null;
     observedRightForm = null;
@@ -655,6 +739,7 @@ export function createChatVision({
 
   return {
     refresh,
+    setGenerating,
     handleChatChanged,
     processAndAttachImages,
     destroy,

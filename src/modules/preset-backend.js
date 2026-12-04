@@ -7,8 +7,8 @@
  * 4. 核心生成参数（上下文自动破除锁定上限 / 最大回复 / 温度）与提示词条目 (`prompts` + `prompt_order`) 开关、排序、增删改与防白改自动落盘。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.47';
-import { STM_NAMESPACE, normalizePresetStudio } from '../core/schema.js?v=0.9.47';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.48';
+import { STM_NAMESPACE, normalizePresetStudio } from '../core/schema.js?v=0.9.48';
 
 export const UNLOCKED_MAX_CONTEXT = 2000000;
 
@@ -3359,9 +3359,14 @@ function syncEntryGroupingMembershipOnTarget(target, identifier, nextGroupId, or
     if (startIdx < 0 || endIdx < 0) continue;
     if (nextGroupId && itemId === nextGroupId) {
       const targetIdx = orderedIds.indexOf(identifier);
-      if (targetIdx === Math.max(startIdx, endIdx) + 1) {
+      const lo = Math.min(startIdx, endIdx);
+      const hi = Math.max(startIdx, endIdx);
+      if (targetIdx === hi + 1) {
         if (endIdx >= startIdx) item.endIdentifier = identifier;
         else item.startIdentifier = identifier;
+      } else if (targetIdx >= 0 && targetIdx === lo - 1) {
+        if (startIdx <= endIdx) item.startIdentifier = identifier;
+        else item.endIdentifier = identifier;
       }
     } else if (item.startIdentifier === identifier || item.endIdentifier === identifier) {
       const lo = Math.min(startIdx, endIdx);
@@ -3736,6 +3741,93 @@ export function assignPromptToGroup(
 
   const saved = writePresetPromptGroups(oaiSettings, state, { fallbackPreset });
   return { ok: true, prevGroupId, nextGroupId: cleanGid, movedInOrder, state: saved };
+}
+
+/**
+ * 面向拖拽排序的一步落位引擎：
+ * - 拖到某条提示词的上方/下方 (`{ kind: 'entry', targetId, position: 'before' | 'after' }`)：
+ *   原子更新 `prompt_order` 真实发送位置，并自动继承目标条目的分组归属（如把缝入文风直接拖到「香气·止」上方即可一步入组＋精准落位）；
+ * - 拖到某个分组标题栏上 (`{ kind: 'group', groupId }`)：直接归入该分组末尾并对齐发送位置。
+ */
+export function relocatePromptEntry(
+  oaiSettings,
+  sourceId,
+  targetSpec,
+  { fallbackPreset = null, promptManager = cachedHostOpenAiMod?.promptManager ?? null } = {},
+) {
+  const cleanSrc = String(sourceId || '').trim();
+  if (!cleanSrc || !oaiSettings || typeof oaiSettings !== 'object' || !targetSpec) {
+    return { ok: false, changed: false, reason: 'invalid_args' };
+  }
+
+  if (targetSpec.kind === 'group') {
+    const targetGid = String(targetSpec.groupId || '').trim();
+    if (!targetGid) return { ok: false, changed: false, reason: 'invalid_group' };
+    const stateBefore = readPresetPromptGroups(oaiSettings, { fallbackPreset, promptManager });
+    const prevGid = stateBefore.prompts[cleanSrc]?.groupId || '';
+    const res = assignPromptToGroup(oaiSettings, cleanSrc, targetGid, {
+      fallbackPreset,
+      promptManager,
+      syncPromptOrder: true,
+    });
+    if (!res.ok) return { ok: false, changed: false, reason: res.reason };
+    return {
+      ok: true,
+      changed: Boolean(prevGid !== targetGid || res.movedInOrder),
+      prevGroupId: prevGid,
+      nextGroupId: targetGid,
+      state: res.state,
+    };
+  }
+
+  const cleanTarget = String(targetSpec.targetId || '').trim();
+  const position = targetSpec.position === 'before' ? 'before' : 'after';
+  if (!cleanTarget || cleanTarget === cleanSrc) {
+    return { ok: false, changed: false, reason: 'same_or_empty_target' };
+  }
+
+  const bucket = resolveActivePromptOrderBucket(oaiSettings, { promptManager, ensureIfMissing: true });
+  if (!bucket || !Array.isArray(bucket.order) || bucket.order.length <= 1) {
+    return { ok: false, changed: false, reason: 'no_bucket' };
+  }
+
+  const fromIdx = bucket.order.findIndex(item => item && item.identifier === cleanSrc);
+  const rawTargetIdx = bucket.order.findIndex(item => item && item.identifier === cleanTarget);
+  if (fromIdx < 0 || rawTargetIdx < 0) {
+    return { ok: false, changed: false, reason: 'not_found' };
+  }
+
+  const state = readPresetPromptGroups(oaiSettings, { fallbackPreset, promptManager });
+  const hasGroups = state.groups.length > 0;
+  const prevGroupId = hasGroups ? state.prompts[cleanSrc]?.groupId || '' : '';
+  const nextGroupId = hasGroups ? state.prompts[cleanTarget]?.groupId || '' : '';
+
+  const [movedItem] = bucket.order.splice(fromIdx, 1);
+  const nextTargetIdx = bucket.order.findIndex(item => item && item.identifier === cleanTarget);
+  const insertAt = nextTargetIdx >= 0 ? (position === 'before' ? nextTargetIdx : nextTargetIdx + 1) : fromIdx;
+  bucket.order.splice(insertAt, 0, movedItem);
+  const movedInOrder = insertAt !== fromIdx;
+
+  if (hasGroups) {
+    if (nextGroupId) {
+      state.prompts[cleanSrc] = { groupId: nextGroupId };
+    } else {
+      delete state.prompts[cleanSrc];
+    }
+    const orderedAfter = readOrderedPromptEntries(oaiSettings, { promptManager }).entries.map(e => e.identifier);
+    syncEntryGroupingMembershipOnTarget(oaiSettings, cleanSrc, nextGroupId, orderedAfter);
+    if (fallbackPreset && fallbackPreset !== oaiSettings) {
+      syncEntryGroupingMembershipOnTarget(fallbackPreset, cleanSrc, nextGroupId, orderedAfter);
+    }
+    writePresetPromptGroups(oaiSettings, state, { fallbackPreset });
+  }
+
+  return {
+    ok: true,
+    changed: Boolean(movedInOrder || prevGroupId !== nextGroupId),
+    prevGroupId,
+    nextGroupId,
+  };
 }
 
 export function movePresetPromptGroupOrder(

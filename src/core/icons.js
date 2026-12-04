@@ -99,6 +99,10 @@ const PATHS = Object.freeze({
   arrowdown: '<line x1="12" y1="5" x2="12" y2="19"/><polyline points="6.5 13.5 12 19 17.5 13.5"/>',
   chevronup: '<polyline points="6.5 14.5 12 9 17.5 14.5"/>',
   more: '<circle cx="6.5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="17.5" cy="12" r="1"/>',
+  grip:
+    '<circle cx="9" cy="6.5" r="1"/><circle cx="15" cy="6.5" r="1"/>' +
+    '<circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/>' +
+    '<circle cx="9" cy="17.5" r="1"/><circle cx="15" cy="17.5" r="1"/>',
   topjump: '<line x1="6.5" y1="6.5" x2="17.5" y2="6.5"/><polyline points="6.5 16 12 10.5 17.5 16"/>',
   bottomjump: '<line x1="6.5" y1="17.5" x2="17.5" y2="17.5"/><polyline points="6.5 8 12 13.5 17.5 8"/>',
   capsule:
