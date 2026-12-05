@@ -8,8 +8,8 @@
  * 5. 人话蓝绿灯切换、中英文逗号关键词解析、条目增删改搜与 300ms 锁死 `{ bookName, dataSnapshot }` 防串书自动落盘队列。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.56';
-import { saveExportBlob } from '../core/file-saver.js?v=0.9.56';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.57';
+import { saveExportBlob } from '../core/file-saver.js?v=0.9.57';
 import {
   captureCurrentPresetSnapshot,
   getEntityBindingKey,
@@ -19,7 +19,7 @@ import {
   saveHostPreset,
   syncHostPromptManagerAndSettings,
   togglePromptEntryEnabled,
-} from './preset-backend.js?v=0.9.56';
+} from './preset-backend.js?v=0.9.57';
 
 export const WORLD_INFO_AUTO_SAVE_MS = 300;
 export const CHAR_PROFILE_AUTO_SAVE_MS = 350;
@@ -4927,6 +4927,9 @@ function ensureBookshelfHostStore(ctx) {
   if (!s.galleries || typeof s.galleries !== 'object' || Array.isArray(s.galleries)) {
     s.galleries = {};
   }
+  if (!s.avatarStamps || typeof s.avatarStamps !== 'object' || Array.isArray(s.avatarStamps)) {
+    s.avatarStamps = {};
+  }
   return s;
 }
 
@@ -5045,6 +5048,9 @@ export function writeCharacterCoverGallery(
 
   if (bumpAvatars) {
     coverCacheRevision += 1;
+    const prevStamp = Number(shelf.avatarStamps[prev.entityKey]) || 0;
+    const nowStamp = Date.now();
+    shelf.avatarStamps[prev.entityKey] = nowStamp > prevStamp ? nowStamp : prevStamp + 1;
   }
 
   ctx?.saveSettingsDebounced?.();

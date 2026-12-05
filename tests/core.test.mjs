@@ -6885,7 +6885,7 @@ test('v0.8.0 settings overhaul: SillyTavern 伴侣权威命名 + 双卡顶栏选
 
     const diskExtensions = new Map([
       ['third-party/st-mate', { type: 'local', version: '0.8.0' }],
-      ['third-party/yantai-bookshelf', { type: 'local', version: '1.5.8', isUpToDate: false }],
+      ['third-party/yantai-bookshelf', { type: 'local', version: '1.5.9', isUpToDate: false }],
       ['third-party/yantai-persona-studio', { type: 'local', version: '1.2.5', isUpToDate: true }],
       ['third-party/yantai-echoes', { type: 'local', version: '1.0.4', isUpToDate: true }],
       ['third-party/yantai-memory', { type: 'local', version: '0.4.3', isUpToDate: true }],
@@ -19731,4 +19731,170 @@ test('v0.9.56: 轻触全屏纯享兼容 bottom:auto 动态回流底栏美化（�
     false,
     '仍不得对 #form_sheld 强写 bottom:0 !important，保持悬浮底栏自定义距底留白',
   );
+});
+
+test('v0.9.57: API 测活移入配置连接底部加二次确认防公益站误触 + 设置弹窗 TT 白屏截断加固 + 书架换封面持久化版本戳与 1.5.9 水位线', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { createApiDock } = await import('../src/modules/api-dock.js');
+  const { writeCharacterCoverGallery } = await import('../src/modules/char-world-backend.js');
+  const { COMPANION_PLUGINS } = await import('../src/core/suite-guard.js');
+
+  // 1. 角色书架水位线同步升至 1.5.9，且伴侣角色档案换封面时同步持久化 avatarStamps
+  const bsMeta = COMPANION_PLUGINS.find(c => c.moduleKey === 'bookshelf');
+  assert.equal(bsMeta?.minVersion, '1.5.9', '配套角色书架最低版本水位线应同步升至 1.5.9');
+
+  const coverCtx = {
+    extensionSettings: { jingdu_bookshelf: { crops: {}, galleries: {} } },
+    saveSettingsDebounced: () => {},
+  };
+  writeCharacterCoverGallery(coverCtx, 'hero.png', {}, { bumpAvatars: true, silentEvent: true });
+  assert.ok(
+    Number(coverCtx.extensionSettings.jingdu_bookshelf.avatarStamps?.['char:hero.png']) > 0,
+    '替换原始角色卡面时应持久化写入 avatarStamps，防止刷新重进后命中旧缓存',
+  );
+
+  // 2. 设置中心弹窗 TT / Android WebView 渲染与滚动加固 CSS 校验
+  const cssText = readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  const cssNoComments = cssText.replace(/\/\*[\s\S]*?\*\//g, '');
+
+  assert.match(
+    cssNoComments,
+    /dialog\.stm-dialog\[open\]\s*\{[^}]*display:\s*flex\s*!important;[^}]*flex-direction:\s*column\s*!important;[^}]*overflow:\s*hidden\s*!important;/s,
+    '打开态 .stm-dialog 必须显式锁定 Flex 纵列与 overflow:hidden，确保标题栏绝不滚飞',
+  );
+  assert.match(
+    cssNoComments,
+    /body\.stm-turbo-mobile\s+\.stm-dialog\s*\{[^}]*backdrop-filter:\s*none\s*!important;/s,
+    '移动端加速态必须同步卸除 .stm-dialog 毛玻璃，防止 TT/WebView Top Layer 合成裁切白屏',
+  );
+  const groupBlock = cssNoComments.match(/\.stm-settings-group\s*\{([^}]*)\}/);
+  assert.ok(groupBlock, '应存在 .stm-settings-group 样式块');
+  assert.equal(
+    /overflow\s*:\s*hidden/.test(groupBlock[1]),
+    false,
+    '.stm-settings-group 严禁使用 overflow:hidden，避免 TT/WebView 超长设置组下半截被裁切变白',
+  );
+  assert.ok(
+    cssNoComments.includes('html[data-stm-ui-scale] .stm-dialog > .stm-dialog-body > *') &&
+      !cssNoComments.includes('html[data-stm-ui-scale] .stm-dialog > :is(.stm-dialog-header, .stm-tabs, .stm-dialog-body)'),
+    '面板字号 zoom 不得直接挂在 .stm-dialog-body 滚动容器本体，改挂直接子项防 TT 滚动坐标系错位',
+  );
+
+  // 3. API 工作台「测活」按钮防误触全链路交互校验
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevFetch = globalThis.fetch;
+  const { doc, win } = createMiniDomHarness();
+  globalThis.document = doc;
+  globalThis.window = win;
+
+  let probeFetchCount = 0;
+  globalThis.fetch = async url => {
+    const href = String(url);
+    if (href.includes('/api/secrets/read')) {
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ api_key_custom: [{ id: 'sec_1', label: '公益站 Key', value: 'sk-test-1234567890' }] }),
+        json: async () => ({ api_key_custom: [{ id: 'sec_1', label: '公益站 Key', value: 'sk-test-1234567890' }] }),
+      };
+    }
+    if (href.includes('/api/backends/chat-completions/generate')) {
+      probeFetchCount += 1;
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ choices: [{ message: { content: 'OK' } }] }),
+        json: async () => ({ choices: [{ message: { content: 'OK' } }] }),
+      };
+    }
+    return { ok: true, status: 200, text: async () => '{}', json: async () => ({}) };
+  };
+
+  try {
+    const ctx = {
+      extensionSettings: {},
+      chatCompletionSettings: {
+        chat_completion_source: 'custom',
+        custom_url: 'https://demo.example.com/v1',
+        custom_model: 'gpt-4o-mini',
+      },
+      getRequestHeaders: () => ({ 'Content-Type': 'application/json' }),
+      saveSettingsDebounced: () => {},
+    };
+    const store = createSettingsStore(() => ctx);
+    store.update({
+      shellEnabled: true,
+      modules: { api: true },
+      apiStudio: {
+        activeStationId: 'st_public_1',
+        defaultStationId: 'st_public_1',
+        stations: [
+          {
+            id: 'st_public_1',
+            name: '公益站',
+            source: 'custom',
+            url: 'https://demo.example.com/v1',
+            model: 'gpt-4o-mini',
+            secretKeyType: 'api_key_custom',
+            secretId: 'sec_1',
+            secretLabel: '公益站 Key',
+            cachedModels: ['gpt-4o-mini'],
+            favoriteModels: [],
+          },
+        ],
+      },
+    });
+
+    const dock = createApiDock({ getContext: () => ctx, store });
+    dock.open();
+    await new Promise(r => setTimeout(r, 30));
+
+    const getText = node => {
+      if (!node) return '';
+      if (typeof node === 'string') return node;
+      return `${node.textContent || ''}${(node.childNodes || []).map(getText).join('')}`;
+    };
+
+    const dockNode = doc.getElementById('stm-api-dock');
+    assert.ok(dockNode, 'API 工作台已渲染');
+
+    // 默认折叠态明面栏绝不出现「测活」或「测试连通」按钮，杜绝日常切站/切模型误触
+    assert.equal(
+      dockNode.querySelector('.stm-probe-btn'),
+      null,
+      '默认折叠态明面操作栏不得暴露测活按钮',
+    );
+    const summaryTextAll = getText(dockNode.querySelector('.stm-station-summary-bar'));
+    assert.equal(summaryTextAll.includes('测活'), false, '明面摘要栏不应包含测活字样');
+
+    // 点「配置连接 ▾」展开表单后，底部低频栏出现「测试连通」
+    const toggleCfgBtn = dockNode.querySelector('.stm-cfg-toggle-btn');
+    assert.ok(toggleCfgBtn, '应有配置连接展开按钮');
+    toggleCfgBtn.click();
+
+    const probeBtn1 = dockNode.querySelector('.stm-probe-btn');
+    assert.ok(probeBtn1, '展开配置连接后底部应提供低调的测试连通入口');
+    assert.match(getText(probeBtn1), /测试连通/);
+
+    // 第 1 次点击只进入二次确认提示态，严禁直接发请求！
+    probeBtn1.click();
+    await new Promise(r => setTimeout(r, 20));
+    assert.equal(probeFetchCount, 0, '第 1 次点击测试连通只能进入二次确认态，绝不能立刻发测活请求');
+    const probeBtn2 = dockNode.querySelector('.stm-probe-btn');
+    assert.ok(probeBtn2?.classList.contains('is-confirm'), '第 1 次点击后按钮应切入二次确认态');
+    assert.match(getText(probeBtn2), /确认测活/);
+    assert.ok(dockNode.querySelector('.stm-probe-confirm-hint'), '进入二次确认态应展示公益站慎点提醒');
+
+    // 第 2 次点击确认后才真正发出 1 次测活请求
+    probeBtn2.click();
+    await new Promise(r => setTimeout(r, 40));
+    assert.equal(probeFetchCount, 1, '第 2 次确认点击后应正常发出 1 次测活请求');
+
+    dock.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.fetch = prevFetch;
+  }
 });

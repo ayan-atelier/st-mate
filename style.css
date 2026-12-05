@@ -1203,9 +1203,14 @@ body.stm-turbo-mobile #character_popup,
 body.stm-turbo-mobile #world_popup,
 body.stm-turbo-mobile #shadow_character_popup,
 body.stm-turbo-mobile .drawer-content,
-body.stm-turbo-mobile .popup {
+body.stm-turbo-mobile .popup,
+body.stm-turbo-mobile .stm-dialog {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
+}
+
+body.stm-turbo-mobile .stm-dialog {
+  background: var(--stm-surface) !important;
 }
 
 /* 底栏「☰ 三横」低频项收纳条 */
@@ -1249,8 +1254,15 @@ body.stm-turbo-mobile .popup {
   -webkit-backdrop-filter: blur(18px) saturate(1.12);
   color: var(--stm-ink);
   box-shadow: 0 20px 52px rgba(0, 0, 0, 0.46) !important;
-  overflow: hidden;
+  overflow: hidden !important;
   font-family: var(--mainFontFamily, system-ui, -apple-system, sans-serif);
+}
+
+/* 显式锁定打开态弹窗为 Flex 纵列：确保标题栏与页签永不被滚出，正文区自然承接剩余高度防 TT/WebView 裁切 */
+dialog.stm-dialog[open] {
+  display: flex !important;
+  flex-direction: column !important;
+  overflow: hidden !important;
 }
 
 .stm-dialog::backdrop {
@@ -1264,6 +1276,7 @@ body.stm-turbo-mobile .popup {
 }
 
 .stm-dialog-header {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1356,6 +1369,7 @@ body.stm-turbo-mobile .popup {
 }
 
 .stm-tabs {
+  flex-shrink: 0;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
@@ -1403,8 +1417,12 @@ body.stm-turbo-mobile .popup {
 }
 
 .stm-dialog-body {
-  max-height: calc(100dvh - 156px);
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: calc(100dvh - 108px);
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: var(--stm-border) transparent;
   padding: 13px 15px 17px;
@@ -1530,7 +1548,18 @@ body.stm-turbo-mobile .popup {
   border-radius: 10px;
   background: rgba(128, 128, 128, 0.05);
   background: color-mix(in srgb, var(--stm-card-bg) 68%, transparent);
-  overflow: hidden;
+  /* 严禁对超长分组容器挂 overflow:hidden，防止 Android WebView / TT 渲染长列表（如界面整理）时触发离屏裁切白屏 */
+  overflow: visible;
+}
+
+.stm-settings-group > :first-child {
+  border-top-left-radius: 9px;
+  border-top-right-radius: 9px;
+}
+
+.stm-settings-group > :last-child {
+  border-bottom-left-radius: 9px;
+  border-bottom-right-radius: 9px;
 }
 
 .stm-suite-banner {
@@ -5609,6 +5638,33 @@ body.stm-shell-active.stm-pure-reading .stm-api-dock {
   gap: 8px;
   padding-top: 6px;
   border-top: 1px dashed var(--stm-border);
+}
+
+.stm-probe-btn {
+  margin-left: auto;
+  opacity: 0.76;
+}
+
+.stm-probe-btn:hover {
+  opacity: 1;
+}
+
+.stm-probe-btn.is-confirm {
+  opacity: 1;
+  color: #e0af68 !important;
+  border-color: color-mix(in srgb, #e0af68 58%, var(--stm-border)) !important;
+  background: color-mix(in srgb, #e0af68 14%, transparent) !important;
+  font-weight: 600;
+}
+
+.stm-probe-confirm-hint {
+  padding: 6px 9px;
+  border-radius: 7px;
+  border: 1px dashed color-mix(in srgb, #e0af68 52%, var(--stm-border));
+  background: color-mix(in srgb, #e0af68 9%, transparent);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--stm-muted);
 }
 
 .stm-config-actions {
@@ -13106,14 +13162,12 @@ html[data-stm-ui-tone="light"] .stm-wi-switch-input:checked + .stm-wi-switch-tra
   background: var(--stm-card-bg);
 }
 
-/* 伴侣面板统一字号缩放（仅作用于伴侣面板内部内容，不改变外层固定定位与酒馆原生页面） */
+/* 伴侣面板统一字号缩放（仅作用于伴侣面板内部内容，不改变外层固定定位与酒馆原生页面；
+   .stm-dialog-body 滚动容器本体保持 1:1 坐标系，仅缩放直接子项，避免 Android WebView / TT 滚动裁切错位） */
 html[data-stm-ui-scale] :is(.stm-preset-dock, .stm-api-dock, .stm-reader-dock, .stm-char-world-dock, .stm-catalog-dock) > :is(.stm-dock-body, .stm-cw-header, .stm-catalog-header),
-html[data-stm-ui-scale] .stm-dialog > :is(.stm-dialog-header, .stm-tabs, .stm-dialog-body) {
+html[data-stm-ui-scale] .stm-dialog > :is(.stm-dialog-header, .stm-tabs),
+html[data-stm-ui-scale] .stm-dialog > .stm-dialog-body > * {
   zoom: var(--stm-ui-scale, 1);
-}
-
-html[data-stm-ui-scale] .stm-dialog > .stm-dialog-body {
-  max-height: calc((100dvh - 156px) / var(--stm-ui-scale, 1));
 }
 
 .stm-param-effort-block {

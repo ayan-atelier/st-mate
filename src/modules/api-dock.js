@@ -6,9 +6,9 @@
  * 3. 「副 API 通道」独立卡片清晰呈现，选定站子后支持直接下拉搜索该站子模型列表（收藏置顶）或后台静默拉取模型，告别纯手填。
  */
 
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.56';
-import { normalizeApiStation, sanitizeEndpointUrl } from '../core/schema.js?v=0.9.56';
-import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from '../shell/host-actions.js?v=0.9.56';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.57';
+import { normalizeApiStation, sanitizeEndpointUrl } from '../core/schema.js?v=0.9.57';
+import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from '../shell/host-actions.js?v=0.9.57';
 import {
   API_SOURCES,
   MORE_SOURCE_IDS,
@@ -36,7 +36,7 @@ import {
   testStationChatReply,
   toggleFavoriteModel,
   writeStationSecret,
-} from './api-backend.js?v=0.9.56';
+} from './api-backend.js?v=0.9.57';
 
 export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOpen }) {
   let dockEl = null;
@@ -61,6 +61,7 @@ export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOp
   // 按站子隔离暂存尚未点「保存并连接」的密钥草稿（纯内存态，绝不落盘，destroy 时清空）
   const pendingSecretsByStation = new Map();
   let confirmDeleteId = '';
+  let confirmProbeId = '';
 
   // 渐进披露状态：站子下拉栏按需展开；已就绪站子默认收起低频连接表单；新建/复制/未配置站子自动展开
   let stationPickerOpen = false;
@@ -318,6 +319,7 @@ export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOp
     busyConnecting = false;
     busyTesting = false;
     confirmDeleteId = '';
+    confirmProbeId = '';
     forceExpandStationId = '';
     stationPickerOpen = false;
     stationFilterText = '';
@@ -446,6 +448,7 @@ export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOp
     busyConnecting = false;
     busyTesting = false;
     confirmDeleteId = '';
+    confirmProbeId = '';
     forceExpandStationId = newStation.id;
     stationPickerOpen = false;
     stationFilterText = '';
@@ -481,6 +484,7 @@ export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOp
     busyConnecting = false;
     busyTesting = false;
     confirmDeleteId = '';
+    confirmProbeId = '';
     forceExpandStationId = cloned.id;
     stationPickerOpen = false;
     stationFilterText = '';
@@ -541,6 +545,7 @@ export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOp
       return;
     }
     confirmDeleteId = '';
+    confirmProbeId = '';
     if (forceExpandStationId === station.id) {
       forceExpandStationId = '';
     }
@@ -705,6 +710,7 @@ export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOp
   }
 
   async function handleTestStationReply() {
+    confirmProbeId = '';
     const station = flushPendingFormInputs({ syncHostIfActive: true, commitTypedModelWhenNoList: true });
     if (!station || busyConnecting || busyTesting) return;
 
@@ -1330,7 +1336,7 @@ export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOp
     renderStationListOnly();
     secStations.append(stationDropWrap);
 
-    // 当前站子紧凑连接摘要 + 明面管理操作栏（测活 / 配置连接 / 设为默认 / 复制 / 删除）
+    // 当前站子紧凑连接摘要 + 明面管理操作栏（配置连接 / 设为默认 / 复制 / 删除；低频测活收纳进配置连接底部防误触）
     const summaryBar = el('div', 'stm-station-summary-bar');
     const summaryText = el(
       'div',
@@ -1379,18 +1385,6 @@ export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOp
       leftQuickBtns.append(connectNowBtn);
     }
 
-    const probeQuickBtn = el('button', 'stm-mini-action-btn');
-    probeQuickBtn.type = 'button';
-    probeQuickBtn.disabled = busyConnecting || busyTesting;
-    probeQuickBtn.title = '发送一条真实轻量测试请求，验证密钥、地址与当前模型是否可用（不污染聊天记录）';
-    probeQuickBtn.append(
-      createIconNode(doc, 'bolt', 'stm-inline-svg'),
-      el('span', '', busyTesting ? '测活中…' : '测活'),
-    );
-    probeQuickBtn.addEventListener('click', () => {
-      void handleTestStationReply();
-    });
-
     const toggleCfgBtn = el('button', `stm-mini-action-btn stm-cfg-toggle-btn${showConfigForm ? ' is-active' : ''}`);
     toggleCfgBtn.type = 'button';
     toggleCfgBtn.append(
@@ -1406,10 +1400,11 @@ export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOp
         configExpanded = true;
       }
       confirmDeleteId = '';
+      confirmProbeId = '';
       renderBody();
     });
 
-    leftQuickBtns.append(probeQuickBtn, toggleCfgBtn);
+    leftQuickBtns.append(toggleCfgBtn);
 
     const rightQuickOps = el('div', 'stm-station-ops-right');
     const isAlreadyPrimary =
@@ -1544,6 +1539,7 @@ export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOp
         );
         if (updated) applyStationToHost(updated, { getContext });
         connectionBanner = { tone: 'idle', text: '' };
+        confirmProbeId = '';
         configExpanded = true;
         renderBody();
       });
@@ -1775,7 +1771,7 @@ export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOp
       secretField.append(secretRow);
       formGrid.append(secretField);
 
-      // 第四行：底部低频高级选项（折叠「提示词消息后处理」；设为默认 / 复制 / 删除已提至上方明面摘要栏，零重复）
+      // 第四行：底部低频高级选项 + 隐藏防误触测活（需二次确认，避免误点触发公益站风控）
       const footBar = el('div', 'stm-config-footbar');
       const hasNonDefaultAdv = Boolean(
         station.postProcessing ||
@@ -1795,8 +1791,40 @@ export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOp
         renderBody();
       });
 
-      footBar.append(advToggleBtn);
+      const isProbeConfirm = confirmProbeId === station.id && !busyTesting;
+      const probeBtn = el(
+        'button',
+        `stm-ghost-link stm-probe-btn${isProbeConfirm ? ' is-confirm' : ''}`,
+      );
+      probeBtn.type = 'button';
+      probeBtn.disabled = busyConnecting || busyTesting;
+      probeBtn.title = '向当前接口发送 1 条极简测试请求（需再次确认防误触，公益站慎用）';
+      probeBtn.append(
+        createIconNode(doc, 'bolt', 'stm-inline-svg'),
+        el('span', '', busyTesting ? '测活中…' : isProbeConfirm ? '确认测活?' : '测试连通'),
+      );
+      probeBtn.addEventListener('click', () => {
+        if (busyConnecting || busyTesting) return;
+        if (confirmProbeId !== station.id) {
+          confirmProbeId = station.id;
+          renderBody();
+          return;
+        }
+        confirmProbeId = '';
+        void handleTestStationReply();
+      });
+
+      footBar.append(advToggleBtn, probeBtn);
       formGrid.append(footBar);
+
+      if (isProbeConfirm) {
+        const probeHint = el(
+          'div',
+          'stm-probe-confirm-hint',
+          '测试连通会向当前接口发送 1 条极简请求（不污染聊天），公益站或限流站请慎点；确认请再次点击「确认测活?」。',
+        );
+        formGrid.append(probeHint);
+      }
 
       // 极低频高级选项（默认隐藏，绝大多数玩家无需看到「提示词消息后处理」）
       if (advancedExpanded) {
@@ -2343,6 +2371,7 @@ export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOp
     isOpen = true;
     lastOpenedAt = Date.now();
     confirmDeleteId = '';
+    confirmProbeId = '';
     modelFilterTouched = false;
     auxModelFilterTouched = false;
     const active = getActiveStation();
@@ -2405,6 +2434,7 @@ export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOp
     pointerInsideDown = false;
     pendingRefreshAfterPointerUp = false;
     confirmDeleteId = '';
+    confirmProbeId = '';
     stationPickerOpen = false;
     stationFilterText = '';
     modelDropdownOpen = false;
