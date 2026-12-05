@@ -1255,14 +1255,17 @@ body.stm-turbo-mobile .stm-dialog {
   color: var(--stm-ink);
   box-shadow: 0 20px 52px rgba(0, 0, 0, 0.46) !important;
   overflow: hidden !important;
+  overflow: clip !important;
   font-family: var(--mainFontFamily, system-ui, -apple-system, sans-serif);
 }
 
-/* 显式锁定打开态弹窗为 Flex 纵列：确保标题栏与页签永不被滚出，正文区自然承接剩余高度防 TT/WebView 裁切 */
+/* 显式锁定打开态弹窗为 Flex 纵列，并用 overflow:clip 彻底禁止外层 <dialog> 发生聚焦程序滚动：
+   确保标题栏与页签永不被滚出，正文区自然承接剩余高度防 TT/WebView 裁切白屏 */
 dialog.stm-dialog[open] {
   display: flex !important;
   flex-direction: column !important;
   overflow: hidden !important;
+  overflow: clip !important;
 }
 
 .stm-dialog::backdrop {
@@ -1378,6 +1381,11 @@ dialog.stm-dialog[open] {
   background: var(--stm-sub-bg);
 }
 
+.stm-tabs[hidden],
+.stm-dialog-paused-chip[hidden] {
+  display: none !important;
+}
+
 .stm-tabs.is-two-tabs {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
@@ -1417,6 +1425,7 @@ dialog.stm-dialog[open] {
 }
 
 .stm-dialog-body {
+  position: relative;
   flex: 1 1 auto;
   min-height: 0;
   max-height: calc(100dvh - 108px);
@@ -1649,6 +1658,7 @@ dialog.stm-dialog[open] {
 }
 
 .stm-switch-toggle-wrap {
+  position: relative;
   display: inline-flex;
   align-items: center;
   flex-shrink: 0;
@@ -1785,6 +1795,8 @@ dialog.stm-dialog[open] {
 
 .stm-switch-input {
   position: absolute !important;
+  top: 0 !important;
+  left: 0 !important;
   opacity: 0 !important;
   width: 0 !important;
   height: 0 !important;
@@ -2832,6 +2844,8 @@ dialog.stm-dialog[open] {
 
 .stm-cw-cover-rot-toggle .stm-switch-input {
   position: absolute !important;
+  top: 0 !important;
+  left: 0 !important;
   opacity: 0 !important;
   width: 0 !important;
   height: 0 !important;

@@ -19898,3 +19898,120 @@ test('v0.9.57: API 测活移入配置连接底部加二次确认防公益站误�
     globalThis.fetch = prevFetch;
   }
 });
+
+test('v0.9.58: 修复设置中心长列表点开关引发外层 <dialog> 聚焦滚动全白 + 子页隐藏顶部页签 + 界面整理单项开关原地更新不拆建 DOM', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { createSettingsDialog } = await import('../src/shell/settings-dialog.js');
+
+  // 1. CSS 定位与 overflow:clip 防聚焦滚动回归校验
+  const cssText = readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  const cssNoComments = cssText.replace(/\/\*[\s\S]*?\*\//g, '');
+
+  assert.match(
+    cssNoComments,
+    /\.stm-switch-toggle-wrap\s*\{[^}]*position:\s*relative;/s,
+    '.stm-switch-toggle-wrap 必须声明 position:relative，防止内部绝对定位复选框越界挂到外层 <dialog>',
+  );
+  assert.match(
+    cssNoComments,
+    /\.stm-dialog-body\s*\{[^}]*position:\s*relative;/s,
+    '.stm-dialog-body 必须声明 position:relative 作为滚动区定位边界',
+  );
+  assert.match(
+    cssNoComments,
+    /\.stm-switch-input\s*\{[^}]*top:\s*0\s*!important;[^}]*left:\s*0\s*!important;/s,
+    '.stm-switch-input 必须锚定在自身开关的 (0,0) 原点，点击聚焦不得跳至弹窗底端',
+  );
+  assert.match(
+    cssNoComments,
+    /dialog\.stm-dialog\[open\]\s*\{[^}]*overflow:\s*hidden\s*!important;[^}]*overflow:\s*clip\s*!important;/s,
+    '打开态 .stm-dialog 必须在 overflow:hidden 兜底后追加 overflow:clip，彻底杜绝外层弹窗程序滚动白屏',
+  );
+  assert.match(
+    cssNoComments,
+    /\.stm-tabs\[hidden\],\s*\.stm-dialog-paused-chip\[hidden\]\s*\{[^}]*display:\s*none\s*!important;/s,
+    '进入子页面时 .stm-tabs[hidden] 必须真正隐藏（不得被 display:grid 压过）',
+  );
+
+  // 2. 运行时行为校验：魔法棒长列表点击开关原地更新，不销毁行 DOM、不丢滚动位置，且兜底归零外层 dialog.scrollTop
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const { doc, win } = createMiniDomHarness();
+  globalThis.document = doc;
+  globalThis.window = win;
+
+  try {
+    const wandMenu = doc.createElement('div');
+    wandMenu.id = 'extensionsMenu';
+    for (let i = 1; i <= 8; i += 1) {
+      const item = doc.createElement('div');
+      item.id = `demo_wand_${i}`;
+      item.className = 'list-group-item';
+      item.textContent = `测试魔法棒条目 ${i}`;
+      wandMenu.append(item);
+    }
+    doc.body.append(wandMenu);
+
+    const ctx = {
+      extensionSettings: {},
+      saveSettingsDebounced: () => {},
+    };
+    const store = createSettingsStore(() => ctx);
+    store.update({ shellEnabled: true });
+
+    const dialog = createSettingsDialog({
+      getContext: () => ctx,
+      store,
+      stmVersion: '0.9.58',
+    });
+    dialog.open('tidy');
+
+    const dlgEl = doc.getElementById('stm-settings-dialog');
+    assert.ok(dlgEl, '设置弹窗应已挂载');
+    const tabBarEl = dlgEl.querySelector('.stm-tabs');
+    assert.equal(tabBarEl?.hidden, true, '进入界面整理子页时顶部双页签栏应标记 hidden=true');
+
+    const wandTabBtn = dlgEl
+      .querySelectorAll('.stm-tidy-subtab')
+      .find(b => b.dataset.stmTidyTab === 'wand');
+    assert.ok(wandTabBtn, '应渲染魔法棒子页签');
+    wandTabBtn.click();
+
+    const bodyEl = dlgEl.querySelector('.stm-dialog-body');
+    bodyEl.scrollTop = 640;
+
+    const targetRow = dlgEl
+      .querySelectorAll('.stm-switch-card')
+      .find(r => r.querySelector('.stm-switch-title')?.textContent === '测试魔法棒条目 8');
+    assert.ok(targetRow, '应列出测试魔法棒条目 8');
+    const targetInput = targetRow.querySelector('.stm-switch-input');
+    assert.ok(targetInput);
+
+    // 关闭第 8 项开关：应原地更新状态与右上角「全部显示」按钮，绝不拆建 targetRow / targetInput DOM，也不重置 scrollTop
+    targetInput.checked = false;
+    targetInput.dispatchEvent({ type: 'change', target: targetInput });
+
+    assert.deepEqual(store.get().tidy.hiddenWandEntries, ['id:demo_wand_8']);
+    const afterRow = dlgEl
+      .querySelectorAll('.stm-switch-card')
+      .find(r => r.querySelector('.stm-switch-title')?.textContent === '测试魔法棒条目 8');
+    assert.equal(afterRow, targetRow, '点击单项魔法棒开关后行 DOM 节点必须原地保留（不得触发整页 replaceChildren）');
+    assert.equal(bodyEl.scrollTop, 640, '原地切换开关时滚动条位置应纹丝不动');
+
+    const showAllBtn = dlgEl
+      .querySelectorAll('.stm-text-btn')
+      .find(b => b.textContent === '全部显示');
+    assert.ok(showAllBtn, '隐藏至少一项后应原地浮现「全部显示」按钮');
+
+    // 模拟旧内核意外滚偏外层 dialog.scrollTop，点击「全部显示」触发整页重绘时应防御性归零
+    dlgEl.scrollTop = 920;
+    showAllBtn.click();
+    assert.deepEqual(store.get().tidy.hiddenWandEntries, []);
+    assert.equal(dlgEl.scrollTop, 0, '外层 <dialog> 的 scrollTop 在重绘后必须强制归零');
+
+    dialog.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});

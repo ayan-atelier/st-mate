@@ -16,20 +16,20 @@ import {
   isMoonNoteThemeName,
   listSavedMoonNoteThemes,
   removeSavedMoonNoteThemes,
-} from '../core/companion-kit.js?v=0.9.57';
-import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.57';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.57';
+} from '../core/companion-kit.js?v=0.9.58';
+import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.58';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.58';
 import {
   DEFAULT_RP_TOPBAR_RIGHT_ICONS,
   NATIVE_TOPBAR_DRAWER_ITEMS,
   RP_TOPBAR_ICON_ITEMS,
-} from '../core/schema.js?v=0.9.57';
-import { createVersionManager } from '../core/version-manager.js?v=0.9.57';
-import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.57';
-import { discoverOptionsMenuEntries } from './atmosphere.js?v=0.9.57';
-import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.57';
-import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.57';
-import { discoverExternalTopbarDrawers } from './topbar.js?v=0.9.57';
+} from '../core/schema.js?v=0.9.58';
+import { createVersionManager } from '../core/version-manager.js?v=0.9.58';
+import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.58';
+import { discoverOptionsMenuEntries } from './atmosphere.js?v=0.9.58';
+import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.58';
+import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.58';
+import { discoverExternalTopbarDrawers } from './topbar.js?v=0.9.58';
 
 const TABS = Object.freeze([
   { id: 'modules', icon: 'spark', label: '扩展功能' },
@@ -1361,33 +1361,39 @@ export function createSettingsDialog({
       const optHeadRow = el('div', 'stm-settings-subhead-row');
       optHeadRow.append(el('span', 'stm-settings-subhead is-inline', '开 = 留在主列表 · 关 = 收进折叠夹'));
       const optHeadActions = el('div', 'stm-settings-subhead-actions');
-      const isAnyOptCustom = foldedOptSet.size > 0 || pinnedOptSet.size > 0;
-      const isAllOptVisible =
-        optionEntries.length > 0 &&
-        optionEntries.every(e => (e.defaultVisible ? !foldedOptSet.has(e.key) : pinnedOptSet.has(e.key)));
+      optHeadRow.append(optHeadActions);
+      const syncOptHeadActions = () => {
+        const latest = store.get().tidy || {};
+        const curFolded = new Set(Array.isArray(latest.foldedOptions) ? latest.foldedOptions : []);
+        const curPinned = new Set(Array.isArray(latest.pinnedOptions) ? latest.pinnedOptions : []);
+        const isAnyOptCustom = curFolded.size > 0 || curPinned.size > 0;
+        const isAllOptVisible =
+          optionEntries.length > 0 &&
+          optionEntries.every(e => (e.defaultVisible ? !curFolded.has(e.key) : curPinned.has(e.key)));
 
-      if (isAnyOptCustom) {
-        const resetBtn = el('button', 'stm-text-btn', '默认推荐');
-        resetBtn.type = 'button';
-        resetBtn.addEventListener('click', () => {
-          updateStoreFromDialog({ tidy: { foldedOptions: [], pinnedOptions: [] } });
-        });
-        optHeadActions.append(resetBtn);
-      }
-      if (!isAllOptVisible && optionEntries.length > 0) {
-        const showAllOptBtn = el('button', 'stm-text-btn', '全部外露');
-        showAllOptBtn.type = 'button';
-        showAllOptBtn.addEventListener('click', () => {
-          const allLowFreqKeys = optionEntries.filter(e => !e.defaultVisible).map(e => e.key);
-          updateStoreFromDialog({
-            tidy: { foldedOptions: [], pinnedOptions: allLowFreqKeys },
+        optHeadActions.replaceChildren();
+        if (isAnyOptCustom) {
+          const resetBtn = el('button', 'stm-text-btn', '默认推荐');
+          resetBtn.type = 'button';
+          resetBtn.addEventListener('click', () => {
+            updateStoreFromDialog({ tidy: { foldedOptions: [], pinnedOptions: [] } });
           });
-        });
-        optHeadActions.append(showAllOptBtn);
-      }
-      if (optHeadActions.childNodes.length > 0) {
-        optHeadRow.append(optHeadActions);
-      }
+          optHeadActions.append(resetBtn);
+        }
+        if (!isAllOptVisible && optionEntries.length > 0) {
+          const showAllOptBtn = el('button', 'stm-text-btn', '全部外露');
+          showAllOptBtn.type = 'button';
+          showAllOptBtn.addEventListener('click', () => {
+            const allLowFreqKeys = optionEntries.filter(e => !e.defaultVisible).map(e => e.key);
+            updateStoreFromDialog({
+              tidy: { foldedOptions: [], pinnedOptions: allLowFreqKeys },
+            });
+          });
+          optHeadActions.append(showAllOptBtn);
+        }
+        optHeadActions.hidden = optHeadActions.childNodes.length === 0;
+      };
+      syncOptHeadActions();
       container.append(optHeadRow);
 
       if (optionEntries.length === 0) {
@@ -1421,13 +1427,14 @@ export function createSettingsDialog({
                     const nextFolded = new Set(latest.foldedOptions || []);
                     if (keepOutside) nextFolded.delete(entry.key);
                     else nextFolded.add(entry.key);
-                    updateStoreFromDialog({ tidy: { foldedOptions: [...nextFolded] } });
+                    updateStoreFromDialog({ tidy: { foldedOptions: [...nextFolded] } }, { reRender: false });
                   } else {
                     const nextPinned = new Set(latest.pinnedOptions || []);
                     if (keepOutside) nextPinned.add(entry.key);
                     else nextPinned.delete(entry.key);
-                    updateStoreFromDialog({ tidy: { pinnedOptions: [...nextPinned] } });
+                    updateStoreFromDialog({ tidy: { pinnedOptions: [...nextPinned] } }, { reRender: false });
                   }
+                  syncOptHeadActions();
                 },
               }),
             );
@@ -1455,14 +1462,22 @@ export function createSettingsDialog({
     } else if (activeTidyListTab === 'wand') {
       const wandHeadRow = el('div', 'stm-settings-subhead-row');
       wandHeadRow.append(el('span', 'stm-settings-subhead is-inline', '开 = 显示在魔法棒 · 关 = 隐藏'));
-      if (hiddenSet.size > 0) {
-        const showAllBtn = el('button', 'stm-text-btn', '全部显示');
-        showAllBtn.type = 'button';
-        showAllBtn.addEventListener('click', () => {
-          updateStoreFromDialog({ tidy: { hiddenWandEntries: [] } });
-        });
-        wandHeadRow.append(showAllBtn);
-      }
+      const wandHeadActions = el('div', 'stm-settings-subhead-actions');
+      wandHeadRow.append(wandHeadActions);
+      const syncWandHeadActions = () => {
+        const curHidden = store.get().tidy?.hiddenWandEntries || [];
+        wandHeadActions.replaceChildren();
+        if (curHidden.length > 0) {
+          const showAllBtn = el('button', 'stm-text-btn', '全部显示');
+          showAllBtn.type = 'button';
+          showAllBtn.addEventListener('click', () => {
+            updateStoreFromDialog({ tidy: { hiddenWandEntries: [] } });
+          });
+          wandHeadActions.append(showAllBtn);
+        }
+        wandHeadActions.hidden = wandHeadActions.childNodes.length === 0;
+      };
+      syncWandHeadActions();
       container.append(wandHeadRow);
 
       const wandGroup = el('div', 'stm-settings-group');
@@ -1487,7 +1502,8 @@ export function createSettingsDialog({
                 const next = new Set(store.get().tidy?.hiddenWandEntries || []);
                 if (show) next.delete(entry.key);
                 else next.add(entry.key);
-                updateStoreFromDialog({ tidy: { hiddenWandEntries: [...next] } });
+                updateStoreFromDialog({ tidy: { hiddenWandEntries: [...next] } }, { reRender: false });
+                syncWandHeadActions();
               },
             }),
           );
@@ -1512,35 +1528,41 @@ export function createSettingsDialog({
       const extHeadRow = el('div', 'stm-settings-subhead-row');
       extHeadRow.append(el('span', 'stm-settings-subhead is-inline', '开 = 留在外面 · 关 = 收进折叠夹'));
       const extHeadActions = el('div', 'stm-settings-subhead-actions');
-      const isAnyCustom = foldedSet.size > 0 || pinnedSet.size > 0;
-      const isAllVisible =
-        extEntries.length > 0 &&
-        extEntries.every(e => (e.defaultVisible ? !foldedSet.has(e.key) : pinnedSet.has(e.key)));
+      extHeadRow.append(extHeadActions);
+      const syncExtHeadActions = () => {
+        const latest = store.get().tidy || {};
+        const curFolded = new Set(Array.isArray(latest.foldedExtensions) ? latest.foldedExtensions : []);
+        const curPinned = new Set(Array.isArray(latest.pinnedExtensions) ? latest.pinnedExtensions : []);
+        const isAnyCustom = curFolded.size > 0 || curPinned.size > 0;
+        const isAllVisible =
+          extEntries.length > 0 &&
+          extEntries.every(e => (e.defaultVisible ? !curFolded.has(e.key) : curPinned.has(e.key)));
 
-      if (isAnyCustom) {
-        const resetBtn = el('button', 'stm-text-btn', '默认推荐');
-        resetBtn.type = 'button';
-        resetBtn.addEventListener('click', () => {
-          updateStoreFromDialog({ tidy: { foldedExtensions: [], pinnedExtensions: [] } });
-        });
-        extHeadActions.append(resetBtn);
-      }
-      if (!isAllVisible && extEntries.length > 0) {
-        const showAllExtBtn = el('button', 'stm-text-btn', '全部外露');
-        showAllExtBtn.type = 'button';
-        showAllExtBtn.addEventListener('click', () => {
-          const allBuiltinKeys = extEntries
-            .filter(e => !e.defaultVisible)
-            .map(e => e.key);
-          updateStoreFromDialog({
-            tidy: { foldedExtensions: [], pinnedExtensions: allBuiltinKeys },
+        extHeadActions.replaceChildren();
+        if (isAnyCustom) {
+          const resetBtn = el('button', 'stm-text-btn', '默认推荐');
+          resetBtn.type = 'button';
+          resetBtn.addEventListener('click', () => {
+            updateStoreFromDialog({ tidy: { foldedExtensions: [], pinnedExtensions: [] } });
           });
-        });
-        extHeadActions.append(showAllExtBtn);
-      }
-      if (extHeadActions.childNodes.length > 0) {
-        extHeadRow.append(extHeadActions);
-      }
+          extHeadActions.append(resetBtn);
+        }
+        if (!isAllVisible && extEntries.length > 0) {
+          const showAllExtBtn = el('button', 'stm-text-btn', '全部外露');
+          showAllExtBtn.type = 'button';
+          showAllExtBtn.addEventListener('click', () => {
+            const allBuiltinKeys = extEntries
+              .filter(e => !e.defaultVisible)
+              .map(e => e.key);
+            updateStoreFromDialog({
+              tidy: { foldedExtensions: [], pinnedExtensions: allBuiltinKeys },
+            });
+          });
+          extHeadActions.append(showAllExtBtn);
+        }
+        extHeadActions.hidden = extHeadActions.childNodes.length === 0;
+      };
+      syncExtHeadActions();
       container.append(extHeadRow);
 
       if (extEntries.length === 0) {
@@ -1574,13 +1596,14 @@ export function createSettingsDialog({
                     const nextFolded = new Set(latest.foldedExtensions || []);
                     if (keepOutside) nextFolded.delete(entry.key);
                     else nextFolded.add(entry.key);
-                    updateStoreFromDialog({ tidy: { foldedExtensions: [...nextFolded] } });
+                    updateStoreFromDialog({ tidy: { foldedExtensions: [...nextFolded] } }, { reRender: false });
                   } else {
                     const nextPinned = new Set(latest.pinnedExtensions || []);
                     if (keepOutside) nextPinned.add(entry.key);
                     else nextPinned.delete(entry.key);
-                    updateStoreFromDialog({ tidy: { pinnedExtensions: [...nextPinned] } });
+                    updateStoreFromDialog({ tidy: { pinnedExtensions: [...nextPinned] } }, { reRender: false });
                   }
+                  syncExtHeadActions();
                 },
               }),
             );
@@ -2838,22 +2861,40 @@ export function createSettingsDialog({
     const prevScroll = nextViewKey === lastRenderViewKey ? bodyEl.scrollTop || 0 : 0;
     lastRenderViewKey = nextViewKey;
 
-    bodyEl.replaceChildren();
+    const doc = globalThis.document;
+    const activeEl = doc?.activeElement;
+    if (activeEl && typeof bodyEl.contains === 'function' && bodyEl.contains(activeEl)) {
+      activeEl.blur?.();
+    }
+
+    const renderHost =
+      typeof doc?.createDocumentFragment === 'function' ? doc.createDocumentFragment() : null;
+    const targetContainer = renderHost || bodyEl;
+    if (!renderHost) {
+      bodyEl.replaceChildren();
+    }
+
     if (activeSubView === 'tidy') {
-      renderTidySubView(bodyEl, current);
+      renderTidySubView(targetContainer, current);
     } else if (activeSubView === 'bookshelf') {
-      renderBookshelfSubView(bodyEl, current);
+      renderBookshelfSubView(targetContainer, current);
     } else if (activeSubView === 'version') {
-      renderVersionSubView(bodyEl);
+      renderVersionSubView(targetContainer);
     } else if (activeTab === 'modules') {
-      renderModulesTab(bodyEl, current);
+      renderModulesTab(targetContainer, current);
     } else {
-      renderNativeTab(bodyEl, current);
+      renderNativeTab(targetContainer, current);
+    }
+
+    if (renderHost) {
+      bodyEl.replaceChildren(renderHost);
     }
 
     if (prevScroll > 0) {
       bodyEl.scrollTop = prevScroll;
     }
+    if (dlg.scrollTop) dlg.scrollTop = 0;
+    if (dlg.scrollLeft) dlg.scrollLeft = 0;
   }
 
   function open(tabId = null) {
@@ -2884,6 +2925,8 @@ export function createSettingsDialog({
       } catch {
         dlg.setAttribute('open', '');
       }
+      if (dlg.scrollTop) dlg.scrollTop = 0;
+      if (dlg.scrollLeft) dlg.scrollLeft = 0;
       onOpenStateChange?.(true);
     }
   }

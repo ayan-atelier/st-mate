@@ -1,8 +1,15 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "0.9.57",
+  "latest": "0.9.58",
   "releases": [
+    {
+      "version": "0.9.58",
+      "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "彻底修复设置中心长列表（尤其是「界面整理与低频收纳 → 魔法棒 / 扩展栏 / 三横菜单」）在安卓 TauriTavern (TT) 与移动端滑到底部点击开关时弹窗瞬间变白、顶栏滚飞的问题：1）为开关包裹层 .stm-switch-toggle-wrap 与正文容器 .stm-dialog-body 补全 position:relative 并锚定隐藏复选框至 (0,0)，防止点击聚焦把外层 <dialog> 向上滚出视口；2）为 .stm-dialog 启用 overflow:clip 彻底杜绝外层弹窗发生程序滚动，并在渲染/打开时兜底归零外层滚动坐标；3）界面整理长列表的单项开关升级为原地无闪烁更新（保留滑块顺滑动画与滚动位置，不再整页拆建 DOM），同时修复进入子页面时顶部双页签栏未隐藏的问题。"
+    },
     {
       "version": "0.9.57",
       "branch": "main",
