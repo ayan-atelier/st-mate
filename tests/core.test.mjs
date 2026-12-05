@@ -20015,3 +20015,143 @@ test('v0.9.58: 修复设置中心长列表点开关引发外层 <dialog> 聚焦�
     globalThis.window = prevWin;
   }
 });
+
+test('version-manager v0.9.59: 兼容 TauriTavern 无 origin/ 前缀分支列表、拉取失败显式报错提示，且 versions.json 历史版本均绑定独立发布分支', async () => {
+  const { readFileSync } = await import('node:fs');
+  const {
+    createVersionManager,
+    findMatchingBranchRef,
+    normalizeBranchEntries,
+    parseReleaseCatalog,
+  } = await import('../src/core/version-manager.js');
+
+  // 1. versions.json 中除最新版外的所有历史版本必须绑定非 main 的独立发布分支，杜绝遗漏
+  const rawCatalog = JSON.parse(readFileSync(new URL('../versions.json', import.meta.url), 'utf8'));
+  const parsed = parseReleaseCatalog(rawCatalog);
+  const nonLatestOnMain = parsed.releases.filter(
+    r => r.version !== parsed.latest && r.branch === 'main',
+  );
+  assert.deepEqual(nonLatestOnMain, [], '历史稳定版本不得停留在 main 分支上');
+
+  // 2. 分支格式标准化与匹配：兼容 TT 无 origin/、remotes/origin/、包装对象与字符串数组
+  const ttBranches = normalizeBranchEntries({
+    branches: [
+      { name: 'main', commit: '1111111' },
+      { name: 'release-0.9.58', commit: '79b7338' },
+      { name: 'remotes/origin/release-0.9.57', commit: 'b87d1d5' },
+    ],
+  });
+  assert.equal(findMatchingBranchRef(ttBranches, 'release-0.9.58'), 'release-0.9.58');
+  assert.equal(findMatchingBranchRef(ttBranches, 'release-0.9.57'), 'remotes/origin/release-0.9.57');
+  assert.equal(findMatchingBranchRef(ttBranches, 'main'), 'main');
+
+  // 3. 模拟 TT 端不带 origin/ 前缀的 /api/extensions/branches 返回与回退/升级切换
+  let currentBranch = 'main';
+  let diskVersion = '0.9.59';
+  const switchedRefs = [];
+  const ctx = {
+    extensionSettings: {},
+    saveSettingsDebounced() {},
+    getRequestHeaders: () => ({}),
+  };
+  const mockTtFetch = async (url, init = {}) => {
+    const href = String(url);
+    const body = init.body ? JSON.parse(init.body) : null;
+    if (href.endsWith('/api/extensions/discover')) {
+      return { ok: true, status: 200, text: async () => JSON.stringify([{ name: 'third-party/st-mate', type: 'local' }]) };
+    }
+    if (href.endsWith('/api/extensions/version')) {
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({
+          remoteUrl: 'https://github.com/ayan-atelier/st-mate.git',
+          currentBranchName: currentBranch,
+          currentCommitHash: '79b7338',
+          isUpToDate: currentBranch === 'main' && diskVersion === '0.9.59',
+        }),
+      };
+    }
+    if (href.endsWith('/version')) {
+      return { ok: true, status: 200, text: async () => JSON.stringify({ pkgVersion: '1.19.0' }) };
+    }
+    if (href.includes('versions.json')) {
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({
+          schema: 1,
+          extension: 'st-mate',
+          latest: '0.9.59',
+          releases: [
+            { version: '0.9.59', branch: 'main', settings_schema: 1, minimum_client_version: '1.12.0', notes: 'latest' },
+            { version: '0.9.58', branch: 'release-0.9.58', settings_schema: 1, minimum_client_version: '1.12.0', notes: 'prev' },
+            { version: '0.9.45', branch: 'release-0.9.45', settings_schema: 1, minimum_client_version: '1.12.0', notes: 'older' },
+          ],
+        }),
+      };
+    }
+    if (href.endsWith('/api/extensions/branches')) {
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify([
+          { name: 'main', commit: '9999999' },
+          { name: 'release-0.9.58', commit: '79b7338' },
+          { name: 'release-0.9.45', commit: '37d205d' },
+        ]),
+      };
+    }
+    if (href.endsWith('/api/extensions/switch')) {
+      switchedRefs.push(body.branch);
+      currentBranch = body.branch;
+      diskVersion = currentBranch === 'main' ? '0.9.59' : currentBranch.replace(/^release-/, '');
+      return { ok: true, status: 204, text: async () => '' };
+    }
+    if (href.endsWith('/api/extensions/update')) {
+      diskVersion = '0.9.59';
+      return { ok: true, status: 200, text: async () => JSON.stringify({ isUpToDate: true }) };
+    }
+    if (href.endsWith('/manifest.json')) {
+      return { ok: true, status: 200, text: async () => JSON.stringify({ version: diskVersion }) };
+    }
+    return { ok: false, status: 404, text: async () => '' };
+  };
+
+  const vm = createVersionManager({
+    getContext: () => ctx,
+    store: { get: () => ({ shellEnabled: true }) },
+    moduleURL: 'http://127.0.0.1:8000/scripts/extensions/third-party/st-mate/src/core/version-manager.js',
+    apiRoot: 'http://127.0.0.1:8000/',
+    currentVersion: '0.9.59',
+    fetcher: mockTtFetch,
+  });
+
+  const checked = await vm.check();
+  assert.equal(checked.branchesError, '');
+  assert.deepEqual(checked.rollbackList.map(r => r.version), ['0.9.58', '0.9.45']);
+  assert.equal(checked.rollbackList[0].switchBranch, 'release-0.9.58');
+
+  const applied = await vm.apply(checked, checked.rollbackList[0]);
+  assert.equal(applied.version, '0.9.58');
+  assert.equal(applied.branch, 'release-0.9.58');
+  assert.deepEqual(switchedRefs, ['release-0.9.58'], 'TT 返回无前缀分支名时应原样透传切换，避免强拼 origin/ 报错');
+
+  // 4. 拉取分支接口失败时，暴露 branchesError 供 UI 明确提示重试，而非静默显示无历史分支
+  const vmFail = createVersionManager({
+    getContext: () => ctx,
+    store: { get: () => ({ shellEnabled: true }) },
+    moduleURL: 'http://127.0.0.1:8000/scripts/extensions/third-party/st-mate/src/core/version-manager.js',
+    apiRoot: 'http://127.0.0.1:8000/',
+    currentVersion: '0.9.59',
+    fetcher: async (url, init) => {
+      if (String(url).endsWith('/api/extensions/branches')) {
+        return { ok: false, status: 500, text: async () => 'git fetch failed' };
+      }
+      return mockTtFetch(url, init);
+    },
+  });
+  const checkedFail = await vmFail.check();
+  assert.equal(checkedFail.rollbackList.length, 0);
+  assert.ok(checkedFail.branchesError.includes('HTTP 500'), '拉取分支接口异常时必须保留 branchesError');
+});

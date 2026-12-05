@@ -16,20 +16,20 @@ import {
   isMoonNoteThemeName,
   listSavedMoonNoteThemes,
   removeSavedMoonNoteThemes,
-} from '../core/companion-kit.js?v=0.9.58';
-import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.58';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.58';
+} from '../core/companion-kit.js?v=0.9.59';
+import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.59';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.59';
 import {
   DEFAULT_RP_TOPBAR_RIGHT_ICONS,
   NATIVE_TOPBAR_DRAWER_ITEMS,
   RP_TOPBAR_ICON_ITEMS,
-} from '../core/schema.js?v=0.9.58';
-import { createVersionManager } from '../core/version-manager.js?v=0.9.58';
-import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.58';
-import { discoverOptionsMenuEntries } from './atmosphere.js?v=0.9.58';
-import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.58';
-import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.58';
-import { discoverExternalTopbarDrawers } from './topbar.js?v=0.9.58';
+} from '../core/schema.js?v=0.9.59';
+import { createVersionManager } from '../core/version-manager.js?v=0.9.59';
+import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.59';
+import { discoverOptionsMenuEntries } from './atmosphere.js?v=0.9.59';
+import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.59';
+import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.59';
+import { discoverExternalTopbarDrawers } from './topbar.js?v=0.9.59';
 
 const TABS = Object.freeze([
   { id: 'modules', icon: 'spark', label: '扩展功能' },
@@ -2818,6 +2818,14 @@ export function createSettingsDialog({
           );
           list.append(card);
         }
+      } else if (checked.branchesError) {
+        list.append(
+          el(
+            'p',
+            'stm-ver-foot-hint',
+            `拉取历史版本分支列表失败（${checked.branchesError}）。请稍后重新点击上方「检查更新」，或直接在酒馆「管理扩展」切换分支。`,
+          ),
+        );
       } else {
         list.append(
           el(

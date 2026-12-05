@@ -139,12 +139,60 @@ export function createSettingsBackupSnapshot(settings, version) {
   };
 }
 
+export function stripBranchRefPrefix(name) {
+  return String(name || '')
+    .trim()
+    .replace(/^refs\/remotes\/origin\//, '')
+    .replace(/^remotes\/origin\//, '')
+    .replace(/^origin\//, '')
+    .replace(/^refs\/heads\//, '');
+}
+
+export function normalizeBranchEntries(raw) {
+  const list = Array.isArray(raw)
+    ? raw
+    : Array.isArray(raw?.branches)
+      ? raw.branches
+      : Array.isArray(raw?.data)
+        ? raw.data
+        : [];
+  const normalized = [];
+  for (const item of list) {
+    if (typeof item === 'string') {
+      const name = item.trim();
+      if (name) normalized.push({ name });
+      continue;
+    }
+    if (item && typeof item === 'object') {
+      const name = String(item.name || item.ref || item.branch || '').trim();
+      if (name) normalized.push({ ...item, name });
+    }
+  }
+  return normalized;
+}
+
+export function findMatchingBranchRef(branches, targetBranch) {
+  const target = stripBranchRefPrefix(targetBranch);
+  if (!target || !Array.isArray(branches) || branches.length === 0) return '';
+  const matches = branches
+    .map(b => (typeof b === 'string' ? b.trim() : String(b?.name || '').trim()))
+    .filter(name => name && stripBranchRefPrefix(name) === target);
+  if (matches.length === 0) return '';
+  return (
+    matches.find(name => name === `origin/${target}`) ||
+    matches.find(name => name === `remotes/origin/${target}`) ||
+    matches.find(name => name === `refs/remotes/origin/${target}`) ||
+    matches.find(name => name === target) ||
+    matches[0]
+  );
+}
+
 export function createVersionManager({
   getContext,
   store,
   moduleURL = import.meta.url,
   apiRoot = globalThis.location?.href || 'http://127.0.0.1:8000/',
-  currentVersion = '0.9.58',
+  currentVersion = '0.9.59',
   beforeChange = async () => {},
   fetcher = (...args) => globalThis.fetch(...args),
 } = {}) {
@@ -160,13 +208,15 @@ export function createVersionManager({
     }
   }
 
-  async function requestText(address, options = {}, mutating = false) {
+  async function requestText(address, options = {}, mutating = false, timeoutOverrideMs = 0) {
     checkAlive();
     const controller = new AbortController();
     if (!mutating) readControllers.add(controller);
+    const timeoutMs =
+      Number(timeoutOverrideMs) > 0 ? Number(timeoutOverrideMs) : mutating ? 90000 : 25000;
     const timer = globalThis.setTimeout(
       () => controller.abort(),
-      mutating ? 90000 : 25000,
+      timeoutMs,
     );
     try {
       const response = await fetcher(address, { ...options, signal: controller.signal });
@@ -208,7 +258,7 @@ export function createVersionManager({
     return { 'Content-Type': 'application/json', ...base };
   }
 
-  async function callExtensionApi(route, install, extra = {}, mutating = false) {
+  async function callExtensionApi(route, install, extra = {}, mutating = false, timeoutOverrideMs = 0) {
     return requestJson(
       new URL(`api/extensions/${route}`, apiRoot).href,
       {
@@ -221,6 +271,7 @@ export function createVersionManager({
         }),
       },
       mutating,
+      timeoutOverrideMs,
     );
   }
 
@@ -335,17 +386,17 @@ export function createVersionManager({
         const catalog = await fetchRemoteCatalog(install.repository);
 
         let branches = [];
+        let branchesError = '';
         try {
-          const branchRes = await callExtensionApi('branches', install);
-          if (Array.isArray(branchRes)) {
-            branches = branchRes;
-          }
-        } catch {
+          const branchRes = await callExtensionApi('branches', install, {}, false, 60000);
+          branches = normalizeBranchEntries(branchRes);
+        } catch (err) {
           branches = [];
+          branchesError = err?.message || '拉取远端分支超时或失败';
         }
         checkAlive();
 
-        const currentBranchName = install.currentBranchName || 'main';
+        const currentBranchName = stripBranchRefPrefix(install.currentBranchName) || 'main';
         const latestEntry = catalog.releases.find(r => r.version === catalog.latest) || null;
         const latestCompatible = latestEntry ? isCompatible(latestEntry) : false;
         const needsMainSwitch = Boolean(currentBranchName && currentBranchName !== 'main');
@@ -358,12 +409,18 @@ export function createVersionManager({
           latestEntry && latestCompatible && (needsMainSwitch || newerVersion || remoteAhead),
         );
 
-        const rollbackList = catalog.releases.filter(release => {
-          if (!isCompatible(release)) return false;
-          if (compareVersions(release.version, currentVersion) >= 0) return false;
-          if (release.branch === 'main') return false;
-          return branches.some(b => b?.name === `origin/${release.branch}`);
-        });
+        const rollbackList = [];
+        for (const release of catalog.releases) {
+          if (!isCompatible(release)) continue;
+          if (compareVersions(release.version, currentVersion) >= 0) continue;
+          if (release.branch === 'main') continue;
+          const matchedRef = findMatchingBranchRef(branches, release.branch);
+          if (!matchedRef) continue;
+          rollbackList.push({
+            ...release,
+            switchBranch: matchedRef,
+          });
+        }
 
         return {
           install: { ...install, branches },
@@ -372,11 +429,13 @@ export function createVersionManager({
           currentBranchName,
           needsMainSwitch,
           catalogBehindRemote,
+          branchesError,
           latest: canUpdate
             ? {
                 ...latestEntry,
                 action: 'update',
                 targetBranch: 'main',
+                switchBranch: findMatchingBranchRef(branches, 'main') || 'origin/main',
                 catalogBehindRemote,
               }
             : null,
@@ -420,13 +479,27 @@ export function createVersionManager({
 
         mutationStarted = true;
         if (target.action === 'update') {
-          if (install.currentBranchName && install.currentBranchName !== 'main') {
-            await callExtensionApi('branches', install).catch(() => {});
-            await callExtensionApi('switch', install, { branch: 'origin/main' }, true);
+          const curBranch = stripBranchRefPrefix(install.currentBranchName);
+          if (curBranch && curBranch !== 'main') {
+            const refreshedRes = await callExtensionApi('branches', install, {}, false, 60000).catch(
+              () => null,
+            );
+            const refreshedBranches = refreshedRes
+              ? normalizeBranchEntries(refreshedRes)
+              : checked.install?.branches || [];
+            const mainRef =
+              findMatchingBranchRef(refreshedBranches, 'main') ||
+              target.switchBranch ||
+              'origin/main';
+            await callExtensionApi('switch', install, { branch: mainRef }, true);
           }
           await callExtensionApi('update', install, {}, true);
         } else {
-          await callExtensionApi('switch', install, { branch: `origin/${target.branch}` }, true);
+          const rollbackRef =
+            target.switchBranch ||
+            findMatchingBranchRef(checked.install?.branches, target.branch) ||
+            `origin/${target.branch}`;
+          await callExtensionApi('switch', install, { branch: rollbackRef }, true);
         }
 
         const [manifest, actual] = await Promise.all([
@@ -434,13 +507,14 @@ export function createVersionManager({
           callExtensionApi('version', install).catch(() => null),
         ]);
 
+        const actualBranch = stripBranchRefPrefix(actual?.currentBranchName);
         if (target.action === 'update') {
-          if (actual?.currentBranchName && actual.currentBranchName !== 'main') {
+          if (actualBranch && actualBranch !== 'main') {
             throw new Error('未能切回 main 主线分支，请在酒馆「管理扩展」手动将分支切回 main。');
           }
         } else if (
           (manifest?.version && manifest.version !== target.version) ||
-          (actual?.currentBranchName && actual.currentBranchName !== target.branch)
+          (actualBranch && actualBranch !== stripBranchRefPrefix(target.branch))
         ) {
           throw new Error('回退后的版本未能通过核对，请刷新酒馆检查扩展当前版本。');
         }
@@ -449,7 +523,7 @@ export function createVersionManager({
         reloadNeeded = true;
         return {
           version: finalVersion,
-          branch: actual?.currentBranchName || target.targetBranch || target.branch || 'main',
+          branch: actualBranch || target.targetBranch || target.branch || 'main',
           action: target.action === 'update' ? 'update' : 'rollback',
         };
       } catch (error) {
