@@ -20434,3 +20434,109 @@ test('v0.9.61 floor-actions O(1) 脏楼层增量更新: 长对话流式输出/�
 
   fa.destroy();
 });
+
+test('v0.9.62 suite-guard iOS TT 体检单复制修复: 保手势免阻塞复制、打开态 <dialog> 内挂载与彻底受限自动弹出可手动拷贝框', async () => {
+  const { copyTextSafely, createSuiteCoordinator } = await import('../src/core/suite-guard.js');
+  const { createSettingsStore } = await import('../src/core/schema.js');
+
+  // 1. 模拟 iOS 非安全上下文 + 打开态 <dialog> 顶层隔离：
+  //    copyTextSafely 应优先同步挂载至 dialog[open] 内部、调用 setSelectionRange 并通过 execCommand 成功复制
+  const { doc } = createMiniDomHarness();
+  const dlg = doc.createElement('dialog');
+  dlg.setAttribute('open', '');
+  doc.body.append(dlg);
+
+  let mountedParent = null;
+  let selectionRangeCalled = false;
+  let execCopied = false;
+  const origQuery = doc.querySelector.bind(doc);
+  doc.querySelector = sel => (sel === 'dialog[open]:last-of-type' ? dlg : origQuery(sel));
+  const origAppend = dlg.appendChild.bind(dlg);
+  dlg.appendChild = node => {
+    mountedParent = dlg;
+    node.setSelectionRange = (s, e) => {
+      if (s === 0 && e > 0) selectionRangeCalled = true;
+    };
+    return origAppend(node);
+  };
+  doc.execCommand = cmd => {
+    if (cmd === 'copy') {
+      execCopied = true;
+      return true;
+    }
+    return false;
+  };
+
+  let asyncClipboardCalled = false;
+  const iosRoot = {
+    document: doc,
+    isSecureContext: false,
+    navigator: {
+      userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Tauri',
+      clipboard: {
+        async writeText() {
+          asyncClipboardCalled = true;
+          throw new Error('NotAllowedError');
+        },
+      },
+    },
+  };
+
+  const okSync = await copyTextSafely('[体检单测试]', iosRoot);
+  assert.equal(okSync, true);
+  assert.equal(mountedParent, dlg, '打开态 <dialog> 存在时必须把临时 textarea 挂入 dialog 内部防 iOS 拦截');
+  assert.equal(selectionRangeCalled, true, 'iOS 必须调用 setSelectionRange(0, len)');
+  assert.equal(execCopied, true);
+  assert.equal(asyncClipboardCalled, false, '非安全上下文应先走同步 execCommand，不先 await 耗掉手势权限');
+
+  // 2. 已有体检缓存时 copyDiagnosticReport 不再先 await /discover；且剪贴板彻底失败时自动弹出可手动复制窗口
+  let discoverCalls = 0;
+  const ctx = {
+    extensionSettings: { st_mate: { shellEnabled: true } },
+    saveSettingsDebounced() {},
+    powerUserSettings: { theme: 'iOS Night', blur_strength: 0 },
+    getRequestHeaders: () => ({}),
+  };
+  const store = createSettingsStore({ getContext: () => ctx });
+  store.hydrate();
+
+  doc.execCommand = () => false; // 模拟极端容器彻底禁用自动剪贴板
+  const notices = [];
+  const mockDiscoverFetch = async url => {
+    if (String(url).includes('/api/extensions/discover')) {
+      discoverCalls += 1;
+      return { ok: true, status: 200, json: async () => [] };
+    }
+    return { ok: true, status: 200, json: async () => ({}) };
+  };
+  const coordinator = createSuiteCoordinator({
+    root: {
+      ...iosRoot,
+      location: { href: 'http://127.0.0.1:8000/' },
+      innerWidth: 393,
+      innerHeight: 852,
+      fetch: mockDiscoverFetch,
+    },
+    fetcher: mockDiscoverFetch,
+    getContext: () => ctx,
+    store,
+    moduleBridge: { getRegisteredHandle: () => null },
+    notify: msg => notices.push(msg),
+    stmVersion: '0.9.62',
+  });
+
+  await coordinator.audit();
+  assert.equal(discoverCalls, 1);
+
+  const res = await coordinator.copyDiagnosticReport();
+  assert.equal(discoverCalls, 1, '已有近期体检缓存时点复制不得再先 await 网络拉取耗掉 iOS 手势');
+  assert.equal(res.ok, false);
+  const fallbackEl = doc.getElementById('stm-diag-copy-fallback');
+  assert.ok(fallbackEl, '剪贴板受限时必须自动弹出可手动全选拷贝的兜底窗口');
+  assert.equal(fallbackEl.parentNode, dlg, '兜底拷贝窗口应挂载在打开态 <dialog> 内确保可交互');
+  assert.ok(
+    fallbackEl.querySelector('.stm-diag-fallback-textarea')?.value?.includes('环境体检单 v0.9.62'),
+    '兜底文本框应完整填好环境体检单内容',
+  );
+  assert.ok(notices.some(n => n.includes('已弹出体检单窗口')));
+});

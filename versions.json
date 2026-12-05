@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "0.9.61",
+  "latest": "0.9.62",
   "releases": [
     {
-      "version": "0.9.61",
+      "version": "0.9.62",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "修复 iOS TauriTavern (TT) 与 Safari 点击「排障与环境体检 → 复制」无法写入剪贴板的问题：1）已有体检缓存时不再先 await 网络查询，完整保留 iOS 点击手势权限；2）兼容非 HTTPS 上下文与打开态 <dialog> 顶层隔离（临时复制框挂入弹窗内部并补全 setSelectionRange）；3）若容器彻底拦截自动剪贴板，自动弹出可一键再次复制/长按全选拷贝的体检单窗口，手机端无需再找控制台。"
+    },
+    {
+      "version": "0.9.61",
+      "branch": "release-0.9.61",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "重点治理长对话（如 300～500 楼）在 iOS / 移动端 TauriTavern 下的高功耗发烫问题：将「楼层底部操作条」的聊天区监听升级为脏楼层 O(1) 增量更新，彻底过滤流式输出（.mes_text）、离屏休眠（stm-mes-hibernate / --stm-floor-h）与楼内美化/挂件动画的高频 DOM 变动，并消除对已挂载楼层的重复 getComputedStyle 样式强算（避免反复唤醒 iOS WKWebView 离屏楼层导致持续发热）。"
