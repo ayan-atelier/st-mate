@@ -7,9 +7,9 @@
  * 4. 100% 代理触发酒馆原生按钮事件与官方 `deleteMessage`，零 DOM 破坏、关闭开关即瞬间无损退回原版布局。
  */
 
-import { createIconNode } from '../core/icons.js?v=0.9.60';
-import { primeHostCoreModule } from '../modules/char-world-backend.js?v=0.9.60';
-import { toastMessage } from './host-actions.js?v=0.9.60';
+import { createIconNode } from '../core/icons.js?v=0.9.61';
+import { primeHostCoreModule } from '../modules/char-world-backend.js?v=0.9.61';
+import { toastMessage } from './host-actions.js?v=0.9.61';
 
 const BODY_ACTIVE_CLASS = 'stm-floor-actions-bottom';
 
@@ -39,6 +39,9 @@ const LOW_FREQ_NATIVE_DEFS = Object.freeze([
 function isNodeEffectivelyVisible(el, win) {
   if (!el) return false;
   if (el.hidden) return false;
+  if (el.classList?.contains?.('displayNone') || el.classList?.contains?.('hidden')) {
+    return false;
+  }
   const inlineDisplay = String(el.style?.display || '').trim().toLowerCase();
   if (inlineDisplay === 'none') return false;
   if (typeof win?.getComputedStyle === 'function') {
@@ -68,16 +71,15 @@ function isMessageEditing(mesEl, win) {
   if (!mesEl) return false;
   if (mesEl.querySelector?.('.edit_textarea')) return true;
   const editBtns = mesEl.querySelector?.('.mes_edit_buttons');
-  if (editBtns && String(editBtns.style?.display || '').trim().toLowerCase() === 'flex') {
-    return true;
-  }
-  if (editBtns && String(editBtns.style?.display || '').trim().toLowerCase() === 'block') {
-    return true;
-  }
-  if (editBtns && isNodeEffectivelyVisible(editBtns, win)) {
+  if (editBtns) {
     const inlineDisplay = String(editBtns.style?.display || '').trim().toLowerCase();
-    // 只有当宿主真正展开编辑栏（或样式未设为 none 且存在编辑态 class）时才判定为编辑中
-    if (inlineDisplay && inlineDisplay !== 'none') return true;
+    if (inlineDisplay === 'flex' || inlineDisplay === 'block') {
+      return true;
+    }
+    // 只有当宿主显式设置非 none 的内联 display 时才进一步用 getComputedStyle 复核，避免对常态 500 楼逐一触发强制样式计算
+    if (inlineDisplay && inlineDisplay !== 'none' && isNodeEffectivelyVisible(editBtns, win)) {
+      return true;
+    }
   }
   return false;
 }
@@ -238,6 +240,8 @@ export function createFloorActions({
   let active = false;
   let observer = null;
   let syncRaf = 0;
+  let fullScanNeeded = true;
+  const dirtyFloors = new Set();
   let menuEl = null;
   let menuMesEl = null;
   let menuAnchorEl = null;
@@ -604,7 +608,7 @@ export function createFloorActions({
     return null;
   }
 
-  function ensureFloorBarsOnMessage(mesEl) {
+  function ensureFloorBarsOnMessage(mesEl, { recheckSubgrid = false } = {}) {
     if (!mesEl || isSystemNoticeFloor(mesEl)) return;
     const mesBlock =
       findDirectChildByClass(mesEl, 'mes_block') || mesEl.querySelector?.('.mes_block');
@@ -618,10 +622,13 @@ export function createFloorActions({
       nativeBookmarkOpen && isNodeEffectivelyVisible(nativeBookmarkOpen, root),
     );
 
-    // 兼容《观月札记》首楼 / 每楼封面 7 行 subgrid：探测到 --nt-footer-row 为 9 的 grid 楼层时，
-    // 自动标记独立第 8 行给底部操作条，避免与挂在 .mes_bias (row 7) 的重Roll助手面板重叠遮挡
-    let isNineRowSubgrid = false;
-    if (typeof root?.getComputedStyle === 'function') {
+    // 1. 常态底部极简 3 键条（··· / 复制 / 编辑）
+    let bar = findDirectChildByClass(mesBlock, 'stm-floor-bar');
+
+    // 兼容《观月札记》首楼 / 每楼封面 7 行 subgrid：仅在首次挂载楼底条或显式 refresh 时探测 --nt-footer-row，
+    // 杜绝增量更新时对数百楼层反复调用 getComputedStyle 唤醒离屏 content-visibility:auto 造成发烫
+    if ((!bar || recheckSubgrid) && typeof root?.getComputedStyle === 'function') {
+      let isNineRowSubgrid = false;
       try {
         const blockCs = root.getComputedStyle(mesBlock);
         const mesCs = root.getComputedStyle(mesEl);
@@ -633,18 +640,16 @@ export function createFloorActions({
       } catch {
         // ignore mock DOM
       }
-    }
-    if (isNineRowSubgrid) {
-      if (mesEl.dataset) mesEl.dataset.stmSubgridFloor = '1';
-      else mesEl.setAttribute?.('data-stm-subgrid-floor', '1');
-    } else if (mesEl.dataset?.stmSubgridFloor === '1') {
-      delete mesEl.dataset.stmSubgridFloor;
-    } else if (mesEl.getAttribute?.('data-stm-subgrid-floor') === '1') {
-      mesEl.removeAttribute?.('data-stm-subgrid-floor');
+      if (isNineRowSubgrid) {
+        if (mesEl.dataset) mesEl.dataset.stmSubgridFloor = '1';
+        else mesEl.setAttribute?.('data-stm-subgrid-floor', '1');
+      } else if (mesEl.dataset?.stmSubgridFloor === '1') {
+        delete mesEl.dataset.stmSubgridFloor;
+      } else if (mesEl.getAttribute?.('data-stm-subgrid-floor') === '1') {
+        mesEl.removeAttribute?.('data-stm-subgrid-floor');
+      }
     }
 
-    // 1. 常态底部极简 3 键条（··· / 复制 / 编辑）
-    let bar = findDirectChildByClass(mesBlock, 'stm-floor-bar');
     if (!bar) {
       bar = el('div', 'stm-floor-bar');
 
@@ -721,7 +726,7 @@ export function createFloorActions({
         closeMenu();
         const nativeEdit = mesEl.querySelector?.('.mes_edit');
         triggerNativeFloorButton(nativeEdit, 'click', root);
-        scheduleSync();
+        scheduleSync(mesEl);
       });
 
       actionsWrap.append(moreBtn, copyBtn, editBtn);
@@ -831,7 +836,7 @@ export function createFloorActions({
           evt.preventDefault();
           evt.stopPropagation();
           triggerNativeFloorButton(mesEl.querySelector?.('.mes_edit_cancel'), 'click', root);
-          scheduleSync();
+          scheduleSync(mesEl);
         });
 
         const saveBtn = el('button', 'stm-floor-edit-btn-item stm-floor-edit-save');
@@ -844,7 +849,7 @@ export function createFloorActions({
           evt.preventDefault();
           evt.stopPropagation();
           triggerNativeFloorButton(mesEl.querySelector?.('.mes_edit_done'), 'click', root);
-          scheduleSync();
+          scheduleSync(mesEl);
         });
 
         rightGroup.append(cancelBtn, saveBtn);
@@ -880,6 +885,7 @@ export function createFloorActions({
 
     if (!active) {
       active = true;
+      fullScanNeeded = true;
       doc.body?.classList?.add(BODY_ACTIVE_CLASS);
       ensureListenersAndObserver();
     }
@@ -887,11 +893,22 @@ export function createFloorActions({
     const chatEl = doc.getElementById('chat');
     if (!chatEl) return;
 
-    const floors = chatEl.children
-      ? [...chatEl.children].filter(node => node?.classList?.contains('mes'))
-      : chatEl.querySelectorAll?.('.mes') || [];
-    for (const mesEl of floors) {
-      ensureFloorBarsOnMessage(mesEl);
+    if (fullScanNeeded) {
+      fullScanNeeded = false;
+      dirtyFloors.clear();
+      const floors = chatEl.children
+        ? [...chatEl.children].filter(node => node?.classList?.contains('mes'))
+        : chatEl.querySelectorAll?.('.mes') || [];
+      for (const mesEl of floors) {
+        ensureFloorBarsOnMessage(mesEl, { recheckSubgrid: true });
+      }
+    } else if (dirtyFloors.size > 0) {
+      const batch = [...dirtyFloors];
+      dirtyFloors.clear();
+      for (const mesEl of batch) {
+        if (!mesEl || mesEl.isConnected === false) continue;
+        ensureFloorBarsOnMessage(mesEl, { recheckSubgrid: false });
+      }
     }
 
     if (isMenuOpen() && menuMesEl && !menuMesEl.isConnected) {
@@ -899,13 +916,49 @@ export function createFloorActions({
     }
   }
 
-  function scheduleSync() {
+  function scheduleSync(targetMes = null) {
+    if (targetMes) {
+      dirtyFloors.add(targetMes);
+    } else {
+      fullScanNeeded = true;
+    }
     if (syncRaf) return;
     if (typeof root?.requestAnimationFrame === 'function') {
       syncRaf = root.requestAnimationFrame(syncAllFloorsNow);
     } else {
       syncRaf = setTimeout(syncAllFloorsNow, 16);
     }
+  }
+
+  function isIgnoredFloorMutationTarget(target) {
+    if (!target || typeof target.closest !== 'function') return false;
+    return Boolean(
+      target.closest(
+        '.stm-floor-bar, .stm-floor-edit-bar, .stm-floor-menu, .mes_text, .mes_reasoning_details, .mes_reasoning, .TH-streaming, .mes_media_wrapper, .mes_file_wrapper, .mesAvatarWrapper, .mes_bias',
+      ),
+    );
+  }
+
+  function isFloorControlAttrTarget(target) {
+    const cl = target?.classList;
+    if (!cl) return false;
+    return Boolean(
+      cl.contains('mes_edit_buttons') ||
+        cl.contains('mes_bookmark') ||
+        cl.contains('edit_textarea'),
+    );
+  }
+
+  function resolveEnclosingMes(target) {
+    if (!target) return null;
+    if (target.classList?.contains?.('mes')) return target;
+    if (typeof target.closest === 'function') return target.closest('.mes');
+    let cur = target.parentNode;
+    while (cur) {
+      if (cur.classList?.contains?.('mes')) return cur;
+      cur = cur.parentNode;
+    }
+    return null;
   }
 
   function ensureListenersAndObserver() {
@@ -951,17 +1004,56 @@ export function createFloorActions({
     const chatEl = doc.getElementById('chat');
     if (chatEl && !observer && typeof root?.MutationObserver === 'function') {
       observer = new root.MutationObserver(mutations => {
+        let shouldSchedule = false;
         for (const m of mutations) {
           const target = m.target;
-          if (
-            target &&
-            typeof target.closest === 'function' &&
-            target.closest('.stm-floor-bar, .stm-floor-edit-bar, .stm-floor-menu')
-          ) {
+          if (!target) continue;
+
+          if (target === chatEl) {
+            if (m.type === 'childList') {
+              for (const added of Array.from(m.addedNodes || [])) {
+                if (added?.classList?.contains?.('mes')) {
+                  dirtyFloors.add(added);
+                  shouldSchedule = true;
+                }
+              }
+              if (
+                isMenuOpen() &&
+                menuMesEl &&
+                !menuMesEl.isConnected
+              ) {
+                shouldSchedule = true;
+              }
+            }
             continue;
           }
-          scheduleSync();
-          return;
+
+          if (isIgnoredFloorMutationTarget(target)) {
+            continue;
+          }
+
+          const mesEl = resolveEnclosingMes(target);
+          if (!mesEl) continue;
+
+          if (m.type === 'attributes') {
+            if (target === mesEl) {
+              // 仅响应楼层自身的 AI 隐藏状态变化，严禁因流畅渲染切换 stm-mes-hibernate / --stm-floor-h 唤醒楼底条重扫
+              if (m.attributeName !== 'is_system') continue;
+            } else if (!isFloorControlAttrTarget(target)) {
+              // 过滤楼层内第三方挂件、主题动效或状态栏的 style/class 高频变更
+              continue;
+            }
+          }
+
+          dirtyFloors.add(mesEl);
+          shouldSchedule = true;
+        }
+        if (shouldSchedule && !syncRaf) {
+          if (typeof root?.requestAnimationFrame === 'function') {
+            syncRaf = root.requestAnimationFrame(syncAllFloorsNow);
+          } else {
+            syncRaf = setTimeout(syncAllFloorsNow, 16);
+          }
         }
       });
       observer.observe(chatEl, {
@@ -1026,10 +1118,13 @@ export function createFloorActions({
       menuEl?.remove();
       menuEl = null;
     }
+    dirtyFloors.clear();
+    fullScanNeeded = true;
     active = false;
   }
 
   function refresh() {
+    fullScanNeeded = true;
     syncAllFloorsNow();
   }
 

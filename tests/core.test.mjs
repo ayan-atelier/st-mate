@@ -20317,3 +20317,120 @@ test('v0.9.60 perf-engine & float-capsule: 离屏休眠前缓存楼层真实高�
 
   fc.destroy();
 });
+
+test('v0.9.61 floor-actions O(1) 脏楼层增量更新: 长对话流式输出/休眠类名/楼内动画零唤醒，单楼状态变更绝不全量重扫 50 楼', async () => {
+  const { createFloorActions } = await import('../src/shell/floor-actions.js');
+  const { createSettingsStore } = await import('../src/core/schema.js');
+
+  const { doc } = createMiniDomHarness();
+  const chatEl = doc.createElement('div');
+  chatEl.id = 'chat';
+  doc.body.append(chatEl);
+
+  const makeFloor = id => {
+    const mes = doc.createElement('div');
+    mes.className = 'mes';
+    mes.setAttribute('mesid', String(id));
+    const block = doc.createElement('div');
+    block.className = 'mes_block';
+    const text = doc.createElement('div');
+    text.className = 'mes_text';
+    const editBtns = doc.createElement('div');
+    editBtns.className = 'mes_edit_buttons';
+    const bm = doc.createElement('div');
+    bm.className = 'mes_bookmark displayNone';
+    const widget = doc.createElement('div');
+    widget.className = 'custom_theme_equalizer';
+    block.append(text, editBtns, bm, widget);
+    mes.append(block);
+    return { mes, block, text, editBtns, bm, widget };
+  };
+
+  const floors = [];
+  for (let i = 0; i < 50; i += 1) {
+    const f = makeFloor(i);
+    chatEl.append(f.mes);
+    floors.push(f);
+  }
+
+  let capturedCb = null;
+  let rafQueue = [];
+  let computedStyleCalls = 0;
+  class FakeMO {
+    constructor(cb) {
+      this.cb = cb;
+    }
+    observe(target) {
+      if (target === chatEl) capturedCb = this.cb;
+    }
+    disconnect() {}
+  }
+
+  const ctx = {
+    extensionSettings: { st_mate: { shellEnabled: true, floorActionsBottom: true } },
+    saveSettingsDebounced() {},
+  };
+  const store = createSettingsStore({ getContext: () => ctx });
+  store.hydrate();
+
+  const fakeRoot = {
+    document: doc,
+    MutationObserver: FakeMO,
+    requestAnimationFrame(fn) {
+      rafQueue.push(fn);
+      return rafQueue.length;
+    },
+    cancelAnimationFrame() {},
+    addEventListener() {},
+    removeEventListener() {},
+    getComputedStyle() {
+      computedStyleCalls += 1;
+      return { display: 'block', visibility: 'visible', getPropertyValue: () => '' };
+    },
+  };
+
+  const fa = createFloorActions({ root: fakeRoot, getContext: () => ctx, store });
+  fa.refresh();
+  assert.equal(typeof capturedCb, 'function', '应已绑定聊天区 MutationObserver');
+  assert.ok(floors[0].block.querySelector('.stm-floor-bar'), '初始挂载应为各楼层创建操作条');
+
+  // 归零统计后测试高频噪声：流式正文 childList、楼层 stm-mes-hibernate/style、楼内美化动效 style/class
+  computedStyleCalls = 0;
+  rafQueue = [];
+  capturedCb([
+    { type: 'childList', target: floors[49].text },
+    { type: 'attributes', attributeName: 'class', target: floors[10].mes },
+    { type: 'attributes', attributeName: 'style', target: floors[10].mes },
+    { type: 'attributes', attributeName: 'style', target: floors[25].widget },
+    { type: 'attributes', attributeName: 'class', target: floors[25].widget },
+  ]);
+  assert.equal(rafQueue.length, 0, '流式正文、离屏休眠类名/高度变量及楼内美化动效不得唤醒楼底条同步');
+  assert.equal(computedStyleCalls, 0, '噪声变更必须 0 次 getComputedStyle');
+
+  // 单楼变更 is_system="true"：只增量更新那 1 楼，且对已挂载楼层不再重查 subgrid getComputedStyle
+  floors[12].mes.setAttribute('is_system', 'true');
+  capturedCb([{ type: 'attributes', attributeName: 'is_system', target: floors[12].mes }]);
+  assert.equal(rafQueue.length, 1, 'is_system 变动应调度一次增量同步');
+  while (rafQueue.length) rafQueue.shift()();
+  assert.equal(computedStyleCalls, 0, '单楼隐藏状态增量更新不应触发任何多余 getComputedStyle（绝不唤醒其他 49 楼）');
+  assert.equal(
+    floors[12].block.querySelector('.stm-floor-pill')?.textContent,
+    '已对 AI 隐藏',
+    '目标楼层应准确显示「已对 AI 隐藏」徽标',
+  );
+
+  // 追加 1 条新楼层：仅对新增的这 1 楼挂载并检测 subgrid（最多 2 次 getComputedStyle，绝不重扫已有 50 楼）
+  computedStyleCalls = 0;
+  const fresh = makeFloor(50);
+  chatEl.append(fresh.mes);
+  capturedCb([{ type: 'childList', target: chatEl, addedNodes: [fresh.mes], removedNodes: [] }]);
+  assert.equal(rafQueue.length, 1);
+  while (rafQueue.length) rafQueue.shift()();
+  assert.ok(fresh.block.querySelector('.stm-floor-bar'), '新楼层应自动挂载底部操作条');
+  assert.ok(
+    computedStyleCalls <= 2,
+    `新增 1 楼仅应检测该楼自身（期望 <= 2 次 getComputedStyle，实际 ${computedStyleCalls} 次）`,
+  );
+
+  fa.destroy();
+});

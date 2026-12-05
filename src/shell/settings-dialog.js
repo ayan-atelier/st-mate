@@ -16,20 +16,20 @@ import {
   isMoonNoteThemeName,
   listSavedMoonNoteThemes,
   removeSavedMoonNoteThemes,
-} from '../core/companion-kit.js?v=0.9.60';
-import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.60';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.60';
+} from '../core/companion-kit.js?v=0.9.61';
+import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.61';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.61';
 import {
   DEFAULT_RP_TOPBAR_RIGHT_ICONS,
   NATIVE_TOPBAR_DRAWER_ITEMS,
   RP_TOPBAR_ICON_ITEMS,
-} from '../core/schema.js?v=0.9.60';
-import { createVersionManager } from '../core/version-manager.js?v=0.9.60';
-import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.60';
-import { discoverOptionsMenuEntries } from './atmosphere.js?v=0.9.60';
-import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.60';
-import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.60';
-import { discoverExternalTopbarDrawers } from './topbar.js?v=0.9.60';
+} from '../core/schema.js?v=0.9.61';
+import { createVersionManager } from '../core/version-manager.js?v=0.9.61';
+import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.61';
+import { discoverOptionsMenuEntries } from './atmosphere.js?v=0.9.61';
+import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.61';
+import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.61';
+import { discoverExternalTopbarDrawers } from './topbar.js?v=0.9.61';
 
 const TABS = Object.freeze([
   { id: 'modules', icon: 'spark', label: '扩展功能' },
