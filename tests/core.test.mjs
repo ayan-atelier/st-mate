@@ -19694,3 +19694,41 @@ test('v0.9.55: 预设伴侣助手实盘落盘防假生效、精准合并撤回�
     globalThis.fetch = prevFetch;
   }
 });
+
+test('v0.9.56: 轻触全屏纯享兼容 bottom:auto 动态回流底栏美化（如《纸质书》），通过 #sheld flex-end 防输入框被顶到屏幕顶端且不破坏悬浮底栏', async () => {
+  const { readFileSync } = await import('node:fs');
+  const cssText = readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  const cssNoComments = cssText.replace(/\/\*[\s\S]*?\*\//g, '');
+
+  // 1. 桌面端 stm-tap-pure-enabled 必须将 #sheld#sheld 主轴对齐锁在 flex-end
+  assert.match(
+    cssNoComments,
+    /html body\.stm-shell-active\.stm-tap-pure-enabled:not\(\.movingUI\):not\(\.waifuMode\):not\(\.stm-home-cloak\) #sheld#sheld\s*\{[^}]*justify-content:\s*flex-end\s*!important;/,
+    '桌面端轻触全屏纯享态必须对 #sheld 设 justify-content: flex-end !important，防止 bottom:auto 美化把输入栏顶飞到屏幕顶部',
+  );
+
+  // 2. 移动端 <=1000px（含 movingUI）同步锁在 flex-end
+  assert.match(
+    cssNoComments,
+    /html body\.stm-shell-active\.stm-tap-pure-enabled:not\(\.waifuMode\):not\(\.stm-home-cloak\) #sheld#sheld\s*\{[^}]*justify-content:\s*flex-end\s*!important;/,
+    '移动端轻触全屏纯享态必须对 #sheld 设 justify-content: flex-end !important',
+  );
+
+  // 3. 纯享隐藏态 stm-pure-reading 同步锁在 flex-end，防止淡出瞬间跳顶
+  assert.match(
+    cssNoComments,
+    /html body\.stm-shell-active\.stm-pure-reading:not\(\.stm-home-cloak\) #sheld#sheld\s*\{[^}]*justify-content:\s*flex-end\s*!important;/,
+    '纯享隐藏态必须对 #sheld 设 justify-content: flex-end !important',
+  );
+
+  // 4. 依然保留 v0.9.46 零权重 :where() 兜底，不强锁 bottom:0 !important，避免误伤悬浮底栏美化
+  const tapPureFormBlock = cssNoComments.match(
+    /html body\.stm-shell-active\.stm-tap-pure-enabled:not\(\.movingUI\):not\(\.waifuMode\):not\(\.stm-home-cloak\) #form_sheld#form_sheld\s*\{([^}]*)\}/,
+  );
+  assert.ok(tapPureFormBlock, '仍应保留 stm-tap-pure-enabled #form_sheld 绝对定位规则');
+  assert.equal(
+    /bottom\s*:\s*0\s*!important/.test(tapPureFormBlock[1]),
+    false,
+    '仍不得对 #form_sheld 强写 bottom:0 !important，保持悬浮底栏自定义距底留白',
+  );
+});

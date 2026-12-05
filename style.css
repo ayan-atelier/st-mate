@@ -318,6 +318,15 @@ html body.stm-shell-active:not(.movingUI):not(.waifuMode):not(.stm-home-cloak) #
   transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.14s ease;
 }
 
+/* 开启轻触全屏纯享时，将 #sheld 主轴静态锚点置于底边 (flex-end)：
+   兼容《纸质书》等在聚焦/有草稿时对 #form_sheld 写 `position: relative; bottom: auto !important` 的美化主题——
+   即使伴侣保留 `position: absolute !important` 且零权重 `:where()` 让出 `bottom` 给悬浮胶囊主题，
+   遇到 `bottom: auto` 时输入栏仍自然贴底，绝不会因默认 flex-start 被顶到屏幕最顶端 */
+html body.stm-shell-active.stm-tap-pure-enabled:not(.movingUI):not(.waifuMode):not(.stm-home-cloak) #sheld,
+html body.stm-shell-active.stm-tap-pure-enabled:not(.movingUI):not(.waifuMode):not(.stm-home-cloak) #sheld#sheld {
+  justify-content: flex-end !important;
+}
+
 html body.stm-shell-active.stm-tap-pure-enabled:not(.movingUI):not(.waifuMode):not(.stm-home-cloak) #chat,
 html body.stm-shell-active.stm-tap-pure-enabled:not(.movingUI):not(.waifuMode):not(.stm-home-cloak) #chat#chat:not(.jd-bookshelf-home) {
   height: 100% !important;
@@ -357,6 +366,10 @@ html body.stm-shell-active.stm-tap-pure-enabled:not(.movingUI):not(.waifuMode):n
     max-height: none !important;
     bottom: 0 !important;
     margin-bottom: 0 !important;
+  }
+
+  html body.stm-shell-active.stm-tap-pure-enabled:not(.waifuMode):not(.stm-home-cloak) #sheld#sheld {
+    justify-content: flex-end !important;
   }
 
   html body.stm-shell-active.stm-tap-pure-enabled:not(.waifuMode):not(.stm-home-cloak) #chat#chat:not(.jd-bookshelf-home) {
@@ -445,7 +458,12 @@ body.stm-shell-active.stm-home-cloak.stm-hide-home-composer #form_sheld#form_she
 }
 
 /* 全屏纯享阅读：成套接管 #sheld / #chat / #form_sheld（即使勾选过 movingUI 或使用双 ID 美化主题，
-   底栏也立即脱离文档流占位，#chat 100% 向下铺满到底边，杜绝底部留出空白黑边截断正文） */
+   底栏也立即脱离文档流占位，#chat 100% 向下铺满到底边，杜绝底部留出空白黑边截断正文；
+   同时锁定 #sheld 主轴末对齐，防止带 `bottom: auto !important` 的主题在淡出瞬间顶飞至屏幕顶端） */
+html body.stm-shell-active.stm-pure-reading:not(.stm-home-cloak) #sheld#sheld {
+  justify-content: flex-end !important;
+}
+
 html body.stm-shell-active.stm-pure-reading:not(.stm-home-cloak) #sheld#sheld:not([style*="height"]) {
   top: 0 !important;
   height: 100vh !important;

@@ -1,8 +1,15 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "0.9.55",
+  "latest": "0.9.56",
   "releases": [
+    {
+      "version": "0.9.56",
+      "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "修复开启「轻触正文全屏纯享阅读」时，搭配《纸质书》等会在打字/聚焦或有草稿时对输入框 #form_sheld 设置 bottom: auto !important 的美化主题，输入框被顶到屏幕最上方的问题（将纯享态 #sheld 主轴静态锚点锁在底边 flex-end，同时完整保留悬浮胶囊底栏美化的自定义距底留白）。"
+    },
     {
       "version": "0.9.55",
       "branch": "main",
