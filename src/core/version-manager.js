@@ -192,7 +192,7 @@ export function createVersionManager({
   store,
   moduleURL = import.meta.url,
   apiRoot = globalThis.location?.href || 'http://127.0.0.1:8000/',
-  currentVersion = '0.9.59',
+  currentVersion = '0.9.60',
   beforeChange = async () => {},
   fetcher = (...args) => globalThis.fetch(...args),
 } = {}) {

@@ -7,7 +7,7 @@
  * 5. 移动端窄屏智能卸除酒馆 20+ 处高耗电多层高斯毛玻璃 + 软键盘弹出视口稳定锁。
  */
 
-import { detectPlatform } from '../core/env.js?v=0.9.59';
+import { detectPlatform } from '../core/env.js?v=0.9.60';
 
 const AWAKE_TAIL_COUNT = 8;
 const HIBERNATE_MIN_TOTAL = 12;
@@ -120,6 +120,27 @@ function isMesProtectedFromPrune(mesNode) {
   return false;
 }
 
+function measureMesRenderedHeight(mesNode) {
+  if (!mesNode) return 0;
+  let h = Number(mesNode.offsetHeight) || 0;
+  if (!(h > 0) && typeof mesNode.getBoundingClientRect === 'function') {
+    h = Number(mesNode.getBoundingClientRect()?.height) || 0;
+  }
+  const rounded = Math.round(h);
+  return Number.isFinite(rounded) && rounded >= 40 ? rounded : 0;
+}
+
+function cacheMesIntrinsicHeight(mesNode, heightPx) {
+  const rounded = Math.round(Number(heightPx) || 0);
+  if (!mesNode || !Number.isFinite(rounded) || rounded < 40) return;
+  const val = `${rounded}px`;
+  if (typeof mesNode.style?.setProperty === 'function') {
+    if (mesNode.style.getPropertyValue?.('--stm-floor-h') !== val) {
+      mesNode.style.setProperty('--stm-floor-h', val);
+    }
+  }
+}
+
 export function createPerfEngine({
   store,
   getContext = null,
@@ -136,6 +157,7 @@ export function createPerfEngine({
   let mutatingInternal = false;
   let expandingBusy = false;
   let userExpandedHistory = false;
+  let lastExpandAt = 0;
   let savedHostTruncation = null;
   let savedHostStreamingFps = null;
   let cachedZeroChatKey = '';
@@ -517,6 +539,10 @@ export function createPerfEngine({
           if (entry.isIntersecting) {
             delete node.dataset.stmOffscreen;
             setMesIframesPaused(node, false);
+            const rectH = Math.round(Number(entry.boundingClientRect?.height) || 0);
+            if (rectH >= 40) {
+              cacheMesIntrinsicHeight(node, rectH);
+            }
           } else {
             node.dataset.stmOffscreen = '1';
             setMesIframesPaused(node, true);
@@ -544,10 +570,28 @@ export function createPerfEngine({
     const { hibernate, awake } = partitionChatMessages(allMes, AWAKE_TAIL_COUNT);
     const io = hibernate.length > 0 ? ensureIntersectionObserver(chatEl) : null;
 
+    // 批量预读待休眠楼层的真实渲染高度，杜绝移动端长楼层切入 content-visibility:auto 时
+    // 瞬间塌缩为默认 280px 导致 scrollHeight 骤缩、滚动位置被顶穿到底部最新楼层
+    const newlyHibernating = [];
     for (const mes of hibernate) {
       if (!mes.classList.contains('stm-mes-hibernate')) {
-        mes.classList.add('stm-mes-hibernate');
+        newlyHibernating.push([mes, measureMesRenderedHeight(mes)]);
       }
+    }
+
+    const needScrollGuard = newlyHibernating.length > 0;
+    const prevScrollH = needScrollGuard ? Number(chatEl.scrollHeight) || 0 : 0;
+    const prevScrollTop = needScrollGuard ? Number(chatEl.scrollTop) || 0 : 0;
+    const wasAtBottom = needScrollGuard ? isNearChatBottom(chatEl, 48) : true;
+
+    for (const [mes, measuredH] of newlyHibernating) {
+      if (measuredH > 0) {
+        cacheMesIntrinsicHeight(mes, measuredH);
+      }
+      mes.classList.add('stm-mes-hibernate');
+    }
+
+    for (const mes of hibernate) {
       optimizeOffscreenImages(mes);
       if (io && !trackedOffscreenNodes.has(mes)) {
         trackedOffscreenNodes.add(mes);
@@ -565,6 +609,14 @@ export function createPerfEngine({
       setMesIframesPaused(mes, false);
       if (intersectionObserver && trackedOffscreenNodes.has(mes)) {
         intersectionObserver.unobserve(mes);
+      }
+    }
+
+    if (needScrollGuard && !wasAtBottom && prevScrollH > 0) {
+      const nextScrollH = Number(chatEl.scrollHeight) || 0;
+      const delta = nextScrollH - prevScrollH;
+      if (nextScrollH > 0 && Math.abs(delta) >= 4) {
+        chatEl.scrollTop = Math.max(0, prevScrollTop + delta);
       }
     }
   }
@@ -593,6 +645,7 @@ export function createPerfEngine({
 
       // 标记用户正在主动展开回看历史，防止展开出的旧楼层被立即收回
       userExpandedHistory = true;
+      lastExpandAt = Date.now();
 
       if (typeof cachedShowMoreFn !== 'function') {
         void warmHostShowMoreFn();
@@ -608,6 +661,7 @@ export function createPerfEngine({
       expandingBusy = true;
       void Promise.resolve(cachedShowMoreFn(loadStepFloors)).finally(() => {
         expandingBusy = false;
+        lastExpandAt = Date.now();
         syncShowMoreBanner(chatEl);
         syncFloorZeroStyleAnchor(chatEl);
         scheduleChatHibernation();
@@ -621,7 +675,8 @@ export function createPerfEngine({
       }
       scrollSettleTimer = setTimeout(() => {
         scrollSettleTimer = 0;
-        if (!active || !userExpandedHistory) return;
+        if (!active || !userExpandedHistory || expandingBusy) return;
+        if (Date.now() - lastExpandAt < 1800) return;
         if (isNearChatBottom(chatEl, 56)) {
           userExpandedHistory = false;
           pruneOverflowFloorsNow();
@@ -671,6 +726,7 @@ export function createPerfEngine({
     const chatEl = doc.getElementById?.('chat');
     for (const mes of getDirectMesNodes(chatEl)) {
       mes.classList?.remove?.('stm-mes-hibernate');
+      mes.style?.removeProperty?.('--stm-floor-h');
       if (mes.dataset?.stmOffscreen) {
         delete mes.dataset.stmOffscreen;
       }
@@ -721,6 +777,7 @@ export function createPerfEngine({
     active = false;
     userExpandedHistory = false;
     expandingBusy = false;
+    lastExpandAt = 0;
 
     if (syncRaf) {
       if (typeof root?.cancelAnimationFrame === 'function') {

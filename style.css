@@ -1143,7 +1143,7 @@ body.stm-turbo-active #form_sheld {
 
 body.stm-turbo-active #chat > .mes.stm-mes-hibernate:not(.last_mes):not(.selected):not(:has(textarea)) {
   content-visibility: auto;
-  contain-intrinsic-size: auto 280px;
+  contain-intrinsic-size: auto var(--stm-floor-h, 280px);
 }
 
 body.stm-turbo-active #chat > .mes details:not([open]) > :not(summary) {

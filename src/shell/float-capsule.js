@@ -11,9 +11,9 @@
  *    - 页面上若有角色卡或外部脚本挂出的小型 position:fixed 野生悬浮球（如大梁邸报卷轴球、柏宝书、千千结、两三事等），按住它直接拖到伴侣圆球上松手即可「吞入收纳」（亦支持在收纳面板内一键吸纳或点选收纳，全局跨角色卡自动记忆，随时可点「放出」还原）。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.59';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.59';
-import { toastMessage } from './host-actions.js?v=0.9.59';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.60';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.60';
+import { toastMessage } from './host-actions.js?v=0.9.60';
 
 export const DEFAULT_STEP_FLOORS = 5;
 export const DOUBLE_TAP_WINDOW_MS = 750;
@@ -1384,6 +1384,7 @@ export function createFloatCapsule({
   let lastOpenedAt = 0;
   let boundsRaf = 0;
   let scanRaf = 0;
+  let formAttrScanTimer = 0;
 
   let formObserver = null;
   let observedFormRoot = null;
@@ -1672,6 +1673,7 @@ export function createFloatCapsule({
     while (delayedScanTimers.length) {
       clearTimeout(delayedScanTimers.pop());
     }
+    clearFormAttrScanTimer();
   }
 
   function hideClutterNode(node, doc = root?.document) {
@@ -2269,10 +2271,38 @@ export function createFloatCapsule({
     return `${pickModeActive ? 1 : 0}:${bypassClutterHide ? 1 : 0}:${tuckedSig}::${untuckedSig}`;
   }
 
+  const FORM_ATTR_NOISY_IDS = new Set([
+    'send_textarea',
+    'typing_indicator',
+    'send_but',
+    'mes_stop',
+    'mes_continue',
+    'mes_impersonate',
+    'stm-send-image-btn',
+    'stm-chat-vision-btn',
+  ]);
+
+  function clearFormAttrScanTimer() {
+    if (formAttrScanTimer) {
+      clearTimeout(formAttrScanTimer);
+      formAttrScanTimer = 0;
+    }
+  }
+
   function scheduleClutterScan() {
     if (scanRaf) return;
     const req = root?.requestAnimationFrame || (fn => setTimeout(fn, 16));
     scanRaf = req(syncClutterNow);
+  }
+
+  function scheduleThrottledAttrScan() {
+    if (formAttrScanTimer || scanRaf) return;
+    formAttrScanTimer = setTimeout(() => {
+      formAttrScanTimer = 0;
+      if (isCapsuleEnabled()) {
+        scheduleClutterScan();
+      }
+    }, 220);
   }
 
   function bindHostObservers(doc) {
@@ -2284,18 +2314,34 @@ export function createFloatCapsule({
 
       if (targetRoot && typeof root?.MutationObserver === 'function') {
         formObserver = new root.MutationObserver(mutations => {
-          const externalChange = mutations.some(m => {
-            if (m.type === 'attributes') {
-              return (
-                m.attributeName !== 'data-stm-clutter-hidden' &&
-                m.attributeName !== 'data-stm-clicking' &&
-                m.attributeName !== 'data-stm-host-popup-live'
-              );
+          let hasStructuralChange = false;
+          let hasRelevantAttrChange = false;
+          for (const m of mutations) {
+            if (m.type === 'childList') {
+              hasStructuralChange = true;
+              break;
             }
-            return true;
-          });
-          if (externalChange) {
+            if (m.type === 'attributes') {
+              if (
+                m.attributeName === 'data-stm-clutter-hidden' ||
+                m.attributeName === 'data-stm-clicking' ||
+                m.attributeName === 'data-stm-host-popup-live'
+              ) {
+                continue;
+              }
+              const targetId = String(m.target?.id || '');
+              if (targetId && FORM_ATTR_NOISY_IDS.has(targetId)) {
+                continue;
+              }
+              hasRelevantAttrChange = true;
+            }
+          }
+          if (hasStructuralChange) {
+            clearFormAttrScanTimer();
             scheduleClutterScan();
+          } else if (hasRelevantAttrChange) {
+            // 输入栏内样式/类名变更统一走 220ms 节流，防止第三方计时器、字数条或流式打字动画以 60fps 持续唤醒整页悬浮球扫描导致手机发烫
+            scheduleThrottledAttrScan();
           }
         });
         formObserver.observe(targetRoot, {
@@ -3580,6 +3626,7 @@ export function createFloatCapsule({
 
   function destroy() {
     clearDelayedScanTimers();
+    clearFormAttrScanTimer();
     if (quickJumpTimer) {
       clearTimeout(quickJumpTimer);
       quickJumpTimer = 0;

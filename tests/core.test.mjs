@@ -19822,7 +19822,8 @@ test('v0.9.57: API 测活移入配置连接底部加二次确认防公益站误�
       getRequestHeaders: () => ({ 'Content-Type': 'application/json' }),
       saveSettingsDebounced: () => {},
     };
-    const store = createSettingsStore(() => ctx);
+    const store = createSettingsStore({ getContext: () => ctx });
+  store.hydrate();
     store.update({
       shellEnabled: true,
       modules: { api: true },
@@ -19956,7 +19957,8 @@ test('v0.9.58: 修复设置中心长列表点开关引发外层 <dialog> 聚焦�
       extensionSettings: {},
       saveSettingsDebounced: () => {},
     };
-    const store = createSettingsStore(() => ctx);
+    const store = createSettingsStore({ getContext: () => ctx });
+  store.hydrate();
     store.update({ shellEnabled: true });
 
     const dialog = createSettingsDialog({
@@ -20154,4 +20156,164 @@ test('version-manager v0.9.59: 兼容 TauriTavern 无 origin/ 前缀分支列表
   const checkedFail = await vmFail.check();
   assert.equal(checkedFail.rollbackList.length, 0);
   assert.ok(checkedFail.branchesError.includes('HTTP 500'), '拉取分支接口异常时必须保留 branchesError');
+});
+
+test('v0.9.60 perf-engine & float-capsule: 离屏休眠前缓存楼层真实高度防上滑/展开跳底 + 输入栏属性监听过滤高频噪声并 220ms 节流', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { createPerfEngine } = await import('../src/shell/perf-engine.js');
+  const { createFloatCapsule } = await import('../src/shell/float-capsule.js');
+  const { createSettingsStore } = await import('../src/core/schema.js');
+
+  // 1. style.css 使用动态变量 --stm-floor-h 保留真实楼高（默认回退 280px）
+  const cssText = readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  assert.ok(
+    cssText.includes('contain-intrinsic-size: auto var(--stm-floor-h, 280px);'),
+    'stm-mes-hibernate 必须使用 var(--stm-floor-h, 280px) 承接实测楼高',
+  );
+
+  // 2. 模拟移动端长对话（16 楼，每楼真实高 1200px），用户停在顶部回看历史；
+  //    切入休眠时应先缓存 --stm-floor-h=1200px，且即使 scrollHeight 发生微幅变动也按差值补偿 scrollTop 绝不跳到底部
+  const { doc } = createMiniDomHarness();
+  const chatEl = doc.createElement('div');
+  chatEl.id = 'chat';
+  chatEl.clientHeight = 760;
+  doc.body.append(chatEl);
+
+  const floors = [];
+  for (let i = 0; i < 16; i += 1) {
+    const mes = doc.createElement('div');
+    mes.className = 'mes';
+    mes.setAttribute('mesid', String(i));
+    mes.offsetHeight = 1200;
+    chatEl.append(mes);
+    floors.push(mes);
+  }
+  // 模拟若浏览器仍对前 8 个休眠楼层收缩了一点点高度时的总高动态读取
+  Object.defineProperty(chatEl, 'scrollHeight', {
+    get() {
+      let total = 0;
+      for (const node of chatEl.children) {
+        if (!node.classList?.contains?.('mes')) continue;
+        // 休眠后若未缓存会坍缩到 280，这里模拟轻微收缩 20px 以同时校验 scrollTop 差值补偿
+        total += node.classList.contains('stm-mes-hibernate') ? 1180 : 1200;
+      }
+      return total;
+    },
+    configurable: true,
+  });
+  chatEl.scrollTop = 2400; // 用户正在上方第 3 楼阅读（远非底部）
+
+  const ctx = {
+    extensionSettings: { st_mate: { shellEnabled: true, modules: { turbo: true } } },
+    saveSettingsDebounced() {},
+    powerUserSettings: { chat_truncation: 100, streaming_fps: 30 },
+    chat: floors.map((_, i) => ({ mes: `floor ${i}` })),
+    chatId: 'scroll-guard-chat',
+    characterId: '1',
+  };
+  const store = createSettingsStore({ getContext: () => ctx });
+  store.hydrate();
+  const rafQueue = [];
+  const fakeRoot = {
+    document: doc,
+    innerWidth: 360,
+    innerHeight: 764,
+    navigator: { userAgent: 'Mozilla/5.0 (Linux; Android 14)' },
+    requestAnimationFrame(fn) {
+      rafQueue.push(fn);
+      return rafQueue.length;
+    },
+    cancelAnimationFrame() {},
+    addEventListener() {},
+    removeEventListener() {},
+  };
+
+  const perf = createPerfEngine({ store, getContext: () => ctx, root: fakeRoot });
+  perf.refresh();
+  while (rafQueue.length) rafQueue.shift()();
+
+  // 前 8 楼已休眠，每楼均已记录真实渲染高度 1200px
+  assert.equal(floors[0].classList.contains('stm-mes-hibernate'), true);
+  assert.equal(floors[0].style.getPropertyValue('--stm-floor-h'), '1200px');
+  assert.equal(floors[7].style.getPropertyValue('--stm-floor-h'), '1200px');
+  assert.equal(floors[15].classList.contains('stm-mes-hibernate'), false);
+  // 8 个楼层各轻缩 20px（共 -160px），scrollTop 应精准跟随补偿为 2240，绝不会跌到底部（~18000）
+  assert.equal(chatEl.scrollTop, 2240, '休眠前后 scrollTop 必须精准补偿，不得跳回底部最新楼层');
+
+  // 关闭引擎时应清理 --stm-floor-h
+  store.update({ modules: { turbo: false } });
+  perf.refresh();
+  assert.equal(floors[0].style.getPropertyValue('--stm-floor-h'), '');
+
+  // 3. float-capsule formObserver 过滤 #send_textarea / #typing_indicator 噪声，且其余属性变动走节流不瞬发 rAF
+  const { doc: doc2 } = createMiniDomHarness();
+  const formSheld = doc2.createElement('div');
+  formSheld.id = 'form_sheld';
+  const sendForm = doc2.createElement('form');
+  sendForm.id = 'send_form';
+  const ta = doc2.createElement('textarea');
+  ta.id = 'send_textarea';
+  const otherBtn = doc2.createElement('div');
+  otherBtn.id = 'third_party_timer';
+  sendForm.append(ta, otherBtn);
+  formSheld.append(sendForm);
+  doc2.body.append(formSheld);
+
+  let capturedFormCb = null;
+  let rafCalls = 0;
+  class FakeMO {
+    constructor(cb) {
+      this.cb = cb;
+    }
+    observe(target) {
+      if (target === formSheld) capturedFormCb = this.cb;
+    }
+    disconnect() {}
+  }
+  const fcCtx = {
+    extensionSettings: { st_mate: { shellEnabled: true, floatCapsuleEnabled: true } },
+    saveSettingsDebounced() {},
+    chatId: 'c1',
+    characterId: '1',
+  };
+  const fcStore = createSettingsStore({ getContext: () => fcCtx });
+  fcStore.hydrate();
+  const fcRoot = {
+    document: doc2,
+    innerWidth: 360,
+    innerHeight: 764,
+    MutationObserver: FakeMO,
+    requestAnimationFrame() {
+      rafCalls += 1;
+      return rafCalls;
+    },
+    cancelAnimationFrame() {},
+    addEventListener() {},
+    removeEventListener() {},
+    getComputedStyle: () => ({ position: 'static', display: 'block', visibility: 'visible', opacity: '1' }),
+  };
+
+  const fc = createFloatCapsule({
+    root: fcRoot,
+    getContext: () => fcCtx,
+    store: fcStore,
+    isHomeCloaked: () => false,
+  });
+  fc.refresh();
+  assert.equal(typeof capturedFormCb, 'function', '应已绑定 formObserver');
+
+  const rafBefore = rafCalls;
+  // 模拟打字期间 #send_textarea 连续变动 style：必须 100% 过滤，零扫描触发
+  capturedFormCb([{ type: 'attributes', attributeName: 'style', target: ta }]);
+  assert.equal(rafCalls, rafBefore, '#send_textarea 的 style 变动不得触发悬浮球整页扫描');
+
+  // 模拟第三方底栏节点变动 style：应走 220ms 节流，不得在当前帧立刻同步抢占 rAF
+  capturedFormCb([{ type: 'attributes', attributeName: 'style', target: otherBtn }]);
+  assert.equal(rafCalls, rafBefore, '非结构类属性变动必须走节流延迟，不得 60fps 持续拉满 rAF');
+
+  // 模拟新增 DOM 节点（childList）：应立即调度 rAF 收纳
+  capturedFormCb([{ type: 'childList', target: sendForm }]);
+  assert.equal(rafCalls, rafBefore + 1, '新增/移除节点仍应即时触发收纳扫描');
+
+  fc.destroy();
 });
