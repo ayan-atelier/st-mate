@@ -501,6 +501,17 @@ body.stm-shell-active.stm-pure-reading .ih-floating-panel {
   transition: opacity 0.16s ease !important;
 }
 
+/* 兼容「龙血玄黄·数据库 · 骰子前端」(#chat 内挂载的 .acu-mode-fixed)：
+   其定位脚本直接取 #chat.clientWidth（含左右 padding）写死行内 width 而未扣除 padding-inline，
+   在带左右边距的主题/Aa 排版及伴侣防双滚裁切下右边框会溢出被切；
+   此处仅对其聊天流容器封顶 max-width: 100% 并自动居中，完整露出右边框且不干扰其 viewport 悬浮模式 */
+html body.stm-shell-active #chat > .acu-wrapper.acu-dice-ui-root.acu-mode-fixed {
+  max-width: 100% !important;
+  margin-left: auto !important;
+  margin-right: auto !important;
+  box-sizing: border-box !important;
+}
+
 /* 移动端与触屏设备彻底隐藏占位滚动条，锁死正文排版宽度恒定不拉伸 */
 @media screen and (max-width: 1000px), (pointer: coarse) {
   html:has(> body.stm-shell-active),

@@ -20540,3 +20540,18 @@ test('v0.9.62 suite-guard iOS TT 体检单复制修复: 保手势免阻塞复制
   );
   assert.ok(notices.some(n => n.includes('已弹出体检单窗口')));
 });
+
+test('v0.9.63 样式兼容: 龙血玄黄数据库骰子前端聊天流容器 (#chat > .acu-mode-fixed) 封顶 max-width 防右边框被裁切', () => {
+  const css = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  const ruleMatch = css.match(
+    /html body\.stm-shell-active #chat > \.acu-wrapper\.acu-dice-ui-root\.acu-mode-fixed\s*\{([\s\S]*?)\}/,
+  );
+  assert.ok(ruleMatch, '应存在针对 #chat > .acu-wrapper.acu-dice-ui-root.acu-mode-fixed 的单点宽度兼容规则');
+  const decls = ruleMatch[1];
+  assert.ok(decls.includes('max-width: 100% !important;'), '应强制 max-width: 100% !important 覆盖未扣 padding 的行内宽度');
+  assert.ok(decls.includes('box-sizing: border-box !important;'), '应确保 border-box 不撑出右边框');
+  assert.ok(
+    decls.includes('margin-left: auto !important;') && decls.includes('margin-right: auto !important;'),
+    '宽屏居中模式下应以 auto 居中消除左 padding 偏移',
+  );
+});
