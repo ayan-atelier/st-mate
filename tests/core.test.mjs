@@ -20823,3 +20823,315 @@ test('v0.9.65 综合体验修复: 主题首尾空格保真+一键切回已绑、
     globalThis.jQuery = prevJq;
   }
 });
+
+test('v0.9.66 ST-iPhonie pointer-events:none floating orb & compact transparent decorative top-bar alignment: 适配小手机悬浮球收纳与漫画蕾丝系低字号透明顶栏防留白', async () => {
+  const { createFloatCapsule, discoverWildFloatingWidgets } = await import('../src/shell/float-capsule.js');
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevComputed = globalThis.getComputedStyle;
+  const prevRO = globalThis.ResizeObserver;
+
+  try {
+    // 1. ST-iPhonie (#sttts-floating)：外层 58×58 fixed 且 pointer-events:none，内层 .float > button.orb 为 relative + pointer-events:auto
+    const { doc } = createMiniDomHarness();
+    const win = {
+      innerWidth: 390,
+      innerHeight: 844,
+      document: doc,
+      addEventListener() {},
+      removeEventListener() {},
+      requestAnimationFrame: fn => setTimeout(fn, 0),
+      cancelAnimationFrame: id => clearTimeout(id),
+    };
+    globalThis.document = doc;
+    globalThis.window = win;
+
+    const iphonieHost = doc.createElement('div');
+    iphonieHost.id = 'sttts-floating';
+    iphonieHost.setAttribute('aria-label', 'ST-iPhonie');
+    iphonieHost.style.position = 'fixed';
+    iphonieHost.style.width = '58px';
+    iphonieHost.style.height = '58px';
+    iphonieHost.style.pointerEvents = 'none';
+    iphonieHost.offsetWidth = 58;
+    iphonieHost.offsetHeight = 58;
+    iphonieHost.getBoundingClientRect = () => ({
+      left: 324,
+      top: 420,
+      right: 382,
+      bottom: 478,
+      width: iphonieHost.dataset.stmClutterHidden === '1' ? 0 : 58,
+      height: iphonieHost.dataset.stmClutterHidden === '1' ? 0 : 58,
+    });
+
+    const floatBox = doc.createElement('div');
+    floatBox.className = 'float';
+    floatBox.style.position = 'relative';
+    floatBox.style.pointerEvents = 'auto';
+    floatBox.offsetWidth = 58;
+    floatBox.offsetHeight = 58;
+
+    let phoneOpened = 0;
+    const orbBtn = doc.createElement('button');
+    orbBtn.type = 'button';
+    orbBtn.className = 'orb';
+    orbBtn.setAttribute('aria-label', '打开小手机，可拖动');
+    orbBtn.style.position = 'relative';
+    orbBtn.style.pointerEvents = 'auto';
+    orbBtn.offsetWidth = 58;
+    orbBtn.offsetHeight = 58;
+    orbBtn.addEventListener('click', () => {
+      phoneOpened += 1;
+    });
+
+    floatBox.append(orbBtn);
+    iphonieHost.append(floatBox);
+    doc.body.append(iphonieHost);
+
+    // 额外挂一个全屏 390×844 pointer-events:none 透明壳，内部放相对定位按钮 -> 必须严格拒绝，绝不误吞全屏容器
+    const fullscreenShell = doc.createElement('div');
+    fullscreenShell.id = 'fake-fullscreen-overlay';
+    fullscreenShell.style.position = 'fixed';
+    fullscreenShell.style.pointerEvents = 'none';
+    fullscreenShell.offsetWidth = 390;
+    fullscreenShell.offsetHeight = 844;
+    fullscreenShell.getBoundingClientRect = () => ({
+      left: 0,
+      top: 0,
+      right: 390,
+      bottom: 844,
+      width: 390,
+      height: 844,
+    });
+    const innerRelBtn = doc.createElement('button');
+    innerRelBtn.style.position = 'relative';
+    innerRelBtn.style.pointerEvents = 'auto';
+    innerRelBtn.offsetWidth = 40;
+    innerRelBtn.offsetHeight = 40;
+    fullscreenShell.append(innerRelBtn);
+    doc.body.append(fullscreenShell);
+
+    win.getComputedStyle = node => {
+      if (node === iphonieHost) {
+        return {
+          display: iphonieHost.dataset.stmClutterHidden === '1' ? 'none' : 'block',
+          visibility: 'visible',
+          opacity: '1',
+          position: 'fixed',
+          pointerEvents: 'none',
+        };
+      }
+      if (node === floatBox) {
+        return {
+          display: 'grid',
+          visibility: 'visible',
+          opacity: '1',
+          position: 'relative',
+          pointerEvents: floatBox.style.pointerEvents || 'auto',
+        };
+      }
+      if (node === orbBtn) {
+        return {
+          display: 'grid',
+          visibility: 'visible',
+          opacity: '1',
+          position: 'relative',
+          pointerEvents: 'auto',
+        };
+      }
+      if (node === fullscreenShell) {
+        return {
+          display: 'block',
+          visibility: 'visible',
+          opacity: '1',
+          position: 'fixed',
+          pointerEvents: 'none',
+        };
+      }
+      return {
+        display: 'block',
+        visibility: 'visible',
+        opacity: '1',
+        position: node?.style?.position || 'static',
+        pointerEvents: node?.style?.pointerEvents || 'auto',
+      };
+    };
+    globalThis.getComputedStyle = win.getComputedStyle;
+
+    // 1a. 正常展开态 (rest) 可发现且透传内层 button.orb
+    const foundRest = discoverWildFloatingWidgets(doc, win);
+    assert.equal(foundRest.length, 1, '应精准发现 #sttts-floating 且忽略全屏 pointer-events:none 蒙层');
+    assert.equal(foundRest[0].key, 'id:sttts-floating');
+    assert.equal(foundRest[0].node, iphonieHost);
+    assert.equal(foundRest[0].triggerEl, orbBtn, 'triggerEl 必须指向内层可点击 button.orb');
+
+    // 1b. 贴边折叠态 (docked)：.float 也设为 pointer-events:none，仅 button.orb 可点 -> 依然可发现
+    floatBox.style.pointerEvents = 'none';
+    const foundDocked = discoverWildFloatingWidgets(doc, win);
+    assert.equal(foundDocked.length, 1, '贴边折叠态 (.float pointer-events:none) 下同样应发现 #sttts-floating');
+    assert.equal(foundDocked[0].triggerEl, orbBtn);
+
+    // 1c. 在伴侣悬浮球内真实吸纳并点击唤起小手机
+    const chatEl = doc.createElement('div');
+    chatEl.id = 'chat';
+    doc.body.append(chatEl);
+    const capCtx = {
+      characterId: 0,
+      characters: [{ name: '测试角色', avatar: 'phone.png' }],
+      extensionSettings: {
+        st_mate: {
+          shellEnabled: true,
+          floatCapsuleEnabled: true,
+        },
+      },
+      saveSettingsDebounced() {},
+    };
+    const capStore = createSettingsStore({ getContext: () => capCtx });
+    capStore.hydrate();
+    const capsule = createFloatCapsule({
+      root: win,
+      getContext: () => capCtx,
+      store: capStore,
+      isHomeCloaked: () => false,
+    });
+    capsule.refresh();
+    const capNode = doc.getElementById('stm-float-capsule');
+    assert.ok(capNode, '伴侣悬浮球应挂载');
+    capNode.querySelector('.stm-float-bag')?.click();
+    const absorbBtn = capNode.querySelector('.stm-float-absorb-btn');
+    assert.ok(absorbBtn, '收纳面板应展示可吸纳的 ST-iPhonie 悬浮球');
+    assert.ok(/小手机/.test(absorbBtn.title || ''), '吸纳入口应识别出小手机名称');
+    absorbBtn.click();
+    assert.equal(iphonieHost.dataset.stmClutterHidden, '1', '吸纳后外层 #sttts-floating 应被收起隐藏');
+    const tuckedItem = capNode.querySelector('.stm-float-pop-item');
+    assert.ok(tuckedItem, '收纳面板应渲染已收纳的小手机入口');
+    tuckedItem.click();
+    assert.equal(phoneOpened, 1, '点击伴侣悬浮球内的小手机入口应精准触发 button.orb 打开小手机');
+    capsule.destroy();
+
+    // 2. 漫画蕾丝系原版顶栏：#top-bar 透明 height:100px + font_scale:0.76 使 #top-settings-holder 高 27px (<28px)
+    const { doc: doc2 } = createMiniDomHarness();
+    const win2 = {
+      innerWidth: 360,
+      innerHeight: 800,
+      document: doc2,
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    globalThis.document = doc2;
+    globalThis.window = win2;
+
+    const observedNodes = [];
+    const roCallbacks = [];
+    globalThis.ResizeObserver = class MockRO {
+      constructor(cb) {
+        roCallbacks.push(cb);
+      }
+      observe(node) {
+        observedNodes.push(node);
+      }
+      disconnect() {}
+    };
+
+    let holderHeight = 27;
+    const topBar = doc2.createElement('div');
+    topBar.id = 'top-bar';
+    topBar.getBoundingClientRect = () => ({
+      top: 0,
+      bottom: 100,
+      left: 0,
+      right: 360,
+      width: 360,
+      height: 100,
+    });
+    const holder = doc2.createElement('div');
+    holder.id = 'top-settings-holder';
+    holder.getBoundingClientRect = () => ({
+      top: 0,
+      bottom: holderHeight,
+      left: 0,
+      right: 360,
+      width: 360,
+      height: holderHeight,
+    });
+    doc2.body.append(topBar, holder);
+
+    win2.getComputedStyle = node =>
+      node === topBar
+        ? {
+            display: 'block',
+            visibility: 'visible',
+            opacity: '1',
+            backgroundColor: 'rgba(0, 0, 0, 0)',
+            backgroundImage: 'none',
+            borderBottomWidth: '0px',
+          }
+        : {
+            display: 'flex',
+            visibility: 'visible',
+            opacity: '1',
+            backgroundColor: 'rgba(0, 0, 0, 0)',
+            backgroundImage: 'none',
+            borderBottomWidth: '0px',
+          };
+    globalThis.getComputedStyle = win2.getComputedStyle;
+
+    const barCtx = {
+      extensionSettings: { st_mate: { topbarMode: 'native' } },
+      characterId: undefined,
+      groupId: null,
+      characters: [],
+      saveSettingsDebounced() {},
+    };
+    const barStore = createSettingsStore({ getContext: () => barCtx });
+    barStore.hydrate();
+    const topbar = createTopbar({
+      getContext: () => barCtx,
+      store: barStore,
+      moduleBridge: { getRegisteredHandle: () => null },
+    });
+    topbar.refresh();
+
+    assert.equal(
+      doc2.documentElement.style.getPropertyValue('--stm-native-bar-height'),
+      '27px',
+      '紧凑顶栏自身高度应正确记录 27px',
+    );
+    assert.equal(
+      doc2.documentElement.style.getPropertyValue('--stm-native-bar-offset'),
+      '27px',
+      '透明超高装饰 #top-bar (100px) 不得拉大 --stm-native-bar-offset，必须贴齐 27px',
+    );
+    assert.equal(
+      doc2.documentElement.style.getPropertyValue('--stm-native-drawer-top'),
+      '27px',
+      '低字号缩放顶栏 27px (<旧 28px 下限) 必须正常写入 --stm-native-drawer-top，杜绝抽屉掉到 100px 空出大块空白',
+    );
+    assert.ok(
+      observedNodes.includes(holder),
+      'ResizeObserver 应同时监听 #top-settings-holder，切美化改变顶栏高度时即时贴齐',
+    );
+
+    // 切换成正常 42px 主题后触发 ResizeObserver，应即时更新
+    holderHeight = 42;
+    for (const cb of roCallbacks) cb();
+    assert.equal(doc2.documentElement.style.getPropertyValue('--stm-native-bar-offset'), '42px');
+    assert.equal(doc2.documentElement.style.getPropertyValue('--stm-native-drawer-top'), '42px');
+
+    // 纯享阅读态下滑藏顶栏时，不得把半途动画高度污染进变量
+    doc2.body.classList.add('stm-pure-reading');
+    holderHeight = 18;
+    for (const cb of roCallbacks) cb();
+    assert.equal(
+      doc2.documentElement.style.getPropertyValue('--stm-native-drawer-top'),
+      '42px',
+      '纯享阅读隐藏顶栏期间不得覆写已测得的原版顶栏高度',
+    );
+    topbar.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.getComputedStyle = prevComputed;
+    globalThis.ResizeObserver = prevRO;
+  }
+});

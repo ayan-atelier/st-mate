@@ -6,17 +6,17 @@
  * - 性能铁律：窄屏（<= 1000px）跳过 #sheld 几何观察器，桌面宽屏采用 rAF 合批读取，杜绝强制同步回流。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.65';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.66';
 import {
   isQuietRoomActive,
   isQuietRoomSidebarOpen,
   toggleQuietRoomSidebar,
-} from '../core/compat-bridges.js?v=0.9.65';
-import { svgMarkup } from '../core/icons.js?v=0.9.65';
+} from '../core/compat-bridges.js?v=0.9.66';
+import { svgMarkup } from '../core/icons.js?v=0.9.66';
 import {
   DEFAULT_RP_TOPBAR_RIGHT_ICONS,
   NATIVE_TOPBAR_DRAWER_ITEMS,
-} from '../core/schema.js?v=0.9.65';
+} from '../core/schema.js?v=0.9.66';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,
@@ -25,7 +25,7 @@ import {
   openNativeDrawer,
   returnToHomeScreen,
   toastMessage,
-} from './host-actions.js?v=0.9.65';
+} from './host-actions.js?v=0.9.66';
 
 const PRESET_WATCH_IDS = new Set([
   'main_api',
@@ -511,6 +511,7 @@ export function createTopbar({
 
   function syncNativeBarOffsetNow(doc) {
     if (!doc?.documentElement?.style) return;
+    if (doc.body?.classList?.contains?.('stm-pure-reading')) return;
     const win = globalThis.window || globalThis;
     const holder = doc.getElementById?.('top-settings-holder');
     const topBar = doc.getElementById?.('top-bar');
@@ -536,23 +537,31 @@ export function createTopbar({
     const barOwnHeightPx = Math.round(
       holderBottom > 0 ? Math.max(holderHeight, holderSpanFromBarTop) : barHeight,
     );
-    if (barOwnHeightPx >= 24 && barOwnHeightPx <= 180) {
+    // 兼容字号缩放较小（如 font_scale: 0.76 时 --topBarBlockSize ≈ 26.6px）的紧凑原版顶栏，统一下限至 16px
+    if (barOwnHeightPx >= 16 && barOwnHeightPx <= 180) {
       doc.documentElement.style.setProperty('--stm-native-bar-height', `${barOwnHeightPx}px`);
     }
 
-    const clearancePx = Math.round(Math.max(holderBottom, barBottom));
     const topBarPaints = isBarElementPaintingBox(win, topBar);
     const visibleBarBottom = topBarPaints
       ? Math.max(holderBottom, barBottom)
       : holderBottom > 0
         ? holderBottom
         : barBottom;
+    // 透明 #top-bar 的区分策略：
+    // 1) 悬浮胶囊顶栏（如观月札记，#top-bar 仅比 #top-settings-holder 下沿多出 <=16px 呼吸边距）：正文/书架保留完整呼吸边距；
+    // 2) 超高透明装饰层（如漫画蕾丝系 `background: none; pointer-events: none; height: 100px` 超出 >16px）：
+    //    不再把超额透明高度算入避让偏移，避免顶部空出一大块，且抽屉顶边始终精准贴齐可见顶栏底边。
+    const transparentOverhang = !topBarPaints && holderBottom > 0 ? barBottom - holderBottom : 0;
+    const clearancePx = Math.round(
+      transparentOverhang > 16 ? visibleBarBottom : Math.max(holderBottom, barBottom),
+    );
     const drawerTopPx = Math.round(visibleBarBottom);
 
-    if (clearancePx >= 28 && clearancePx <= 180) {
+    if (clearancePx >= 16 && clearancePx <= 180) {
       doc.documentElement.style.setProperty('--stm-native-bar-offset', `${clearancePx}px`);
     }
-    if (drawerTopPx >= 28 && drawerTopPx <= 180) {
+    if (drawerTopPx >= 16 && drawerTopPx <= 180) {
       doc.documentElement.style.setProperty('--stm-native-drawer-top', `${drawerTopPx}px`);
     }
   }
@@ -1101,14 +1110,16 @@ export function createTopbar({
     globalThis.addEventListener?.('resize', scheduleSheldBounds, { passive: true });
 
     const topBarEl = doc?.getElementById?.('top-bar');
-    if (topBarEl && typeof globalThis.ResizeObserver === 'function') {
+    const holder = doc?.getElementById('top-settings-holder');
+    if ((topBarEl || holder) && typeof globalThis.ResizeObserver === 'function') {
       topBarResizeObserver = new globalThis.ResizeObserver(() => {
         const cur = store.get();
         if (cur?.shellEnabled && cur?.topbarMode === 'native') {
           syncNativeBarOffsetNow(doc);
         }
       });
-      topBarResizeObserver.observe(topBarEl);
+      if (topBarEl) topBarResizeObserver.observe(topBarEl);
+      if (holder && holder !== topBarEl) topBarResizeObserver.observe(holder);
     }
 
     if (doc?.body && typeof globalThis.MutationObserver === 'function') {
@@ -1122,7 +1133,6 @@ export function createTopbar({
       bodyCompatObserver.observe(doc.body, { attributes: true, attributeFilter: ['class'] });
     }
 
-    const holder = doc?.getElementById('top-settings-holder');
     if (!holder) return;
 
     holder.addEventListener('change', onHolderChange);
@@ -1161,18 +1171,25 @@ export function createTopbar({
   function syncActiveDrawerHighlights() {
     if (!rootEl) return;
     const doc = globalThis.document;
-    const shellActive = Boolean(store.get().shellEnabled);
+    const curSettings = store.get();
+    const shellActive = Boolean(curSettings.shellEnabled);
     const openIds = getOpenNativeDrawerIds();
     const hasOpenDrawer = Boolean(shellActive && openIds.length > 0);
 
+    if (hasOpenDrawer) {
+      onExitPureReading?.();
+    }
+
     doc?.body?.classList?.toggle?.('stm-native-drawer-open', hasOpenDrawer);
+    if (shellActive && curSettings.topbarMode === 'native' && hasOpenDrawer) {
+      syncNativeBarOffsetNow(doc);
+    }
     syncOpenDrawerGeometry(doc, shellActive);
 
     if (openIds.includes('rightNavHolder')) lastCharDrawerId = 'rightNavHolder';
     if (openIds.includes('WI-SP-button')) lastCharDrawerId = 'WI-SP-button';
 
     if (hasOpenDrawer) {
-      onExitPureReading?.();
       onNativeDrawerOpened?.();
     }
 

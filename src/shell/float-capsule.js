@@ -11,9 +11,9 @@
  *    - 页面上若有角色卡或外部脚本挂出的小型 position:fixed 野生悬浮球（如大梁邸报卷轴球、柏宝书、千千结、两三事等），按住它直接拖到伴侣圆球上松手即可「吞入收纳」（亦支持在收纳面板内一键吸纳或点选收纳，全局跨角色卡自动记忆，随时可点「放出」还原）。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.65';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.65';
-import { toastMessage } from './host-actions.js?v=0.9.65';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.66';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.66';
+import { toastMessage } from './host-actions.js?v=0.9.66';
 
 export const DEFAULT_STEP_FLOORS = 5;
 export const DOUBLE_TAP_WINDOW_MS = 750;
@@ -140,6 +140,7 @@ const KNOWN_HOST_LABEL_MAP = Object.freeze({
   'tmt-fab-host': '两三事',
   'tmt-card-fab-host': '两三事·随卡',
   'pg-floating': '预设分组',
+  'sttts-floating': '小手机',
 });
 
 const WILD_MAX_SCAN_DEPTH = 5;
@@ -858,6 +859,43 @@ export function buildFloatingWidgetKey(node, { shadowHost = null } = {}) {
  * - 严格排除酒馆顶栏、底栏、抽屉、弹窗、通知栏与砚台自身控件；
  * - 支持标准球体/方块（<=148×148）、横条胶囊（<=340×76）与竖条胶囊（<=76×260），绝不误吞大面板或模态框！
  */
+/**
+ * 在外层 `pointer-events: none` 的紧凑型固定悬浮容器内部（如 `ST-iPhonie` 的 `#sttts-floating`：
+ * 外层 58×58 `position: fixed; pointer-events: none`，内层 `.float > button.orb` 为 `position: relative; pointer-events: auto`），
+ * 查找真正可交互的内层主按钮，避免整颗悬浮球被跳过。
+ */
+function findPointerInteractiveDescendant(node, root = globalThis) {
+  if (!node?.children || node.children.length === 0) return null;
+  let hit = null;
+  const walk = (parent, depth) => {
+    if (hit || depth > 4 || !parent?.children) return;
+    for (const child of Array.from(parent.children)) {
+      if (!child?.tagName) continue;
+      const tag = String(child.tagName).toUpperCase();
+      if (IGNORED_TAG_NAMES.has(tag)) continue;
+      if (isIntrinsicallyHidden(child)) continue;
+      const childCs = readComputedStyleSafe(child, root);
+      const disp = String(childCs?.display || '').trim().toLowerCase();
+      const vis = String(childCs?.visibility || '').trim().toLowerCase();
+      if (disp === 'none' || vis === 'hidden') continue;
+      const childPe = String(child.style?.pointerEvents || childCs?.pointerEvents || '')
+        .trim()
+        .toLowerCase();
+      if (
+        childPe !== 'none' &&
+        (isClickableControl(child) || typeof child.onclick === 'function')
+      ) {
+        hit = child;
+        return;
+      }
+      walk(child, depth + 1);
+      if (hit) return;
+    }
+  };
+  walk(node, 0);
+  return hit;
+}
+
 export function inspectWildFloatingCandidate(
   node,
   root = globalThis,
@@ -893,6 +931,7 @@ export function inspectWildFloatingCandidate(
   if (!alreadyMarkedByUs && isIntrinsicallyHidden(node)) return null;
 
   const cs = readComputedStyleSafe(node, root);
+  let outerPointerNone = false;
   if (!alreadyMarkedByUs && cs) {
     const compDisp = String(cs.display || '').trim().toLowerCase();
     const compVis = String(cs.visibility || '').trim().toLowerCase();
@@ -902,13 +941,13 @@ export function inspectWildFloatingCandidate(
       String(cs.pointerEvents || '').trim().toLowerCase() === 'none' &&
       node.dataset?.stmClicking !== '1'
     ) {
-      return null;
+      outerPointerNone = true;
     }
   }
 
   const inlinePe = String(node.style?.pointerEvents || '').trim().toLowerCase();
   if (!alreadyMarkedByUs && inlinePe === 'none' && node.dataset?.stmClicking !== '1') {
-    return null;
+    outerPointerNone = true;
   }
 
   const computedPos = readEffectivePosition(node, root, cs);
@@ -917,6 +956,7 @@ export function inspectWildFloatingCandidate(
   if (!posOk) return null;
 
   if (isIframe) {
+    if (outerPointerNone) return null;
     // 仅允许同源可读且内部已挂载真实交互控件的悬浮脚本 iframe（如酒馆助手 script_id 悬浮球：彼方 / 烟火等），
     // 严格拒绝跨域嵌入框、空白占位框及已展开的模态大面板。
     const innerDoc = getSameOriginIframeDoc(node);
@@ -943,13 +983,21 @@ export function inspectWildFloatingCandidate(
     }
   }
 
+  let delegatedTrigger = null;
+  if (outerPointerNone) {
+    delegatedTrigger = findPointerInteractiveDescendant(node, root);
+    if (!delegatedTrigger) return null;
+  }
+
   const resolvedHost = shadowHost || node.__stmShadowHost || null;
   const key = buildFloatingWidgetKey(node, { shadowHost: resolvedHost });
   if (!key) return null;
   if (resolvedHost && node.__stmShadowHost !== resolvedHost) {
     node.__stmShadowHost = resolvedHost;
   }
-  return { node, key, shadowHost: resolvedHost };
+  return delegatedTrigger
+    ? { node, key, shadowHost: resolvedHost, triggerEl: delegatedTrigger }
+    : { node, key, shadowHost: resolvedHost };
 }
 
 /**
