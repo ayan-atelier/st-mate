@@ -103,6 +103,12 @@ const PATHS = Object.freeze({
     '<circle cx="9" cy="6.5" r="1"/><circle cx="15" cy="6.5" r="1"/>' +
     '<circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/>' +
     '<circle cx="9" cy="17.5" r="1"/><circle cx="15" cy="17.5" r="1"/>',
+  lock:
+    '<rect x="5" y="11" width="14" height="9" rx="2"/>' +
+    '<path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+  unlock:
+    '<rect x="5" y="11" width="14" height="9" rx="2"/>' +
+    '<path d="M8 11V8a4 4 0 0 1 7.6-1.6"/>',
   topjump: '<line x1="6.5" y1="6.5" x2="17.5" y2="6.5"/><polyline points="6.5 16 12 10.5 17.5 16"/>',
   bottomjump: '<line x1="6.5" y1="17.5" x2="17.5" y2="17.5"/><polyline points="6.5 8 12 13.5 17.5 8"/>',
   capsule:

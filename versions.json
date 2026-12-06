@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "0.9.63",
+  "latest": "0.9.64",
   "releases": [
     {
-      "version": "0.9.63",
+      "version": "0.9.64",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "预设馆提示词区新增「锁排序」快捷开关（位于条数/Token 指标栏最右侧，跨刷新自动记住）：默认关闭保留原有拖拽习惯；开启「已锁序」后自动收起每条提示词左侧拖拽抓手与右侧上下移键，彻底防手机端误触拉乱顺序，同时为窄屏条目标题多腾出阅读宽度，且不影响正常开关条目、分组折叠与正文编辑。"
+    },
+    {
+      "version": "0.9.63",
+      "branch": "release-0.9.63",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "兼容「龙血玄黄·数据库（shujuku）」配套骰子前端（.acu-wrapper.acu-dice-ui-root.acu-mode-fixed）：限制其聊天流内嵌面板最大宽度不超过 #chat 真实内容区并居中对齐，解决在带左右页边距的主题或伴侣防双滚裁切下右边框溢出被切掉的问题，同时完全保留其悬浮视图模式不受影响。"

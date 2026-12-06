@@ -7,16 +7,16 @@
  * 4. 核心参数调节（上下文快捷档位自动解锁高上限 / 最大回复 / 温度）+ 提示词条目开关、上下微调与内联编辑，350ms 防抖自动落盘。
  */
 
-import { saveExportBlob } from '../core/file-saver.js?v=0.9.63';
-import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.63';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.63';
+import { saveExportBlob } from '../core/file-saver.js?v=0.9.64';
+import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.64';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.64';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,
   openNativeDrawer,
   toastMessage,
-} from '../shell/host-actions.js?v=0.9.63';
-import { createPresetAssistantPanel } from './preset-assistant.js?v=0.9.63';
+} from '../shell/host-actions.js?v=0.9.64';
+import { createPresetAssistantPanel } from './preset-assistant.js?v=0.9.64';
 import {
   CONTEXT_QUICK_TIERS,
   MAX_TOKENS_QUICK_TIERS,
@@ -72,7 +72,7 @@ import {
   togglePromptEntryEnabled,
   toggleTtPresetGroupFavorite,
   updatePromptEntryFields,
-} from './preset-backend.js?v=0.9.63';
+} from './preset-backend.js?v=0.9.64';
 import {
   applyDiffItemToCurrent,
   computeLineDiff,
@@ -80,7 +80,7 @@ import {
   parseLocalPresetJsonForStitch,
   readPresetEntriesForStitch,
   stitchPromptEntriesIntoCurrent,
-} from './preset-stitch.js?v=0.9.63';
+} from './preset-stitch.js?v=0.9.64';
 
 const AUTO_SAVE_DEBOUNCE_MS = 350;
 
@@ -1798,7 +1798,9 @@ export function createPresetDock({
       return;
     }
 
-    const canReorderDirectly = !promptSearchQuery.trim() && promptFilterMode === 'all';
+    const orderLocked = Boolean(store.get()?.presetOrderLocked);
+    wrap.classList?.toggle?.('is-order-locked', orderLocked);
+    const canReorderDirectly = !orderLocked && !promptSearchQuery.trim() && promptFilterMode === 'all';
     const hasGroups = groupState.groups.length > 0;
     const cardHandles = new Map();
     const groupHandles = new Map();
@@ -2087,17 +2089,20 @@ export function createPresetDock({
 
       const bar = el('div', 'stm-prompt-bar');
 
-      // 0) 轻巧拖拽把手（独立触控区 touch-action:none，桌面鼠标与手机单指均可直接拖动排序/拖入分组，不干扰列表滑动）
-      const dragHandleBtn = el('button', 'stm-prompt-drag-handle');
-      dragHandleBtn.type = 'button';
-      dragHandleBtn.disabled = !canReorderDirectly;
-      dragHandleBtn.title = canReorderDirectly
-        ? '按住拖动调整顺序，或直接拖进目标分组'
-        : '请先切回「全部」且清空搜索框再拖动排序';
-      dragHandleBtn.setAttribute('aria-label', dragHandleBtn.title);
-      dragHandleBtn.innerHTML = svgMarkup('grip');
-      dragHandleBtn.addEventListener('pointerdown', evt => startPromptCardDrag(evt, entry, itemBox));
-      dragHandleBtn.addEventListener('click', evt => evt.stopPropagation?.());
+      // 0) 轻巧拖拽把手（未锁定排序时展示；锁定时彻底收起，零误触并为窄屏条目标题腾出更多宽度）
+      let dragHandleBtn = null;
+      if (!orderLocked) {
+        dragHandleBtn = el('button', 'stm-prompt-drag-handle');
+        dragHandleBtn.type = 'button';
+        dragHandleBtn.disabled = !canReorderDirectly;
+        dragHandleBtn.title = canReorderDirectly
+          ? '按住拖动调整顺序，或直接拖进目标分组'
+          : '请先切回「全部」且清空搜索框再拖动排序';
+        dragHandleBtn.setAttribute('aria-label', dragHandleBtn.title);
+        dragHandleBtn.innerHTML = svgMarkup('grip');
+        dragHandleBtn.addEventListener('pointerdown', evt => startPromptCardDrag(evt, entry, itemBox));
+        dragHandleBtn.addEventListener('click', evt => evt.stopPropagation?.());
+      }
 
       // 1) 左侧大触控热区开关（含分组内原地热更新，绝不销毁整表、绝不跳出或折叠分组）
       const toggleBtn = el('button', `stm-prompt-toggle${entry.enabled ? ' is-on' : ''}`);
@@ -2263,53 +2268,57 @@ export function createPresetDock({
         }
       });
 
-      const moveMeta = moveBoundsById.get(entry.identifier) || {
-        canUp: entry.index > 0,
-        canDown: entry.index < totalCount - 1,
-        inGroup: false,
-      };
+      let upBtn = null;
+      let downBtn = null;
+      if (!orderLocked) {
+        const moveMeta = moveBoundsById.get(entry.identifier) || {
+          canUp: entry.index > 0,
+          canDown: entry.index < totalCount - 1,
+          inGroup: false,
+        };
 
-      const upBtn = el('button', 'stm-prompt-order-btn');
-      upBtn.type = 'button';
-      upBtn.disabled = !canReorderDirectly || !moveMeta.canUp;
-      upBtn.title = !canReorderDirectly
-        ? '请先切回「全部」且清空搜索框再调整发送顺序'
-        : moveMeta.canUp
-          ? '上移一位'
-          : moveMeta.inGroup
-            ? '已在本分组最顶部'
-            : '已在列表最顶部';
-      upBtn.innerHTML = svgMarkup('arrowup');
-      upBtn.addEventListener('click', evt => {
-        evt.stopPropagation();
-        flushTypingSync({ immediateRender: false });
-        if (movePromptEntryVisualOrder(oai, entry.identifier, 'up', { fallbackPreset })) {
-          void syncHostPromptManagerAndSettings({ getContext, immediateRender: false });
-          scheduleAutoPersist();
-          renderPromptListOnly();
-        }
-      });
+        upBtn = el('button', 'stm-prompt-order-btn');
+        upBtn.type = 'button';
+        upBtn.disabled = !canReorderDirectly || !moveMeta.canUp;
+        upBtn.title = !canReorderDirectly
+          ? '请先切回「全部」且清空搜索框再调整发送顺序'
+          : moveMeta.canUp
+            ? '上移一位'
+            : moveMeta.inGroup
+              ? '已在本分组最顶部'
+              : '已在列表最顶部';
+        upBtn.innerHTML = svgMarkup('arrowup');
+        upBtn.addEventListener('click', evt => {
+          evt.stopPropagation();
+          flushTypingSync({ immediateRender: false });
+          if (movePromptEntryVisualOrder(oai, entry.identifier, 'up', { fallbackPreset })) {
+            void syncHostPromptManagerAndSettings({ getContext, immediateRender: false });
+            scheduleAutoPersist();
+            renderPromptListOnly();
+          }
+        });
 
-      const downBtn = el('button', 'stm-prompt-order-btn');
-      downBtn.type = 'button';
-      downBtn.disabled = !canReorderDirectly || !moveMeta.canDown;
-      downBtn.title = !canReorderDirectly
-        ? '请先切回「全部」且清空搜索框再调整发送顺序'
-        : moveMeta.canDown
-          ? '下移一位'
-          : moveMeta.inGroup
-            ? '已在本分组最底部'
-            : '已在列表最底部';
-      downBtn.innerHTML = svgMarkup('arrowdown');
-      downBtn.addEventListener('click', evt => {
-        evt.stopPropagation();
-        flushTypingSync({ immediateRender: false });
-        if (movePromptEntryVisualOrder(oai, entry.identifier, 'down', { fallbackPreset })) {
-          void syncHostPromptManagerAndSettings({ getContext, immediateRender: false });
-          scheduleAutoPersist();
-          renderPromptListOnly();
-        }
-      });
+        downBtn = el('button', 'stm-prompt-order-btn');
+        downBtn.type = 'button';
+        downBtn.disabled = !canReorderDirectly || !moveMeta.canDown;
+        downBtn.title = !canReorderDirectly
+          ? '请先切回「全部」且清空搜索框再调整发送顺序'
+          : moveMeta.canDown
+            ? '下移一位'
+            : moveMeta.inGroup
+              ? '已在本分组最底部'
+              : '已在列表最底部';
+        downBtn.innerHTML = svgMarkup('arrowdown');
+        downBtn.addEventListener('click', evt => {
+          evt.stopPropagation();
+          flushTypingSync({ immediateRender: false });
+          if (movePromptEntryVisualOrder(oai, entry.identifier, 'down', { fallbackPreset })) {
+            void syncHostPromptManagerAndSettings({ getContext, immediateRender: false });
+            scheduleAutoPersist();
+            renderPromptListOnly();
+          }
+        });
+      }
 
       const expandBtn = el('button', `stm-prompt-expand-btn${cardExpanded ? ' is-open' : ''}`);
       expandBtn.type = 'button';
@@ -2320,8 +2329,16 @@ export function createPresetDock({
         setExpandedPromptInPlace(cardExpanded ? '' : entry.identifier);
       });
 
-      rightCtrl.append(copyBtn, upBtn, downBtn, expandBtn);
-      bar.append(dragHandleBtn, toggleBtn, mainBtn, rightCtrl);
+      if (upBtn && downBtn) {
+        rightCtrl.append(copyBtn, upBtn, downBtn, expandBtn);
+      } else {
+        rightCtrl.append(copyBtn, expandBtn);
+      }
+      if (dragHandleBtn) {
+        bar.append(dragHandleBtn, toggleBtn, mainBtn, rightCtrl);
+      } else {
+        bar.append(toggleBtn, mainBtn, rightCtrl);
+      }
       itemBox.append(bar);
 
       let editorEl = null;
@@ -2896,7 +2913,7 @@ export function createPresetDock({
         // 但若某分组已是 0/0 空分组（如缝合组条目全部移走后），日常视图也直接提供一键「删除空组」防卡死
         if (promptGroupManageOpen) {
           const gActions = el('div', 'stm-entry-group-actions');
-          if (groupState.groups.length > 1) {
+          if (!orderLocked && groupState.groups.length > 1) {
             const gUp = el('button', 'stm-prompt-order-btn');
             gUp.type = 'button';
             gUp.disabled = gIdx === 0;
@@ -4153,7 +4170,34 @@ export function createPresetDock({
     liveRefs.promptCountSpan = countBadge;
     const statsLine = el('span', 'stm-preset-stats-line', '');
     liveRefs.promptStatsSpan = statsLine;
-    metricsBar.append(countBadge, statsLine);
+
+    const lockOrderBtn = el('button', 'stm-preset-lock-btn');
+    lockOrderBtn.type = 'button';
+    lockOrderBtn.dataset.presetOrderLock = '1';
+    const syncLockOrderBtn = () => {
+      const locked = Boolean(store.get()?.presetOrderLocked);
+      lockOrderBtn.classList.toggle('is-locked', locked);
+      lockOrderBtn.setAttribute('aria-pressed', String(locked));
+      lockOrderBtn.title = locked
+        ? '已锁定条目排序（隐藏拖拽抓手与上下移键，不影响开关与编辑）；点击解锁'
+        : '锁定条目排序（隐藏拖拽抓手与上下移键，防止手机误触拖乱顺序）';
+      lockOrderBtn.replaceChildren(
+        createIconNode(doc, locked ? 'lock' : 'unlock', 'stm-inline-svg'),
+        el('span', '', locked ? '已锁序' : '锁排序'),
+      );
+    };
+    syncLockOrderBtn();
+    lockOrderBtn.addEventListener('click', () => {
+      const nextLocked = !Boolean(store.get()?.presetOrderLocked);
+      if (nextLocked) {
+        cancelPromptDrag();
+      }
+      store.update({ presetOrderLocked: nextLocked }, { silent: true });
+      syncLockOrderBtn();
+      renderPromptListOnly();
+    });
+
+    metricsBar.append(countBadge, statsLine, lockOrderBtn);
     secPrompts.append(metricsBar);
 
     const syncParamSummaryDisplay = updated => {

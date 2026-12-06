@@ -20555,3 +20555,95 @@ test('v0.9.63 样式兼容: 龙血玄黄数据库骰子前端聊天流容器 (#c
     '宽屏居中模式下应以 auto 居中消除左 padding 偏移',
   );
 });
+
+test('v0.9.64 预设条目锁定排序: schema 持久化默认关闭、一键锁序收起拖拽与上下移键且不影响条目开关', async () => {
+  assert.equal(DEFAULT_SETTINGS.presetOrderLocked, false);
+  assert.equal(normalizeSettings({}).presetOrderLocked, false);
+  assert.equal(normalizeSettings({ presetOrderLocked: true }).presetOrderLocked, true);
+  assert.ok(ICON_NAMES.includes('lock') && ICON_NAMES.includes('unlock'));
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const { doc } = createMiniDomHarness();
+  globalThis.document = doc;
+  globalThis.window = { innerWidth: 390, innerHeight: 844 };
+
+  try {
+    const oai = {
+      preset_settings_openai: '手机防误触预设',
+      prompts: [
+        { identifier: 'p_main', name: '主提示词', role: 'system', content: '正文一' },
+        { identifier: 'p_style', name: '文风条目', role: 'system', content: '正文二' },
+      ],
+      prompt_order: [
+        {
+          character_id: 100001,
+          order: [
+            { identifier: 'p_main', enabled: true },
+            { identifier: 'p_style', enabled: true },
+          ],
+        },
+      ],
+    };
+    const fallbackPreset = JSON.parse(JSON.stringify(oai));
+    const ctx = {
+      characterId: 0,
+      groupId: null,
+      characters: [{ avatar: 'c.png', name: '测试角色', data: {} }],
+      chat: [],
+      chatMetadata: {},
+      extensionSettings: { st_mate: {} },
+      chatCompletionSettings: oai,
+      saveSettingsDebounced() {},
+      getPresetManager: () => ({
+        getPresetList: () => ({ presets: [fallbackPreset], preset_names: { 手机防误触预设: 0 } }),
+        getSelectedPresetName: () => '手机防误触预设',
+      }),
+    };
+
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+    const { createPresetDock } = await import('../src/modules/preset-dock.js');
+    const pDock = createPresetDock({ getContext: () => ctx, store });
+    pDock.open();
+
+    const pDockEl = doc.getElementById('stm-preset-dock');
+    const lockBtn = pDockEl.querySelector('.stm-preset-lock-btn');
+    assert.ok(lockBtn, '指标栏右侧应渲染「锁排序」切换按钮');
+    const getMoveBtns = () =>
+      pDockEl
+        .querySelectorAll('.stm-prompt-order-btn')
+        .filter(btn => !btn.classList.contains('stm-prompt-copy-btn') && !btn.classList.contains('stm-prompt-bar-del-btn'));
+
+    assert.equal(lockBtn.classList.contains('is-locked'), false);
+    assert.equal(lockBtn.querySelectorAll('span').at(-1)?.textContent, '锁排序');
+    assert.equal(pDockEl.querySelectorAll('.stm-prompt-drag-handle').length, 2, '默认未锁定时应保留拖拽把手');
+    assert.equal(getMoveBtns().length, 4, '默认未锁定时应保留上下移按钮');
+
+    // 点击锁排序 -> 持久化写入 store、隐藏拖拽把手与上下移键、条目开关与复制按钮保持可用
+    lockBtn.click();
+    assert.equal(store.get().presetOrderLocked, true);
+    assert.equal(lockBtn.classList.contains('is-locked'), true);
+    assert.equal(lockBtn.querySelectorAll('span').at(-1)?.textContent, '已锁序');
+    assert.equal(pDockEl.querySelector('.stm-prompt-list')?.classList.contains('is-order-locked'), true);
+    assert.equal(pDockEl.querySelectorAll('.stm-prompt-drag-handle').length, 0, '锁定排序后应隐藏全部拖拽把手防手机误触');
+    assert.equal(getMoveBtns().length, 0, '锁定排序后应隐藏全部上下移按钮');
+    assert.equal(pDockEl.querySelectorAll('.stm-prompt-copy-btn').length, 2, '锁定排序后应保留复制条目按钮');
+
+    const toggles = pDockEl.querySelectorAll('.stm-prompt-toggle');
+    assert.equal(toggles.length, 2, '锁定排序后不得影响条目开关渲染');
+    toggles[1].click();
+    assert.equal(oai.prompt_order[0].order[1].enabled, false, '锁定排序后仍应允许正常开关条目');
+
+    // 再次点击解锁 -> 恢复拖拽把手与上下移键
+    lockBtn.click();
+    assert.equal(store.get().presetOrderLocked, false);
+    assert.equal(lockBtn.classList.contains('is-locked'), false);
+    assert.equal(pDockEl.querySelectorAll('.stm-prompt-drag-handle').length, 2, '解锁后应恢复拖拽把手');
+    assert.equal(getMoveBtns().length, 4, '解锁后应恢复上下移按钮');
+    pDock.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});

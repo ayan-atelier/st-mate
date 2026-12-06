@@ -141,6 +141,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   floatCapsuleSide: 'right',
   floatCapsuleTopPct: 62,
   floatCapsuleStepFloors: 5, // 单次点击悬浮球上下翻楼步幅（1 ~ 20 楼，默认 5 楼）
+  presetOrderLocked: false, // 锁定预设条目排序（隐藏拖拽把手与上下移按钮，防手机误触打乱顺序）
   floatTuckedSelectors: Object.freeze({}), // 全局记忆被玩家拖入/点选收纳的野生悬浮挂件标识（跨角色卡生效）
   uiTheme: Object.freeze({
     mode: 'follow', // follow (跟随美化) | dark (默认深色) | light (默认浅色) | custom (自定义配色)
@@ -735,6 +736,7 @@ export function normalizeSettings(raw = {}) {
       20,
       DEFAULT_SETTINGS.floatCapsuleStepFloors,
     ),
+    presetOrderLocked: pickBool(src.presetOrderLocked, DEFAULT_SETTINGS.presetOrderLocked),
     floatTuckedSelectors,
     uiTheme,
     tapPureReading: pickBool(src.tapPureReading, DEFAULT_SETTINGS.tapPureReading),
