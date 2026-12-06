@@ -10,11 +10,11 @@
  * 4. 切卡调度器采用微延迟防重入 + 最新序号优先，极速连切多卡绝不乱闪。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.64';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.65';
 import {
   normalizeAppearanceStudio,
   normalizeVibeSnapshot,
-} from '../core/schema.js?v=0.9.64';
+} from '../core/schema.js?v=0.9.65';
 
 /**
  * 为当前打开的角色卡或群聊生成稳定唯一键（与 preset-backend 保持同源格式）。
@@ -55,57 +55,78 @@ export function getHostThemeState({ getContext, doc = globalThis.document } = {}
   }
 
   let activeTheme = String(ctx?.powerUserSettings?.theme || '').trim();
-  if (!activeTheme && sel) {
-    activeTheme = String(sel.value || '').trim();
+  const selectTheme = sel ? String(sel.value || '').trim() : '';
+  if (!activeTheme && selectTheme) {
+    activeTheme = selectTheme;
   }
   if (activeTheme && !seen.has(activeTheme)) {
     themeNames.unshift(activeTheme);
   }
 
-  return { activeTheme, themeNames };
+  return { activeTheme, selectTheme, themeNames };
 }
 
 /**
  * 通过酒馆原生 `#themes` 下拉与 jQuery/DOM 事件安全切换已保存的界面美化主题。
+ * 保留 `<option>` 原始未裁剪的 `value`（避免带前后空格的主题名被 `.trim()` 截断导致 jQuery `.val()` 失配静默不切）。
  */
-export function selectHostThemeByName(targetThemeName, { getContext, doc = globalThis.document } = {}) {
-  const target = String(targetThemeName || '').trim();
+export function selectHostThemeByName(
+  targetThemeName,
+  { getContext, doc = globalThis.document, force = false } = {},
+) {
+  const rawTarget = String(targetThemeName ?? '');
+  const target = rawTarget.trim();
   if (!target) return { ok: false, skipped: true, reason: 'empty_target' };
 
   const ctx = typeof getContext === 'function' ? getContext() : null;
   const hostState = getHostThemeState({ getContext, doc });
-  if (hostState.activeTheme === target) {
+  const selectAligned = !hostState.selectTheme || hostState.selectTheme === target;
+  if (!force && hostState.activeTheme === target && selectAligned) {
     return { ok: true, skipped: true, themeName: target };
   }
 
   const sel = doc?.getElementById?.('themes') || null;
   if (!sel) {
-    return { ok: false, skipped: false, reason: 'no_theme_select' };
+    return { ok: false, skipped: false, reason: 'no_theme_select', retryNeeded: true };
   }
 
   const opts = sel.options ? [...sel.options] : [...(sel.children || [])];
-  const matched = opts.find(
-    o => String(o?.value ?? '').trim() === target || String(o?.textContent ?? '').trim() === target,
-  );
+  if (opts.length === 0) {
+    return { ok: false, skipped: false, reason: 'themes_not_ready', retryNeeded: true };
+  }
+
+  const matched =
+    opts.find(o => String(o?.value ?? '') === rawTarget || String(o?.textContent ?? '') === rawTarget) ||
+    opts.find(
+      o => String(o?.value ?? '').trim() === target || String(o?.textContent ?? '').trim() === target,
+    );
   if (!matched) {
     return { ok: false, skipped: false, reason: 'theme_not_found' };
   }
 
-  const realVal = String(matched.value ?? target).trim();
+  const hasExplicitVal = matched.value !== undefined && matched.value !== null && String(matched.value) !== '';
+  const rawVal = hasExplicitVal ? String(matched.value) : String(matched.textContent ?? rawTarget);
   for (const opt of opts) {
     if ('selected' in opt) opt.selected = opt === matched;
   }
-  sel.value = realVal;
+  sel.value = rawVal;
 
   if (ctx?.powerUserSettings && typeof ctx.powerUserSettings === 'object') {
-    ctx.powerUserSettings.theme = realVal;
+    ctx.powerUserSettings.theme = rawVal;
   }
 
   const jq = globalThis.jQuery || globalThis.$ || null;
   let dispatchedViaJq = false;
   if (typeof jq === 'function') {
     try {
-      jq(sel).val(realVal).trigger('change');
+      const $sel = jq(sel);
+      if (hasExplicitVal) {
+        $sel.val(rawVal);
+      }
+      if ('selected' in matched) {
+        matched.selected = true;
+      }
+      $sel.trigger('change');
       dispatchedViaJq = true;
     } catch {
       dispatchedViaJq = false;
@@ -124,7 +145,7 @@ export function selectHostThemeByName(targetThemeName, { getContext, doc = globa
   }
 
   ctx?.saveSettingsDebounced?.();
-  return { ok: true, skipped: false, themeName: realVal };
+  return { ok: true, skipped: false, themeName: rawVal.trim() || target };
 }
 
 /**
@@ -359,6 +380,58 @@ export function unbindAppearanceForEntity({
 }
 
 /**
+ * 在当前角色卡内一键强制切回该卡已绑定的专属主题与 Aa 排版（适合卡内临时试看别的主题后一键还原）。
+ */
+export function reapplyBoundAppearanceForEntity({
+  getContext,
+  store,
+  doc = globalThis.document,
+} = {}) {
+  const ctx = typeof getContext === 'function' ? getContext() : null;
+  const key = buildAppearanceEntityKey(ctx);
+  if (!key || !store) {
+    return { ok: false, reason: 'no_active_entity' };
+  }
+
+  const current = store.get();
+  const studio = normalizeAppearanceStudio(current.appearanceStudio);
+  const binding = studio.charBindings[key] || null;
+  if (!binding || (!binding.theme && !binding.vibe)) {
+    return { ok: false, reason: 'not_bound' };
+  }
+
+  let themeSwitchRes = null;
+  if (binding.theme) {
+    themeSwitchRes = selectHostThemeByName(binding.theme, { getContext, doc, force: true });
+  }
+
+  const nextStudio = normalizeAppearanceStudio({
+    defaultTheme: studio.defaultTheme,
+    defaultVibe: studio.defaultVibe,
+    activeBoundKey: key,
+    charBindings: studio.charBindings,
+  });
+
+  const patch = { appearanceStudio: nextStudio };
+  let vibeApplied = false;
+  if (binding.vibe) {
+    patch.vibe = normalizeVibeSnapshot(binding.vibe);
+    vibeApplied = true;
+  }
+  store.update(patch, { silent: !vibeApplied });
+
+  const themeOk = !binding.theme || Boolean(themeSwitchRes?.ok);
+  return {
+    ok: themeOk || vibeApplied,
+    entityKey: key,
+    themeName: binding.theme || '',
+    themeSwitchRes,
+    themeMissing: themeSwitchRes?.reason === 'theme_not_found',
+    vibeApplied,
+  };
+}
+
+/**
  * 当用户正停留在已绑定专属 Aa 排版的角色卡里微调滑块或配色时，
  * 静默同步写入该卡专属快照，确保下次切回来仍保持微调后的效果且绝不污染全局默认 Aa。
  */
@@ -435,10 +508,17 @@ export function syncAppearanceForActiveChat({
     const desiredTheme = binding.theme || (prevBinding?.theme ? nextDefaultTheme : '');
     let themeChanged = false;
     let themeMissing = false;
-    if (desiredTheme && desiredTheme !== hostState.activeTheme) {
-      const res = selectHostThemeByName(desiredTheme, { getContext, doc });
+    let retryNeeded = false;
+    const selectDrifted = Boolean(desiredTheme && hostState.selectTheme && hostState.selectTheme !== desiredTheme);
+    if (desiredTheme && (desiredTheme !== hostState.activeTheme || selectDrifted)) {
+      const res = selectHostThemeByName(desiredTheme, {
+        getContext,
+        doc,
+        force: selectDrifted,
+      });
       if (res.ok && !res.skipped) themeChanged = true;
       else if (res.reason === 'theme_not_found') themeMissing = true;
+      else if (res.retryNeeded) retryNeeded = true;
     }
 
     const desiredVibe = binding.vibe
@@ -470,6 +550,7 @@ export function syncAppearanceForActiveChat({
         themeName: desiredTheme,
         themeChanged,
         themeMissing,
+        retryNeeded,
         vibeChanged,
       });
     }
@@ -480,6 +561,7 @@ export function syncAppearanceForActiveChat({
       themeName: desiredTheme,
       themeChanged,
       themeMissing,
+      retryNeeded,
       vibeChanged,
     };
   }

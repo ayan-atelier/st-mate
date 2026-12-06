@@ -6,9 +6,9 @@
  * 3. 「副 API 通道」独立卡片清晰呈现，选定站子后支持直接下拉搜索该站子模型列表（收藏置顶）或后台静默拉取模型，告别纯手填。
  */
 
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.64';
-import { normalizeApiStation, sanitizeEndpointUrl } from '../core/schema.js?v=0.9.64';
-import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from '../shell/host-actions.js?v=0.9.64';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.65';
+import { normalizeApiStation, sanitizeEndpointUrl } from '../core/schema.js?v=0.9.65';
+import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from '../shell/host-actions.js?v=0.9.65';
 import {
   API_SOURCES,
   MORE_SOURCE_IDS,
@@ -36,7 +36,7 @@ import {
   testStationChatReply,
   toggleFavoriteModel,
   writeStationSecret,
-} from './api-backend.js?v=0.9.64';
+} from './api-backend.js?v=0.9.65';
 
 export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOpen }) {
   let dockEl = null;
@@ -1879,11 +1879,13 @@ export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOp
     bodyEl.append(secStations);
 
     // =========================================================================
-    // 2. 主对话模型区（C位高频：常用收藏胶囊 + 搜索/手输二合一框 + 拉取列表）
+    // 2. 主对话模型区（C位高频：常用收藏胶囊 + 满宽搜索/手输二合一框；拉取按钮上提至标题右侧）
     // =========================================================================
     const secModels = el('section', 'stm-dock-section');
     const modelHead = el('div', 'stm-sec-head');
     modelHead.append(el('span', 'stm-sec-title', '主对话模型'));
+
+    const modelHeadActions = el('div', 'stm-model-head-actions');
     if (station.cachedModels.length > 0) {
       const toggleListBtn = el(
         'button',
@@ -1899,8 +1901,22 @@ export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOp
           ? '收起模型表 ▴'
           : `展开模型表 (${station.cachedModels.length}) ▾`;
       });
-      modelHead.append(toggleListBtn);
+      modelHeadActions.append(toggleListBtn);
     }
+
+    const pullBtn = el('button', 'stm-pull-models-btn is-compact');
+    pullBtn.type = 'button';
+    pullBtn.disabled = busyConnecting || busyTesting;
+    pullBtn.title = '请求接口拉取可用模型列表';
+    pullBtn.append(
+      createIconNode(doc, 'refresh', 'stm-inline-svg'),
+      el('span', '', '拉取模型'),
+    );
+    pullBtn.addEventListener('click', () => {
+      void handleSaveAndConnect({ pullModelsOnly: true });
+    });
+    modelHeadActions.append(pullBtn);
+    modelHead.append(modelHeadActions);
     secModels.append(modelHead);
 
     if (station.favoriteModels.length > 0) {
@@ -1945,10 +1961,11 @@ export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOp
     modelInput.type = 'text';
     modelInput.spellcheck = false;
     modelInput.value = modelFilterTouched ? modelFilterText : station.model;
+    modelInput.title = station.model || '';
     modelInput.placeholder =
       station.cachedModels.length > 0
         ? `搜索 ${station.cachedModels.length} 个模型，或直接手输回车…`
-        : '手输模型名，或点右侧「拉取模型」…';
+        : '手输模型名，或点右上角「拉取模型」…';
     liveRefs.modelInput = modelInput;
 
     modelInput.addEventListener('focus', () => {
@@ -2008,19 +2025,7 @@ export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOp
       renderBody();
     });
 
-    const pullBtn = el('button', 'stm-pull-models-btn');
-    pullBtn.type = 'button';
-    pullBtn.disabled = busyConnecting || busyTesting;
-    pullBtn.title = '请求接口拉取可用模型列表';
-    pullBtn.append(
-      createIconNode(doc, 'refresh', 'stm-inline-svg'),
-      el('span', '', '拉取模型'),
-    );
-    pullBtn.addEventListener('click', () => {
-      void handleSaveAndConnect({ pullModelsOnly: true });
-    });
-
-    comboRow.append(searchBox, favStarBtn, pullBtn);
+    comboRow.append(searchBox, favStarBtn);
     secModels.append(comboRow);
 
     const dropdownWrap = el('div', 'stm-model-dropdown');

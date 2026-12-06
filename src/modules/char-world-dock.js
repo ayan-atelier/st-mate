@@ -7,16 +7,16 @@
  * 4. Tab 2「清爽世界书」：四源生效聚合、未启用世界书强预警一键绑定、预设世界书槽位双关自检修复、人话蓝绿灯切换、绿灯空词预警、中英文逗号关键词解析与 300ms 防串书自动落盘。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.64';
-import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.64';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.64';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.65';
+import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.65';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.65';
 import {
   closeAllNativeDrawers,
   openNativeDrawer,
   resolveAssetHref,
   returnToHomeScreen,
   toastMessage,
-} from '../shell/host-actions.js?v=0.9.64';
+} from '../shell/host-actions.js?v=0.9.65';
 import {
   formatSubtleImportTime,
   getBoundPresetForEntity,
@@ -26,13 +26,14 @@ import {
   readTtPresetGroupsState,
   selectHostPresetByName,
   setBoundPresetForEntity,
-} from './preset-backend.js?v=0.9.64';
+} from './preset-backend.js?v=0.9.65';
 import {
   getAppearanceBindingForEntity,
   getHostThemeState,
+  reapplyBoundAppearanceForEntity,
   setBoundThemeForEntity,
-} from './theme-binding.js?v=0.9.64';
-import { importWorldBookFileToHost } from './smart-importer.js?v=0.9.64';
+} from './theme-binding.js?v=0.9.65';
+import { importWorldBookFileToHost } from './smart-importer.js?v=0.9.65';
 import {
   CHAR_PROFILE_AUTO_SAVE_MS,
   REGEX_PLACEMENT_OPTIONS,
@@ -105,7 +106,7 @@ import {
   updateWorldInfoBookEntry,
   uploadCharacterGalleryFiles,
   writeCharacterCoverGallery,
-} from './char-world-backend.js?v=0.9.64';
+} from './char-world-backend.js?v=0.9.65';
 
 function appendGroupedBindOptions(doc, select, names, groupsState, { formatLabel, isSelected }) {
   const list = Array.isArray(names) ? names : [];
@@ -968,7 +969,31 @@ export function createCharWorldDock({
       `stm-cw-mini-badge${boundTheme || hasVibe ? ' is-accent' : ''}`,
       statusText,
     );
-    head.append(leftTitle, statusChip);
+    const themeDrifted = Boolean(
+      boundTheme && hostThemeState.activeTheme && boundTheme !== hostThemeState.activeTheme,
+    );
+    if (themeDrifted) {
+      const headRight = el('span', 'stm-cw-bind-head-actions');
+      const reapplyBtn = el('button', 'stm-cw-inline-link stm-cw-theme-reapply-btn', '切回已绑');
+      reapplyBtn.type = 'button';
+      reapplyBtn.title = `当前显示「${hostThemeState.activeTheme}」，点击立即切回已绑定的「${boundTheme}」`;
+      reapplyBtn.addEventListener('click', () => {
+        const res = reapplyBoundAppearanceForEntity({ getContext, store, doc });
+        if (res?.themeMissing) {
+          toastMessage(`酒馆主题列表中找不到「${boundTheme}」，请检查是否改名或删除`, 'warning');
+        } else if (res?.ok) {
+          onAppearanceChanged?.();
+          toastMessage(`已切回「${profile.name}」绑定的主题：${boundTheme}`, 'success');
+          renderBodyPreservingScroll();
+        } else {
+          toastMessage(`切回绑定主题「${boundTheme}」未生效，请检查酒馆主题列表`, 'warning');
+        }
+      });
+      headRight.append(reapplyBtn, statusChip);
+      head.append(leftTitle, headRight);
+    } else {
+      head.append(leftTitle, statusChip);
+    }
 
     const select = el('select', 'stm-cw-select stm-cw-theme-bind-select');
     select.setAttribute('aria-label', '绑定专属美化主题');
@@ -1009,7 +1034,11 @@ export function createCharWorldDock({
       if (res?.ok) {
         onAppearanceChanged?.();
         if (targetTheme) {
-          toastMessage(`已为「${profile.name}」绑定并切换美化主题：${targetTheme}`, 'success');
+          if (res.themeSwitchRes?.reason === 'theme_not_found') {
+            toastMessage(`已记录绑定「${targetTheme}」，但酒馆主题列表中未找到该主题`, 'warning');
+          } else {
+            toastMessage(`已为「${profile.name}」绑定并切换美化主题：${targetTheme}`, 'success');
+          }
         } else if (res.restoredTheme) {
           toastMessage(`已解除专属美化主题，回退至全局默认：${res.restoredTheme}`, 'info');
         } else {
@@ -1363,10 +1392,35 @@ export function createCharWorldDock({
       el('span', '', '绑定美化'),
     );
     cellHead.append(leftLabel);
-    if (hasVibe) {
-      const aaBadge = el('span', 'stm-cw-mini-badge is-accent stm-cw-theme-aa-chip', '含 Aa');
-      aaBadge.title = '该角色同时绑定了专属 Aa 页面排版与配色，可在顶栏 Aa 抽屉管理';
-      cellHead.append(aaBadge);
+    const themeDrifted = Boolean(
+      boundTheme && hostThemeState.activeTheme && boundTheme !== hostThemeState.activeTheme,
+    );
+    if (themeDrifted || hasVibe) {
+      const headRight = el('span', 'stm-cw-bind-head-actions');
+      if (themeDrifted) {
+        const reapplyBtn = el('button', 'stm-cw-inline-link stm-cw-theme-reapply-btn', '切回已绑');
+        reapplyBtn.type = 'button';
+        reapplyBtn.title = `当前显示「${hostThemeState.activeTheme}」，点击立即切回已绑定的「${boundTheme}」`;
+        reapplyBtn.addEventListener('click', () => {
+          const res = reapplyBoundAppearanceForEntity({ getContext, store, doc });
+          if (res?.themeMissing) {
+            toastMessage(`酒馆主题列表中找不到「${boundTheme}」，请检查是否改名或删除`, 'warning');
+          } else if (res?.ok) {
+            onAppearanceChanged?.();
+            toastMessage(`已切回「${profile.name}」绑定的主题：${boundTheme}`, 'success');
+            renderBodyPreservingScroll();
+          } else {
+            toastMessage(`切回绑定主题「${boundTheme}」未生效，请检查酒馆主题列表`, 'warning');
+          }
+        });
+        headRight.append(reapplyBtn);
+      }
+      if (hasVibe) {
+        const aaBadge = el('span', 'stm-cw-mini-badge is-accent stm-cw-theme-aa-chip', '含 Aa');
+        aaBadge.title = '该角色同时绑定了专属 Aa 页面排版与配色，可在顶栏 Aa 抽屉管理';
+        headRight.append(aaBadge);
+      }
+      cellHead.append(headRight);
     }
 
     const right = el('div', 'stm-cw-inline-world-right');
@@ -1407,7 +1461,11 @@ export function createCharWorldDock({
       if (res?.ok) {
         onAppearanceChanged?.();
         if (targetTheme) {
-          toastMessage(`已为「${profile.name}」绑定并切换美化主题：${targetTheme}`, 'success');
+          if (res.themeSwitchRes?.reason === 'theme_not_found') {
+            toastMessage(`已记录绑定「${targetTheme}」，但酒馆主题列表中未找到该主题`, 'warning');
+          } else {
+            toastMessage(`已为「${profile.name}」绑定并切换美化主题：${targetTheme}`, 'success');
+          }
         } else if (res.restoredTheme) {
           toastMessage(`已解除专属美化主题，回退至全局默认：${res.restoredTheme}`, 'info');
         } else {
@@ -2780,7 +2838,7 @@ export function createCharWorldDock({
           doc,
           title: `编辑替换内容 · ${draft.scriptName || '局部正则'}`,
           subtitle: '支持 HTML / CSS 模板，$1 引用捕获组',
-          initialValue: draft.replaceString || '',
+          value: draft.replaceString || '',
           onCommit: nextText => {
             draft.replaceString = nextText;
             repArea.value = nextText;
@@ -5159,13 +5217,15 @@ export function createCharWorldDock({
     barHead.append(titleRow, headRight);
     topCard.append(barHead);
 
-    // 生效世界书胶囊栏 + 快速跳选任意书下拉框
+    // 生效世界书胶囊栏（单行丝滑横滑展示完整长书名） + 快速跳选任意书下拉框
     const capsuleRow = el('div', 'stm-cw-active-books-row');
     if (activation.activeBooks.length > 0) {
+      const chipStrip = el('div', 'stm-cw-active-books-strip');
       for (const b of activation.activeBooks) {
         const isCurrent = b.name === selectedWorldBook;
         const chip = el('button', `stm-cw-book-chip${isCurrent ? ' is-selected' : ''}`);
         chip.type = 'button';
+        chip.title = b.name;
         chip.append(
           el('span', 'stm-wi-dot is-keyword'),
           el('span', 'stm-cw-book-chip-name', b.name),
@@ -5175,8 +5235,9 @@ export function createCharWorldDock({
           if (selectedWorldBook === b.name) return;
           void selectWorldBookAndLoad(b.name);
         });
-        capsuleRow.append(chip);
+        chipStrip.append(chip);
       }
+      capsuleRow.append(chipStrip);
     }
 
     const extWorldGroups = readExternalWorldbookLibraryGroups({

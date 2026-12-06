@@ -6,7 +6,7 @@
  * - 兼容中文输入法组合态 (IME composition)、Esc 快捷退出、点击遮罩安全关闭。
  */
 
-import { createIconNode } from './icons.js?v=0.9.64';
+import { createIconNode } from './icons.js?v=0.9.65';
 
 function countChars(text) {
   return [...String(text ?? '')].length;
@@ -19,7 +19,8 @@ export function openFullscreenTextEditor({
   doc = globalThis.document,
   title = '全屏编辑',
   subtitle = '',
-  value = '',
+  value = undefined,
+  initialValue = '',
   placeholder = '',
   unitLabel = '字',
   autoFocus = false,
@@ -28,6 +29,7 @@ export function openFullscreenTextEditor({
   onClose = null,
 } = {}) {
   if (!doc?.body) return null;
+  const resolvedValue = String(value !== undefined && value !== null ? value : initialValue ?? '');
 
   const existing = doc.getElementById?.('stm-fs-editor-overlay');
   if (existing) {
@@ -57,7 +59,7 @@ export function openFullscreenTextEditor({
   }
 
   const headRight = el('div', 'stm-fs-editor-head-right');
-  const countSpan = el('span', 'stm-fs-editor-count', `${countChars(value)} ${unitLabel}`);
+  const countSpan = el('span', 'stm-fs-editor-count', `${countChars(resolvedValue)} ${unitLabel}`);
   const doneBtn = el('button', 'stm-fs-editor-done-btn');
   doneBtn.type = 'button';
   doneBtn.append(
@@ -68,7 +70,7 @@ export function openFullscreenTextEditor({
   head.append(titleBox, headRight);
 
   const textarea = el('textarea', 'stm-fs-editor-textarea');
-  textarea.value = String(value ?? '');
+  textarea.value = resolvedValue;
   if (placeholder) textarea.placeholder = placeholder;
   textarea.setAttribute('aria-label', title || '正文内容');
 

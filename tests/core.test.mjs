@@ -20647,3 +20647,179 @@ test('v0.9.64 预设条目锁定排序: schema 持久化默认关闭、一键锁
     globalThis.window = prevWin;
   }
 });
+
+test('v0.9.65 综合体验修复: 主题首尾空格保真+一键切回已绑、全屏弹窗兼容回退、模型框拉满宽与世界书长书名横滑', async () => {
+  const {
+    bindCurrentAppearanceToEntity,
+    reapplyBoundAppearanceForEntity,
+    selectHostThemeByName,
+    syncAppearanceForActiveChat,
+  } = await import('../src/modules/theme-binding.js');
+  const { openFullscreenTextEditor } = await import('../src/core/fullscreen-text-modal.js');
+  const { createApiDock } = await import('../src/modules/api-dock.js');
+  const { createCharWorldDock } = await import('../src/modules/char-world-dock.js');
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevJq = globalThis.jQuery;
+  const { doc } = createMiniDomHarness();
+  globalThis.document = doc;
+  globalThis.window = { innerWidth: 390, innerHeight: 844 };
+
+  try {
+    // 1. 主题绑定：空 #themes 返回 retryNeeded，带前后空格的主题名严格保真原 value 并正确触发 jQuery change
+    const themesSel = doc.createElement('select');
+    themesSel.id = 'themes';
+    doc.body.append(themesSel);
+
+    const ctx = {
+      characterId: 0,
+      groupId: null,
+      characters: [{ avatar: 'guanyue.png', name: '沈清晏', data: {} }],
+      chat: [],
+      extensionSettings: { st_mate: {} },
+      powerUserSettings: { theme: '默认浅月' },
+      saveSettingsDebounced() {},
+      getWorldInfoNames: () => ['这是一本非常非常长的现代都市异能设定世界书_v3'],
+      loadWorldInfo: async () => ({ entries: {} }),
+      worldInfoData: {},
+      chatMetadata: {},
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+
+    const notReadyRes = selectHostThemeByName('观月', { getContext: () => ctx, doc });
+    assert.equal(notReadyRes.ok, false);
+    assert.equal(notReadyRes.reason, 'themes_not_ready');
+    assert.equal(notReadyRes.retryNeeded, true);
+
+    const optDefault = doc.createElement('option');
+    optDefault.value = '默认浅月';
+    optDefault.textContent = '默认浅月';
+    optDefault.selected = true;
+    const optMoon = doc.createElement('option');
+    optMoon.value = ' 观月 ';
+    optMoon.textContent = ' 观月 ';
+    const optOther = doc.createElement('option');
+    optOther.value = '夏日橘子';
+    optOther.textContent = '夏日橘子';
+    themesSel.append(optDefault, optMoon, optOther);
+    themesSel.value = '默认浅月';
+
+    const jqCalls = [];
+    globalThis.jQuery = el => ({
+      val(v) {
+        if (arguments.length === 0) return el.value;
+        const hit = [...(el.children || [])].find(o => o.value === v);
+        el.value = hit ? hit.value : '';
+        jqCalls.push({ op: 'val', arg: v, matched: Boolean(hit) });
+        return this;
+      },
+      trigger(ev) {
+        jqCalls.push({ op: 'trigger', ev, currentVal: el.value });
+        return this;
+      },
+    });
+
+    const swRes = selectHostThemeByName('观月', { getContext: () => ctx, doc });
+    assert.equal(swRes.ok, true);
+    assert.equal(themesSel.value, ' 观月 ', '不得对 option.value 做 trim 截断导致 jQuery .val() 失配');
+    assert.equal(jqCalls[0]?.matched, true, 'jQuery .val() 必须精确命中含空格的原 option');
+    assert.equal(jqCalls[1]?.currentVal, ' 观月 ', 'trigger(change) 时下拉选中值必须完整保真');
+
+    // 绑定「观月」后用户手动切到「夏日橘子」-> Aa 抽屉与角色档案应出现「切回已绑」按钮，点击后立即切回「 观月 」
+    bindCurrentAppearanceToEntity({
+      getContext: () => ctx,
+      store,
+      doc,
+      includeTheme: true,
+      includeVibe: false,
+    });
+    ctx.powerUserSettings.theme = '夏日橘子';
+    themesSel.value = '夏日橘子';
+
+    const readerDock = createReaderDock({ getContext: () => ctx, store });
+    readerDock.open();
+    const readerEl = doc.getElementById('stm-reader-dock');
+    const reapplyAaBtn = readerEl.querySelector('.stm-reader-reapply-btn');
+    assert.ok(reapplyAaBtn, '当前主题与已绑主题不一致时，Aa 绑定条应亮出「切回已绑」按钮');
+
+    const cwDock = createCharWorldDock({ getContext: () => ctx, store });
+    cwDock.open('char');
+    const cwEl = doc.getElementById('stm-char-world-dock');
+    const reapplyCharBtn = cwEl.querySelector('.stm-cw-theme-reapply-btn');
+    assert.ok(reapplyCharBtn, '角色档案绑定美化格在主题漂移时也应显示「切回已绑」按钮');
+
+    reapplyAaBtn.click();
+    assert.equal(themesSel.value, ' 观月 ', '点击「切回已绑」应强制切回绑定主题');
+    assert.equal(
+      readerEl.querySelector('.stm-reader-reapply-btn'),
+      null,
+      '切回一致后应自动收起「切回已绑」保持界面清爽',
+    );
+
+    // 2. 全屏弹窗：支持 initialValue 兼容回退，且 CSS 保持温和层级 20500 与旧版 WebView 尺寸回退
+    const fsModal = openFullscreenTextEditor({
+      doc,
+      title: '测试正则全屏',
+      initialValue: '<div>正则模板</div>',
+    });
+    assert.ok(fsModal && fsModal.textarea.value === '<div>正则模板</div>');
+    fsModal.close();
+
+    const css = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+    assert.ok(css.includes('z-index: 20500;'), '全屏编辑层应采用温和合理的 20500 层级，不滥用极端 z-index');
+    assert.ok(
+      css.includes('height: min(88vh, 840px);') && css.includes('height: min(88dvh, 840px);'),
+      '全屏编辑弹窗应保留 vh 与 dvh 双重高度兼容回退',
+    );
+    assert.ok(
+      css.includes('.stm-cw-active-books-strip') && css.includes('overflow-x: auto;'),
+      '世界书生效胶囊栏应支持单行横向丝滑滚动',
+    );
+
+    // 3. API 面板：拉取模型按钮上提至标题栏右侧，输入行只留搜索框 + 星标以拉满模型名宽度
+    ctx.chatCompletionSettings = {
+      chat_completion_source: 'custom',
+      custom_url: 'https://api.example.com/v1',
+      custom_model: '[公益]google-ai-studio/gemini-3-pro-preview',
+    };
+    const apiDock = createApiDock({ getContext: () => ctx, store });
+    apiDock.open();
+    const apiEl = doc.getElementById('stm-api-dock');
+    const headActions = apiEl.querySelector('.stm-model-head-actions');
+    const comboRow = apiEl.querySelector('.stm-model-combo-row');
+    assert.ok(headActions?.querySelector('.stm-pull-models-btn'), '「拉取模型」按钮应位于主对话模型标题栏右侧');
+    assert.equal(comboRow?.querySelector('.stm-pull-models-btn'), null, '主对话模型输入行不得再被「拉取模型」挤压宽度');
+    assert.equal(
+      comboRow?.querySelector('.stm-model-combo-input')?.title,
+      '[公益]google-ai-studio/gemini-3-pro-preview',
+      '超长模型名应写入 title 便于完整悬停查看',
+    );
+
+    // 4. 世界书生效胶囊放入独立横滑轨道 .stm-cw-active-books-strip
+    ctx.characters[0].data.extensions = { world: '这是一本非常非常长的现代都市异能设定世界书_v3' };
+    cwDock.open('world');
+    const strip = cwEl.querySelector('.stm-cw-active-books-strip');
+    assert.ok(strip, '生效世界书胶囊应挂载在独立横向滑动容器内');
+    assert.ok(strip.querySelector('.stm-cw-book-chip'), '横滑容器内应渲染生效世界书胶囊');
+
+    // 额外验证 syncAppearanceForActiveChat 在 #themes 已就绪且主题漂移时可一键修复
+    ctx.powerUserSettings.theme = '默认浅月';
+    themesSel.value = '默认浅月';
+    const syncRes = syncAppearanceForActiveChat({ getContext: () => ctx, store, doc });
+    assert.equal(syncRes.mode, 'bound');
+    assert.equal(syncRes.themeChanged, true);
+    assert.equal(themesSel.value, ' 观月 ');
+    const reapplyRes = reapplyBoundAppearanceForEntity({ getContext: () => ctx, store, doc });
+    assert.equal(reapplyRes.ok, true);
+
+    readerDock.destroy();
+    cwDock.destroy();
+    apiDock.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.jQuery = prevJq;
+  }
+});

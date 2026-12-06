@@ -7,10 +7,10 @@
  * 4. 其它：字体切换 · 隐去头像 · 无框书页 · 右滑重Roll开关（直连酒馆底层 power_user.gestures）
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.64';
-import { svgMarkup } from '../core/icons.js?v=0.9.64';
-import { hexLuminance, sanitizeAssetUrl, sanitizeHexColor } from '../core/schema.js?v=0.9.64';
-import { warmBuiltinFontPreconnect } from './atmosphere.js?v=0.9.64';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.65';
+import { svgMarkup } from '../core/icons.js?v=0.9.65';
+import { hexLuminance, sanitizeAssetUrl, sanitizeHexColor } from '../core/schema.js?v=0.9.65';
+import { warmBuiltinFontPreconnect } from './atmosphere.js?v=0.9.65';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,
@@ -18,15 +18,16 @@ import {
   setSwipeGesturesEnabled,
   toastMessage,
   uploadBackgroundAsset,
-} from './host-actions.js?v=0.9.64';
-import { openImageCropDialog } from './image-cropper.js?v=0.9.64';
+} from './host-actions.js?v=0.9.65';
+import { openImageCropDialog } from './image-cropper.js?v=0.9.65';
 import {
   bindCurrentAppearanceToEntity,
   getAppearanceBindingForEntity,
   getHostThemeState,
+  reapplyBoundAppearanceForEntity,
   syncBoundVibeEditIfActive,
   unbindAppearanceForEntity,
-} from '../modules/theme-binding.js?v=0.9.64';
+} from '../modules/theme-binding.js?v=0.9.65';
 
 const FONT_OPTIONS = Object.freeze([
   { id: 'default', shortLabel: '默认', label: '跟随原美化' },
@@ -622,6 +623,32 @@ export function createReaderDock({
         });
         actionWrap.append(bindBtn);
       } else {
+        const themeDrifted = Boolean(
+          binding.theme && hostTheme.activeTheme && binding.theme !== hostTheme.activeTheme,
+        );
+        if (themeDrifted) {
+          const reapplyBtn = el('button', 'stm-reader-bind-btn is-primary stm-reader-reapply-btn', '切回已绑');
+          reapplyBtn.type = 'button';
+          reapplyBtn.title = `立即切回本卡已绑定的美化主题「${binding.theme}」`;
+          reapplyBtn.addEventListener('click', () => {
+            const res = reapplyBoundAppearanceForEntity({
+              getContext,
+              store,
+              doc,
+            });
+            if (res?.themeMissing) {
+              toastMessage(`酒馆主题列表中找不到「${binding.theme}」，请检查是否已改名或删除`, 'warning');
+            } else if (res?.ok) {
+              onAppearanceChanged?.();
+              toastMessage(`已切回「${entityMeta.name}」绑定的主题：${binding.theme}`, 'success');
+              renderBody();
+            } else {
+              toastMessage(`切回绑定主题「${binding.theme}」未生效，请检查酒馆主题列表`, 'warning');
+            }
+          });
+          actionWrap.append(reapplyBtn);
+        }
+
         const updateBtn = el('button', 'stm-reader-bind-btn', '更新为当前');
         updateBtn.type = 'button';
         updateBtn.title = '将当前酒馆主题与 Aa 排版重新保存到此角色专属美化';
@@ -700,7 +727,14 @@ export function createReaderDock({
         bindBar.append(scopeRow);
       } else {
         const descParts = [];
-        if (binding.theme) descParts.push(`主题：${binding.theme}`);
+        if (binding.theme) {
+          const drifted = Boolean(hostTheme.activeTheme && binding.theme !== hostTheme.activeTheme);
+          descParts.push(
+            drifted
+              ? `已绑主题：${binding.theme}（当前正显示：${hostTheme.activeTheme}）`
+              : `已绑主题：${binding.theme}`,
+          );
+        }
         if (binding.vibe) descParts.push('卡内调 Aa 自动同步到此卡');
         else descParts.push('Aa 跟随全局默认');
         bindBar.append(el('div', 'stm-reader-bind-sub', descParts.join(' · ')));
