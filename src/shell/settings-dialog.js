@@ -16,20 +16,20 @@ import {
   isMoonNoteThemeName,
   listSavedMoonNoteThemes,
   removeSavedMoonNoteThemes,
-} from '../core/companion-kit.js?v=0.9.70';
-import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.70';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.70';
+} from '../core/companion-kit.js?v=0.9.71';
+import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.71';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.71';
 import {
   DEFAULT_RP_TOPBAR_RIGHT_ICONS,
   NATIVE_TOPBAR_DRAWER_ITEMS,
   RP_TOPBAR_ICON_ITEMS,
-} from '../core/schema.js?v=0.9.70';
-import { createVersionManager } from '../core/version-manager.js?v=0.9.70';
-import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.70';
-import { discoverOptionsMenuEntries } from './atmosphere.js?v=0.9.70';
-import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.70';
-import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.70';
-import { discoverExternalTopbarDrawers } from './topbar.js?v=0.9.70';
+} from '../core/schema.js?v=0.9.71';
+import { createVersionManager } from '../core/version-manager.js?v=0.9.71';
+import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.71';
+import { discoverOptionsMenuEntries } from './atmosphere.js?v=0.9.71';
+import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.71';
+import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.71';
+import { discoverExternalTopbarDrawers } from './topbar.js?v=0.9.71';
 
 const TABS = Object.freeze([
   { id: 'modules', icon: 'spark', label: '扩展功能' },
@@ -160,6 +160,7 @@ export function createSettingsDialog({
   onBeforeVersionChange = null,
   onOpenPersonaStudio,
   onOpenReaderDock = null,
+  onOpenCharLibrary = null,
   onOpenStateChange,
   onAfterOpenNativeDrawer,
 }) {
@@ -3024,6 +3025,47 @@ export function createSettingsDialog({
       } else {
         doc.getElementById('stm-wand-reader-entry')?.remove();
       }
+
+      const shouldMountCharLibWand = Boolean(
+        currentState.shellEnabled && typeof onOpenCharLibrary === 'function',
+      );
+      doc.body?.classList?.toggle?.('stm-charlib-wand-active', shouldMountCharLibWand);
+      if (shouldMountCharLibWand) {
+        let charLibEntry = doc.getElementById('stm-wand-charlib-entry');
+        if (!charLibEntry) {
+          charLibEntry = el('div', 'list-group-item flex-container flexGap5 interactable');
+          charLibEntry.id = 'stm-wand-charlib-entry';
+          charLibEntry.tabIndex = 0;
+          charLibEntry.setAttribute('role', 'button');
+          charLibEntry.append(
+            createIconNode(doc, 'shelf', 'stm-inline-svg'),
+            el('span', '', '角色卡库'),
+          );
+          const openCharLibFromWand = () => {
+            if (wandMenu.style) wandMenu.style.display = 'none';
+            onOpenCharLibrary();
+          };
+          charLibEntry.addEventListener('click', openCharLibFromWand);
+          charLibEntry.addEventListener('keydown', event => {
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault();
+              openCharLibFromWand();
+            }
+          });
+          const anchor = doc.getElementById('stm-wand-reader-entry') || settingsEntry;
+          if (typeof anchor?.after === 'function') {
+            anchor.after(charLibEntry);
+          } else if (typeof wandMenu.insertBefore === 'function') {
+            wandMenu.insertBefore(charLibEntry, anchor?.nextSibling || null);
+          } else {
+            wandMenu.appendChild(charLibEntry);
+          }
+        }
+      } else {
+        doc.getElementById('stm-wand-charlib-entry')?.remove();
+      }
+    } else {
+      doc.body?.classList?.remove?.('stm-charlib-wand-active');
     }
 
     // 扩展面板顶部的专属大横幅卡片统一由 extensions-tidy.js (#stm-ext-hero-card) 接管，清理旧折叠条防重复
@@ -3042,6 +3084,8 @@ export function createSettingsDialog({
     const doc = globalThis.document;
     doc?.getElementById('stm-wand-entry')?.remove();
     doc?.getElementById('stm-wand-reader-entry')?.remove();
+    doc?.getElementById('stm-wand-charlib-entry')?.remove();
+    doc?.body?.classList?.remove?.('stm-charlib-wand-active');
     doc?.getElementById('stm-ext-inline-drawer')?.remove();
   }
 

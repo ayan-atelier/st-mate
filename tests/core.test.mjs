@@ -213,6 +213,27 @@ import {
 import { createApiDock } from '../src/modules/api-dock.js';
 import { createPresetDock } from '../src/modules/preset-dock.js';
 import { createCharWorldDock } from '../src/modules/char-world-dock.js';
+import {
+  CHAR_LIBRARY_NO_TAGS,
+  assignEntitiesToFolder,
+  batchSetEntityFavorite,
+  buildCharLibraryEntities,
+  collectAllLibraryTags,
+  countFolderCards,
+  createSharedFolder,
+  deleteSharedFolder,
+  filterAndSortLibraryEntities,
+  getChildFolders,
+  getFolderPath,
+  listFlattenedFolderTree,
+  moveSharedFolder,
+  readEntityPreviewDetail,
+  readSharedLibraryOrg,
+  renameSharedFolder,
+  toggleEntityFavorite,
+  toggleEntityPinned,
+} from '../src/modules/char-library-backend.js';
+import { createCharLibraryModal } from '../src/modules/char-library-modal.js';
 import { createReaderDock } from '../src/shell/reader-dock.js';
 import { createTopbar, discoverExternalTopbarDrawers } from '../src/shell/topbar.js';
 import { createSettingsDialog } from '../src/shell/settings-dialog.js';
@@ -21774,5 +21795,352 @@ test('v0.9.70 worldbook favorites (star/filter/section/jump) & entry sorting (or
     globalThis.document = prevDoc;
     globalThis.window = prevWin;
     globalThis.fetch = prevFetch;
+  }
+});
+
+test('char-library-backend: 与角色书架100%共享数据，支持多层文件夹树、循环防护、安全删目录上移、多维排序筛选与只读预览', () => {
+  let savedCount = 0;
+  const ctx = {
+    extensionSettings: {
+      jingdu_bookshelf: {
+        enabled: true,
+        appearance: { density: 'normal' },
+        favorites: { 'char:alice.png': true },
+        pinned: ['char:alice.png'],
+        organizer: {
+          folders: [{ id: 'folder:root1', name: '古风' }],
+          assignments: { 'char:alice.png': 'folder:root1' },
+        },
+      },
+    },
+    characters: [
+      {
+        name: '林黛玉',
+        avatar: 'alice.png',
+        date_added: 1700000001000,
+        date_last_chat: 1700000500000,
+        data: {
+          description: '潇湘馆主',
+          first_mes: '早安，今日可好？',
+          alternate_greetings: ['备选开场白二'],
+          creator: '砚台',
+          character_version: 'v1.0',
+          tags: ['古风', '长篇'],
+        },
+      },
+      {
+        name: '阿青',
+        avatar: 'aqing.png',
+        date_added: 1700000900000,
+        date_last_chat: 1700000100000,
+        data: {
+          description: '剑客少女',
+          first_mes: '看剑！',
+          tags: ['古风'],
+        },
+      },
+      {
+        name: '现代同学',
+        avatar: 'modern.png',
+        date_added: 1700000200000,
+        date_last_chat: 1700000800000,
+        data: {
+          description: '普通校园日常',
+          first_mes: '下课去食堂吗？',
+          tags: [],
+        },
+      },
+    ],
+    groups: [
+      {
+        id: 'grp-1',
+        name: '江湖茶馆',
+        members: ['alice.png', 'aqing.png'],
+        description: '群聊茶馆',
+        date_last_chat: 1700000999000,
+      },
+    ],
+    saveSettingsDebounced() {
+      savedCount += 1;
+    },
+  };
+
+  // 1. 多层文件夹创建：古风 -> 仙侠 -> 师徒，同时校验顶层不写入多余 parentId 保持书架兼容
+  const sub1 = createSharedFolder(ctx, '仙侠', { parentId: 'folder:root1' });
+  const sub2 = createSharedFolder(ctx, '师徒', { parentId: sub1.id });
+  const root2 = createSharedFolder(ctx, '现代');
+  assert.equal('parentId' in ctx.extensionSettings.jingdu_bookshelf.organizer.folders.find(f => f.id === root2.id), false, '顶层文件夹不应附带 parentId 字段，与书架 100% 同构');
+  assert.equal(ctx.extensionSettings.jingdu_bookshelf.appearance.density, 'normal', '绝不覆盖书架自有外观设置');
+
+  // 同级重名应拒绝，但跨层级允许同名
+  assert.throws(() => createSharedFolder(ctx, '仙侠', { parentId: 'folder:root1' }), /同名/);
+  const crossLevel = createSharedFolder(ctx, '仙侠', { parentId: root2.id });
+  assert.ok(crossLevel.id.startsWith('folder:'));
+
+  // 移动文件夹环路防护：不能把「古风」移入自己的孙目录「师徒」
+  assert.throws(() => moveSharedFolder(ctx, 'folder:root1', sub2.id), /自己或它的子文件夹/);
+
+  // 归类卡片：阿青 -> 师徒（第 3 层），林黛玉 -> 古风（第 1 层）
+  assignEntitiesToFolder(ctx, ['char:aqing.png'], sub2.id);
+
+  let org = readSharedLibraryOrg(ctx);
+  ctx.getThumbnailUrl = () => '/thumbnail?type=avatar&file=lowres.jpg';
+  const entities = buildCharLibraryEntities(ctx, { doc: null });
+  assert.equal(entities.length, 4);
+  const aliceEnt = entities.find(e => e.key === 'char:alice.png');
+  assert.equal(aliceEnt.thumbUrl, 'characters/alice.png', '卡库封面应直出高清原图路径，避免酒馆低清 getThumbnailUrl 发糊');
+
+  // 回归校验：移动端 body{position:fixed} + html{transform:translateZ(0)} 下 backdrop 必须声明 100dvh 防止被压扁成 0px 细线
+  const cssText = fs.readFileSync(
+    path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../style.css'),
+    'utf8',
+  );
+  const backdropRule = cssText.match(/\.stm-charlib-backdrop\s*\{[\s\S]*?\}/)?.[0] || '';
+  assert.match(backdropRule, /height:\s*100dvh/, '.stm-charlib-backdrop 必须显式声明 height: 100dvh 防移动端塌成一条线');
+  assert.doesNotMatch(cssText, /\.stm-charlib-dialog\s*\{[^}]*height:\s*min\(84dvh,\s*100%\)/, '移动端浮窗严禁依赖 100% 高度导致塌缩');
+
+  // 面包屑路径与树统计
+  const crumbNames = getFolderPath(org.folders, sub2.id).map(f => f.name);
+  assert.deepEqual(crumbNames, ['古风', '仙侠', '师徒']);
+  const rootCounts = countFolderCards(entities, org, 'folder:root1');
+  assert.deepEqual(rootCounts, { directCount: 1, totalCount: 2 }, '古风直属 1 张卡，含深层子目录共 2 张卡');
+  const tree = listFlattenedFolderTree(org.folders);
+  assert.ok(tree.some(n => n.id === sub2.id && n.depth === 2 && n.pathLabel === '古风 / 仙侠 / 师徒'));
+
+  // 浏览父文件夹（无搜索词）仅显直属卡；在父文件夹内搜索则自动穿透子目录！
+  const directInRoot1 = filterAndSortLibraryEntities(entities, org, { scope: 'folder:root1' });
+  assert.deepEqual(directInRoot1.map(e => e.name), ['林黛玉']);
+  const searchInRoot1 = filterAndSortLibraryEntities(entities, org, { scope: 'folder:root1', query: '阿青' });
+  assert.deepEqual(searchInRoot1.map(e => e.name), ['阿青'], '在父文件夹内搜索应能找到深层子文件夹内的卡片');
+
+  // 五种排序验证
+  const byAddedDesc = filterAndSortLibraryEntities(entities, org, { sortMode: 'added_desc' });
+  assert.equal(byAddedDesc[0].name, '阿青', '最近添加排序首位应为 date_added 最大的阿青');
+  const byAddedAsc = filterAndSortLibraryEntities(entities, org, { sortMode: 'added_asc' });
+  assert.equal(byAddedAsc[0].name, '林黛玉', '最早添加排序首位应为 date_added 最小的林黛玉');
+  const byFavFirst = filterAndSortLibraryEntities(entities, org, { sortMode: 'fav_first' });
+  assert.equal(byFavFirst[0].name, '林黛玉', '收藏优先首位应为置顶+收藏的林黛玉');
+
+  // 标签收集与无标签筛选
+  const { tags, untaggedCount } = collectAllLibraryTags(entities);
+  assert.equal(untaggedCount, 1);
+  assert.ok(tags.some(t => t.name === '古风' && t.count === 2));
+  const noTagList = filterAndSortLibraryEntities(entities, org, { tag: CHAR_LIBRARY_NO_TAGS });
+  assert.deepEqual(noTagList.map(e => e.name), ['现代同学']);
+
+  // 安全删除中间目录「仙侠」：子目录「师徒」自动安全上移至「古风」，且绝不丢卡！
+  renameSharedFolder(ctx, sub1.id, '修仙');
+  const delRes = deleteSharedFolder(ctx, sub1.id);
+  assert.equal(delRes.removed, true);
+  assert.equal(delRes.parentId, 'folder:root1');
+  assert.equal(delRes.liftedFolders, 1);
+  org = readSharedLibraryOrg(ctx);
+  assert.deepEqual(getChildFolders(org.folders, 'folder:root1').map(f => f.name), ['师徒']);
+  assert.equal(org.assignments['char:aqing.png'], sub2.id, '孙目录里的卡片归属应完好保留');
+
+  // 收藏与置顶互通书架
+  toggleEntityFavorite(ctx, 'char:modern.png', true);
+  batchSetEntityFavorite(ctx, ['char:aqing.png'], true);
+  toggleEntityPinned(ctx, 'char:modern.png');
+  assert.equal(ctx.extensionSettings.jingdu_bookshelf.favorites['char:modern.png'], true);
+  assert.equal(ctx.extensionSettings.jingdu_bookshelf.favorites['char:aqing.png'], true);
+  assert.ok(ctx.extensionSettings.jingdu_bookshelf.pinned.includes('char:modern.png'));
+
+  // 只读预览提取（角色 + 群聊）
+  const charPreview = readEntityPreviewDetail(ctx, entities.find(e => e.key === 'char:alice.png'));
+  assert.equal(charPreview.description, '潇湘馆主');
+  assert.deepEqual(charPreview.greetings, ['早安，今日可好？', '备选开场白二']);
+  const groupPreview = readEntityPreviewDetail(ctx, entities.find(e => e.key === 'group:grp-1'));
+  assert.deepEqual(groupPreview.memberNames, ['林黛玉', '阿青']);
+  assert.ok(savedCount > 0);
+});
+
+test('char-library-modal: 浮窗留边打开、三列网格、多层文件夹创建与面包屑、只逛不切预览与批量移入文件夹', async () => {
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const { doc } = createMiniDomHarness();
+  const win = { document: doc, addEventListener() {}, removeEventListener() {} };
+  globalThis.document = doc;
+  globalThis.window = win;
+
+  let switchedChid = null;
+  try {
+    const ctx = {
+      extensionSettings: {
+        jingdu_bookshelf: {
+          favorites: {},
+          pinned: [],
+          organizer: {
+            folders: [{ id: 'folder:top1', name: '收藏大类' }],
+            assignments: {},
+          },
+        },
+      },
+      characters: [
+        {
+          name: '清砚',
+          avatar: 'qingyan.png',
+          date_added: 1700000100000,
+          date_last_chat: 1700000900000,
+          data: {
+            description: '当前正在聊的角色',
+            first_mes: '第一条开场白',
+            alternate_greetings: ['第二条备选开场白'],
+            tags: ['原创'],
+          },
+        },
+        {
+          name: '苏白',
+          avatar: 'subai.png',
+          date_added: 1700000200000,
+          date_last_chat: 1700000100000,
+          data: {
+            description: '只是想逛逛看的另一张卡',
+            first_mes: '苏白的开场白',
+            alternate_greetings: ['苏白的备选二'],
+            tags: ['现代'],
+          },
+        },
+      ],
+      groups: [],
+      characterId: 0,
+      groupId: null,
+      saveSettingsDebounced() {},
+      async selectCharacterById(chid) {
+        switchedChid = chid;
+      },
+    };
+
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+    const modal = createCharLibraryModal({ getContext: () => ctx, store });
+    modal.open();
+
+    const backdrop = doc.getElementById('stm-charlib-backdrop');
+    const dialog = doc.getElementById('stm-charlib-dialog');
+    assert.ok(backdrop && !backdrop.hidden && dialog, '角色卡库应以独立浮窗形态打开');
+    assert.ok(dialog.querySelector('.stm-charlib-grid'), '默认应为网格形态（手机三列）');
+    assert.equal(dialog.querySelectorAll('.stm-charlib-card').length, 2);
+
+    // 1. 点击另一张卡「苏白」：必须进入原地只读预览，绝不触发切卡！
+    const subaiCard = dialog
+      .querySelectorAll('.stm-charlib-card')
+      .find(c => c.dataset.entityKey === 'char:subai.png');
+    assert.ok(subaiCard);
+    subaiCard.click();
+    assert.equal(switchedChid, null, '点卡片只逛不切，绝不能直接切走当前聊天');
+    assert.ok(dialog.querySelector('.stm-charlib-preview-body'), '应切换为浮窗内单卡只读预览');
+
+    // 在预览内切换备选开场白
+    const greetTabs = dialog.querySelectorAll('.stm-charlib-greeting-tab');
+    assert.equal(greetTabs.length, 2, '有备选开场白时应渲染切换标签');
+    greetTabs[1].click();
+    const previewTexts = dialog.querySelectorAll('.stm-charlib-preview-text').map(n => n.textContent);
+    assert.ok(previewTexts.some(t => t.includes('苏白的备选二')), '切换备选开场白标签后应展示第二条开场白');
+
+    // 点「返回卡库」回到浏览态，依然未切换聊天
+    dialog.querySelector('.stm-charlib-back-btn').click();
+    assert.equal(switchedChid, null);
+    assert.ok(dialog.querySelector('.stm-charlib-grid'));
+
+    // 2. 点击顶层文件夹「收藏大类」进入并创建子文件夹「校园」
+    const topFolderTile = dialog.querySelector('.stm-charlib-folder-tile');
+    assert.ok(topFolderTile);
+    topFolderTile.click();
+    assert.ok(dialog.querySelector('.stm-charlib-breadcrumbs'), '进入文件夹后应显示多层面包屑导航');
+
+    const subOpBtn = dialog
+      .querySelectorAll('.stm-charlib-mini-op')
+      .find(b => b.textContent.includes('子文件夹'));
+    assert.ok(subOpBtn);
+    subOpBtn.click();
+    const inlineInput = dialog.querySelector('.stm-charlib-inline-input');
+    assert.ok(inlineInput, '新建子文件夹应采用内联表单而非原生 prompt');
+    inlineInput.value = '校园';
+    dialog.querySelector('.stm-charlib-primary-btn').click();
+
+    const subFolders = getChildFolders(readSharedLibraryOrg(ctx).folders, 'folder:top1');
+    assert.deepEqual(subFolders.map(f => f.name), ['校园'], '子文件夹应成功创建在父文件夹下');
+
+    // 3. 切回「全部卡库」，进入整理模式勾选「苏白」并批量移入「收藏大类 / 校园」
+    dialog.querySelector('.stm-charlib-crumb').click();
+    const orgBtn = dialog
+      .querySelectorAll('.stm-charlib-head-btn')
+      .find(b => b.textContent.includes('整理'));
+    orgBtn.click();
+    const subaiCardInOrg = dialog
+      .querySelectorAll('.stm-charlib-card')
+      .find(c => c.dataset.entityKey === 'char:subai.png');
+    subaiCardInOrg.click();
+    const batchMoveBtn = dialog
+      .querySelectorAll('button')
+      .find(b => b.textContent === '移入文件夹');
+    batchMoveBtn.click();
+    const campusOpt = dialog
+      .querySelectorAll('.stm-charlib-move-opt')
+      .find(b => String(b.title || '').includes('收藏大类 / 校园'));
+    assert.ok(campusOpt, '批量移动选择器应展示多层缩进路径');
+    campusOpt.click();
+    assert.equal(ctx.extensionSettings.jingdu_bookshelf.organizer.assignments['char:subai.png'], subFolders[0].id);
+
+    // 4. 点右上角 × 关闭浮窗
+    dialog.querySelector('.stm-charlib-close-btn').click();
+    assert.equal(modal.isOpen(), false);
+    assert.equal(backdrop.hidden, true);
+    assert.equal(switchedChid, null, '全程逛完整理完关掉，当前对话纹丝不动');
+
+    modal.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});
+
+test('wand-menu: 启用伴侣后魔法棒挂载「角色卡库」入口并优雅让位旧书架弹窗项，销毁后自动恢复', () => {
+  const prevDoc = globalThis.document;
+  const { doc } = createMiniDomHarness();
+  globalThis.document = doc;
+
+  try {
+    const wandMenu = doc.createElement('div');
+    wandMenu.id = 'extensionsMenu';
+    const oldShelfEntry = doc.createElement('div');
+    oldShelfEntry.id = 'jd-bookshelf-open';
+    const shelfSpan = doc.createElement('span');
+    shelfSpan.textContent = '角色书架';
+    oldShelfEntry.append(shelfSpan);
+    wandMenu.append(oldShelfEntry);
+    doc.body.append(wandMenu);
+
+    const ctx = { extensionSettings: {}, saveSettingsDebounced() {} };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+    store.update({ shellEnabled: true });
+
+    let libOpenedCount = 0;
+    const dlg = createSettingsDialog({
+      getContext: () => ctx,
+      store,
+      onOpenCharLibrary: () => {
+        libOpenedCount += 1;
+      },
+    });
+    dlg.installFallbackEntries();
+
+    const wandLib = doc.getElementById('stm-wand-charlib-entry');
+    assert.ok(wandLib, '魔法棒应挂载 #stm-wand-charlib-entry 入口');
+    assert.equal(doc.body.classList.contains('stm-charlib-wand-active'), true, '应标记 body.stm-charlib-wand-active 以 CSS 隐藏重复书架项');
+
+    const discovered = discoverWandEntries(doc);
+    assert.equal(discovered.some(e => e.key === 'id:jd-bookshelf-open'), false, '魔法棒整理扫描应自动过滤已让位的旧书架重复项');
+    assert.equal(discovered.some(e => e.key === 'id:stm-wand-charlib-entry'), true, '魔法棒整理扫描应保留新的「角色卡库」入口');
+
+    wandLib.click();
+    assert.equal(libOpenedCount, 1, '点击魔法棒「角色卡库」应直接打开浮窗卡库');
+
+    dlg.destroy();
+    assert.equal(doc.body.classList.contains('stm-charlib-wand-active'), false, '销毁后应清除 body 类名，100% 恢复书架独立入口');
+  } finally {
+    globalThis.document = prevDoc;
   }
 });

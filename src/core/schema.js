@@ -240,6 +240,10 @@ export const DEFAULT_SETTINGS = Object.freeze({
     favoriteBooks: Object.freeze([]),
     entrySortMode: 'default', // default | order_asc | order_desc | title_asc | enabled_first | position
   }),
+  charLibrary: Object.freeze({
+    sortMode: 'recent', // recent | added_desc | added_asc | name_asc | fav_first
+    viewMode: 'grid', // grid | list
+  }),
   suiteProvisioned: Object.freeze([]),
   suiteSync: Object.freeze({
     lastCheckedVersion: '',
@@ -547,6 +551,35 @@ export const WORLD_ENTRY_SORT_MODES = Object.freeze([
   'position',
 ]);
 
+export const CHAR_LIBRARY_SORT_MODES = Object.freeze([
+  'recent',
+  'added_desc',
+  'added_asc',
+  'name_asc',
+  'fav_first',
+]);
+
+export const CHAR_LIBRARY_VIEW_MODES = Object.freeze(['grid', 'list']);
+
+/**
+ * 归一化「内置角色卡库」视图与排序偏好。
+ */
+export function normalizeCharLibrary(raw = {}) {
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  return {
+    sortMode: pickEnum(
+      src.sortMode,
+      CHAR_LIBRARY_SORT_MODES,
+      DEFAULT_SETTINGS.charLibrary.sortMode,
+    ),
+    viewMode: pickEnum(
+      src.viewMode,
+      CHAR_LIBRARY_VIEW_MODES,
+      DEFAULT_SETTINGS.charLibrary.viewMode,
+    ),
+  };
+}
+
 /**
  * 归一化「世界书收藏与条目排序」工作台配置。
  */
@@ -833,6 +866,7 @@ export function normalizeSettings(raw = {}) {
     presetStudio: normalizePresetStudio(rawPresetStudio),
     appearanceStudio: normalizeAppearanceStudio(rawAppearanceStudio),
     worldStudio: normalizeWorldStudio(src.worldStudio),
+    charLibrary: normalizeCharLibrary(src.charLibrary),
     suiteProvisioned: Array.isArray(src.suiteProvisioned)
       ? [
           ...new Set(

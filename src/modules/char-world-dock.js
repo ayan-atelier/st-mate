@@ -7,16 +7,16 @@
  * 4. Tab 2「清爽世界书」：四源生效聚合、未启用世界书强预警一键绑定、预设世界书槽位双关自检修复、人话蓝绿灯切换、绿灯空词预警、中英文逗号关键词解析与 300ms 防串书自动落盘。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.70';
-import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.70';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.70';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.71';
+import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.71';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.71';
 import {
   closeAllNativeDrawers,
   openNativeDrawer,
   resolveAssetHref,
   returnToHomeScreen,
   toastMessage,
-} from '../shell/host-actions.js?v=0.9.70';
+} from '../shell/host-actions.js?v=0.9.71';
 import {
   formatSubtleImportTime,
   getBoundPresetForEntity,
@@ -26,14 +26,14 @@ import {
   readTtPresetGroupsState,
   selectHostPresetByName,
   setBoundPresetForEntity,
-} from './preset-backend.js?v=0.9.70';
+} from './preset-backend.js?v=0.9.71';
 import {
   getAppearanceBindingForEntity,
   getHostThemeState,
   reapplyBoundAppearanceForEntity,
   setBoundThemeForEntity,
-} from './theme-binding.js?v=0.9.70';
-import { importWorldBookFileToHost } from './smart-importer.js?v=0.9.70';
+} from './theme-binding.js?v=0.9.71';
+import { importWorldBookFileToHost } from './smart-importer.js?v=0.9.71';
 import {
   CHAR_PROFILE_AUTO_SAVE_MS,
   REGEX_PLACEMENT_OPTIONS,
@@ -110,7 +110,7 @@ import {
   updateWorldInfoBookEntry,
   uploadCharacterGalleryFiles,
   writeCharacterCoverGallery,
-} from './char-world-backend.js?v=0.9.70';
+} from './char-world-backend.js?v=0.9.71';
 
 function appendGroupedBindOptions(doc, select, names, groupsState, { formatLabel, isSelected }) {
   const list = Array.isArray(names) ? names : [];
@@ -208,6 +208,7 @@ export function createCharWorldDock({
   onPresetChanged,
   onAppearanceChanged = null,
   onCharacterChanged,
+  onOpenCharLibrary = null,
 }) {
   let dockEl = null;
   let headerEl = null;
@@ -3345,6 +3346,21 @@ export function createCharWorldDock({
     );
 
     const headActions = el('div', 'stm-cw-dir-actions');
+    if (typeof onOpenCharLibrary === 'function' && !inChatSwitcher) {
+      const openLibBtn = el('button', 'stm-pill-btn');
+      openLibBtn.type = 'button';
+      openLibBtn.title = '以浮窗方式打开完整角色卡库（支持多层文件夹、排序与批量整理）';
+      openLibBtn.append(
+        createIconNode(doc, 'shelf', 'stm-inline-svg'),
+        el('span', '', '角色卡库'),
+      );
+      openLibBtn.addEventListener('click', async () => {
+        await flushAllPendingSaves();
+        close();
+        onOpenCharLibrary();
+      });
+      headActions.append(openLibBtn);
+    }
     const importBtn = el('button', 'stm-pill-btn');
     importBtn.type = 'button';
     importBtn.title = '导入角色卡（支持 PNG / JSON / CHARX 等）';
@@ -3595,27 +3611,39 @@ export function createCharWorldDock({
       (Array.isArray(ctx?.groups) ? ctx.groups.length : 0);
     if (totalEntities <= 0) return null;
 
+    const hasModalLib = typeof onOpenCharLibrary === 'function';
     const btn = el('button', 'stm-cw-switcher-bar');
     btn.type = 'button';
     btn.setAttribute('aria-expanded', 'false');
-    btn.title = '不退回书架，原地搜索并快速切换其他角色或群聊';
+    btn.title = hasModalLib
+      ? '不退出当前聊天，浮窗浏览角色卡库、多层文件夹整理或切换角色'
+      : '不退回书架，原地搜索并快速切换其他角色或群聊';
 
     const left = el('span', 'stm-cw-switcher-left');
     left.append(
-      createIconNode(doc, 'users', 'stm-row-icon'),
-      el('span', 'stm-cw-switcher-label', '切换角色 / 群聊'),
+      createIconNode(doc, hasModalLib ? 'shelf' : 'users', 'stm-row-icon'),
+      el('span', 'stm-cw-switcher-label', hasModalLib ? '角色卡库' : '切换角色 / 群聊'),
       el('span', 'stm-cw-switcher-count', `${totalEntities}`),
     );
 
     const right = el('span', 'stm-cw-switcher-right');
     right.append(
-      el('span', 'stm-cw-switcher-hint', profile?.kind === 'group' ? '选择其他对话' : '快速切换'),
+      el(
+        'span',
+        'stm-cw-switcher-hint',
+        hasModalLib ? '逛卡 / 整理 / 切换' : profile?.kind === 'group' ? '选择其他对话' : '快速切换',
+      ),
       createIconNode(doc, 'chevron', 'stm-cw-switcher-chevron'),
     );
 
     btn.append(left, right);
     btn.addEventListener('click', async () => {
       await flushAllPendingSaves();
+      if (hasModalLib) {
+        close();
+        onOpenCharLibrary();
+        return;
+      }
       charSwitcherOpen = true;
       homeDirScrollTop = 0;
       renderBody();

@@ -6,8 +6,8 @@
  * 3. 严禁使用 display:contents 与 subtree:true 深度监听（彻底杜绝 iOS TauriTavern 多插件重排闪退），关闭开关时 100% 归位原始 DOM。
  */
 
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.70';
-import { closeAllNativeDrawers } from './host-actions.js?v=0.9.70';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.71';
+import { closeAllNativeDrawers } from './host-actions.js?v=0.9.71';
 
 export const LOW_FREQ_BUILTIN_CONTAINER_IDS = Object.freeze([
   'vectors_container',
@@ -199,6 +199,12 @@ export function discoverWandEntries(doc) {
 
     for (const item of items) {
       if (!item || item.id === 'stm-wand-entry') continue;
+      if (
+        item.id === 'jd-bookshelf-open' &&
+        doc?.body?.classList?.contains?.('stm-charlib-wand-active')
+      ) {
+        continue;
+      }
       const itemTag = String(item.tagName || '').toUpperCase();
       if (skipTags.has(itemTag)) continue;
 

@@ -1224,6 +1224,12 @@ body.stm-turbo-mobile .stm-dialog {
   background: var(--stm-surface) !important;
 }
 
+body.stm-turbo-mobile .stm-charlib-backdrop,
+body.stm-turbo-mobile .stm-charlib-dialog {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
 /* 底栏「☰ 三横」低频项收纳条 */
 .stm-options-more {
   border-top: 1px solid var(--stm-border);
@@ -12598,11 +12604,17 @@ html[data-stm-ui-tone="light"] {
   --stm-field-bg: color-mix(in srgb, #ffffff 78%, var(--stm-surface));
 }
 
-html[data-stm-ui-tone="light"] :is(.stm-dialog, .stm-reader-dock, .stm-preset-dock, .stm-api-dock, .stm-cw-dock, .stm-float-popover, #stm-floor-menu, .stm-fs-editor-overlay) {
+html[data-stm-ui-tone="light"] :is(.stm-dialog, .stm-reader-dock, .stm-preset-dock, .stm-api-dock, .stm-cw-dock, .stm-charlib-dialog, .stm-float-popover, #stm-floor-menu, .stm-fs-editor-overlay) {
   color-scheme: light;
 }
 
-html[data-stm-ui-tone="dark"] :is(.stm-dialog, .stm-reader-dock, .stm-preset-dock, .stm-api-dock, .stm-cw-dock, .stm-float-popover, #stm-floor-menu, .stm-fs-editor-overlay) {
+html[data-stm-ui-tone="light"] .stm-charlib-dialog {
+  background:
+    linear-gradient(var(--stm-surface, rgba(248, 246, 242, 0.96)), var(--stm-surface, rgba(248, 246, 242, 0.96))),
+    #f6f4ef;
+}
+
+html[data-stm-ui-tone="dark"] :is(.stm-dialog, .stm-reader-dock, .stm-preset-dock, .stm-api-dock, .stm-cw-dock, .stm-charlib-dialog, .stm-float-popover, #stm-floor-menu, .stm-fs-editor-overlay) {
   color-scheme: dark;
 }
 
@@ -13404,6 +13416,8 @@ html[data-stm-ui-tone="light"] .stm-wi-switch-input:checked + .stm-wi-switch-tra
 /* 伴侣面板统一字号缩放（仅作用于伴侣面板内部内容，不改变外层固定定位与酒馆原生页面；
    .stm-dialog-body 滚动容器本体保持 1:1 坐标系，仅缩放直接子项，避免 Android WebView / TT 滚动裁切错位） */
 html[data-stm-ui-scale] :is(.stm-preset-dock, .stm-api-dock, .stm-reader-dock, .stm-char-world-dock, .stm-catalog-dock) > :is(.stm-dock-body, .stm-cw-header, .stm-catalog-header),
+html[data-stm-ui-scale] .stm-charlib-dialog > :is(.stm-charlib-header, .stm-charlib-toolbar, .stm-charlib-tag-strip, .stm-charlib-nav, .stm-charlib-inline-panel, .stm-charlib-batch-bar, .stm-charlib-footer),
+html[data-stm-ui-scale] .stm-charlib-dialog > .stm-charlib-body > *,
 html[data-stm-ui-scale] .stm-dialog > :is(.stm-dialog-header, .stm-tabs),
 html[data-stm-ui-scale] .stm-dialog > .stm-dialog-body > * {
   zoom: var(--stm-ui-scale, 1);
@@ -14830,4 +14844,1278 @@ body.stm-shell-active #user-settings-block:not([data-stm-us-searching="1"]) [dat
   justify-content: flex-end;
   gap: 8px;
   padding-top: 4px;
+}
+
+/* ==========================================================================
+   17. 内置角色卡库独立留边浮窗 (.stm-charlib-*) 与魔法棒书架让位规则
+   ========================================================================== */
+
+/* 伴侣启用魔法棒「角色卡库」入口时，自动隐藏重复的书架弹窗项；暂停或关闭伴侣立即 100% 恢复 */
+body.stm-charlib-wand-active #extensionsMenu #jd-bookshelf-open {
+  display: none !important;
+}
+
+.stm-charlib-backdrop {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  width: 100vw;
+  width: 100dvw;
+  height: 100vh;
+  height: 100dvh;
+  z-index: 3070;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding:
+    max(22px, env(safe-area-inset-top, 0px))
+    max(20px, env(safe-area-inset-right, 0px))
+    max(22px, env(safe-area-inset-bottom, 0px))
+    max(20px, env(safe-area-inset-left, 0px));
+  background: rgba(0, 0, 0, 0.54);
+  backdrop-filter: blur(5px);
+  -webkit-backdrop-filter: blur(5px);
+  box-sizing: border-box;
+}
+
+.stm-charlib-backdrop[hidden] {
+  display: none !important;
+}
+
+.stm-charlib-dialog {
+  width: min(860px, calc(100vw - 40px));
+  max-width: calc(100vw - 40px);
+  height: min(82vh, 760px);
+  height: min(82dvh, 760px);
+  max-height: calc(100vh - 44px);
+  max-height: calc(100dvh - 44px);
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  border: 1px solid var(--stm-border);
+  border-top: 2px solid var(--stm-accent);
+  border-radius: 12px;
+  background:
+    linear-gradient(var(--stm-surface, rgba(24, 22, 20, 0.96)), var(--stm-surface, rgba(24, 22, 20, 0.96))),
+    #16161a;
+  color: var(--stm-ink);
+  box-shadow: 0 22px 58px rgba(0, 0, 0, 0.5) !important;
+  overflow: hidden;
+  font-family: var(--mainFontFamily, system-ui, -apple-system, sans-serif);
+}
+
+.stm-charlib-dialog * {
+  box-sizing: border-box;
+  text-indent: 0 !important;
+  text-shadow: none !important;
+}
+
+.stm-charlib-header {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 11px 14px;
+  border-bottom: 1px solid var(--stm-border);
+}
+
+.stm-charlib-header-left {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.stm-charlib-title-icon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--stm-accent);
+  flex-shrink: 0;
+}
+
+.stm-charlib-title {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--stm-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.stm-charlib-count {
+  flex-shrink: 0;
+  font-size: 11px;
+}
+
+.stm-charlib-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.stm-charlib-head-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 29px;
+  padding: 3px 9px;
+  font-size: 12px;
+}
+
+.stm-charlib-head-btn.is-active {
+  border-color: var(--stm-accent);
+  background: color-mix(in srgb, var(--stm-accent) 16%, transparent);
+  color: var(--stm-ink);
+}
+
+.stm-charlib-icon-btn {
+  appearance: none;
+  width: 30px;
+  min-width: 30px;
+  height: 30px;
+  padding: 0;
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--stm-border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--stm-muted);
+  cursor: pointer;
+  transition: border-color 0.14s ease, color 0.14s ease, background 0.14s ease;
+}
+
+.stm-charlib-icon-btn:hover {
+  border-color: var(--stm-accent);
+  color: var(--stm-ink);
+}
+
+.stm-charlib-icon-btn.is-fav {
+  border-color: color-mix(in srgb, var(--stm-accent) 55%, var(--stm-border));
+  background: color-mix(in srgb, var(--stm-accent) 14%, transparent);
+  color: var(--stm-accent);
+}
+
+.stm-charlib-icon-btn.is-fav svg {
+  fill: currentColor;
+}
+
+.stm-charlib-close-btn {
+  margin-left: 2px;
+}
+
+.stm-charlib-toolbar {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 14px;
+  border-bottom: 1px solid var(--stm-border);
+  background: var(--stm-sub-bg);
+}
+
+.stm-charlib-search-wrap {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
+.stm-charlib-search-icon {
+  position: absolute;
+  left: 9px;
+  display: inline-flex;
+  color: var(--stm-muted);
+  pointer-events: none;
+}
+
+.stm-charlib-search-input {
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 28px 4px 30px !important;
+  font-size: 13px;
+  border-radius: 8px !important;
+}
+
+.stm-charlib-search-clear {
+  position: absolute;
+  right: 5px;
+  appearance: none;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 99px;
+  background: transparent;
+  color: var(--stm-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.stm-charlib-search-clear:hover {
+  color: var(--stm-ink);
+}
+
+.stm-charlib-select {
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 1px solid var(--stm-border);
+  border-radius: 8px;
+  background: var(--stm-field-bg, var(--stm-card-bg));
+  color: var(--stm-ink);
+  font-size: 12px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.stm-charlib-select:focus {
+  outline: none;
+  border-color: var(--stm-accent);
+}
+
+.stm-charlib-tag-toggle {
+  min-height: 32px;
+  padding: 4px 10px;
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.stm-charlib-tag-toggle.is-active {
+  border-color: var(--stm-accent);
+  background: color-mix(in srgb, var(--stm-accent) 14%, transparent);
+}
+
+.stm-charlib-tag-strip {
+  flex-shrink: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  max-height: 112px;
+  overflow-y: auto;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--stm-border);
+  background: color-mix(in srgb, var(--stm-sub-bg) 70%, transparent);
+  scrollbar-width: thin;
+  scrollbar-color: var(--stm-border) transparent;
+}
+
+.stm-charlib-chip {
+  appearance: none;
+  padding: 3px 9px;
+  border: 1px solid var(--stm-border);
+  border-radius: 99px;
+  background: transparent;
+  color: var(--stm-muted);
+  font-size: 11.5px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.stm-charlib-chip:hover {
+  border-color: var(--stm-accent);
+  color: var(--stm-ink);
+}
+
+.stm-charlib-chip.is-active {
+  border-color: var(--stm-accent);
+  background: color-mix(in srgb, var(--stm-accent) 16%, transparent);
+  color: var(--stm-ink);
+  font-weight: 500;
+}
+
+.stm-charlib-nav {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 7px 14px;
+  border-bottom: 1px solid var(--stm-border);
+}
+
+.stm-charlib-scope-tabs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.stm-charlib-scope-tab {
+  appearance: none;
+  padding: 4px 10px;
+  border: 1px solid transparent;
+  border-radius: 99px;
+  background: transparent;
+  color: var(--stm-muted);
+  font-size: 12px;
+  cursor: pointer;
+  transition: color 0.14s ease, background 0.14s ease, border-color 0.14s ease;
+}
+
+.stm-charlib-scope-tab:hover {
+  color: var(--stm-ink);
+  background: color-mix(in srgb, var(--stm-ink) 6%, transparent);
+}
+
+.stm-charlib-scope-tab.is-active {
+  border-color: color-mix(in srgb, var(--stm-accent) 55%, var(--stm-border));
+  background: color-mix(in srgb, var(--stm-accent) 14%, transparent);
+  color: var(--stm-ink);
+  font-weight: 500;
+}
+
+.stm-charlib-breadcrumbs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.stm-charlib-crumb {
+  appearance: none;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--stm-muted);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.stm-charlib-crumb:hover {
+  color: var(--stm-ink);
+  background: color-mix(in srgb, var(--stm-ink) 6%, transparent);
+}
+
+.stm-charlib-crumb.is-current {
+  color: var(--stm-ink);
+  font-weight: 600;
+  cursor: default;
+}
+
+.stm-charlib-crumb-sep {
+  display: inline-flex;
+  color: var(--stm-muted);
+  opacity: 0.65;
+}
+
+.stm-charlib-crumb-sep svg {
+  width: 12px;
+  height: 12px;
+}
+
+.stm-charlib-folder-ops {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.stm-charlib-mini-op {
+  appearance: none;
+  padding: 3px 8px;
+  border: 1px solid var(--stm-border);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--stm-muted);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.stm-charlib-mini-op:hover {
+  border-color: var(--stm-accent);
+  color: var(--stm-ink);
+}
+
+.stm-charlib-mini-op.is-danger:hover {
+  border-color: rgba(240, 113, 120, 0.7);
+  color: #f07178;
+}
+
+/* 上下文内联面板（新建/改名/移动/删除/批量移入） */
+.stm-charlib-inline-panel {
+  flex-shrink: 0;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--stm-border);
+  background: color-mix(in srgb, var(--stm-accent) 7%, var(--stm-sub-bg));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.stm-charlib-inline-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.stm-charlib-inline-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--stm-ink);
+}
+
+.stm-charlib-inline-desc {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--stm-muted);
+}
+
+.stm-charlib-inline-form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.stm-charlib-inline-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 32px;
+  font-size: 13px;
+}
+
+.stm-charlib-inline-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.stm-charlib-inline-error {
+  font-size: 11.5px;
+  color: #f07178;
+}
+
+.stm-charlib-move-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 196px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--stm-border) transparent;
+}
+
+.stm-charlib-move-opt {
+  appearance: none;
+  width: 100%;
+  text-align: left;
+  padding: 7px 10px;
+  border: 1px solid var(--stm-border);
+  border-radius: 7px;
+  background: var(--stm-card-bg);
+  color: var(--stm-ink);
+  font-size: 12.5px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.stm-charlib-move-opt:hover {
+  border-color: var(--stm-accent);
+  background: color-mix(in srgb, var(--stm-accent) 12%, var(--stm-card-bg));
+}
+
+.stm-charlib-move-opt.is-current {
+  border-color: var(--stm-accent);
+  color: var(--stm-accent);
+}
+
+.stm-charlib-move-opt.is-create {
+  border-style: dashed;
+  color: var(--stm-accent);
+}
+
+.stm-charlib-primary-btn {
+  border-color: color-mix(in srgb, var(--stm-accent) 70%, var(--stm-border)) !important;
+  background: color-mix(in srgb, var(--stm-accent) 18%, transparent) !important;
+  color: var(--stm-ink) !important;
+  font-weight: 500;
+}
+
+.stm-charlib-primary-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--stm-accent) 26%, transparent) !important;
+}
+
+.stm-charlib-primary-btn:disabled,
+.stm-charlib-primary-btn.is-disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.stm-charlib-danger-btn {
+  border-color: rgba(240, 113, 120, 0.55) !important;
+  background: rgba(240, 113, 120, 0.16) !important;
+  color: #f07178 !important;
+}
+
+/* 主体滚动区 */
+.stm-charlib-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--stm-border) transparent;
+}
+
+.stm-charlib-body::-webkit-scrollbar,
+.stm-charlib-tag-strip::-webkit-scrollbar,
+.stm-charlib-move-list::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.stm-charlib-body::-webkit-scrollbar-track,
+.stm-charlib-tag-strip::-webkit-scrollbar-track,
+.stm-charlib-move-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.stm-charlib-body::-webkit-scrollbar-thumb,
+.stm-charlib-tag-strip::-webkit-scrollbar-thumb,
+.stm-charlib-move-list::-webkit-scrollbar-thumb {
+  background: var(--stm-border);
+  border-radius: 99px;
+}
+
+/* 子文件夹瓷砖栅格 */
+.stm-charlib-folder-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+  gap: 8px;
+}
+
+.stm-charlib-folder-tile {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--stm-border);
+  border-radius: 8px;
+  background: var(--stm-card-bg);
+  color: var(--stm-ink);
+  font-size: 12.5px;
+  cursor: pointer;
+  min-width: 0;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.stm-charlib-folder-tile:hover {
+  border-color: var(--stm-accent);
+  background: color-mix(in srgb, var(--stm-accent) 10%, var(--stm-card-bg));
+}
+
+.stm-charlib-folder-tile-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.stm-charlib-folder-icon {
+  display: inline-flex;
+  color: var(--stm-accent);
+  flex-shrink: 0;
+}
+
+.stm-charlib-folder-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 500;
+}
+
+.stm-charlib-folder-count {
+  font-size: 11px;
+  color: var(--stm-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* 核心网格：默认手机/窄窗严格一行 3 张，宽屏舒展 4–5 张 */
+.stm-charlib-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px 9px;
+}
+
+@media screen and (min-width: 640px) {
+  .stm-charlib-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px 11px;
+  }
+}
+
+@media screen and (min-width: 820px) {
+  .stm-charlib-grid {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 13px 12px;
+  }
+}
+
+.stm-charlib-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  border-radius: 8px;
+  padding: 2px;
+  transition: transform 0.14s ease;
+}
+
+.stm-charlib-card:hover {
+  transform: translateY(-1px);
+}
+
+.stm-charlib-card-cover {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  border-radius: 7px;
+  overflow: hidden;
+  background: var(--stm-card-bg);
+  border: 1px solid var(--stm-border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.stm-charlib-card:hover .stm-charlib-card-cover {
+  border-color: color-mix(in srgb, var(--stm-accent) 65%, var(--stm-border));
+}
+
+.stm-charlib-card.is-current .stm-charlib-card-cover,
+.stm-charlib-card.is-selected .stm-charlib-card-cover {
+  border-color: var(--stm-accent);
+  box-shadow: 0 0 0 1.5px var(--stm-accent);
+}
+
+.stm-charlib-cover-letter {
+  font-size: 24px;
+  font-weight: 600;
+  color: var(--stm-muted);
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.stm-charlib-cover-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center top;
+  display: block;
+}
+
+.stm-charlib-card-current,
+.stm-charlib-card-kind {
+  position: absolute;
+  top: 5px;
+  left: 5px;
+  padding: 1px 6px;
+  border-radius: 99px;
+  font-size: 10px;
+  line-height: 1.45;
+  font-weight: 600;
+  background: rgba(18, 18, 22, 0.72);
+  color: #fff;
+  backdrop-filter: blur(4px);
+}
+
+.stm-charlib-card-current {
+  border: 1px solid var(--stm-accent);
+  color: var(--stm-accent);
+}
+
+.stm-charlib-select-dot {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  width: 21px;
+  height: 21px;
+  border-radius: 99px;
+  border: 1.5px solid rgba(255, 255, 255, 0.85);
+  background: rgba(18, 18, 22, 0.55);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #16161a;
+}
+
+.stm-charlib-select-dot.is-checked {
+  border-color: var(--stm-accent);
+  background: var(--stm-accent);
+}
+
+.stm-charlib-select-dot svg {
+  width: 12px;
+  height: 12px;
+  stroke-width: 2.4;
+}
+
+.stm-charlib-card-star {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  appearance: none;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 99px;
+  background: rgba(16, 16, 20, 0.48);
+  color: rgba(255, 255, 255, 0.78);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0.84;
+  transition: opacity 0.14s ease, transform 0.14s ease, color 0.14s ease;
+}
+
+.stm-charlib-card-star svg {
+  width: 13px;
+  height: 13px;
+}
+
+.stm-charlib-card-star:hover {
+  opacity: 1;
+  transform: scale(1.06);
+}
+
+.stm-charlib-card-star.is-fav {
+  opacity: 1;
+  color: var(--stm-accent);
+  background: rgba(16, 16, 20, 0.68);
+}
+
+.stm-charlib-card-star.is-fav svg {
+  fill: currentColor;
+}
+
+.stm-charlib-card-name {
+  font-size: 12px;
+  line-height: 1.32;
+  color: var(--stm-ink);
+  text-align: center;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+  padding: 0 2px;
+}
+
+/* 紧凑列表视图 */
+.stm-charlib-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.stm-charlib-list-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border: 1px solid var(--stm-border);
+  border-radius: 9px;
+  background: var(--stm-card-bg);
+  cursor: pointer;
+  transition: border-color 0.14s ease;
+}
+
+.stm-charlib-list-row:hover,
+.stm-charlib-list-row.is-current,
+.stm-charlib-list-row.is-selected {
+  border-color: var(--stm-accent);
+}
+
+.stm-charlib-list-check {
+  width: 20px;
+  height: 20px;
+  border-radius: 99px;
+  border: 1.5px solid var(--stm-border);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: #16161a;
+}
+
+.stm-charlib-list-check.is-checked {
+  border-color: var(--stm-accent);
+  background: var(--stm-accent);
+}
+
+.stm-charlib-list-check svg {
+  width: 12px;
+  height: 12px;
+  stroke-width: 2.4;
+}
+
+.stm-charlib-list-thumb {
+  position: relative;
+  width: 38px;
+  height: 50px;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--stm-sub-bg);
+  border: 1px solid var(--stm-border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.stm-charlib-list-thumb .stm-charlib-cover-letter {
+  font-size: 14px;
+}
+
+.stm-charlib-list-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.stm-charlib-list-titleline {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.stm-charlib-list-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--stm-ink);
+}
+
+.stm-charlib-folder-badge {
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 99px;
+  border: 1px solid var(--stm-border);
+  color: var(--stm-muted);
+}
+
+.stm-charlib-list-date {
+  font-size: 11px;
+  color: var(--stm-muted);
+}
+
+.stm-charlib-list-note {
+  font-size: 11.5px;
+  color: var(--stm-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.stm-charlib-list-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.stm-charlib-list-tag {
+  font-size: 10.5px;
+  color: var(--stm-muted);
+  opacity: 0.85;
+}
+
+.stm-charlib-list-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.stm-charlib-list-star {
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+}
+
+.stm-charlib-quick-go {
+  min-height: 28px;
+  padding: 2px 10px;
+  font-size: 11.5px;
+}
+
+.stm-charlib-empty {
+  padding: 28px 14px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--stm-muted);
+}
+
+.stm-charlib-empty.is-subtle {
+  padding: 14px 10px;
+  font-size: 12px;
+}
+
+.stm-charlib-more-btn {
+  display: block;
+  width: 100%;
+  text-align: center;
+  padding: 10px 0 4px;
+  font-size: 12px;
+}
+
+/* 批量整理底栏 */
+.stm-charlib-batch-bar {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 9px 14px;
+  border-top: 1px solid var(--stm-border);
+  background: var(--stm-sub-bg);
+}
+
+.stm-charlib-batch-count {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--stm-ink);
+}
+
+.stm-charlib-batch-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* ==========================================================================
+   视图 B：浮窗内单卡只读预览（只逛不切）
+   ========================================================================== */
+
+.stm-charlib-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-height: 28px;
+  padding: 3px 9px;
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.stm-charlib-preview-body {
+  gap: 14px;
+}
+
+.stm-charlib-preview-hero {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+}
+
+.stm-charlib-preview-cover {
+  position: relative;
+  width: 108px;
+  aspect-ratio: 3 / 4;
+  border-radius: 9px;
+  overflow: hidden;
+  flex-shrink: 0;
+  background: var(--stm-card-bg);
+  border: 1px solid var(--stm-border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.stm-charlib-preview-meta {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.stm-charlib-preview-namerow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.stm-charlib-preview-name {
+  margin: 0 !important;
+  font-size: 16px !important;
+  font-weight: 600 !important;
+  line-height: 1.3 !important;
+  color: var(--stm-ink);
+}
+
+.stm-charlib-badge {
+  font-size: 10.5px;
+  padding: 1px 7px;
+  border-radius: 99px;
+  border: 1px solid var(--stm-border);
+  color: var(--stm-muted);
+}
+
+.stm-charlib-badge.is-accent {
+  border-color: var(--stm-accent);
+  background: color-mix(in srgb, var(--stm-accent) 14%, transparent);
+  color: var(--stm-accent);
+}
+
+.stm-charlib-preview-sub {
+  font-size: 12px;
+  color: var(--stm-muted);
+  line-height: 1.4;
+}
+
+.stm-charlib-preview-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.stm-charlib-preview-folder-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--stm-muted);
+  max-width: 100%;
+}
+
+.stm-charlib-preview-folder-select {
+  max-width: 220px;
+}
+
+.stm-charlib-pin-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 30px;
+  font-size: 12px;
+}
+
+.stm-charlib-pin-btn.is-active {
+  border-color: var(--stm-accent);
+  background: color-mix(in srgb, var(--stm-accent) 14%, transparent);
+}
+
+.stm-charlib-preview-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.stm-charlib-tag-pill {
+  appearance: none;
+  padding: 2px 8px;
+  border: 1px solid var(--stm-border);
+  border-radius: 99px;
+  background: transparent;
+  color: var(--stm-muted);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.stm-charlib-tag-pill:hover:not(.is-static) {
+  border-color: var(--stm-accent);
+  color: var(--stm-ink);
+}
+
+.stm-charlib-tag-pill.is-static {
+  cursor: default;
+}
+
+.stm-charlib-preview-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--stm-border);
+}
+
+.stm-charlib-preview-sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.stm-charlib-preview-sec-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--stm-muted);
+}
+
+.stm-charlib-greeting-pager {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.stm-charlib-greeting-tab {
+  appearance: none;
+  padding: 2px 7px;
+  border: 1px solid var(--stm-border);
+  border-radius: 99px;
+  background: transparent;
+  color: var(--stm-muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.stm-charlib-greeting-tab.is-active {
+  border-color: var(--stm-accent);
+  background: color-mix(in srgb, var(--stm-accent) 16%, transparent);
+  color: var(--stm-ink);
+}
+
+.stm-charlib-preview-text {
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--stm-ink);
+  white-space: pre-wrap;
+  word-break: break-word;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--stm-card-bg);
+  border: 1px solid var(--stm-border);
+  max-height: 260px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--stm-border) transparent;
+}
+
+.stm-charlib-preview-text.is-muted {
+  color: var(--stm-muted);
+  font-size: 12.5px;
+}
+
+.stm-charlib-preview-loading {
+  font-size: 12px;
+  color: var(--stm-muted);
+  padding: 8px 0;
+}
+
+.stm-charlib-footer {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--stm-border);
+  background: var(--stm-sub-bg);
+}
+
+/* 移动端窄屏：依然严守四周呼吸边距（绝不贴边满屏）+ iOS 16px 输入防放大 */
+@media screen and (max-width: 768px) {
+  .stm-charlib-backdrop {
+    padding:
+      max(18px, env(safe-area-inset-top, 0px))
+      max(12px, env(safe-area-inset-right, 0px))
+      max(18px, env(safe-area-inset-bottom, 0px))
+      max(12px, env(safe-area-inset-left, 0px));
+  }
+
+  .stm-charlib-dialog {
+    width: calc(100vw - 24px);
+    max-width: calc(100vw - 24px);
+    height: min(84vh, calc(100vh - 36px));
+    height: min(84dvh, calc(100dvh - 36px));
+    max-height: calc(100vh - 36px);
+    max-height: calc(100dvh - 36px);
+    border-radius: 12px;
+  }
+
+  .stm-charlib-header {
+    padding: 9px 11px;
+    gap: 5px;
+  }
+
+  .stm-charlib-btn-label {
+    display: none;
+  }
+
+  .stm-charlib-head-btn {
+    padding: 3px 8px;
+  }
+
+  .stm-charlib-toolbar {
+    flex-wrap: wrap;
+    padding: 8px 11px;
+    gap: 6px;
+  }
+
+  .stm-charlib-search-wrap {
+    flex: 1 1 100%;
+  }
+
+  .stm-charlib-sort-select {
+    flex: 1 1 auto;
+  }
+
+  .stm-charlib-search-input,
+  .stm-charlib-inline-input,
+  .stm-charlib-select {
+    font-size: 16px;
+  }
+
+  .stm-charlib-nav {
+    padding: 6px 11px;
+  }
+
+  .stm-charlib-body {
+    padding: 10px 11px 14px;
+  }
+
+  .stm-charlib-folder-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 7px;
+  }
+
+  .stm-charlib-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 9px 7px;
+  }
+
+  .stm-charlib-preview-hero {
+    gap: 11px;
+  }
+
+  .stm-charlib-preview-cover {
+    width: 88px;
+  }
 }
