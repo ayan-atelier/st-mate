@@ -22240,3 +22240,147 @@ test('v0.9.72 BaiBai preset group render guard: 柏宝箱接管原生列表渲�
   });
   assert.equal(normalRenderCalls, 1, '普通酒馆环境下应继续照常同步触发 pm.render(false)');
 });
+
+test('v0.9.73 simplify input hint for native themes & built-in Moon Note, plus harden Moon Note CSS cleanup on removal', async () => {
+  const { readFileSync } = await import('node:fs');
+  const {
+    MOON_NOTE_DEFAULT_INPUT_HINT,
+    MOON_NOTE_THEME_NIGHT_NAME,
+    buildMoonNoteThemeVariant,
+    removeSavedMoonNoteThemes,
+    syncActiveCompanionThemeOnBoot,
+  } = await import('../src/core/companion-kit.js');
+  const { createAtmosphere, shouldSimplifyNativeInputHint } = await import('../src/shell/atmosphere.js');
+  const { createSettingsStore } = await import('../src/core/schema.js');
+
+  // 1) 内置《观月札记》生成的三套变体统一将默认长提示精简为「故事还在继续…」，原归档 JSON 保持原汁原味不变
+  const moonRaw = JSON.parse(
+    readFileSync(new URL('../assets/themes/观月札记V1.1.3.json', import.meta.url), 'utf8'),
+  );
+  for (const modeId of ['auto', 'day', 'night']) {
+    const variant = buildMoonNoteThemeVariant(moonRaw, modeId);
+    assert.ok(
+      variant.custom_css.includes(`--nt-hint:"${MOON_NOTE_DEFAULT_INPUT_HINT}";`),
+      `观月札记 ${modeId} 变体应将默认 --nt-hint 精简为「故事还在继续…」`,
+    );
+    assert.ok(
+      !variant.custom_css.includes('--nt-hint:"☾ 月色会记得，我们在此相遇 ☽";'),
+      `观月札记 ${modeId} 变体不应再残留超长原提示`,
+    );
+  }
+
+  // 2) 已启用伴侣内置《观月札记》的老用户启动热升级：未改动默认句时自动精简，自行改过则不覆盖
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const { doc, win } = createMiniDomHarness();
+  globalThis.document = doc;
+  globalThis.window = win;
+  try {
+    const customStyle = doc.createElement('style');
+    customStyle.id = 'custom-style';
+    customStyle.textContent = '/* 观月札记V1.1.3 */\n:root { --nt-hint:"☾ 月色会记得，我们在此相遇 ☽"; }';
+    doc.head.appendChild(customStyle);
+    const customCssBox = doc.createElement('textarea');
+    customCssBox.id = 'customCSS';
+    customCssBox.value = customStyle.textContent;
+    doc.body.appendChild(customCssBox);
+
+    let saveCount = 0;
+    const ctx = {
+      extensionSettings: {},
+      powerUserSettings: {
+        theme: MOON_NOTE_THEME_NIGHT_NAME,
+        custom_css: customStyle.textContent,
+      },
+      saveSettingsDebounced() {
+        saveCount += 1;
+      },
+    };
+    const upgraded = syncActiveCompanionThemeOnBoot({ getContext: () => ctx, doc });
+    assert.equal(upgraded, true);
+    assert.ok(ctx.powerUserSettings.custom_css.includes('--nt-hint:"故事还在继续…";'));
+    assert.ok(customStyle.textContent.includes('--nt-hint:"故事还在继续…";'));
+    assert.ok(customCssBox.value.includes('--nt-hint:"故事还在继续…";'));
+    assert.equal(saveCount, 1);
+
+    // 用户自定义提示语不得被覆盖
+    ctx.powerUserSettings.custom_css = '/* 观月札记V1.1.3 */\n:root { --nt-hint:"我自己的文案"; }';
+    customStyle.textContent = ctx.powerUserSettings.custom_css;
+    assert.equal(syncActiveCompanionThemeOnBoot({ getContext: () => ctx, doc }), false);
+    assert.ok(ctx.powerUserSettings.custom_css.includes('--nt-hint:"我自己的文案";'));
+
+    // 3) 移除观月札记兜底：即使回退主题或第三方分组插件未刷新 #customCSS，也不得残留观月 CSS
+    const themeSel = doc.createElement('select');
+    themeSel.id = 'themes';
+    const optMoon = doc.createElement('option');
+    optMoon.value = MOON_NOTE_THEME_NIGHT_NAME;
+    optMoon.textContent = MOON_NOTE_THEME_NIGHT_NAME;
+    optMoon.selected = true;
+    const optPlain = doc.createElement('option');
+    optPlain.value = 'Dark Lite';
+    optPlain.textContent = 'Dark Lite';
+    themeSel.append(optMoon, optPlain);
+    themeSel.value = MOON_NOTE_THEME_NIGHT_NAME;
+    doc.body.appendChild(themeSel);
+
+    const rmRes = await removeSavedMoonNoteThemes({
+      getContext: () => ctx,
+      fetchImpl: async () => ({ ok: true, status: 200 }),
+      doc,
+      powerUserModule: { power_user: ctx.powerUserSettings },
+    });
+    assert.equal(rmRes.ok, true);
+    assert.equal(ctx.powerUserSettings.theme, 'Dark Lite');
+    assert.equal(ctx.powerUserSettings.custom_css, '', '移除观月札记后如回退未覆盖 CSS，应兜底清空残留观月样式');
+    assert.equal(customStyle.textContent, '');
+    assert.equal(customCssBox.value, '');
+
+    // 4) shouldSimplifyNativeInputHint 与 atmosphere 类名联动
+    assert.equal(shouldSimplifyNativeInputHint(''), true, '原版空白 custom_css 应启用简洁提示');
+    assert.equal(
+      shouldSimplifyNativeInputHint('.mes_text { line-height: 1.8; }'),
+      true,
+      '仅调排版配色的轻主题应启用简洁提示',
+    );
+    assert.equal(
+      shouldSimplifyNativeInputHint(moonRaw.custom_css),
+      false,
+      '《观月札记》自带 --nt-hint 时不应叠字覆盖',
+    );
+    assert.equal(
+      shouldSimplifyNativeInputHint('#nonQRFormItems::after { content: "自定义"; }'),
+      false,
+      '第三方主题自绘 #nonQRFormItems::after 提示时不得冲突',
+    );
+    assert.equal(
+      shouldSimplifyNativeInputHint('#send_textarea::placeholder { color: transparent !important; }'),
+      false,
+      '第三方主题隐藏原生 placeholder 自行绘制时不得冲突',
+    );
+
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+    store.update({ shellEnabled: true }, { silent: true });
+    const atmo = createAtmosphere({ getContext: () => ctx, store, isHomeCloaked: () => false });
+    atmo.refresh();
+    assert.equal(
+      doc.body.classList.contains('stm-native-hint-simplified'),
+      true,
+      '原版无自定义提示主题启用伴侣时应挂上 stm-native-hint-simplified',
+    );
+
+    customStyle.textContent = '#nonQRFormItems::after { content: "他家主题"; }';
+    atmo.refresh();
+    assert.equal(
+      doc.body.classList.contains('stm-native-hint-simplified'),
+      false,
+      '切到自带输入提示的第三方主题时应立即摘除 stm-native-hint-simplified',
+    );
+
+    atmo.destroy();
+    assert.equal(doc.body.classList.contains('stm-native-hint-simplified'), false);
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});

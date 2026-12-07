@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "0.9.72",
+  "latest": "0.9.73",
   "releases": [
     {
-      "version": "0.9.72",
+      "version": "0.9.73",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "1）简化底部输入框默认提示语为「故事还在继续…」：针对酒馆原版默认美化（及未自定义输入提示的纯配色主题）自动视觉简化超长的「输入想发送的消息，或输入 /? 获取帮助」（未连接 API 时仍保留原生报错提示，绝不覆盖任何第三方美化的专属提示）；伴侣内置《观月札记》同步通过作者预留的 --nt-hint 用户定制变量将默认长句精简为「故事还在继续…」（保留玩家自定义改动不覆盖）；2）加固「管理观月札记 → 移除已存观月札记」的清场兜底：若回退主题不含 custom_css 字段或第三方主题分组插件拦截了 #themes 切换，自动彻底清空残留的观月札记 CSS，避免移除后样式滞留。"
+    },
+    {
+      "version": "0.9.72",
+      "branch": "release-0.9.72",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "修复同时启用柏宝箱（ST-BaiBai-Tools）预设分组时，在伴侣预设馆内归入分组的条目过 0.65 秒或切换美化/刷新后无故掉落回组外的问题：伴侣同步宿主预设设置时检测到柏宝箱已接管原生列表渲染钩子（__baiBaiToolkitPresetVueListPatched），不再主动触发 pm.render(false) 唤醒柏宝箱的旧内存缓存反写覆盖 oai_settings 分组数据，同时继续正常执行 Token 缓存失效与配置落盘。"

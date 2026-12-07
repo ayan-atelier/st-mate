@@ -16119,3 +16119,31 @@ body.stm-charlib-wand-active #extensionsMenu #jd-bookshelf-open {
     width: 88px;
   }
 }
+
+/* 原版默认主题（无自定义输入框提示时）将超长占位词视觉精简为「故事还在继续…」，
+   保留未连接 API 报错提醒，聚焦打字或扩展双行底栏时自动隐退，绝不覆盖第三方美化的专属提示 */
+body.stm-shell-active.stm-native-hint-simplified #nonQRFormItems {
+  position: relative;
+}
+
+body.stm-shell-active.stm-native-hint-simplified #send_textarea:not(:disabled):is([placeholder="输入想发送的消息，或输入 /? 获取帮助"], [placeholder="Type a message, or /? for help"])::placeholder {
+  color: transparent !important;
+}
+
+body.stm-shell-active.stm-native-hint-simplified #nonQRFormItems:not(.stm-composer-expanded):has(#send_textarea:placeholder-shown:not(:focus):not(:disabled):is([placeholder="输入想发送的消息，或输入 /? 获取帮助"], [placeholder="Type a message, or /? for help"]))::after {
+  content: "故事还在继续…";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  max-width: calc(100% - 140px);
+  color: var(--SmartThemeEmColor, rgba(200, 200, 200, 0.7));
+  opacity: 0.74;
+  font-size: 0.92em;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  z-index: 1;
+}

@@ -11,7 +11,7 @@ import {
   getHostPresetState,
   importPresetItems,
   selectHostPresetByName,
-} from '../modules/preset-backend.js?v=0.9.72';
+} from '../modules/preset-backend.js?v=0.9.73';
 
 export const COMPANION_THEME_NIGHT_NAME = '伴侣主题 · 静夜';
 export const COMPANION_THEME_DAY_NAME = '伴侣主题 · 浅昼';
@@ -19,6 +19,9 @@ export const COMPANION_THEME_DAY_NAME = '伴侣主题 · 浅昼';
 export const MOON_NOTE_THEME_AUTO_NAME = '观月札记 · 跟随系统 (WWW)';
 export const MOON_NOTE_THEME_DAY_NAME = '观月札记 · 浅昼 (WWW)';
 export const MOON_NOTE_THEME_NIGHT_NAME = '观月札记 · 静夜 (WWW)';
+export const MOON_NOTE_ORIGINAL_INPUT_HINT = '☾ 月色会记得，我们在此相遇 ☽';
+export const MOON_NOTE_DEFAULT_INPUT_HINT = '故事还在继续…';
+const MOON_NOTE_ORIGINAL_HINT_RE = /(--nt-hint\s*:\s*)"☾ 月色会记得，我们在此相遇 ☽"\s*;/;
 
 export const MOON_NOTE_THEME_META = Object.freeze({
   title: '观月札记',
@@ -108,6 +111,8 @@ export function buildMoonNoteThemeVariant(
     MOON_NOTE_THEME_MODES.find(item => item.id === normalizedMode) || MOON_NOTE_THEME_MODES[0];
 
   let css = String(baseTheme.custom_css || '');
+  // 使用作者预留的模块02用户定制变量将默认长提示简化为「故事还在继续…」，避免手机窄屏截断，玩家仍可在自定义 CSS 自由修改
+  css = css.replace(MOON_NOTE_ORIGINAL_HINT_RE, `$1"${MOON_NOTE_DEFAULT_INPUT_HINT}";`);
   const lightBlockRe =
     /(\/\*\s*固定浅色\s*\*\/\s*\r?\n)(?:\/\*\s*\r?\n)?(html:root\s*\{[\s\S]*?--nt-user-background-shade:0;\s*\r?\n\})(?:\s*\r?\n\*\/)?/;
   const darkBlockRe =
@@ -1386,7 +1391,17 @@ export async function removeSavedMoonNoteThemes({
       if (fallbackOpt) {
         fallbackOpt.selected = true;
         themeSelect.value = switchedTo;
-        if (typeof globalThis.Event === 'function') {
+        const jq = globalThis.jQuery || globalThis.$ || null;
+        let dispatchedViaJq = false;
+        if (typeof jq === 'function') {
+          try {
+            jq(themeSelect).val(switchedTo).trigger('change');
+            dispatchedViaJq = true;
+          } catch {
+            dispatchedViaJq = false;
+          }
+        }
+        if (!dispatchedViaJq && typeof globalThis.Event === 'function') {
           themeSelect.dispatchEvent?.(new globalThis.Event('change', { bubbles: true }));
         }
       } else {
@@ -1397,9 +1412,10 @@ export async function removeSavedMoonNoteThemes({
     if (ctx?.powerUserSettings && typeof ctx.powerUserSettings === 'object') {
       ctx.powerUserSettings.theme = switchedTo;
     }
+    let puMod = null;
     try {
       const puBase = doc?.baseURI || globalThis.location?.origin || '';
-      const puMod =
+      puMod =
         powerUserModule ||
         (puBase ? await import(new URL('scripts/power-user.js', puBase).href) : null);
       if (puMod?.power_user && typeof puMod.power_user === 'object') {
@@ -1407,6 +1423,27 @@ export async function removeSavedMoonNoteThemes({
       }
     } catch {
       // 忽略单测或离线导入异常
+    }
+    // 兜底防残留：若目标回退主题不含 custom_css 字段、或被第三方主题分组插件拦截了 #themes change，
+    // 导致酒馆原生自定义 CSS 里仍残留《观月札记》代码，此处主动彻底清空，确保移除后 100% 干净退出
+    const customStyleEl = doc?.getElementById?.('custom-style') || null;
+    const customCssBox = doc?.getElementById?.('customCSS') || null;
+    const leftoverCss = String(
+      ctx?.powerUserSettings?.custom_css ||
+        puMod?.power_user?.custom_css ||
+        customStyleEl?.textContent ||
+        customCssBox?.value ||
+        '',
+    );
+    if (/\/\*\s*观月札记/i.test(leftoverCss)) {
+      if (ctx?.powerUserSettings && typeof ctx.powerUserSettings === 'object') {
+        ctx.powerUserSettings.custom_css = '';
+      }
+      if (puMod?.power_user && typeof puMod.power_user === 'object') {
+        puMod.power_user.custom_css = '';
+      }
+      if (customStyleEl) customStyleEl.textContent = '';
+      if (customCssBox && 'value' in customCssBox) customCssBox.value = '';
     }
     ctx?.saveSettingsDebounced?.();
   }
@@ -1615,18 +1652,47 @@ export function syncActiveCompanionThemeOnBoot({ getContext, doc = globalThis.do
       : activeName === COMPANION_THEME_DAY_NAME
         ? COMPANION_THEMES.day
         : null;
-  if (!matched) return false;
-  applySmartThemeVarsImmediate(doc, matched.theme);
-  const ctx = getContext?.();
-  if (ctx?.powerUserSettings && typeof ctx.powerUserSettings === 'object') {
-    const outdated = ctx.powerUserSettings.custom_css !== matched.theme.custom_css;
-    if (outdated) {
-      const { name, ...restFields } = matched.theme;
-      Object.assign(ctx.powerUserSettings, restFields, { theme: name });
-      ctx.saveSettingsDebounced?.();
+  if (matched) {
+    applySmartThemeVarsImmediate(doc, matched.theme);
+    const ctx = getContext?.();
+    if (ctx?.powerUserSettings && typeof ctx.powerUserSettings === 'object') {
+      const outdated = ctx.powerUserSettings.custom_css !== matched.theme.custom_css;
+      if (outdated) {
+        const { name, ...restFields } = matched.theme;
+        Object.assign(ctx.powerUserSettings, restFields, { theme: name });
+        ctx.saveSettingsDebounced?.();
+      }
+    }
+    return true;
+  }
+
+  // 若用户当前启用的是伴侣内置《观月札记》且 --nt-hint 仍为原超长默认句，启动时无损精简为「故事还在继续…」；
+  // 若用户曾自行修改过 --nt-hint，则完全尊重用户自定义，不做任何覆盖
+  const isBuiltInMoonNote =
+    activeName === MOON_NOTE_THEME_AUTO_NAME ||
+    activeName === MOON_NOTE_THEME_DAY_NAME ||
+    activeName === MOON_NOTE_THEME_NIGHT_NAME;
+  if (isBuiltInMoonNote) {
+    const ctx = getContext?.();
+    const pu = ctx?.powerUserSettings;
+    const customStyleEl = doc?.getElementById?.('custom-style') || null;
+    const customCssBox = doc?.getElementById?.('customCSS') || null;
+    const rawCss = String(pu?.custom_css || customStyleEl?.textContent || '');
+    if (MOON_NOTE_ORIGINAL_HINT_RE.test(rawCss)) {
+      const nextCss = rawCss.replace(
+        MOON_NOTE_ORIGINAL_HINT_RE,
+        `$1"${MOON_NOTE_DEFAULT_INPUT_HINT}";`,
+      );
+      if (pu && typeof pu === 'object') {
+        pu.custom_css = nextCss;
+      }
+      if (customStyleEl) customStyleEl.textContent = nextCss;
+      if (customCssBox && 'value' in customCssBox) customCssBox.value = nextCss;
+      ctx?.saveSettingsDebounced?.();
+      return true;
     }
   }
-  return true;
+  return false;
 }
 
 /**
