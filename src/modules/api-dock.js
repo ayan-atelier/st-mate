@@ -6,9 +6,9 @@
  * 3. 「副 API 通道」独立卡片清晰呈现，选定站子后支持直接下拉搜索该站子模型列表（收藏置顶）或后台静默拉取模型，告别纯手填。
  */
 
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.68';
-import { normalizeApiStation, sanitizeEndpointUrl } from '../core/schema.js?v=0.9.68';
-import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from '../shell/host-actions.js?v=0.9.68';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.69';
+import { normalizeApiStation, sanitizeEndpointUrl } from '../core/schema.js?v=0.9.69';
+import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from '../shell/host-actions.js?v=0.9.69';
 import {
   API_SOURCES,
   MORE_SOURCE_IDS,
@@ -31,12 +31,13 @@ import {
   resolveSecretKeyForStation,
   rotateStationSecret,
   setPrimaryDefaultStation,
+  sortApiStationsList,
   syncHostOnlineStatus,
   syncReverseProxyCredentialToHost,
   testStationChatReply,
   toggleFavoriteModel,
   writeStationSecret,
-} from './api-backend.js?v=0.9.68';
+} from './api-backend.js?v=0.9.69';
 
 export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOpen }) {
   let dockEl = null;
@@ -66,6 +67,25 @@ export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOp
   // 渐进披露状态：站子下拉栏按需展开；已就绪站子默认收起低频连接表单；新建/复制/未配置站子自动展开
   let stationPickerOpen = false;
   let stationFilterText = '';
+  let stationSortMode = (() => {
+    try {
+      return globalThis.localStorage?.getItem?.('stm_api_station_sort') === 'name' ? 'name' : 'default';
+    } catch {
+      return 'default';
+    }
+  })();
+  const persistStationSortMode = nextMode => {
+    stationSortMode = nextMode === 'name' ? 'name' : 'default';
+    try {
+      if (stationSortMode === 'name') {
+        globalThis.localStorage?.setItem?.('stm_api_station_sort', 'name');
+      } else {
+        globalThis.localStorage?.removeItem?.('stm_api_station_sort');
+      }
+    } catch {
+      // ignore storage errors
+    }
+  };
   let configExpanded = false;
   let forceExpandStationId = '';
   let advancedExpanded = false;
@@ -1096,12 +1116,13 @@ export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOp
     const studio = getStudioState();
     const activeStation = getActiveStation();
     const q = String(stationFilterText || '').trim().toLowerCase();
+    const orderedStations = sortApiStationsList(studio.stations, stationSortMode);
     const visibleStations = q
-      ? studio.stations.filter(s => {
+      ? orderedStations.filter(s => {
           const hay = `${s.name} ${s.url || ''} ${getSourceMeta(s.source).shortLabel} ${s.model || ''}`.toLowerCase();
           return hay.includes(q);
         })
-      : studio.stations;
+      : orderedStations;
 
     if (visibleStations.length === 0) {
       listWrap.append(el('div', 'stm-model-more-note', `未找到匹配「${stationFilterText}」的站子`));
@@ -1313,20 +1334,44 @@ export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOp
     stationDropWrap.hidden = !stationPickerOpen;
     liveRefs.stationDropdownWrap = stationDropWrap;
 
-    if (studio.stations.length >= 4) {
+    if (studio.stations.length >= 2) {
       const stSearchWrap = el('div', 'stm-station-search-row');
-      const stSearchBox = el('div', 'stm-model-search-box');
-      stSearchBox.append(createIconNode(doc, 'search', 'stm-model-search-icon'));
-      const stSearchInput = el('input', 'stm-api-input stm-model-combo-input stm-compact-input');
-      stSearchInput.type = 'text';
-      stSearchInput.placeholder = `搜索 ${studio.stations.length} 个站子名称或地址…`;
-      stSearchInput.value = stationFilterText;
-      stSearchInput.addEventListener('input', () => {
-        stationFilterText = stSearchInput.value;
+      if (studio.stations.length >= 4) {
+        const stSearchBox = el('div', 'stm-model-search-box');
+        stSearchBox.append(createIconNode(doc, 'search', 'stm-model-search-icon'));
+        const stSearchInput = el('input', 'stm-api-input stm-model-combo-input stm-compact-input');
+        stSearchInput.type = 'text';
+        stSearchInput.placeholder = `搜索 ${studio.stations.length} 个站子名称或地址…`;
+        stSearchInput.value = stationFilterText;
+        stSearchInput.addEventListener('input', () => {
+          stationFilterText = stSearchInput.value;
+          renderStationListOnly();
+        });
+        stSearchBox.append(stSearchInput);
+        stSearchWrap.append(stSearchBox);
+      }
+
+      const sortBtn = el(
+        'button',
+        `stm-mini-action-btn stm-station-sort-btn${stationSortMode === 'name' ? ' is-active' : ''}`,
+      );
+      sortBtn.type = 'button';
+      const syncSortBtnVisual = () => {
+        const byName = stationSortMode === 'name';
+        sortBtn.classList.toggle('is-active', byName);
+        sortBtn.textContent = byName ? '名称 A-Z' : '原顺序';
+        sortBtn.title = byName
+          ? '当前按名称自然排序（00/01/A-Z），点击切回导入/新建顺序'
+          : '当前按导入/新建顺序排列，点击按名称（00/01/A-Z）排序';
+        sortBtn.setAttribute('aria-pressed', String(byName));
+      };
+      syncSortBtnVisual();
+      sortBtn.addEventListener('click', () => {
+        persistStationSortMode(stationSortMode === 'name' ? 'default' : 'name');
+        syncSortBtnVisual();
         renderStationListOnly();
       });
-      stSearchBox.append(stSearchInput);
-      stSearchWrap.append(stSearchBox);
+      stSearchWrap.append(sortBtn);
       stationDropWrap.append(stSearchWrap);
     }
 
@@ -2311,15 +2356,20 @@ export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOp
         const target = evt.target;
         const elTarget =
           target && typeof target.closest === 'function' ? target : target?.parentElement;
-        if (elTarget && dockEl.contains(elTarget)) {
+        const path = typeof evt.composedPath === 'function' ? evt.composedPath() : null;
+        if (
+          (elTarget && dockEl.contains(elTarget)) ||
+          (Array.isArray(path) && path.includes(dockEl))
+        ) {
           pointerInsideDown = true;
           return;
         }
+        if (elTarget && elTarget.isConnected === false) return;
         if (Date.now() - lastOpenedAt < 120) return;
         if (!elTarget || typeof elTarget.closest !== 'function') return;
         if (
           elTarget.closest(
-            '.stm-topbar-api-btn, #sys-settings-button > .drawer-toggle, .stm-fs-editor-overlay',
+            '.stm-topbar-api-btn, #sys-settings-button > .drawer-toggle, .stm-fs-editor-overlay, #toast-container, .toast',
           )
         ) {
           return;

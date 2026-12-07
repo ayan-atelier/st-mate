@@ -87,6 +87,7 @@ import {
   resolveSecretKeyForStation,
   rotateStationSecret,
   setPrimaryDefaultStation,
+  sortApiStationsList,
   syncReverseProxyCredentialToHost,
   testStationChatReply,
   toggleFavoriteModel,
@@ -21416,5 +21417,200 @@ test('v0.9.68 bookshelf directOpenLatest toggle in settings subview & yantai-boo
   } finally {
     globalThis.document = prevDoc;
     globalThis.window = prevWin;
+  }
+});
+
+test('v0.9.69 iOS stitch anti-close & in-place selection, API natural name sort & TT theme import memory sync', async () => {
+  // 1) API 站子自然名称排序 (00 / 01 / 02 / 10 / A-Z)
+  const rawStations = [
+    { id: 's1', name: '10 备用站' },
+    { id: 's2', name: '02 公益站' },
+    { id: 's3', name: 'B 通道' },
+    { id: 's4', name: '00 主力站' },
+    { id: 's5', name: '01 新建主力' },
+  ];
+  assert.deepEqual(
+    sortApiStationsList(rawStations, 'default').map(s => s.id),
+    ['s1', 's2', 's3', 's4', 's5'],
+    'default 模式必须原样保留导入/新建顺序',
+  );
+  assert.deepEqual(
+    sortApiStationsList(rawStations, 'name').map(s => s.name),
+    ['00 主力站', '01 新建主力', '02 公益站', '10 备用站', 'B 通道'],
+    'name 模式必须按 00/01/02/10/A-Z 自然顺序排序',
+  );
+
+  // 2) 预设馆缝合面板：勾选条目原地更新不重建底部 <select>，且 iOS 下拉切换 360ms 内与脱离 DOM 的 pointerdown 绝不误关面板
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevFetch = globalThis.fetch;
+  const { doc } = createMiniDomHarness();
+  const win = {
+    document: doc,
+    innerWidth: 390,
+    innerHeight: 844,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  globalThis.document = doc;
+  globalThis.window = win;
+  globalThis.fetch = async () => ({
+    ok: true,
+    status: 200,
+    async json() {
+      return { name: '预设A' };
+    },
+  });
+
+  try {
+    const selectEl = doc.createElement('select');
+    selectEl.id = 'settings_preset_openai';
+    const optA = doc.createElement('option');
+    optA.value = '0';
+    optA.textContent = '预设A';
+    optA.selected = true;
+    const optB = doc.createElement('option');
+    optB.value = '1';
+    optB.textContent = '预设B';
+    selectEl.append(optA, optB);
+    selectEl.selectedIndex = 0;
+    selectEl.value = '0';
+    doc.body.append(selectEl);
+
+    const presetA = {
+      temperature: 1.0,
+      prompts: [{ identifier: 'a1', name: 'A条目', role: 'system', content: 'A' }],
+      prompt_order: [{ character_id: 100001, order: [{ identifier: 'a1', enabled: true }] }],
+    };
+    const presetB = {
+      temperature: 1.0,
+      prompts: [
+        { identifier: 'b1', name: 'B条目一', role: 'system', content: 'B1' },
+        { identifier: 'b2', name: 'B条目二', role: 'system', content: 'B2' },
+      ],
+      prompt_order: [
+        {
+          character_id: 100001,
+          order: [
+            { identifier: 'b1', enabled: true },
+            { identifier: 'b2', enabled: true },
+          ],
+        },
+      ],
+    };
+    const presets = [presetA, presetB];
+    const preset_names = { 预设A: 0, 预设B: 1 };
+    const pm = {
+      apiId: 'openai',
+      select: [selectEl],
+      getPresetList: () => ({ presets, preset_names }),
+      getAllPresets: () => ['预设A', '预设B'],
+      getSelectedPreset: () => '0',
+      getSelectedPresetName: () => '预设A',
+      getCompletionPresetByName: name => presets[preset_names[name]],
+    };
+    const ctx = {
+      extensionSettings: {},
+      chatCompletionSettings: {
+        preset_settings_openai: '预设A',
+        temp_openai: 1.0,
+        openai_max_context: 128000,
+        openai_max_tokens: 4096,
+        prompts: structuredClone(presetA.prompts),
+        prompt_order: structuredClone(presetA.prompt_order),
+      },
+      getPresetManager: () => pm,
+      getRequestHeaders: () => ({ 'Content-Type': 'application/json' }),
+      saveSettingsDebounced() {},
+      characters: [{ name: 'Alice', avatar: 'alice.png' }],
+      characterId: 0,
+      groupId: null,
+    };
+
+    const { createPresetDock } = await import('../src/modules/preset-dock.js');
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+    store.update({ shellEnabled: true });
+
+    const dock = createPresetDock({ getContext: () => ctx, store });
+    dock.open();
+
+    const dockNode = doc.getElementById('stm-preset-dock');
+    const stitchToggleBtn = dockNode?.querySelector('.stm-stitch-head-btn');
+    assert.ok(stitchToggleBtn, '应渲染「对比 / 缝合」切换按钮');
+    stitchToggleBtn.click();
+
+    const placeSelectBefore = dockNode.querySelector('.stm-stitch-opt-select');
+    const listHost = dockNode.querySelector('.stm-stitch-list');
+    assert.ok(placeSelectBefore && listHost, '缝合面板应渲染列表与底部插入位置下拉框');
+    listHost.scrollTop = 180;
+
+    // 勾选第一条来源条目：底部 <select> 必须原地保留不拆建，listHost.scrollTop 不归零
+    const firstCheck = listHost.querySelector('.stm-preset-batch-check');
+    assert.ok(firstCheck);
+    firstCheck.click();
+    assert.equal(
+      dockNode.querySelector('.stm-stitch-opt-select'),
+      placeSelectBefore,
+      '勾选缝合条目时不得销毁重建底部插入下拉框',
+    );
+    assert.equal(listHost.scrollTop, 180, '勾选缝合条目时列表滚动位不得回顶');
+
+    // 模拟 iOS 下拉框刚交互后 360ms 内触发外部飘移 pointerdown，预设馆必须保持打开不跳回正文
+    const chatBackdrop = doc.createElement('div');
+    chatBackdrop.id = 'chat';
+    doc.body.append(chatBackdrop);
+    doc.dispatchEvent({ type: 'pointerdown', target: chatBackdrop });
+    assert.equal(dock.isOpen(), true, '刚勾选/操作下拉框后的防误触保护窗内外部飘移 pointerdown 不得误关预设馆');
+
+    // 模拟已脱离 DOM 节点的 pointerdown，也绝不得误关预设馆
+    await new Promise(r => setTimeout(r, 380));
+    const detachedNode = doc.createElement('span');
+    assert.equal(detachedNode.isConnected, false);
+    doc.dispatchEvent({ type: 'pointerdown', target: detachedNode });
+    assert.equal(dock.isOpen(), true, '已脱离 DOM 的事件目标不得误关预设馆');
+
+    // 点击「缝入当前预设 (1 条)」正常把条目写入当前预设
+    const applyBtn = dockNode.querySelector('.stm-stitch-apply-btn');
+    assert.ok(applyBtn && !applyBtn.disabled);
+    applyBtn.click();
+    assert.ok(
+      ctx.chatCompletionSettings.prompts.some(p => p.name === 'B条目一'),
+      '缝入后当前预设应包含所选条目',
+    );
+    assert.equal(dock.isOpen(), true, '完成缝入后预设馆应保持打开');
+
+    // 3) smart-importer 在新主题导入激活时同步触发 #ui-preset-update-button 写入宿主内存 themes[]
+    const { importThemeObjectToHost } = await import('../src/modules/smart-importer.js');
+    const themeSel = doc.createElement('select');
+    themeSel.id = 'themes';
+    let updateBtnClicked = 0;
+    const updateBtn = doc.createElement('button');
+    updateBtn.id = 'ui-preset-update-button';
+    updateBtn.addEventListener('click', () => {
+      updateBtnClicked += 1;
+    });
+    doc.body.append(themeSel, updateBtn);
+
+    const mockPuMod = { power_user: {}, applyPowerUserSettings() {} };
+    const impRes = await importThemeObjectToHost(
+      { name: '新测试美化', custom_css: 'body { color: #eee; }' },
+      '新测试美化',
+      {
+        getContext: () => ({ powerUserSettings: mockPuMod.power_user, saveSettingsDebounced() {} }),
+        fetchImpl: async () => ({ ok: true, status: 200 }),
+        doc,
+        powerUserModule: mockPuMod,
+        activate: true,
+      },
+    );
+    assert.equal(impRes.ok, true);
+    assert.equal(updateBtnClicked, 1, '新导入美化激活后应同步写入宿主内存 themes[]，无需刷新即可切回');
+
+    dock.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.fetch = prevFetch;
   }
 });

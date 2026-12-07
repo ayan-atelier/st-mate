@@ -10,11 +10,11 @@
  * 4. 切卡调度器采用微延迟防重入 + 最新序号优先，极速连切多卡绝不乱闪。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.68';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.69';
 import {
   normalizeAppearanceStudio,
   normalizeVibeSnapshot,
-} from '../core/schema.js?v=0.9.68';
+} from '../core/schema.js?v=0.9.69';
 
 /**
  * 为当前打开的角色卡或群聊生成稳定唯一键（与 preset-backend 保持同源格式）。

@@ -7,16 +7,16 @@
  * 4. 核心参数调节（上下文快捷档位自动解锁高上限 / 最大回复 / 温度）+ 提示词条目开关、上下微调与内联编辑，350ms 防抖自动落盘。
  */
 
-import { saveExportBlob } from '../core/file-saver.js?v=0.9.68';
-import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.68';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.68';
+import { saveExportBlob } from '../core/file-saver.js?v=0.9.69';
+import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.69';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.69';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,
   openNativeDrawer,
   toastMessage,
-} from '../shell/host-actions.js?v=0.9.68';
-import { createPresetAssistantPanel } from './preset-assistant.js?v=0.9.68';
+} from '../shell/host-actions.js?v=0.9.69';
+import { createPresetAssistantPanel } from './preset-assistant.js?v=0.9.69';
 import {
   CONTEXT_QUICK_TIERS,
   MAX_TOKENS_QUICK_TIERS,
@@ -72,7 +72,7 @@ import {
   togglePromptEntryEnabled,
   toggleTtPresetGroupFavorite,
   updatePromptEntryFields,
-} from './preset-backend.js?v=0.9.68';
+} from './preset-backend.js?v=0.9.69';
 import {
   applyDiffItemToCurrent,
   computeLineDiff,
@@ -80,7 +80,7 @@ import {
   parseLocalPresetJsonForStitch,
   readPresetEntriesForStitch,
   stitchPromptEntriesIntoCurrent,
-} from './preset-stitch.js?v=0.9.68';
+} from './preset-stitch.js?v=0.9.69';
 
 const AUTO_SAVE_DEBOUNCE_MS = 350;
 
@@ -99,6 +99,7 @@ export function createPresetDock({
   let isOpen = false;
   let assistantOpen = false;
   let lastOpenedAt = 0;
+  let lastControlInteractAt = 0;
   let boundsRaf = 0;
 
   // 预设馆视图与交互局部状态
@@ -3324,9 +3325,11 @@ export function createPresetDock({
       const listHost = el('div', 'stm-stitch-list');
       const footerHost = el('div', 'stm-stitch-footer');
 
-      const renderStitchEntriesBody = () => {
+      let stitchApplyBtnEl = null;
+
+      const getFilteredStitchEntries = () => {
         const q = String(stitchQuery || '').trim().toLowerCase();
-        const filtered = stitchableEntries.filter(entry => {
+        return stitchableEntries.filter(entry => {
           if (stitchOnlyEnabled && !entry.enabled) return false;
           if (!q) return true;
           return (
@@ -3335,8 +3338,9 @@ export function createPresetDock({
             entry.groupName.toLowerCase().includes(q)
           );
         });
+      };
 
-        // 顶部全选/统计条
+      const renderStitchSelBarAndApplyState = filtered => {
         selBar.replaceChildren();
         const allFilteredChecked =
           filtered.length > 0 && filtered.every(e => stitchSelectedIds.has(e.identifier));
@@ -3349,13 +3353,14 @@ export function createPresetDock({
               : `全选当前 (${filtered.length})`,
           );
           selAllBtn.type = 'button';
-          selAllBtn.addEventListener('click', () => {
+          selAllBtn.addEventListener('click', evt => {
+            evt.stopPropagation();
             if (allFilteredChecked) {
               for (const e of filtered) stitchSelectedIds.delete(e.identifier);
             } else {
               for (const e of filtered) stitchSelectedIds.add(e.identifier);
             }
-            renderStitchEntriesBody();
+            syncStitchSelectionInPlace(filtered);
           });
           selBar.append(selAllBtn);
         }
@@ -3365,105 +3370,44 @@ export function createPresetDock({
           selBar.append(el('span', 'stm-preset-batch-count', `已选 ${selCount} 条`));
           const clearSelBtn = el('button', 'stm-ghost-link', '清空');
           clearSelBtn.type = 'button';
-          clearSelBtn.addEventListener('click', () => {
+          clearSelBtn.addEventListener('click', evt => {
+            evt.stopPropagation();
             stitchSelectedIds.clear();
-            renderStitchEntriesBody();
+            syncStitchSelectionInPlace(filtered);
           });
           selBar.append(clearSelBtn);
         } else {
           selBar.append(el('span', 'stm-preset-batch-hint', '勾选要借用的条目，点「预览」可先核对正文'));
         }
 
-        // 条目清单
-        listHost.replaceChildren();
-        if (filtered.length === 0) {
-          listHost.append(
-            el('div', 'stm-preset-empty is-compact', '没有匹配的来源条目，试试清空搜索词或关闭「仅看已开」'),
-          );
-        } else {
-          for (const entry of filtered) {
-            const isChecked = stitchSelectedIds.has(entry.identifier);
-            const isPreviewOpen = stitchPreviewId === entry.identifier;
-            const rowWrap = el(
-              'div',
-              `stm-stitch-item${isChecked ? ' is-selected' : ''}${entry.enabled ? '' : ' is-disabled'}`,
-            );
-            rowWrap.dataset.stitchEntryId = entry.identifier;
+        if (stitchApplyBtnEl) {
+          stitchApplyBtnEl.textContent =
+            selCount > 0 ? `缝入当前预设 (${selCount} 条)` : '请先勾选条目';
+          stitchApplyBtnEl.disabled = selCount === 0;
+        }
+      };
 
-            const rowMain = el('div', 'stm-stitch-item-head');
-            const chk = el('button', `stm-preset-batch-check${isChecked ? ' is-checked' : ''}`);
-            chk.type = 'button';
-            chk.setAttribute('aria-pressed', String(isChecked));
-            if (isChecked) chk.innerHTML = svgMarkup('check');
-
-            const togglePick = () => {
-              if (stitchSelectedIds.has(entry.identifier)) {
-                stitchSelectedIds.delete(entry.identifier);
-              } else {
-                stitchSelectedIds.add(entry.identifier);
-              }
-              renderStitchEntriesBody();
-            };
-            chk.addEventListener('click', evt => {
-              evt.stopPropagation();
-              togglePick();
-            });
-
-            const infoBtn = el('button', 'stm-stitch-item-info');
-            infoBtn.type = 'button';
-            infoBtn.addEventListener('click', togglePick);
-
-            const statusDot = el(
-              'span',
-              `stm-stitch-state-dot ${entry.enabled ? 'is-on' : 'is-off'}`,
-            );
-            statusDot.title = entry.enabled ? '来源预设中为开启状态' : '来源预设中为停用状态';
-
-            const nameSpan = el('span', 'stm-stitch-item-title', entry.name);
-            infoBtn.append(statusDot, nameSpan);
-            if (entry.groupName) {
-              infoBtn.append(el('span', 'stm-preset-badge is-subtle', entry.groupName));
-            }
-            infoBtn.append(
-              el(
-                'span',
-                'stm-preset-badge is-subtle',
-                entry.injectionPosition === 1
-                  ? `${entry.roleBadge} · @D${entry.injectionDepth}`
-                  : entry.roleBadge,
-              ),
-            );
-
-            const previewBtn = el(
-              'button',
-              `stm-ghost-link stm-stitch-preview-btn${isPreviewOpen ? ' is-active' : ''}`,
-              isPreviewOpen ? '收起' : '预览',
-            );
-            previewBtn.type = 'button';
-            previewBtn.addEventListener('click', evt => {
-              evt.stopPropagation();
-              stitchPreviewId = isPreviewOpen ? '' : entry.identifier;
-              renderStitchEntriesBody();
-            });
-
-            rowMain.append(chk, infoBtn, previewBtn);
-            rowWrap.append(rowMain);
-
-            if (isPreviewOpen) {
-              const pre = el(
-                'pre',
-                'stm-stitch-preview',
-                entry.content.trim() ? entry.content : '（该条目正文为空）',
-              );
-              rowWrap.append(pre);
-            }
-
-            listHost.append(rowWrap);
+      const syncStitchSelectionInPlace = filtered => {
+        const rows = listHost.children ? [...listHost.children] : [];
+        for (const rowWrap of rows) {
+          const id = rowWrap?.dataset?.stitchEntryId;
+          if (!id) continue;
+          const isChecked = stitchSelectedIds.has(id);
+          rowWrap.classList?.toggle?.('is-selected', isChecked);
+          const chk = rowWrap.querySelector?.('.stm-preset-batch-check');
+          if (chk) {
+            chk.classList?.toggle?.('is-checked', isChecked);
+            chk.setAttribute?.('aria-pressed', String(isChecked));
+            chk.innerHTML = isChecked ? svgMarkup('check') : '';
           }
         }
+        renderStitchSelBarAndApplyState(filtered);
+      };
 
-        // 底部缝合落点、开关与分组设置
+      const renderStitchFooter = () => {
+        const prevBodyScroll = bodyEl?.scrollTop || 0;
         footerHost.replaceChildren();
+        const selCount = stitchSelectedIds.size;
 
         const optRow1 = el('div', 'stm-stitch-opt-row');
         const placeSelect = el('select', 'stm-api-input stm-compact-input stm-stitch-opt-select');
@@ -3478,8 +3422,9 @@ export function createPresetDock({
           placeSelect.append(opt);
         }
         placeSelect.addEventListener('change', () => {
+          lastControlInteractAt = Date.now();
           stitchPlacement = placeSelect.value;
-          renderStitchEntriesBody();
+          renderStitchFooter();
         });
         optRow1.append(placeSelect);
 
@@ -3496,6 +3441,7 @@ export function createPresetDock({
             afterSelect.append(opt);
           }
           afterSelect.addEventListener('change', () => {
+            lastControlInteractAt = Date.now();
             stitchAfterId = afterSelect.value;
           });
           optRow1.append(afterSelect);
@@ -3513,6 +3459,7 @@ export function createPresetDock({
           enableSelect.append(opt);
         }
         enableSelect.addEventListener('change', () => {
+          lastControlInteractAt = Date.now();
           stitchEnableMode = enableSelect.value;
         });
         optRow1.append(enableSelect);
@@ -3523,8 +3470,9 @@ export function createPresetDock({
         grpChk.type = 'checkbox';
         grpChk.checked = stitchCreateGroup;
         grpChk.addEventListener('change', () => {
+          lastControlInteractAt = Date.now();
           stitchCreateGroup = grpChk.checked;
-          renderStitchEntriesBody();
+          renderStitchFooter();
         });
         grpLabel.append(grpChk, el('span', '', '自动归入新分组'));
         optRow2.append(grpLabel);
@@ -3549,7 +3497,9 @@ export function createPresetDock({
         );
         applyBtn.type = 'button';
         applyBtn.disabled = selCount === 0;
-        applyBtn.addEventListener('click', () => {
+        applyBtn.addEventListener('click', evt => {
+          evt.stopPropagation();
+          lastControlInteractAt = Date.now();
           const picked = stitchableEntries.filter(e => stitchSelectedIds.has(e.identifier));
           if (picked.length === 0) return;
 
@@ -3597,18 +3547,122 @@ export function createPresetDock({
             toastMessage('没有可缝入的自定义条目', 'warning');
           }
         });
+        stitchApplyBtnEl = applyBtn;
         optRow2.append(applyBtn);
 
         footerHost.append(optRow1, optRow2);
+        if (bodyEl) bodyEl.scrollTop = prevBodyScroll;
+      };
+
+      const renderStitchEntriesBody = ({ rebuildFooter = false } = {}) => {
+        const prevListScroll = listHost.scrollTop || 0;
+        const prevBodyScroll = bodyEl?.scrollTop || 0;
+        const filtered = getFilteredStitchEntries();
+
+        if (rebuildFooter || !stitchApplyBtnEl) {
+          renderStitchFooter();
+        }
+        renderStitchSelBarAndApplyState(filtered);
+
+        // 条目清单（勾选条目时采用原地更新，避免拆建 listHost/footerHost 导致 iOS 滚回顶部或误关面板）
+        listHost.replaceChildren();
+        if (filtered.length === 0) {
+          listHost.append(
+            el('div', 'stm-preset-empty is-compact', '没有匹配的来源条目，试试清空搜索词或关闭「仅看已开」'),
+          );
+        } else {
+          for (const entry of filtered) {
+            const isChecked = stitchSelectedIds.has(entry.identifier);
+            const isPreviewOpen = stitchPreviewId === entry.identifier;
+            const rowWrap = el(
+              'div',
+              `stm-stitch-item${isChecked ? ' is-selected' : ''}${entry.enabled ? '' : ' is-disabled'}`,
+            );
+            rowWrap.dataset.stitchEntryId = entry.identifier;
+
+            const rowMain = el('div', 'stm-stitch-item-head');
+            const chk = el('button', `stm-preset-batch-check${isChecked ? ' is-checked' : ''}`);
+            chk.type = 'button';
+            chk.setAttribute('aria-pressed', String(isChecked));
+            if (isChecked) chk.innerHTML = svgMarkup('check');
+
+            const togglePick = evt => {
+              evt?.stopPropagation?.();
+              lastControlInteractAt = Date.now();
+              if (stitchSelectedIds.has(entry.identifier)) {
+                stitchSelectedIds.delete(entry.identifier);
+              } else {
+                stitchSelectedIds.add(entry.identifier);
+              }
+              syncStitchSelectionInPlace(filtered);
+            };
+            chk.addEventListener('click', togglePick);
+
+            const infoBtn = el('button', 'stm-stitch-item-info');
+            infoBtn.type = 'button';
+            infoBtn.addEventListener('click', togglePick);
+
+            const statusDot = el(
+              'span',
+              `stm-stitch-state-dot ${entry.enabled ? 'is-on' : 'is-off'}`,
+            );
+            statusDot.title = entry.enabled ? '来源预设中为开启状态' : '来源预设中为停用状态';
+
+            const nameSpan = el('span', 'stm-stitch-item-title', entry.name);
+            infoBtn.append(statusDot, nameSpan);
+            if (entry.groupName) {
+              infoBtn.append(el('span', 'stm-preset-badge is-subtle', entry.groupName));
+            }
+            infoBtn.append(
+              el(
+                'span',
+                'stm-preset-badge is-subtle',
+                entry.injectionPosition === 1
+                  ? `${entry.roleBadge} · @D${entry.injectionDepth}`
+                  : entry.roleBadge,
+              ),
+            );
+
+            const previewBtn = el(
+              'button',
+              `stm-ghost-link stm-stitch-preview-btn${isPreviewOpen ? ' is-active' : ''}`,
+              isPreviewOpen ? '收起' : '预览',
+            );
+            previewBtn.type = 'button';
+            previewBtn.addEventListener('click', evt => {
+              evt.stopPropagation();
+              lastControlInteractAt = Date.now();
+              stitchPreviewId = isPreviewOpen ? '' : entry.identifier;
+              renderStitchEntriesBody({ rebuildFooter: false });
+            });
+
+            rowMain.append(chk, infoBtn, previewBtn);
+            rowWrap.append(rowMain);
+
+            if (isPreviewOpen) {
+              const pre = el(
+                'pre',
+                'stm-stitch-preview',
+                entry.content.trim() ? entry.content : '（该条目正文为空）',
+              );
+              rowWrap.append(pre);
+            }
+
+            listHost.append(rowWrap);
+          }
+        }
+
+        listHost.scrollTop = prevListScroll;
+        if (bodyEl) bodyEl.scrollTop = prevBodyScroll;
       };
 
       sInput.addEventListener('input', () => {
         stitchQuery = sInput.value;
-        renderStitchEntriesBody();
+        renderStitchEntriesBody({ rebuildFooter: false });
       });
 
       card.append(selBar, listHost, footerHost);
-      renderStitchEntriesBody();
+      renderStitchEntriesBody({ rebuildFooter: true });
     } else {
       // 页签 2：新旧对比
       if (diffRes.paramDiffs.length > 0) {
@@ -4753,20 +4807,38 @@ export function createPresetDock({
     doc.body.append(dockEl);
 
     if (cleanups.length === 0) {
+      const markControlInteract = evt => {
+        if (!isOpen || !dockEl) return;
+        const t = evt?.target;
+        const tag = String(t?.tagName || '').toUpperCase();
+        if (
+          (tag === 'SELECT' || tag === 'INPUT' || tag === 'TEXTAREA') &&
+          dockEl.contains(t)
+        ) {
+          lastControlInteractAt = Date.now();
+        }
+      };
       const onDocPointerDown = evt => {
         if (!isOpen || !dockEl) return;
         const target = evt.target;
         const elTarget =
           target && typeof target.closest === 'function' ? target : target?.parentElement;
-        if (elTarget && dockEl.contains(elTarget)) {
+        const path = typeof evt.composedPath === 'function' ? evt.composedPath() : null;
+        if (
+          (elTarget && dockEl.contains(elTarget)) ||
+          (Array.isArray(path) && path.includes(dockEl))
+        ) {
           pointerInsideDown = true;
           return;
         }
-        if (Date.now() - lastOpenedAt < 120) return;
+        // iOS WKWebView / 局部重绘防误关：已脱离 DOM 的目标节点、系统 <select>/键盘刚收起 360ms 内的飘移点击、或轻提示气泡均不得关闭预设馆
+        if (elTarget && elTarget.isConnected === false) return;
+        const now = Date.now();
+        if (now - lastOpenedAt < 120 || now - lastControlInteractAt < 360) return;
         if (!elTarget || typeof elTarget.closest !== 'function') return;
         if (
           elTarget.closest(
-            '.stm-topbar-preset, #ai-config-button > .drawer-toggle, .stm-fs-editor-overlay',
+            '.stm-topbar-preset, #ai-config-button > .drawer-toggle, .stm-fs-editor-overlay, #toast-container, .toast',
           )
         ) {
           return;
@@ -4807,12 +4879,18 @@ export function createPresetDock({
       doc.addEventListener('pointerdown', onDocPointerDown, true);
       doc.addEventListener('pointerup', onDocPointerUp, true);
       doc.addEventListener('pointercancel', onDocPointerUp, true);
+      doc.addEventListener('focusin', markControlInteract, true);
+      doc.addEventListener('focusout', markControlInteract, true);
+      doc.addEventListener('change', markControlInteract, true);
       doc.addEventListener('keydown', onDocKeyDown, true);
       globalThis.addEventListener?.('resize', scheduleSheldBounds, { passive: true });
       cleanups.push(
         () => doc.removeEventListener('pointerdown', onDocPointerDown, true),
         () => doc.removeEventListener('pointerup', onDocPointerUp, true),
         () => doc.removeEventListener('pointercancel', onDocPointerUp, true),
+        () => doc.removeEventListener('focusin', markControlInteract, true),
+        () => doc.removeEventListener('focusout', markControlInteract, true),
+        () => doc.removeEventListener('change', markControlInteract, true),
         () => doc.removeEventListener('keydown', onDocKeyDown, true),
         () => globalThis.removeEventListener?.('resize', scheduleSheldBounds),
       );

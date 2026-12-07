@@ -12,7 +12,7 @@ import {
   normalizeApiStation,
   resolveDefaultSecretKey,
   sanitizeEndpointUrl,
-} from '../core/schema.js?v=0.9.68';
+} from '../core/schema.js?v=0.9.69';
 
 export const PRIMARY_SOURCE_IDS = Object.freeze([
   'custom',
@@ -408,6 +408,31 @@ export function duplicateApiStation(station, existingStations = []) {
     },
     Array.isArray(existingStations) ? existingStations.length : 0,
   );
+}
+
+const STATION_NAME_COLLATOR =
+  typeof Intl !== 'undefined' && typeof Intl.Collator === 'function'
+    ? new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' })
+    : null;
+
+/**
+ * 按指定顺序排列 API 站子列表：
+ * - `'default'`：保留原导入/新建先后顺序；
+ * - `'name'`：按站子名称自然顺序（支持 00 / 01 / 02 / A-Z / 中文）稳定排序。
+ */
+export function sortApiStationsList(stations = [], mode = 'default') {
+  const list = Array.isArray(stations) ? [...stations] : [];
+  if (mode !== 'name' || list.length <= 1) return list;
+  const indexed = list.map((item, idx) => ({ item, idx }));
+  indexed.sort((a, b) => {
+    const na = String(a.item?.name || '').trim();
+    const nb = String(b.item?.name || '').trim();
+    const cmp = STATION_NAME_COLLATOR
+      ? STATION_NAME_COLLATOR.compare(na, nb)
+      : na.localeCompare(nb, undefined, { numeric: true, sensitivity: 'base' });
+    return cmp !== 0 ? cmp : a.idx - b.idx;
+  });
+  return indexed.map(entry => entry.item);
 }
 
 /**

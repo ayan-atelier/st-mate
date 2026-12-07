@@ -12,8 +12,8 @@
  *    - 酒馆助手脚本 (TavernHelper 全局脚本 JSON)
  */
 
-import { applySmartThemeVarsImmediate } from '../core/companion-kit.js?v=0.9.68';
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.68';
+import { applySmartThemeVarsImmediate } from '../core/companion-kit.js?v=0.9.69';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.69';
 import {
   cleanWorldBookName,
   primeHostCoreModule,
@@ -21,9 +21,9 @@ import {
   primeHostWorldInfoModule,
   refreshHostWorldInfoList,
   sanitizeHostWorldBookName,
-} from './char-world-backend.js?v=0.9.68';
-import { importPresetItems } from './preset-backend.js?v=0.9.68';
-import { toastMessage } from '../shell/host-actions.js?v=0.9.68';
+} from './char-world-backend.js?v=0.9.69';
+import { importPresetItems } from './preset-backend.js?v=0.9.69';
+import { toastMessage } from '../shell/host-actions.js?v=0.9.69';
 
 const PNG_SIGNATURE = [137, 80, 78, 71, 13, 10, 26, 10];
 
@@ -441,9 +441,11 @@ export async function importThemeObjectToHost(
   }
 
   const themeSelect = doc?.getElementById?.('themes');
+  let existedInSelect = false;
   if (themeSelect) {
     const opts = themeSelect.options ? [...themeSelect.options] : [...(themeSelect.children || [])];
     let opt = opts.find(o => o.value === cleanName);
+    existedInSelect = Boolean(opt);
     if (!opt && typeof doc?.createElement === 'function') {
       opt = doc.createElement('option');
       opt.value = cleanName;
@@ -461,11 +463,12 @@ export async function importThemeObjectToHost(
       const { name, ...restFields } = payload;
       Object.assign(ctx.powerUserSettings, restFields, { theme: name });
     }
+    let puMod = null;
     try {
       const base = doc?.baseURI || globalThis.location?.href || '';
-      const puMod =
+      puMod =
         powerUserModule ||
-        (base && /^https?:\/\//i.test(base)
+        (base && /^(?:https?|tauri|capacitor|app):\/\//i.test(base)
           ? await import(new URL('scripts/power-user.js', base).href)
           : null);
       if (puMod?.power_user && typeof puMod.power_user === 'object') {
@@ -477,6 +480,17 @@ export async function importThemeObjectToHost(
       }
     } catch {
       // ignore offline/unit-test import
+    }
+    // 兼容新导入主题在不刷新页面时即时写进宿主 power-user.js 内存 themes[]，防止切走再切回无反应
+    if (!existedInSelect && puMod?.power_user?.theme === cleanName) {
+      const updateBtn = doc?.getElementById?.('ui-preset-update-button');
+      if (updateBtn && typeof updateBtn.click === 'function') {
+        try {
+          updateBtn.click();
+        } catch {
+          // ignore
+        }
+      }
     }
     applySmartThemeVarsImmediate(doc, payload);
     if (typeof globalThis.CustomEvent === 'function') {

@@ -5424,7 +5424,23 @@ body.stm-shell-active.stm-pure-reading .stm-api-dock {
 }
 
 .stm-station-search-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
   padding-bottom: 2px;
+}
+
+.stm-station-search-row .stm-model-search-box {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.stm-station-sort-btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  padding: 4px 8px;
+  font-size: 11px;
 }
 
 .stm-station-list {
