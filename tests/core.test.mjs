@@ -172,6 +172,7 @@ import {
   buildDeleteAlternateGreetingPatch,
   buildGreetingEditPatch,
   canReplaceOpeningGreetingInChat,
+  cleanupDeletedWorldBookFavorites,
   countUnicodeChars,
   createCharacterProfileAutoSaver,
   createHostWorldBook,
@@ -203,7 +204,9 @@ import {
   saveHostWorldBook,
   setGlobalWorldBookEnabled,
   setWorldInfoEntryTriggerMode,
+  sortWorldInfoEntries,
   substituteOpeningGreetingMacros,
+  toggleFavoriteWorldBook,
   toggleWorldInfoEntryEnabled,
   updateWorldInfoBookEntry,
 } from '../src/modules/char-world-backend.js';
@@ -21606,6 +21609,165 @@ test('v0.9.69 iOS stitch anti-close & in-place selection, API natural name sort 
     );
     assert.equal(impRes.ok, true);
     assert.equal(updateBtnClicked, 1, '新导入美化激活后应同步写入宿主内存 themes[]，无需刷新即可切回');
+
+    dock.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.fetch = prevFetch;
+  }
+});
+
+test('v0.9.70 worldbook favorites (star/filter/section/jump) & entry sorting (order ↑/↓, title, enabled, position)', async () => {
+  // 1) 纯数据：收藏切换 + 删书清理 + 六种条目排序
+  const fav1 = toggleFavoriteWorldBook({}, '古风设定集');
+  assert.equal(fav1.favorited, true);
+  assert.deepEqual(fav1.worldStudio.favoriteBooks, ['古风设定集']);
+  const fav2 = toggleFavoriteWorldBook(fav1.worldStudio, '现代都市设定');
+  assert.deepEqual(fav2.worldStudio.favoriteBooks, ['古风设定集', '现代都市设定']);
+  const fav3 = toggleFavoriteWorldBook(fav2.worldStudio, '古风设定集');
+  assert.equal(fav3.favorited, false);
+  assert.deepEqual(fav3.worldStudio.favoriteBooks, ['现代都市设定']);
+  const cleaned = cleanupDeletedWorldBookFavorites(fav2.worldStudio, ['古风设定集']);
+  assert.deepEqual(cleaned.favoriteBooks, ['现代都市设定']);
+
+  const sampleEntries = [
+    { uid: 1, displayTitle: '02 地点', order: 200, enabled: false, position: 4, depth: 6 },
+    { uid: 2, displayTitle: '10 人物', order: 50, enabled: true, position: 0, depth: 4 },
+    { uid: 3, displayTitle: '01 规则', order: 100, enabled: true, position: 4, depth: 2 },
+  ];
+  assert.deepEqual(
+    sortWorldInfoEntries(sampleEntries, 'default').map(e => e.uid),
+    [1, 2, 3],
+    '默认顺序保持原样',
+  );
+  assert.deepEqual(
+    sortWorldInfoEntries(sampleEntries, 'order_asc').map(e => e.uid),
+    [2, 3, 1],
+    '顺序 ↑ 应按 order 从小到大排列',
+  );
+  assert.deepEqual(
+    sortWorldInfoEntries(sampleEntries, 'order_desc').map(e => e.uid),
+    [1, 3, 2],
+    '顺序 ↓ 应按 order 从大到小排列',
+  );
+  assert.deepEqual(
+    sortWorldInfoEntries(sampleEntries, 'title_asc').map(e => e.uid),
+    [3, 1, 2],
+    '名称 A-Z 应支持 01/02/10 自然排序',
+  );
+  assert.deepEqual(
+    sortWorldInfoEntries(sampleEntries, 'enabled_first').map(e => e.uid),
+    [2, 3, 1],
+    '已启优先应将开启条目置顶并按顺序 ↑ 排列',
+  );
+  assert.deepEqual(
+    sortWorldInfoEntries(sampleEntries, 'position').map(e => e.uid),
+    [2, 3, 1],
+    '位置/深度应先按 position 再按 @D 深度由浅入深排列',
+  );
+
+  // 2) UI 端到端：世界书库点星标收藏 + 「仅看收藏」筛选 + 切换「顺序 ↑ / 顺序 ↓」重排渲染条目
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevFetch = globalThis.fetch;
+  const { doc } = createMiniDomHarness();
+  const win = {
+    document: doc,
+    innerWidth: 390,
+    innerHeight: 844,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  globalThis.document = doc;
+  globalThis.window = win;
+
+  const bookData = {
+    entries: {
+      0: { uid: 0, comment: '尾条', key: ['k0'], content: 'c0', order: 300, disable: false, constant: true, position: 0, depth: 4, displayIndex: 0 },
+      1: { uid: 1, comment: '首条', key: ['k1'], content: 'c1', order: 10, disable: false, constant: true, position: 0, depth: 4, displayIndex: 1 },
+      2: { uid: 2, comment: '中条', key: ['k2'], content: 'c2', order: 100, disable: true, constant: false, position: 0, depth: 4, displayIndex: 2 },
+    },
+  };
+  globalThis.fetch = async url => {
+    if (String(url).includes('worldinfo/get')) {
+      return { ok: true, status: 200, async json() { return structuredClone(bookData); } };
+    }
+    return { ok: true, status: 200, async json() { return {}; } };
+  };
+
+  try {
+    const worldSel = doc.createElement('select');
+    worldSel.id = 'world_info';
+    for (const [idx, name] of ['主世界书', '常用灵感库', '普通备忘'].entries()) {
+      const opt = doc.createElement('option');
+      opt.value = String(idx);
+      opt.textContent = name;
+      if (idx === 0) opt.selected = true;
+      worldSel.append(opt);
+    }
+    doc.body.append(worldSel);
+
+    const ctx = {
+      extensionSettings: {},
+      chatCompletionSettings: { prompts: [], prompt_order: [] },
+      characters: [{ name: 'Alice', avatar: 'alice.png', data: { extensions: { world: '主世界书' } } }],
+      characterId: 0,
+      groupId: null,
+      chatMetadata: {},
+      getRequestHeaders: () => ({ 'Content-Type': 'application/json' }),
+      saveSettingsDebounced() {},
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+    store.update({ shellEnabled: true });
+
+    const dock = createCharWorldDock({ getContext: () => ctx, store });
+    dock.open('world');
+    await new Promise(r => setTimeout(r, 40));
+
+    const dockNode = doc.getElementById('stm-char-world-dock');
+    assert.ok(dockNode, '世界书面板应挂载');
+
+    // 展开全部世界书库并收藏「常用灵感库」
+    const libBtn = dockNode
+      .querySelectorAll('button')
+      .find(b => String(b.title || '').includes('展开全部世界书库'));
+    assert.ok(libBtn, '应有全部世界书库展开按钮');
+    libBtn.click();
+
+    const favBtns = dockNode.querySelectorAll('.stm-cw-lib-fav-btn');
+    assert.equal(favBtns.length, 3, '每本世界书行都应渲染星标收藏按钮');
+    const targetFavBtn = favBtns.find(b => String(b.title || '').includes('常用灵感库'));
+    assert.ok(targetFavBtn);
+    targetFavBtn.click();
+
+    assert.deepEqual(store.get().worldStudio.favoriteBooks, ['常用灵感库'], '点击星标应持久化写入 worldStudio.favoriteBooks');
+
+    // 校验书库内出现「★ 已收藏」分区且顶部「收藏」筛选生效
+    const sectionHeads = dockNode.querySelectorAll('.stm-cw-lib-section-head').map(n => n.textContent);
+    assert.ok(sectionHeads.some(t => t.includes('★ 已收藏')), '已收藏世界书应独立分区置顶展示');
+
+    const favFilterBtn = dockNode.querySelector('.stm-cw-lib-fav-filter');
+    assert.ok(favFilterBtn && !favFilterBtn.hidden, '存在收藏书时应显示顶部收藏筛选按钮');
+    favFilterBtn.click();
+    assert.equal(dockNode.querySelectorAll('.stm-cw-lib-row').length, 1, '开启仅看收藏后只展示已收藏的 1 本书');
+
+    // 校验世界书条目排序下拉：切换到 order_asc (顺序 ↑) 后，order=10 的「首条」应排在最前
+    const sortSel = dockNode.querySelector('.stm-wi-sort-select');
+    assert.ok(sortSel, '条目筛选栏应渲染排序下拉框 .stm-wi-sort-select');
+    sortSel.value = 'order_asc';
+    sortSel.dispatchEvent({ type: 'change', target: sortSel });
+    assert.equal(store.get().worldStudio.entrySortMode, 'order_asc', '排序模式应持久化写入 worldStudio.entrySortMode');
+
+    const renderedTitlesAsc = dockNode.querySelectorAll('.stm-wi-entry-title').map(n => n.textContent);
+    assert.deepEqual(renderedTitlesAsc, ['首条', '中条', '尾条'], '切换顺序 ↑ 后条目卡片必须按 order 10 -> 100 -> 300 排列');
+
+    const sortSelAfter = dockNode.querySelector('.stm-wi-sort-select');
+    sortSelAfter.value = 'order_desc';
+    sortSelAfter.dispatchEvent({ type: 'change', target: sortSelAfter });
+    const renderedTitlesDesc = dockNode.querySelectorAll('.stm-wi-entry-title').map(n => n.textContent);
+    assert.deepEqual(renderedTitlesDesc, ['尾条', '中条', '首条'], '切换顺序 ↓ 后条目卡片必须按 order 300 -> 100 -> 10 排列');
 
     dock.destroy();
   } finally {

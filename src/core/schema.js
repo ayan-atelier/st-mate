@@ -236,6 +236,10 @@ export const DEFAULT_SETTINGS = Object.freeze({
     activeBoundKey: '',
     charBindings: Object.freeze({}),
   }),
+  worldStudio: Object.freeze({
+    favoriteBooks: Object.freeze([]),
+    entrySortMode: 'default', // default | order_asc | order_desc | title_asc | enabled_first | position
+  }),
   suiteProvisioned: Object.freeze([]),
   suiteSync: Object.freeze({
     lastCheckedVersion: '',
@@ -534,6 +538,32 @@ export function normalizeVibeSnapshot(rawVibe = {}, { omitLargeDataUrl = false }
   };
 }
 
+export const WORLD_ENTRY_SORT_MODES = Object.freeze([
+  'default',
+  'order_asc',
+  'order_desc',
+  'title_asc',
+  'enabled_first',
+  'position',
+]);
+
+/**
+ * 归一化「世界书收藏与条目排序」工作台配置。
+ */
+export function normalizeWorldStudio(raw = {}) {
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const favoriteBooks = cleanStringList(src.favoriteBooks, 200, 200);
+  const entrySortMode = pickEnum(
+    src.entrySortMode,
+    WORLD_ENTRY_SORT_MODES,
+    DEFAULT_SETTINGS.worldStudio.entrySortMode,
+  );
+  return {
+    favoriteBooks,
+    entrySortMode,
+  };
+}
+
 /**
  * 归一化「切卡绑定美化」工作台配置（酒馆界面美化主题 + 伴侣 Aa 排版快照二合一，支持切回未绑卡自动还原全局默认）。
  */
@@ -802,6 +832,7 @@ export function normalizeSettings(raw = {}) {
     },
     presetStudio: normalizePresetStudio(rawPresetStudio),
     appearanceStudio: normalizeAppearanceStudio(rawAppearanceStudio),
+    worldStudio: normalizeWorldStudio(src.worldStudio),
     suiteProvisioned: Array.isArray(src.suiteProvisioned)
       ? [
           ...new Set(
@@ -866,6 +897,7 @@ export function createSettingsStore({ getContext }) {
       appearanceStudio: patch?.appearanceStudio
         ? { ...cache.appearanceStudio, ...patch.appearanceStudio }
         : cache.appearanceStudio,
+      worldStudio: patch?.worldStudio ? { ...cache.worldStudio, ...patch.worldStudio } : cache.worldStudio,
       suiteSync: patch?.suiteSync ? { ...cache.suiteSync, ...patch.suiteSync } : cache.suiteSync,
     };
     cache = normalizeSettings(nextRaw);

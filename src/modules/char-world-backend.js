@@ -8,8 +8,8 @@
  * 5. 人话蓝绿灯切换、中英文逗号关键词解析、条目增删改搜与 300ms 锁死 `{ bookName, dataSnapshot }` 防串书自动落盘队列。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.69';
-import { saveExportBlob } from '../core/file-saver.js?v=0.9.69';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.70';
+import { saveExportBlob } from '../core/file-saver.js?v=0.9.70';
 import {
   captureCurrentPresetSnapshot,
   getEntityBindingKey,
@@ -19,7 +19,7 @@ import {
   saveHostPreset,
   syncHostPromptManagerAndSettings,
   togglePromptEntryEnabled,
-} from './preset-backend.js?v=0.9.69';
+} from './preset-backend.js?v=0.9.70';
 
 export const WORLD_INFO_AUTO_SAVE_MS = 300;
 export const CHAR_PROFILE_AUTO_SAVE_MS = 350;
@@ -3287,6 +3287,114 @@ export function readWorldInfoEntries(bookData) {
     disabledCount: list.length - enabledCount,
     emptyKeyWarnCount,
     bothRecursionProtectedCount,
+  };
+}
+
+export const WORLD_ENTRY_SORT_OPTIONS = Object.freeze([
+  { id: 'default', label: '排序：默认' },
+  { id: 'order_asc', label: '顺序 ↑' },
+  { id: 'order_desc', label: '顺序 ↓' },
+  { id: 'title_asc', label: '名称 A-Z' },
+  { id: 'enabled_first', label: '已启优先' },
+  { id: 'position', label: '位置 / 深度' },
+]);
+
+const WI_TITLE_COLLATOR =
+  typeof Intl !== 'undefined' && typeof Intl.Collator === 'function'
+    ? new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' })
+    : null;
+
+/**
+ * 稳定排列世界书条目（绝不改动原数组或写入磁盘，仅控制面板阅读顺序）：
+ * - `'default'`：默认顺序（displayIndex / uid）；
+ * - `'order_asc'`：插入顺序权重升序（顺序 ↑）；
+ * - `'order_desc'`：插入顺序权重降序（顺序 ↓）；
+ * - `'title_asc'`：按标题/备注自然顺序（00/01/A-Z/中文）；
+ * - `'enabled_first'`：已启用条目置顶（同组内再按顺序 ↑）；
+ * - `'position'`：按注入位置分组（同为 @D 深度时由浅入深，再按顺序 ↑）。
+ */
+export function sortWorldInfoEntries(entries = [], sortMode = 'default') {
+  const list = Array.isArray(entries) ? [...entries] : [];
+  if (!sortMode || sortMode === 'default' || list.length <= 1) return list;
+
+  const indexed = list.map((item, idx) => ({ item, idx }));
+  const cmpTitle = (a, b) => {
+    const ta = String(a.item?.displayTitle || a.item?.comment || '').trim();
+    const tb = String(b.item?.displayTitle || b.item?.comment || '').trim();
+    return WI_TITLE_COLLATOR
+      ? WI_TITLE_COLLATOR.compare(ta, tb)
+      : ta.localeCompare(tb, undefined, { numeric: true, sensitivity: 'base' });
+  };
+  const cmpOrderAsc = (a, b) => (Number(a.item?.order ?? 100) || 0) - (Number(b.item?.order ?? 100) || 0);
+
+  indexed.sort((a, b) => {
+    let cmp = 0;
+    if (sortMode === 'order_asc') {
+      cmp = cmpOrderAsc(a, b);
+    } else if (sortMode === 'order_desc') {
+      cmp = cmpOrderAsc(b, a);
+    } else if (sortMode === 'title_asc') {
+      cmp = cmpTitle(a, b);
+    } else if (sortMode === 'enabled_first') {
+      cmp = (b.item?.enabled ? 1 : 0) - (a.item?.enabled ? 1 : 0);
+      if (cmp === 0) cmp = cmpOrderAsc(a, b);
+    } else if (sortMode === 'position') {
+      cmp = (Number(a.item?.position ?? 0) || 0) - (Number(b.item?.position ?? 0) || 0);
+      if (cmp === 0 && Number(a.item?.position) === 4) {
+        cmp = (Number(a.item?.depth ?? 4) || 0) - (Number(b.item?.depth ?? 4) || 0);
+      }
+      if (cmp === 0) cmp = cmpOrderAsc(a, b);
+    }
+    return cmp !== 0 ? cmp : a.idx - b.idx;
+  });
+
+  return indexed.map(entry => entry.item);
+}
+
+/**
+ * 切换某本世界书的星标收藏状态（纯函数，返回新 `worldStudio` 对象与当前收藏布尔态）。
+ */
+export function toggleFavoriteWorldBook(worldStudio = {}, bookName = '') {
+  const cleanName = String(bookName || '').trim();
+  const prevFavs = Array.isArray(worldStudio?.favoriteBooks)
+    ? worldStudio.favoriteBooks.map(n => String(n || '').trim()).filter(Boolean)
+    : [];
+  if (!cleanName) {
+    return {
+      worldStudio: {
+        ...worldStudio,
+        favoriteBooks: prevFavs,
+      },
+      favorited: false,
+    };
+  }
+  const exists = prevFavs.includes(cleanName);
+  const nextFavs = exists ? prevFavs.filter(n => n !== cleanName) : [...prevFavs, cleanName];
+  return {
+    worldStudio: {
+      ...worldStudio,
+      favoriteBooks: nextFavs,
+    },
+    favorited: !exists,
+  };
+}
+
+/**
+ * 删除世界书后同步清理收藏夹里的失效书名。
+ */
+export function cleanupDeletedWorldBookFavorites(worldStudio = {}, deletedNames = []) {
+  const delSet = new Set(
+    (Array.isArray(deletedNames) ? deletedNames : [deletedNames])
+      .map(n => String(n || '').trim())
+      .filter(Boolean),
+  );
+  const prevFavs = Array.isArray(worldStudio?.favoriteBooks) ? worldStudio.favoriteBooks : [];
+  if (delSet.size === 0 || prevFavs.length === 0) {
+    return { ...worldStudio, favoriteBooks: [...prevFavs] };
+  }
+  return {
+    ...worldStudio,
+    favoriteBooks: prevFavs.filter(n => !delSet.has(String(n || '').trim())),
   };
 }
 
