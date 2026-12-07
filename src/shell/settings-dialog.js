@@ -16,20 +16,20 @@ import {
   isMoonNoteThemeName,
   listSavedMoonNoteThemes,
   removeSavedMoonNoteThemes,
-} from '../core/companion-kit.js?v=0.9.67';
-import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.67';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.67';
+} from '../core/companion-kit.js?v=0.9.68';
+import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.68';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.68';
 import {
   DEFAULT_RP_TOPBAR_RIGHT_ICONS,
   NATIVE_TOPBAR_DRAWER_ITEMS,
   RP_TOPBAR_ICON_ITEMS,
-} from '../core/schema.js?v=0.9.67';
-import { createVersionManager } from '../core/version-manager.js?v=0.9.67';
-import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.67';
-import { discoverOptionsMenuEntries } from './atmosphere.js?v=0.9.67';
-import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.67';
-import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.67';
-import { discoverExternalTopbarDrawers } from './topbar.js?v=0.9.67';
+} from '../core/schema.js?v=0.9.68';
+import { createVersionManager } from '../core/version-manager.js?v=0.9.68';
+import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.68';
+import { discoverOptionsMenuEntries } from './atmosphere.js?v=0.9.68';
+import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.68';
+import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.68';
+import { discoverExternalTopbarDrawers } from './topbar.js?v=0.9.68';
 
 const TABS = Object.freeze([
   { id: 'modules', icon: 'spark', label: '扩展功能' },
@@ -78,6 +78,7 @@ const BOOKSHELF_APPEARANCE_DEFAULTS = Object.freeze({
   showSaveCount: true,
   showTags: true,
   showBottomBar: true,
+  directOpenLatest: false,
 });
 
 const BOOKSHELF_MOBILE_COL_OPTS = Object.freeze([
@@ -1670,6 +1671,7 @@ export function createSettingsDialog({
       showSaveCount: pickBool(src.showSaveCount, BOOKSHELF_APPEARANCE_DEFAULTS.showSaveCount),
       showTags: pickBool(src.showTags, BOOKSHELF_APPEARANCE_DEFAULTS.showTags),
       showBottomBar: pickBool(src.showBottomBar, BOOKSHELF_APPEARANCE_DEFAULTS.showBottomBar),
+      directOpenLatest: pickBool(src.directOpenLatest, BOOKSHELF_APPEARANCE_DEFAULTS.directOpenLatest),
     };
   }
 
@@ -1858,11 +1860,25 @@ export function createSettingsDialog({
     );
     container.append(metaGroup);
 
+    container.append(el('div', 'stm-settings-subhead', '打开方式'));
+    const behaviorGroup = el('div', 'stm-settings-group');
+    behaviorGroup.append(
+      makeSwitchRow({
+        helpKey: 'bs_direct_open_latest',
+        icon: 'chat',
+        title: '点击卡片直接进入最新存档',
+        desc: '默认关闭（点卡片先弹出存档列表）；开启后点卡片直接续聊最新存档（未聊过的新卡自动进入开场白），偶尔想切换其他存档时点封面左下角「存档数」标签即可查看全部存档。',
+        checked: app.directOpenLatest,
+        onChange: val => writeBookshelfAppearance({ directOpenLatest: val }),
+      }),
+    );
+    container.append(behaviorGroup);
+
     container.append(
       el(
         'p',
         'stm-ver-foot-hint',
-        '全部书架外观设置均实时生效、无需刷新页面，且仅影响展示样式，绝不修改角色卡文件与聊天存档。',
+        '全部书架设置均实时生效、无需刷新页面，仅影响展示样式与打开方式，绝不修改角色卡文件与聊天存档。',
       ),
     );
   }

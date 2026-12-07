@@ -6887,7 +6887,7 @@ test('v0.8.0 settings overhaul: SillyTavern 伴侣权威命名 + 双卡顶栏选
 
     const diskExtensions = new Map([
       ['third-party/st-mate', { type: 'local', version: '0.8.0' }],
-      ['third-party/yantai-bookshelf', { type: 'local', version: '1.5.9', isUpToDate: false }],
+      ['third-party/yantai-bookshelf', { type: 'local', version: '1.5.10', isUpToDate: false }],
       ['third-party/yantai-persona-studio', { type: 'local', version: '1.2.5', isUpToDate: true }],
       ['third-party/yantai-echoes', { type: 'local', version: '1.0.4', isUpToDate: true }],
       ['third-party/yantai-memory', { type: 'local', version: '0.4.3', isUpToDate: true }],
@@ -13017,6 +13017,7 @@ test('bookshelf appearance customization: 书架外观归一化与伴侣「角�
       showSaveCount: true,
       showTags: false,
       showBottomBar: false,
+      directOpenLatest: false,
     },
   );
   assert.equal(normalizeAppearance({ desktopCols: 99, mobileCols: 1, cardRadius: 7 }).desktopCols, 0);
@@ -19741,9 +19742,9 @@ test('v0.9.57: API 测活移入配置连接底部加二次确认防公益站误�
   const { writeCharacterCoverGallery } = await import('../src/modules/char-world-backend.js');
   const { COMPANION_PLUGINS } = await import('../src/core/suite-guard.js');
 
-  // 1. 角色书架水位线同步升至 1.5.9，且伴侣角色档案换封面时同步持久化 avatarStamps
+  // 1. 角色书架水位线不低于 1.5.9，且伴侣角色档案换封面时同步持久化 avatarStamps
   const bsMeta = COMPANION_PLUGINS.find(c => c.moduleKey === 'bookshelf');
-  assert.equal(bsMeta?.minVersion, '1.5.9', '配套角色书架最低版本水位线应同步升至 1.5.9');
+  assert.ok(bsMeta?.minVersion && ['1.5.9', '1.5.10'].includes(bsMeta.minVersion), '配套角色书架最低版本水位线应不低于 1.5.9');
 
   const coverCtx = {
     extensionSettings: { jingdu_bookshelf: { crops: {}, galleries: {} } },
@@ -21336,5 +21337,84 @@ test('v0.9.67 same-entity CHAT_CHANGED preset sync guard, raw/NFD preset save me
     globalThis.document = prevDoc;
     globalThis.window = prevWin;
     globalThis.fetch = prevFetch;
+  }
+});
+
+test('v0.9.68 bookshelf directOpenLatest toggle in settings subview & yantai-bookshelf minVersion 1.5.10', async () => {
+  const { createSettingsDialog } = await import('../src/shell/settings-dialog.js');
+  const { COMPANION_PLUGINS } = await import('../src/core/suite-guard.js');
+
+  const bsMeta = COMPANION_PLUGINS.find(c => c.moduleKey === 'bookshelf');
+  assert.equal(bsMeta?.minVersion, '1.5.10', '配套角色书架最低版本水位线应同步升至 1.5.10');
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const { doc } = createMiniDomHarness();
+  const win = {
+    document: doc,
+    innerWidth: 390,
+    innerHeight: 844,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  globalThis.document = doc;
+  globalThis.window = win;
+
+  try {
+    const ctx = {
+      extensionSettings: { jingdu_bookshelf: { appearance: {} } },
+      saveSettingsDebounced() {},
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+    store.update({ shellEnabled: true });
+
+    let liveAppearance = { directOpenLatest: false };
+    const appliedPatches = [];
+    const moduleBridge = {
+      getRegisteredHandle(id) {
+        if (id !== 'yantai-bookshelf') return null;
+        return {
+          getAppearance: () => ({ ...liveAppearance }),
+          updateAppearance: patch => {
+            appliedPatches.push(patch);
+            liveAppearance = patch === null ? { directOpenLatest: false } : { ...liveAppearance, ...patch };
+          },
+        };
+      },
+    };
+
+    const dialog = createSettingsDialog({
+      getContext: () => ctx,
+      store,
+      moduleBridge,
+      stmVersion: '0.9.68',
+    });
+    dialog.open('bookshelf');
+
+    const dlgEl = doc.getElementById('stm-settings-dialog');
+    const row = dlgEl
+      ?.querySelectorAll('.stm-switch-card')
+      .find(card => card.querySelector('.stm-switch-title')?.textContent === '点击卡片直接进入最新存档');
+    assert.ok(row, '角色书架设置子页应渲染「点击卡片直接进入最新存档」开关');
+
+    const input = row.querySelector('.stm-switch-input');
+    assert.equal(input?.checked, false, '默认应关闭，保持原有存档列表弹窗行为');
+
+    input.checked = true;
+    input.dispatchEvent({ type: 'change', target: input });
+    assert.deepEqual(appliedPatches[0], { directOpenLatest: true }, '勾选后应即时透传 directOpenLatest:true 给书架');
+    assert.equal(liveAppearance.directOpenLatest, true);
+
+    const resetBtn = dlgEl.querySelector('.stm-bs-reset-btn');
+    assert.ok(resetBtn, '修改开关后顶栏应出现「恢复默认」按钮');
+    resetBtn.click();
+    assert.equal(appliedPatches[1], null, '点击恢复默认应传 null 重置书架设置');
+    assert.equal(liveAppearance.directOpenLatest, false);
+
+    dialog.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
   }
 });
