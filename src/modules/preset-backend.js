@@ -7,8 +7,8 @@
  * 4. 核心生成参数（上下文自动破除锁定上限 / 最大回复 / 温度）与提示词条目 (`prompts` + `prompt_order`) 开关、排序、增删改与防白改自动落盘。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.71';
-import { STM_NAMESPACE, normalizePresetStudio } from '../core/schema.js?v=0.9.71';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.72';
+import { STM_NAMESPACE, normalizePresetStudio } from '../core/schema.js?v=0.9.72';
 
 export const UNLOCKED_MAX_CONTEXT = 2000000;
 
@@ -4174,7 +4174,20 @@ export async function syncHostPromptManagerAndSettings({
   }
 
   // 4. 同步原生 #completion_prompt_manager_list 列表视图
-  if (pm && typeof pm.render === 'function') {
+  // 兼容保护：若检测到柏宝箱（ST-BaiBai-Tools）已通过 __baiBaiToolkitPresetVueListPatched 接管原生列表渲染，
+  // 主动调用 pm.render(false) 会唤醒其 syncCurrentPresetPromptGroupStateToPresetExtensionField，
+  // 将其开机时私密缓存的旧分组快照反手覆盖回 oai_settings.extensions.baibaiToolkit.presetPromptGroups，
+  // 导致用户在伴侣内归入分组的条目在 650ms 后无故掉落至组外并随后续存盘持久化；
+  // 故此处跳过主动唤醒 pm.render(false)，仍照常完成 Token 缓存失效、快捷框同步与配置保存。
+  const isBaiBaiPatchedRender = Boolean(
+    pm?.renderPromptManagerListItems?.__baiBaiToolkitPresetVueListPatched,
+  );
+  if (isBaiBaiPatchedRender) {
+    if (hostPmRenderTimer) {
+      clearTimeout(hostPmRenderTimer);
+      hostPmRenderTimer = 0;
+    }
+  } else if (pm && typeof pm.render === 'function') {
     if (immediateRender) {
       if (hostPmRenderTimer) {
         clearTimeout(hostPmRenderTimer);

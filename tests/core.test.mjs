@@ -22144,3 +22144,99 @@ test('wand-menu: 启用伴侣后魔法棒挂载「角色卡库」入口并优雅
     globalThis.document = prevDoc;
   }
 });
+
+test('v0.9.72 BaiBai preset group render guard: 柏宝箱接管原生列表渲染时，伴侣同步宿主不得触发 pm.render(false) 反写冲掉刚归入分组的条目', async () => {
+  const staleGroups = {
+    version: 1,
+    groups: [{ id: 'g1', name: '文风', order: 0, collapsed: false, enabled: true }],
+    prompts: { p_old: { groupId: 'g1' } },
+  };
+  const freshGroups = {
+    version: 1,
+    groups: [{ id: 'g1', name: '文风', order: 0, collapsed: false, enabled: true }],
+    prompts: { p_old: { groupId: 'g1' }, p_new: { groupId: 'g1' } },
+  };
+
+  let savedSettingsCalls = 0;
+  let tokenResetCalls = 0;
+  let baibaiRenderCalls = 0;
+  const oai = {
+    prompts: [
+      { identifier: 'p_old', name: '旧条目', content: 'old' },
+      { identifier: 'p_new', name: '新归组条目', content: 'new' },
+    ],
+    prompt_order: [{ character_id: 100001, order: [{ identifier: 'p_old', enabled: true }, { identifier: 'p_new', enabled: true }] }],
+    extensions: {
+      baibaiToolkit: {
+        presetPromptGroups: structuredClone(freshGroups),
+      },
+    },
+  };
+
+  // 模拟柏宝箱 ST-BaiBai-Tools 给 promptManager.renderPromptManagerListItems 打的补丁：
+  // 只要 pm.render(false) 被触发，就会用开机旧缓存 staleGroups 覆盖 oai.extensions.baibaiToolkit.presetPromptGroups
+  const patchedListRenderer = () => {
+    oai.extensions.baibaiToolkit.presetPromptGroups = structuredClone(staleGroups);
+  };
+  patchedListRenderer.__baiBaiToolkitPresetVueListPatched = true;
+
+  const baibaiPm = {
+    renderPromptManagerListItems: patchedListRenderer,
+    tokenHandler: {
+      getCounts: () => ({ p_new: 42 }),
+      resetCounts() {
+        tokenResetCalls += 1;
+      },
+    },
+    render() {
+      baibaiRenderCalls += 1;
+      this.renderPromptManagerListItems();
+    },
+  };
+
+  const ctx = {
+    chatCompletionSettings: oai,
+    saveSettingsDebounced() {
+      savedSettingsCalls += 1;
+    },
+  };
+
+  // 1) immediateRender: true 与 false 均不得唤醒柏宝箱旧缓存反写
+  await syncHostPromptManagerAndSettings({
+    getContext: () => ctx,
+    promptManager: baibaiPm,
+    immediateRender: true,
+    doc: null,
+  });
+  await syncHostPromptManagerAndSettings({
+    getContext: () => ctx,
+    promptManager: baibaiPm,
+    immediateRender: false,
+    doc: null,
+  });
+
+  assert.equal(baibaiRenderCalls, 0, '检测到柏宝箱列表接管钩子时应跳过主动触发 pm.render(false)');
+  assert.equal(
+    oai.extensions.baibaiToolkit.presetPromptGroups.prompts.p_new?.groupId,
+    'g1',
+    '刚归入分组的条目必须完好留在组内，不得被柏宝箱旧缓存冲回组外',
+  );
+  assert.equal(tokenResetCalls, 2, '仍应正常失效原生 Token 缓存');
+  assert.equal(savedSettingsCalls, 2, '仍应正常调用宿主 saveSettingsDebounced 落盘');
+
+  // 2) 未安装柏宝箱（无补丁标记）的普通酒馆，pm.render(false) 照常执行
+  let normalRenderCalls = 0;
+  const normalPm = {
+    renderPromptManagerListItems() {},
+    render() {
+      normalRenderCalls += 1;
+    },
+  };
+  await syncHostPromptManagerAndSettings({
+    getContext: () => ctx,
+    promptManager: normalPm,
+    immediateRender: true,
+    doc: null,
+  });
+  assert.equal(normalRenderCalls, 1, '普通酒馆环境下应继续照常同步触发 pm.render(false)');
+});
