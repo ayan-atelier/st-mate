@@ -7,9 +7,9 @@
  * 4. 100% 代理触发酒馆原生按钮事件与官方 `deleteMessage`，零 DOM 破坏、关闭开关即瞬间无损退回原版布局。
  */
 
-import { createIconNode } from '../core/icons.js?v=0.9.73';
-import { primeHostCoreModule } from '../modules/char-world-backend.js?v=0.9.73';
-import { toastMessage } from './host-actions.js?v=0.9.73';
+import { createIconNode } from '../core/icons.js?v=0.9.74';
+import { primeHostCoreModule } from '../modules/char-world-backend.js?v=0.9.74';
+import { toastMessage } from './host-actions.js?v=0.9.74';
 
 const BODY_ACTIVE_CLASS = 'stm-floor-actions-bottom';
 
@@ -625,10 +625,11 @@ export function createFloorActions({
     // 1. 常态底部极简 3 键条（··· / 复制 / 编辑）
     let bar = findDirectChildByClass(mesBlock, 'stm-floor-bar');
 
-    // 兼容《观月札记》首楼 / 每楼封面 7 行 subgrid：仅在首次挂载楼底条或显式 refresh 时探测 --nt-footer-row，
-    // 杜绝增量更新时对数百楼层反复调用 getComputedStyle 唤醒离屏 content-visibility:auto 造成发烫
+    // 兼容《观月札记》首楼 / 每楼封面 7 行 subgrid 及原生右下角悬浮翻页块 (.swipeRightBlock) 避让：
+    // 仅在首次挂载楼底条或显式 refresh 时探测一次，杜绝增量更新反复调用 getComputedStyle 造成发烫
     if ((!bar || recheckSubgrid) && typeof root?.getComputedStyle === 'function') {
       let isNineRowSubgrid = false;
+      let isSwipeOverlay = false;
       try {
         const blockCs = root.getComputedStyle(mesBlock);
         const mesCs = root.getComputedStyle(mesEl);
@@ -636,6 +637,17 @@ export function createFloorActions({
         const alreadyMarked = mesEl.dataset?.stmSubgridFloor === '1';
         if (blockCs?.display === 'grid' && (footerRow === '9' || (alreadyMarked && footerRow === '10'))) {
           isNineRowSubgrid = true;
+        }
+        const swipeRightEl = mesEl.querySelector?.('.swipeRightBlock') || null;
+        if (swipeRightEl) {
+          const swipeCs = root.getComputedStyle(swipeRightEl);
+          if (
+            swipeCs &&
+            (swipeCs.position === 'absolute' || swipeCs.position === 'fixed') &&
+            swipeCs.display !== 'none'
+          ) {
+            isSwipeOverlay = true;
+          }
         }
       } catch {
         // ignore mock DOM
@@ -647,6 +659,15 @@ export function createFloorActions({
         delete mesEl.dataset.stmSubgridFloor;
       } else if (mesEl.getAttribute?.('data-stm-subgrid-floor') === '1') {
         mesEl.removeAttribute?.('data-stm-subgrid-floor');
+      }
+
+      if (isSwipeOverlay) {
+        if (mesEl.dataset) mesEl.dataset.stmSwipeOverlay = '1';
+        else mesEl.setAttribute?.('data-stm-swipe-overlay', '1');
+      } else if (mesEl.dataset?.stmSwipeOverlay === '1') {
+        delete mesEl.dataset.stmSwipeOverlay;
+      } else if (mesEl.getAttribute?.('data-stm-swipe-overlay') === '1') {
+        mesEl.removeAttribute?.('data-stm-swipe-overlay');
       }
     }
 
@@ -1114,6 +1135,16 @@ export function createFloorActions({
         } else {
           node.removeAttribute?.('data-stm-subgrid-floor');
         }
+      }
+      const swipeNodes = new Set([
+        ...(doc.querySelectorAll?.('[data-stm-swipe-overlay]') || []),
+        ...(doc.querySelectorAll?.('.mes') || []),
+      ]);
+      for (const node of swipeNodes) {
+        if (node.dataset && 'stmSwipeOverlay' in node.dataset) {
+          delete node.dataset.stmSwipeOverlay;
+        }
+        node.removeAttribute?.('data-stm-swipe-overlay');
       }
       menuEl?.remove();
       menuEl = null;

@@ -6,14 +6,14 @@
  * 3. 动态高优先级覆盖表 (#stm-page-overrides) 驻留于 document.head 末尾，未调项零覆盖，已调项破除主题锁定即刻生效。
  */
 
-import { clarityToBlurPx, createBackdropCache } from '../core/backdrop-cache.js?v=0.9.73';
+import { clarityToBlurPx, createBackdropCache } from '../core/backdrop-cache.js?v=0.9.74';
 import {
   EM_ITALIC_MODES,
   TEXT_DECO_STYLES,
   hexLuminance,
   sanitizeHexColor,
-} from '../core/schema.js?v=0.9.73';
-import { getCurrentEntityMeta, resolveAssetHref } from './host-actions.js?v=0.9.73';
+} from '../core/schema.js?v=0.9.74';
+import { getCurrentEntityMeta, resolveAssetHref } from './host-actions.js?v=0.9.74';
 
 export const LOW_FREQ_OPTION_IDS = Object.freeze([
   'option_toggle_AN',
@@ -22,20 +22,6 @@ export const LOW_FREQ_OPTION_IDS = Object.freeze([
   'option_convert_to_group',
   'option_impersonate',
 ]);
-
-/**
- * 判断当前主题的自定义 CSS 是否未接管底部输入框提示语（例如酒馆原版默认主题或纯配色主题）。
- * 仅在未定义专属输入提示时返回 true，由伴侣将原生超长的「输入想发送的消息，或输入 /? 获取帮助」
- * 视觉精简为「故事还在继续…」，绝不与《观月札记》《伴侣主题》或其他第三方美化提示语叠字冲突。
- */
-export function shouldSimplifyNativeInputHint(customCss = '') {
-  const css = String(customCss || '');
-  if (!css.trim()) return true;
-  if (/(?:--nt-hint|--yt-input-hint)/i.test(css)) return false;
-  if (/#(?:nonQRFormItems|send_form|form_sheld)\b[^}]*::(?:after|before)/i.test(css)) return false;
-  if (/#send_textarea\b[^}]*::placeholder\s*\{[^}]*transparent/i.test(css)) return false;
-  return true;
-}
 
 const LOW_FREQ_OPTION_ID_SET = new Set(LOW_FREQ_OPTION_IDS);
 
@@ -773,43 +759,6 @@ export function createAtmosphere({ getContext, store, isHomeCloaked, onOpenCatal
   let brIndentFullScanPending = false;
   const brIndentPendingMes = new Set();
 
-  let customStyleObserver = null;
-  let observedCustomStyleEl = null;
-
-  function syncNativeInputHintSimplify(doc, shellEnabled) {
-    if (!doc?.body?.classList) return;
-    const styleEl = doc.getElementById?.('custom-style') || null;
-    if (!shellEnabled) {
-      if (customStyleObserver) {
-        customStyleObserver.disconnect();
-        customStyleObserver = null;
-        observedCustomStyleEl = null;
-      }
-      doc.body.classList.remove('stm-native-hint-simplified');
-      return;
-    }
-    const rawCss = String(
-      styleEl?.textContent || getContext?.()?.powerUserSettings?.custom_css || '',
-    );
-    doc.body.classList.toggle('stm-native-hint-simplified', shouldSimplifyNativeInputHint(rawCss));
-
-    if (styleEl && styleEl !== observedCustomStyleEl && typeof globalThis.MutationObserver === 'function') {
-      customStyleObserver?.disconnect();
-      observedCustomStyleEl = styleEl;
-      customStyleObserver = new globalThis.MutationObserver(() => {
-        const activeNow = Boolean(store.get()?.shellEnabled);
-        const latestCss = String(
-          styleEl.textContent || getContext?.()?.powerUserSettings?.custom_css || '',
-        );
-        doc.body?.classList?.toggle?.(
-          'stm-native-hint-simplified',
-          activeNow && shouldSimplifyNativeInputHint(latestCss),
-        );
-      });
-      customStyleObserver.observe(styleEl, { childList: true, characterData: true, subtree: true });
-    }
-  }
-
   let menuExpanded = false;
   let menuExtraWrap = null;
   let menuToggleBtn = null;
@@ -1144,7 +1093,7 @@ export function createAtmosphere({ getContext, store, isHomeCloaked, onOpenCatal
     const inChat = Boolean(meta.active && !isHomeCloaked?.());
 
     doc.body.classList.toggle('stm-reader-justify', Boolean(readerActive && inChat));
-    syncNativeInputHintSimplify(doc, Boolean(current.shellEnabled));
+    doc.body.classList.remove('stm-native-hint-simplified');
 
     let backdropLive = false;
 
@@ -1608,11 +1557,6 @@ export function createAtmosphere({ getContext, store, isHomeCloaked, onOpenCatal
 
   function destroy() {
     syncOptionsBtnListener(globalThis.document, false);
-    if (customStyleObserver) {
-      customStyleObserver.disconnect();
-      customStyleObserver = null;
-      observedCustomStyleEl = null;
-    }
     disconnectBrIndentObserver();
     stripSoftBreakIndents(globalThis.document?.getElementById?.('chat'));
     customFontAbort?.abort?.();

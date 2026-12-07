@@ -22241,7 +22241,7 @@ test('v0.9.72 BaiBai preset group render guard: 柏宝箱接管原生列表渲�
   assert.equal(normalRenderCalls, 1, '普通酒馆环境下应继续照常同步触发 pm.render(false)');
 });
 
-test('v0.9.73 simplify input hint for native themes & built-in Moon Note, plus harden Moon Note CSS cleanup on removal', async () => {
+test('v0.9.73 built-in Moon Note simplifies --nt-hint & hardens Moon Note CSS cleanup without touching other themes', async () => {
   const { readFileSync } = await import('node:fs');
   const {
     MOON_NOTE_DEFAULT_INPUT_HINT,
@@ -22250,7 +22250,7 @@ test('v0.9.73 simplify input hint for native themes & built-in Moon Note, plus h
     removeSavedMoonNoteThemes,
     syncActiveCompanionThemeOnBoot,
   } = await import('../src/core/companion-kit.js');
-  const { createAtmosphere, shouldSimplifyNativeInputHint } = await import('../src/shell/atmosphere.js');
+  const { createAtmosphere } = await import('../src/shell/atmosphere.js');
   const { createSettingsStore } = await import('../src/core/schema.js');
 
   // 1) 内置《观月札记》生成的三套变体统一将默认长提示精简为「故事还在继续…」，原归档 JSON 保持原汁原味不变
@@ -22335,29 +22335,8 @@ test('v0.9.73 simplify input hint for native themes & built-in Moon Note, plus h
     assert.equal(customStyle.textContent, '');
     assert.equal(customCssBox.value, '');
 
-    // 4) shouldSimplifyNativeInputHint 与 atmosphere 类名联动
-    assert.equal(shouldSimplifyNativeInputHint(''), true, '原版空白 custom_css 应启用简洁提示');
-    assert.equal(
-      shouldSimplifyNativeInputHint('.mes_text { line-height: 1.8; }'),
-      true,
-      '仅调排版配色的轻主题应启用简洁提示',
-    );
-    assert.equal(
-      shouldSimplifyNativeInputHint(moonRaw.custom_css),
-      false,
-      '《观月札记》自带 --nt-hint 时不应叠字覆盖',
-    );
-    assert.equal(
-      shouldSimplifyNativeInputHint('#nonQRFormItems::after { content: "自定义"; }'),
-      false,
-      '第三方主题自绘 #nonQRFormItems::after 提示时不得冲突',
-    );
-    assert.equal(
-      shouldSimplifyNativeInputHint('#send_textarea::placeholder { color: transparent !important; }'),
-      false,
-      '第三方主题隐藏原生 placeholder 自行绘制时不得冲突',
-    );
-
+    // 4) v0.9.74 严格保护：非观月札记主题绝不得挂载 stm-native-hint-simplified 篡改用户原版或第三方美化输入框
+    doc.body.classList.add('stm-native-hint-simplified');
     const store = createSettingsStore({ getContext: () => ctx });
     store.hydrate();
     store.update({ shellEnabled: true }, { silent: true });
@@ -22365,22 +22344,104 @@ test('v0.9.73 simplify input hint for native themes & built-in Moon Note, plus h
     atmo.refresh();
     assert.equal(
       doc.body.classList.contains('stm-native-hint-simplified'),
-      true,
-      '原版无自定义提示主题启用伴侣时应挂上 stm-native-hint-simplified',
-    );
-
-    customStyle.textContent = '#nonQRFormItems::after { content: "他家主题"; }';
-    atmo.refresh();
-    assert.equal(
-      doc.body.classList.contains('stm-native-hint-simplified'),
       false,
-      '切到自带输入提示的第三方主题时应立即摘除 stm-native-hint-simplified',
+      '非观月札记主题严禁篡改输入框占位词，且应自动清理残留类名',
     );
-
     atmo.destroy();
-    assert.equal(doc.body.classList.contains('stm-native-hint-simplified'), false);
   } finally {
     globalThis.document = prevDoc;
     globalThis.window = prevWin;
+  }
+});
+
+test('v0.9.74 floor-actions marks absolute .swipeRightBlock overlay floors to shift bottom bar left without affecting static footer themes', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { createFloorActions } = await import('../src/shell/floor-actions.js');
+  const { createSettingsStore } = await import('../src/core/schema.js');
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevGcs = globalThis.getComputedStyle;
+  const harness = createMiniDomHarness();
+  const doc = harness.doc;
+  const testWin = harness.win || harness.root || { document: doc };
+  testWin.document = doc;
+  globalThis.document = doc;
+  globalThis.window = testWin;
+
+  try {
+    const chat = doc.createElement('div');
+    chat.id = 'chat';
+    doc.body.appendChild(chat);
+
+    const makeFloor = (mesid, swipePos) => {
+      const mes = doc.createElement('div');
+      mes.className = 'mes last_mes';
+      mes.setAttribute('mesid', String(mesid));
+      mes.setAttribute('is_user', 'false');
+      const block = doc.createElement('div');
+      block.className = 'mes_block';
+      const text = doc.createElement('div');
+      text.className = 'mes_text';
+      text.textContent = '正文内容';
+      block.appendChild(text);
+      const swipe = doc.createElement('div');
+      swipe.className = 'swipeRightBlock';
+      swipe._mockPos = swipePos;
+      mes.append(block, swipe);
+      chat.appendChild(mes);
+      return { mes, swipe };
+    };
+
+    const nativeFloor = makeFloor(0, 'absolute');
+    const guanyueFloor = makeFloor(1, 'static');
+
+    const mockGcs = node => ({
+      display: 'block',
+      visibility: 'visible',
+      opacity: '1',
+      position: node?._mockPos || 'static',
+      getPropertyValue: () => '',
+    });
+    testWin.getComputedStyle = mockGcs;
+    globalThis.getComputedStyle = mockGcs;
+
+    const ctx = { extensionSettings: {}, chat: [{ mes: 'a' }, { mes: 'b' }] };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+    store.update({ shellEnabled: true, tidy: { enabled: true, floorActionsBottom: true } }, { silent: true });
+
+    const fa = createFloorActions({ root: testWin, getContext: () => ctx, store });
+    fa.refresh();
+
+    assert.equal(
+      nativeFloor.mes.dataset.stmSwipeOverlay,
+      '1',
+      '原版/悬浮翻页块主题的 AI 楼层应自动标记 data-stm-swipe-overlay="1" 以向左避让',
+    );
+    assert.equal(
+      guanyueFloor.mes.dataset.stmSwipeOverlay,
+      undefined,
+      '《观月札记》等翻页块为 position:static 的主题不得误标避让',
+    );
+
+    const css = readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+    assert.ok(
+      css.includes('[data-stm-swipe-overlay="1"] > .mes_block > .stm-floor-bar') &&
+        css.includes('padding-right: max(48px, calc(var(--mes-right-spacing, 30px) + 18px))'),
+      'style.css 应为悬浮翻页楼层保留 48px 右侧避让间距防小铅笔与翻页重叠',
+    );
+    assert.equal(
+      css.includes('stm-native-hint-simplified'),
+      false,
+      'style.css 不得保留全局替换非观月美化输入框占位词的规则',
+    );
+
+    fa.destroy();
+    assert.equal(nativeFloor.mes.dataset.stmSwipeOverlay, undefined, '销毁时应清理 data-stm-swipe-overlay 标记');
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.getComputedStyle = prevGcs;
   }
 });
