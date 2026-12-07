@@ -7,8 +7,8 @@
  * 4. 核心生成参数（上下文自动破除锁定上限 / 最大回复 / 温度）与提示词条目 (`prompts` + `prompt_order`) 开关、排序、增删改与防白改自动落盘。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.66';
-import { STM_NAMESPACE, normalizePresetStudio } from '../core/schema.js?v=0.9.66';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.67';
+import { STM_NAMESPACE, normalizePresetStudio } from '../core/schema.js?v=0.9.67';
 
 export const UNLOCKED_MAX_CONTEXT = 2000000;
 
@@ -228,6 +228,95 @@ export function cleanPresetName(rawName) {
     return '';
   }
   return cleaned;
+}
+
+function normalizePresetLookupKey(rawName) {
+  if (typeof rawName !== 'string') return '';
+  let text = rawName;
+  if (typeof text.normalize === 'function') {
+    try {
+      text = text.normalize('NFC');
+    } catch {
+      // ignore
+    }
+  }
+  return cleanPresetName(text);
+}
+
+/**
+ * 在宿主 `preset_names` 映射（对象 `{ name: idx }` 或数组 `[name0, name1]`）与 `<select>` 下拉项中，
+ * 按「精确键名 -> 原始活跃键名 -> NFC/去首尾空白归一化键名 -> 当前选中 option 索引」顺序定位真实槽位，
+ * 避免带首尾空白、Emoji 变体或 iOS/macOS Unicode NFD 差异的预设名在落盘时误建重复副本或漏更内存 `openai_settings[idx]`。
+ */
+export function resolveHostPresetStorageMatch(
+  targetName,
+  { presetNames = null, presets = null, selectEl = null, preferredRawName = '' } = {},
+) {
+  const candidates = [];
+  if (typeof preferredRawName === 'string' && preferredRawName) {
+    candidates.push(preferredRawName);
+  }
+  if (typeof targetName === 'string' && targetName && !candidates.includes(targetName)) {
+    candidates.push(targetName);
+  }
+  const normalizedTarget = normalizePresetLookupKey(targetName || preferredRawName);
+  if (normalizedTarget && !candidates.includes(normalizedTarget)) {
+    candidates.push(normalizedTarget);
+  }
+
+  if (presetNames && typeof presetNames === 'object') {
+    if (Array.isArray(presetNames)) {
+      for (const key of candidates) {
+        const idx = presetNames.indexOf(key);
+        if (idx >= 0) {
+          return { matched: true, storageKey: presetNames[idx], index: idx };
+        }
+      }
+      if (normalizedTarget) {
+        for (let i = 0; i < presetNames.length; i += 1) {
+          if (normalizePresetLookupKey(presetNames[i]) === normalizedTarget) {
+            return { matched: true, storageKey: presetNames[i], index: i };
+          }
+        }
+      }
+    } else {
+      for (const key of candidates) {
+        if (Object.prototype.hasOwnProperty.call(presetNames, key) && presetNames[key] !== undefined) {
+          return { matched: true, storageKey: key, index: presetNames[key] };
+        }
+      }
+      if (normalizedTarget) {
+        for (const [rawKey, idx] of Object.entries(presetNames)) {
+          if (idx === undefined) continue;
+          if (normalizePresetLookupKey(rawKey) === normalizedTarget) {
+            return { matched: true, storageKey: rawKey, index: idx };
+          }
+        }
+      }
+    }
+  }
+
+  if (selectEl?.options?.length && normalizedTarget) {
+    let selectedOpt = selectEl.selectedOptions?.[0] || null;
+    if (!selectedOpt && typeof selectEl.selectedIndex === 'number' && selectEl.selectedIndex >= 0) {
+      selectedOpt = selectEl.options[selectEl.selectedIndex] || null;
+    }
+    const optsToCheck = selectedOpt
+      ? [selectedOpt, ...Array.from(selectEl.options).filter(o => o !== selectedOpt)]
+      : Array.from(selectEl.options);
+    for (const opt of optsToCheck) {
+      const optVal = String(opt?.value ?? '');
+      if (!optVal || optVal === 'gui') continue;
+      const optRawText = String(opt?.textContent ?? opt?.text ?? '');
+      if (normalizePresetLookupKey(optRawText) !== normalizedTarget) continue;
+      const numIdx = Number(optVal);
+      if (Number.isInteger(numIdx) && numIdx >= 0 && (!Array.isArray(presets) || numIdx < presets.length)) {
+        return { matched: true, storageKey: optRawText || targetName, index: numIdx };
+      }
+    }
+  }
+
+  return { matched: false, storageKey: '', index: -1 };
 }
 
 // ============================================================================
@@ -815,10 +904,11 @@ export function getHostPresetState({
     for (let i = 0; i < selectEl.options.length; i += 1) {
       const opt = selectEl.options[i];
       const val = String(opt?.value ?? '');
-      const name = cleanPresetName(String(opt?.textContent ?? opt?.text ?? ''));
+      const rawName = String(opt?.textContent ?? opt?.text ?? '');
+      const name = cleanPresetName(rawName);
       if (!name || val === 'gui' || seen.has(name)) continue;
       seen.add(name);
-      optionEntries.push({ name, optionValue: val });
+      optionEntries.push({ name, rawName, optionValue: val });
     }
   }
 
@@ -828,16 +918,19 @@ export function getHostPresetState({
     const nameMap = listInfo?.preset_names && typeof listInfo.preset_names === 'object' ? listInfo.preset_names : {};
 
     for (const raw of Array.isArray(pmNames) ? pmNames : []) {
-      const name = cleanPresetName(raw);
+      const rawName = String(raw ?? '');
+      const name = cleanPresetName(rawName);
       if (!name || seen.has(name)) continue;
       seen.add(name);
       const val =
         typeof pm.findPreset === 'function'
-          ? pm.findPreset(name)
-          : nameMap[name] !== undefined
-            ? String(nameMap[name])
-            : name;
-      optionEntries.push({ name, optionValue: val !== undefined ? String(val) : name });
+          ? pm.findPreset(rawName) ?? pm.findPreset(name)
+          : nameMap[rawName] !== undefined
+            ? String(nameMap[rawName])
+            : nameMap[name] !== undefined
+              ? String(nameMap[name])
+              : name;
+      optionEntries.push({ name, rawName, optionValue: val !== undefined ? String(val) : name });
     }
 
     if (optionEntries.length === 0 && nameMap && !Array.isArray(nameMap)) {
@@ -845,7 +938,7 @@ export function getHostPresetState({
         const name = cleanPresetName(rawKey);
         if (!name || seen.has(name)) continue;
         seen.add(name);
-        optionEntries.push({ name, optionValue: String(idx) });
+        optionEntries.push({ name, rawName: rawKey, optionValue: String(idx) });
       }
     }
   }
@@ -860,11 +953,12 @@ export function getHostPresetState({
       const name = cleanPresetName(rawKey);
       if (!name || seen.has(name)) continue;
       seen.add(name);
-      optionEntries.push({ name, optionValue: String(idx) });
+      optionEntries.push({ name, rawName: rawKey, optionValue: String(idx) });
     }
   }
 
   let activePreset = '';
+  let activePresetRawName = '';
   let isGuiPreset = false;
 
   if (selectEl) {
@@ -878,6 +972,8 @@ export function getHostPresetState({
     if (selectedOpt) {
       if (String(selectedOpt.value) === 'gui') {
         isGuiPreset = true;
+      } else {
+        activePresetRawName = String(selectedOpt.textContent ?? selectedOpt.text ?? '');
       }
       activePreset = cleanPresetName(String(selectedOpt.textContent ?? selectedOpt.text ?? ''));
     }
@@ -888,20 +984,27 @@ export function getHostPresetState({
     if (selVal === 'gui') {
       isGuiPreset = true;
     } else {
-      activePreset = cleanPresetName(String(pm.getSelectedPresetName() || ''));
+      const rawSelected = String(pm.getSelectedPresetName() || '');
+      activePresetRawName = rawSelected;
+      activePreset = cleanPresetName(rawSelected);
     }
   }
 
   if (!activePreset && !isGuiPreset) {
     const fromOai = ctx?.chatCompletionSettings?.preset_settings_openai;
     if (fromOai === 'gui') isGuiPreset = true;
-    else activePreset = cleanPresetName(String(fromOai || ''));
+    else {
+      const rawFromOai = String(fromOai || '');
+      activePresetRawName = rawFromOai;
+      activePreset = cleanPresetName(rawFromOai);
+    }
   }
 
   return {
     presetNames: optionEntries.map(item => item.name),
     optionEntries,
     activePreset,
+    activePresetRawName: activePreset ? activePresetRawName || activePreset : '',
     isGuiPreset,
     presetManager: pm,
     selectEl,
@@ -924,7 +1027,12 @@ export async function selectHostPresetByName(presetName, { getContext, doc = glo
     return { ok: true, skipped: true, presetName: target };
   }
 
-  const hit = state.optionEntries.find(item => item.name === target);
+  const normalizedTarget = normalizePresetLookupKey(target);
+  const hit = state.optionEntries.find(
+    item =>
+      item.name === target ||
+      (normalizedTarget && normalizePresetLookupKey(item.rawName || item.name) === normalizedTarget),
+  );
   let optionValue = hit?.optionValue;
   if (optionValue === undefined && typeof state.presetManager?.findPreset === 'function') {
     const found = state.presetManager.findPreset(target);
@@ -965,6 +1073,26 @@ export async function selectHostPresetByName(presetName, { getContext, doc = glo
   }
 
   return { ok: true, skipped: false, presetName: target };
+}
+
+/**
+ * 判断本次 `CHAT_CHANGED` 是否属于「真正进入了聊天或切换了角色/群聊实体」，
+ * 用于决定是否触发切卡自动套用绑定预设：
+ * - 从首页进入角色 (`'' -> 'char:a.png'`) 或切换不同角色 (`'char:a.png' -> 'char:b.png'`)：`shouldSync: true`；
+ * - 退回首页/书架 (`'char:a.png' -> ''`)：`shouldSync: false, sameEntity: false`；
+ * - 同角色内重载 (`'char:a.png' -> 'char:a.png'`，如带内嵌正则或酒馆助手脚本的预设在切入时触发 `reloadCurrentChat()`)：
+ *   属于同实体重载，严禁强制弹回绑定预设 (`shouldSync: false, sameEntity: true`)！
+ */
+export function evaluateChatChangedPresetSync({ prevEntityKey = '', nextEntityKey = '' } = {}) {
+  const prev = getEntityBindingKey(prevEntityKey);
+  const next = getEntityBindingKey(nextEntityKey);
+  if (!next) {
+    return { shouldSync: false, sameEntity: false, nextEntityKey: '' };
+  }
+  if (prev && prev === next) {
+    return { shouldSync: false, sameEntity: true, nextEntityKey: next };
+  }
+  return { shouldSync: true, sameEntity: false, nextEntityKey: next };
 }
 
 /**
@@ -1253,20 +1381,21 @@ function resolveHostPresetListStorage({ pm = null, openAiMod = cachedHostOpenAiM
  */
 export function readStoredPresetByName(
   presetName,
-  { pm = null, openAiMod = cachedHostOpenAiMod } = {},
+  { pm = null, openAiMod = cachedHostOpenAiMod, selectEl = null, preferredRawName = '' } = {},
 ) {
   const target = cleanPresetName(presetName);
   if (!target) return null;
 
   const { presets, preset_names } = resolveHostPresetListStorage({ pm, openAiMod });
   if (presets && preset_names) {
-    if (Array.isArray(preset_names)) {
-      const idx = preset_names.indexOf(target);
-      if (idx >= 0 && presets[idx] && typeof presets[idx] === 'object') {
-        return presets[idx];
-      }
-    } else if (preset_names[target] !== undefined) {
-      const slot = presets[preset_names[target]];
+    const match = resolveHostPresetStorageMatch(target, {
+      presetNames: preset_names,
+      presets,
+      selectEl,
+      preferredRawName,
+    });
+    if (match.matched && match.index >= 0) {
+      const slot = presets[match.index];
       if (slot && typeof slot === 'object') {
         return slot;
       }
@@ -1274,7 +1403,9 @@ export function readStoredPresetByName(
   }
 
   if (typeof pm?.getCompletionPresetByName === 'function') {
-    const found = pm.getCompletionPresetByName(target);
+    const found =
+      (preferredRawName ? pm.getCompletionPresetByName(preferredRawName) : null) ||
+      pm.getCompletionPresetByName(target);
     if (found && typeof found === 'object') {
       return found;
     }
@@ -1392,13 +1523,19 @@ export function captureCurrentPresetSnapshot({
   const hostState = getHostPresetState({ getContext, doc });
   const openAiMod = openAiModule || cachedHostOpenAiMod;
   const basePreset = hostState.activePreset
-    ? readStoredPresetByName(hostState.activePreset, { pm: hostState.presetManager, openAiMod })
+    ? readStoredPresetByName(hostState.activePreset, {
+        pm: hostState.presetManager,
+        openAiMod,
+        selectEl: hostState.selectEl,
+        preferredRawName: hostState.activePresetRawName,
+      })
     : null;
   const presetPayload = buildPresetPayloadFromHost(ctx, basePreset, { openAiMod });
 
   return {
     capturedAt: Date.now(),
     presetName: hostState.activePreset,
+    rawPresetName: hostState.activePresetRawName || hostState.activePreset,
     isGuiPreset: hostState.isGuiPreset,
     payload: presetPayload,
   };
@@ -1445,13 +1582,15 @@ export function createPresetAutoSaver({
       .catch(() => false)
       .then(async () => {
         try {
-          const res = await persistSnapshot(record.presetName, record.payload);
+          const res = await persistSnapshot(record.presetName, record.payload, {
+            rawPresetName: record.rawPresetName || '',
+          });
           const ok = Boolean(res?.ok);
           if (activeSavingCount <= 1 && !pendingRecord) {
             onStateChange?.(
               ok
                 ? { tone: 'ok', text: '已保存', saving: false, presetName: record.presetName }
-                : { tone: 'idle', text: '自动保存', saving: false, presetName: record.presetName },
+                : { tone: 'idle', text: '保存', saving: false, presetName: record.presetName },
             );
           }
           return ok;
@@ -1498,6 +1637,7 @@ export function createPresetAutoSaver({
 
     pendingRecord = {
       presetName: targetName,
+      rawPresetName: typeof snap.rawPresetName === 'string' && snap.rawPresetName ? snap.rawPresetName : targetName,
       payload: explicitSnapshot ? structuredClone(snap.payload) : snap.payload,
       capturedAt: Date.now(),
     };
@@ -1626,6 +1766,7 @@ export async function saveHostPreset(
     fetchImpl = globalThis.fetch,
     updateDropdown = false,
     selectSaved = false,
+    rawPresetName = '',
     doc = globalThis.document,
   } = {},
 ) {
@@ -1643,13 +1784,30 @@ export async function saveHostPreset(
       ? ctx.getRequestHeaders()
       : { 'Content-Type': 'application/json' };
 
+  const openAiMod = openAiModule || cachedHostOpenAiMod || (await primeHostOpenAiModule({ doc }));
+  const hostState = getHostPresetState({ getContext, openAiModule: openAiMod, doc });
+  const pm = hostState.presetManager;
+  const selectEl = hostState.selectEl || pm?.select?.[0] || null;
+  const { presets, preset_names } = resolveHostPresetListStorage({ pm, openAiMod });
+
+  const preferredRaw =
+    (typeof rawPresetName === 'string' && rawPresetName) ||
+    (hostState.activePreset === cleanName ? hostState.activePresetRawName : '');
+  const preMatch = resolveHostPresetStorageMatch(cleanName, {
+    presetNames: preset_names,
+    presets,
+    selectEl,
+    preferredRawName: preferredRaw,
+  });
+  const requestName = preMatch.matched && preMatch.storageKey ? preMatch.storageKey : cleanName;
+
   const cleanPayload = sanitizePresetForExport(presetBody);
   const res = await fetchImpl(resolveEndpointHref('api/presets/save', doc), {
     method: 'POST',
     headers,
     body: JSON.stringify({
       apiId: 'openai',
-      name: cleanName,
+      name: requestName,
       preset: cleanPayload,
     }),
   });
@@ -1659,18 +1817,19 @@ export async function saveHostPreset(
   }
 
   const data = await res.json().catch(() => ({}));
-  const savedName = cleanPresetName(data?.name || cleanName) || cleanName;
+  const rawSavedName = typeof data?.name === 'string' && data.name ? data.name : requestName;
+  const savedName = cleanPresetName(rawSavedName) || cleanName;
 
-  const openAiMod = openAiModule || cachedHostOpenAiMod || (await primeHostOpenAiModule({ doc }));
-  const hostState = getHostPresetState({ getContext, doc });
-  const pm = hostState.presetManager;
-  const selectEl = hostState.selectEl || pm?.select?.[0] || null;
-  const { presets, preset_names } = resolveHostPresetListStorage({ pm, openAiMod });
-
-  if (presets && preset_names && !Array.isArray(preset_names)) {
+  if (presets && preset_names) {
     const freshCopy = structuredClone(cleanPayload);
-    if (preset_names[savedName] !== undefined) {
-      const idx = preset_names[savedName];
+    const postMatch = resolveHostPresetStorageMatch(rawSavedName, {
+      presetNames: preset_names,
+      presets,
+      selectEl,
+      preferredRawName: preMatch.storageKey || requestName,
+    });
+    if (postMatch.matched && postMatch.index >= 0) {
+      const idx = postMatch.index;
       if (presets[idx] && typeof presets[idx] === 'object') {
         for (const key of Object.keys(presets[idx])) {
           delete presets[idx][key];
@@ -1679,31 +1838,38 @@ export async function saveHostPreset(
       } else {
         presets[idx] = freshCopy;
       }
+      if (!Array.isArray(preset_names) && postMatch.storageKey && preset_names[postMatch.storageKey] === undefined) {
+        preset_names[postMatch.storageKey] = idx;
+      }
       if (updateDropdown) {
-        ensureSelectOptionForPreset(selectEl, savedName, String(idx), doc);
+        ensureSelectOptionForPreset(selectEl, postMatch.storageKey || rawSavedName, String(idx), doc);
       }
     } else {
       presets.push(freshCopy);
       const newIdx = presets.length - 1;
-      preset_names[savedName] = newIdx;
+      if (Array.isArray(preset_names)) {
+        preset_names.push(rawSavedName);
+      } else {
+        preset_names[rawSavedName] = newIdx;
+      }
       if (updateDropdown) {
-        ensureSelectOptionForPreset(selectEl, savedName, String(newIdx), doc);
+        ensureSelectOptionForPreset(selectEl, rawSavedName, String(newIdx), doc);
       }
     }
   } else if (updateDropdown && selectEl) {
-    ensureSelectOptionForPreset(selectEl, savedName, '', doc);
+    ensureSelectOptionForPreset(selectEl, rawSavedName, '', doc);
   } else if (updateDropdown && selectSaved && typeof pm?.updateList === 'function') {
     if (ctx?.chatCompletionSettings) {
       ctx.chatCompletionSettings.bind_preset_to_connection = false;
     }
-    pm.updateList(savedName, structuredClone(cleanPayload));
+    pm.updateList(rawSavedName, structuredClone(cleanPayload));
   }
 
   if (selectSaved) {
     await selectHostPresetByName(savedName, { getContext, doc });
   }
 
-  return { ok: true, name: savedName };
+  return { ok: true, name: savedName, rawName: rawSavedName };
 }
 
 /**
@@ -1725,6 +1891,8 @@ export async function persistCurrentHostPreset({
   const basePreset = readStoredPresetByName(hostState.activePreset, {
     pm: hostState.presetManager,
     openAiMod,
+    selectEl: hostState.selectEl,
+    preferredRawName: hostState.activePresetRawName,
   });
   const payload = buildPresetPayloadFromHost(ctx, basePreset, { openAiMod });
 
@@ -1732,6 +1900,7 @@ export async function persistCurrentHostPreset({
     getContext,
     openAiModule: openAiMod,
     fetchImpl,
+    rawPresetName: hostState.activePresetRawName,
     updateDropdown: false,
     selectSaved: false,
     doc,
@@ -2635,11 +2804,40 @@ export function togglePromptEntryEnabled(
   const bucket = resolveActivePromptOrderBucket(oaiSettings, { promptManager, ensureIfMissing: true });
   if (!bucket) return null;
 
+  if (bucket.order.length === 0 && Array.isArray(oaiSettings?.prompts) && oaiSettings.prompts.length > 0) {
+    for (const p of oaiSettings.prompts) {
+      if (p && typeof p.identifier === 'string') {
+        bucket.order.push({
+          identifier: p.identifier,
+          enabled: p.enabled !== undefined ? Boolean(p.enabled) : true,
+        });
+      }
+    }
+  }
+
   const targetRef = bucket.order.find(item => item && item.identifier === identifier);
   if (!targetRef) return null;
 
   const nextVal = typeof forcedState === 'boolean' ? forcedState : !targetRef.enabled;
   targetRef.enabled = nextVal;
+
+  // 若预设损坏导致 `prompt_order` 内存在多个同 `character_id` 槽位，一并同步避免原生 PromptManager.find() 读到旧副本
+  if (Array.isArray(oaiSettings?.prompt_order)) {
+    for (const otherBucket of oaiSettings.prompt_order) {
+      if (
+        !otherBucket ||
+        otherBucket === bucket ||
+        String(otherBucket.character_id) !== String(bucket.character_id) ||
+        !Array.isArray(otherBucket.order)
+      ) {
+        continue;
+      }
+      const dupRef = otherBucket.order.find(item => item && item.identifier === identifier);
+      if (dupRef) {
+        dupRef.enabled = nextVal;
+      }
+    }
+  }
 
   const prompt = (oaiSettings?.prompts || []).find(p => p && p.identifier === identifier);
   if (prompt && 'enabled' in prompt) {

@@ -103,6 +103,7 @@ import {
   deleteCustomPromptEntry,
   deleteHostPreset,
   duplicateHostPreset,
+  evaluateChatChangedPresetSync,
   exportPresetToJsonString,
   filterPromptEntries,
   getBoundPresetForEntity,
@@ -118,6 +119,7 @@ import {
   readOrderedPromptEntries,
   renameHostPreset,
   renamePresetReferences,
+  resolveHostPresetStorageMatch,
   resolveTargetPresetForEntity,
   resolveUniquePresetName,
   saveHostPreset,
@@ -21133,5 +21135,206 @@ test('v0.9.66 ST-iPhonie pointer-events:none floating orb & compact transparent 
     globalThis.window = prevWin;
     globalThis.getComputedStyle = prevComputed;
     globalThis.ResizeObserver = prevRO;
+  }
+});
+
+test('v0.9.67 same-entity CHAT_CHANGED preset sync guard, raw/NFD preset save memory sync & clickable manual save button', async () => {
+  // 1) 同角色内 reloadCurrentChat() 触发 CHAT_CHANGED 不得强制弹回绑定预设；真正进卡/切卡/回首页后重进正常触发
+  assert.deepEqual(
+    evaluateChatChangedPresetSync({ prevEntityKey: '', nextEntityKey: 'char:alice.png' }),
+    { shouldSync: true, sameEntity: false, nextEntityKey: 'char:alice.png' },
+    '从首页进入角色应触发绑定预设同步',
+  );
+  assert.deepEqual(
+    evaluateChatChangedPresetSync({ prevEntityKey: 'char:alice.png', nextEntityKey: 'char:alice.png' }),
+    { shouldSync: false, sameEntity: true, nextEntityKey: 'char:alice.png' },
+    '同角色内重载 CHAT_CHANGED（如带内嵌正则/酒馆助手脚本的预设触发 reloadCurrentChat）绝不能弹回绑定预设',
+  );
+  assert.deepEqual(
+    evaluateChatChangedPresetSync({ prevEntityKey: 'char:alice.png', nextEntityKey: 'char:bob.png' }),
+    { shouldSync: true, sameEntity: false, nextEntityKey: 'char:bob.png' },
+    '切换到另一张角色卡应正常套用新卡绑定预设',
+  );
+  assert.deepEqual(
+    evaluateChatChangedPresetSync({ prevEntityKey: 'char:bob.png', nextEntityKey: '' }),
+    { shouldSync: false, sameEntity: false, nextEntityKey: '' },
+    '退回书架/首页应清空实体键且不触发预设同步',
+  );
+
+  // 2) 带前后空白、Emoji 或 iOS/macOS Unicode NFD 差异的预设名：落盘保留原始键名且原位同步 openai_settings[idx]
+  const rawEmojiName = ' 💓User的秘密日记💓20261202 ';
+  const rawNfdName = 'Cafe\u0301 预设';
+  const cleanNfcName = 'Caf\u00e9 预设';
+
+  const preset0 = {
+    temperature: 1.0,
+    prompts: [{ identifier: 'p1', name: '条目一', role: 'system', content: 'old' }],
+    prompt_order: [{ character_id: 100001, order: [{ identifier: 'p1', enabled: true }] }],
+    extensions: { customTag: 'keep-me' },
+  };
+  const preset1 = {
+    temperature: 0.9,
+    prompts: [{ identifier: 'p2', name: '条目二', role: 'system', content: 'nfd' }],
+    prompt_order: [{ character_id: 100001, order: [{ identifier: 'p2', enabled: false }] }],
+  };
+  const openai_settings = [preset0, preset1];
+  const openai_setting_names = {
+    [rawEmojiName]: 0,
+    [rawNfdName]: 1,
+  };
+
+  assert.deepEqual(
+    resolveHostPresetStorageMatch('💓User的秘密日记💓20261202', {
+      presetNames: openai_setting_names,
+      presets: openai_settings,
+    }),
+    { matched: true, storageKey: rawEmojiName, index: 0 },
+  );
+  assert.deepEqual(
+    resolveHostPresetStorageMatch(cleanNfcName, {
+      presetNames: openai_setting_names,
+      presets: openai_settings,
+    }),
+    { matched: true, storageKey: rawNfdName, index: 1 },
+  );
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevFetch = globalThis.fetch;
+  const { doc } = createMiniDomHarness();
+  const win = {
+    document: doc,
+    innerWidth: 390,
+    innerHeight: 844,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  globalThis.document = doc;
+  globalThis.window = win;
+
+  const savedRequests = [];
+  const mockFetch = async (_url, opts) => {
+    const body = JSON.parse(opts.body);
+    savedRequests.push(body);
+    return {
+      ok: true,
+      status: 200,
+      async json() {
+        return { name: body.name };
+      },
+    };
+  };
+  globalThis.fetch = mockFetch;
+
+  try {
+    const selectEl = doc.createElement('select');
+    selectEl.id = 'settings_preset_openai';
+    const opt0 = doc.createElement('option');
+    opt0.value = '0';
+    opt0.textContent = rawEmojiName;
+    opt0.selected = true;
+    const opt1 = doc.createElement('option');
+    opt1.value = '1';
+    opt1.textContent = rawNfdName;
+    selectEl.append(opt0, opt1);
+    selectEl.selectedIndex = 0;
+    selectEl.value = '0';
+    doc.body.append(selectEl);
+
+    const pm = {
+      apiId: 'openai',
+      select: [selectEl],
+      getPresetList: () => ({ presets: openai_settings, preset_names: openai_setting_names }),
+      getAllPresets: () => [rawEmojiName, rawNfdName],
+      getSelectedPreset: () => '0',
+      getSelectedPresetName: () => rawEmojiName,
+      getCompletionPresetByName: name =>
+        openai_setting_names[name] !== undefined ? openai_settings[openai_setting_names[name]] : undefined,
+    };
+
+    const oaiSettings = {
+      preset_settings_openai: rawEmojiName,
+      temp_openai: 1.0,
+      openai_max_context: 128000,
+      openai_max_tokens: 4096,
+      prompts: [{ identifier: 'p1', name: '条目一', role: 'system', content: 'old' }],
+      prompt_order: [
+        { character_id: 100001, order: [{ identifier: 'p1', enabled: true }] },
+        { character_id: 100001, order: [{ identifier: 'p1', enabled: true }] },
+      ],
+      extensions: { customTag: 'keep-me' },
+    };
+
+    const ctx = {
+      extensionSettings: {},
+      chatCompletionSettings: oaiSettings,
+      getPresetManager: () => pm,
+      getRequestHeaders: () => ({ 'Content-Type': 'application/json' }),
+      saveSettingsDebounced() {},
+      characters: [{ name: 'Alice', avatar: 'alice.png' }],
+      characterId: 0,
+      groupId: null,
+    };
+
+    // 重复 character_id:100001 槽位同步测试
+    const toggledVal = togglePromptEntryEnabled(oaiSettings, 'p1');
+    assert.equal(toggledVal, false);
+    assert.equal(oaiSettings.prompt_order[0].order[0].enabled, false);
+    assert.equal(oaiSettings.prompt_order[1].order[0].enabled, false, '重复 100001 槽位应一并同步');
+
+    // 直接保存 NFC 名称，应命中 NFD 键原位更新 openai_settings[1] 且不新增重复项
+    const nfcRes = await saveHostPreset(
+      cleanNfcName,
+      { ...preset1, prompt_order: [{ character_id: 100001, order: [{ identifier: 'p2', enabled: true }] }] },
+      { getContext: () => ctx, fetchImpl: mockFetch, doc },
+    );
+    assert.equal(nfcRes.ok, true);
+    assert.equal(savedRequests[0].name, rawNfdName, '保存 NFD 预设时必须传回宿主原始键名，防磁盘冒出重复文件');
+    assert.equal(openai_settings.length, 2, '不得向 openai_settings 追加重复条目');
+    assert.equal(openai_settings[1].prompt_order[0].order[0].enabled, true, 'openai_settings[1] 内存必须原位更新');
+
+    // 3) 预设馆顶部可点击「保存」按钮：点一下立即落盘并原位刷新 openai_settings[0]
+    const { createPresetDock } = await import('../src/modules/preset-dock.js');
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+    store.update({ shellEnabled: true });
+
+    const dock = createPresetDock({ getContext: () => ctx, store });
+    dock.open();
+
+    const dockNode = doc.getElementById('stm-preset-dock');
+    const saveBtn = dockNode?.querySelector('.stm-preset-save-btn');
+    assert.ok(saveBtn, '预设馆顶栏右侧应渲染可点击的手动保存按钮 .stm-preset-save-btn');
+    assert.equal(String(saveBtn.tagName).toUpperCase(), 'BUTTON', '保存入口必须是真实 <button> 元素');
+
+    // 在界面里把 p1 切回 true 后立刻点手动保存按钮（不等防抖定时器）
+    const promptToggle = dockNode.querySelector('.stm-prompt-toggle');
+    assert.ok(promptToggle, '应渲染条目开关');
+    promptToggle.click();
+    assert.equal(oaiSettings.prompt_order[0].order[0].enabled, true);
+
+    savedRequests.length = 0;
+    saveBtn.click();
+    await new Promise(r => setTimeout(r, 30));
+
+    assert.equal(savedRequests.length, 1, '点击手动保存按钮应立即发出 1 次 /api/presets/save 请求');
+    assert.equal(savedRequests[0].name, rawEmojiName, '手动保存带前后空白与 Emoji 的预设名必须精准覆写原文件');
+    assert.equal(
+      openai_settings[0].prompt_order[0].order[0].enabled,
+      true,
+      '手动保存后宿主 openai_settings[0] 内存副本必须同步为最新开关状态',
+    );
+    assert.equal(openai_settings.length, 2, '原位同步不得导致 openai_settings 数组膨胀');
+
+    // 已保存状态下再次主动点击保存按钮，依然可执行一次显式落盘给玩家确定反馈
+    saveBtn.click();
+    await new Promise(r => setTimeout(r, 30));
+    assert.equal(savedRequests.length, 2, '空闲/已保存状态下再次点击保存按钮也应立即落盘');
+
+    dock.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.fetch = prevFetch;
   }
 });

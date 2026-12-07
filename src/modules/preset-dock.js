@@ -7,16 +7,16 @@
  * 4. 核心参数调节（上下文快捷档位自动解锁高上限 / 最大回复 / 温度）+ 提示词条目开关、上下微调与内联编辑，350ms 防抖自动落盘。
  */
 
-import { saveExportBlob } from '../core/file-saver.js?v=0.9.66';
-import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.66';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.66';
+import { saveExportBlob } from '../core/file-saver.js?v=0.9.67';
+import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.67';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.67';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,
   openNativeDrawer,
   toastMessage,
-} from '../shell/host-actions.js?v=0.9.66';
-import { createPresetAssistantPanel } from './preset-assistant.js?v=0.9.66';
+} from '../shell/host-actions.js?v=0.9.67';
+import { createPresetAssistantPanel } from './preset-assistant.js?v=0.9.67';
 import {
   CONTEXT_QUICK_TIERS,
   MAX_TOKENS_QUICK_TIERS,
@@ -72,7 +72,7 @@ import {
   togglePromptEntryEnabled,
   toggleTtPresetGroupFavorite,
   updatePromptEntryFields,
-} from './preset-backend.js?v=0.9.66';
+} from './preset-backend.js?v=0.9.67';
 import {
   applyDiffItemToCurrent,
   computeLineDiff,
@@ -80,7 +80,7 @@ import {
   parseLocalPresetJsonForStitch,
   readPresetEntriesForStitch,
   stitchPromptEntriesIntoCurrent,
-} from './preset-stitch.js?v=0.9.66';
+} from './preset-stitch.js?v=0.9.67';
 
 const AUTO_SAVE_DEBOUNCE_MS = 350;
 
@@ -185,7 +185,8 @@ export function createPresetDock({
   let stitchUndoBusy = false;
 
   // 防白改 & 防跨预设串写自动持久化状态机（绑定修改时刻的目标预设名与快照）
-  let saveState = { tone: 'idle', text: '自动保存' };
+  let saveState = { tone: 'idle', text: '保存' };
+  let manualSaveBusy = false;
   let lastRenderedActivePreset = '';
   let lastRenderedSignature = '';
   let pointerInsideDown = false;
@@ -300,9 +301,30 @@ export function createPresetDock({
   function updateSaveBadgeVisual() {
     const badge = liveRefs.saveBadgeEl;
     if (!badge) return;
-    badge.className = `stm-preset-save-badge is-${saveState.tone}`;
-    badge.textContent = saveState.text;
-    badge.title = saveState.text;
+    const isBtn = String(badge.tagName || '').toUpperCase() === 'BUTTON';
+    badge.className = isBtn
+      ? `stm-preset-save-badge stm-preset-save-btn is-${saveState.tone}`
+      : `stm-preset-save-badge is-${saveState.tone}`;
+    if (isBtn) {
+      badge.disabled = manualSaveBusy;
+    }
+    const labelText = saveState.text || '保存';
+    const hintText = isBtn
+      ? `${labelText} · 修改会自动保存，点击可立即手动保存当前预设`
+      : labelText;
+    badge.title = hintText;
+    badge.setAttribute?.('aria-label', hintText);
+    const doc = globalThis.document;
+    if (isBtn && doc && typeof badge.append === 'function') {
+      const iconName = saveState.tone === 'ok' ? 'check' : 'save';
+      badge.textContent = '';
+      badge.append(
+        createIconNode(doc, iconName, 'stm-inline-svg'),
+        el('span', 'stm-preset-save-label', labelText),
+      );
+    } else {
+      badge.textContent = labelText;
+    }
   }
 
   function setSaveState(tone, text) {
@@ -313,11 +335,12 @@ export function createPresetDock({
   const autoSaver = createPresetAutoSaver({
     debounceMs: AUTO_SAVE_DEBOUNCE_MS,
     captureSnapshot: () => captureCurrentPresetSnapshot({ getContext }),
-    persistSnapshot: async (targetPresetName, snapshotPayload) => {
+    persistSnapshot: async (targetPresetName, snapshotPayload, meta = {}) => {
       internalBusy = true;
       try {
         return await saveHostPreset(targetPresetName, snapshotPayload, {
           getContext,
+          rawPresetName: meta?.rawPresetName || '',
           updateDropdown: false,
           selectSaved: false,
         });
@@ -334,6 +357,42 @@ export function createPresetDock({
       setSaveState(next.tone, next.text);
     },
   });
+
+  async function manualSaveCurrentPreset() {
+    if (manualSaveBusy) return false;
+    const hostState = getHostPresetState({ getContext });
+    if (hostState.isGuiPreset || !hostState.activePreset) {
+      setSaveState('warn', '仅内存（点另存建档）');
+      toastMessage('默认预设无法直接覆写，请点左侧「另存副本」保存为独立预设', 'info');
+      return false;
+    }
+    manualSaveBusy = true;
+    updateSaveBadgeVisual();
+    try {
+      flushTypingSync({ immediateRender: false });
+      const snap = captureCurrentPresetSnapshot({ getContext });
+      if (!snap || snap.isGuiPreset || !snap.presetName) {
+        setSaveState('warn', '仅内存（点另存建档）');
+        return false;
+      }
+      autoSaver.schedule(snap);
+      const ok = await autoSaver.flush();
+      if (ok) {
+        setSaveState('ok', '已保存');
+        toastMessage(`已保存预设「${snap.presetName}」`, 'success');
+      } else {
+        toastMessage('预设保存失败，请检查酒馆后端连接', 'warning');
+      }
+      return ok;
+    } catch (err) {
+      setSaveState('err', '预设保存失败，请检查后端连接');
+      toastMessage(err?.message || '预设保存失败，请检查后端连接', 'error');
+      return false;
+    } finally {
+      manualSaveBusy = false;
+      updateSaveBadgeVisual();
+    }
+  }
 
   function scheduleAutoPersist() {
     autoSaver.schedule();
@@ -2113,8 +2172,9 @@ export function createPresetDock({
       toggleBtn.append(el('span', 'stm-prompt-toggle-knob'));
       toggleBtn.addEventListener('click', evt => {
         evt.stopPropagation();
-        togglePromptEntryEnabled(oai, entry.identifier);
-        const nowEnabled = !entry.enabled;
+        const toggled = togglePromptEntryEnabled(oai, entry.identifier);
+        if (toggled === null) return;
+        const nowEnabled = toggled;
         entry.enabled = nowEnabled;
         void syncHostPromptManagerAndSettings({
           getContext,
@@ -3887,9 +3947,13 @@ export function createPresetDock({
     rightSaveStatus.append(
       el('span', `stm-status-dot ${hostState.isGuiPreset ? 'is-warn' : 'is-ok'}`),
     );
-    const saveBadge = el('span', `stm-preset-save-badge is-${saveState.tone}`, saveState.text);
-    saveBadge.title = saveState.text;
+    const saveBadge = el('button', `stm-preset-save-badge stm-preset-save-btn is-${saveState.tone}`);
+    saveBadge.type = 'button';
+    saveBadge.addEventListener('click', () => {
+      void manualSaveCurrentPreset();
+    });
     liveRefs.saveBadgeEl = saveBadge;
+    updateSaveBadgeVisual();
     rightSaveStatus.append(saveBadge);
 
     topHead.append(fileActions, rightSaveStatus);
@@ -4798,7 +4862,7 @@ export function createPresetDock({
     if (!autoSaver.hasPending()) {
       saveState = hostState.isGuiPreset
         ? { tone: 'warn', text: '仅内存（点另存建档）' }
-        : { tone: 'idle', text: '自动保存' };
+        : { tone: 'idle', text: '保存' };
     }
 
     if (dockEl) {
@@ -4877,6 +4941,7 @@ export function createPresetDock({
 
     if (
       (internalBusy ||
+        manualSaveBusy ||
         Boolean(typingSyncTimer) ||
         autoSaver.hasPending() ||
         autoSaver.isSaving() ||
@@ -4965,6 +5030,7 @@ export function createPresetDock({
     markTokensStale,
     handlePromptTokensReady,
     flushPendingSave: flushPendingPersistIfAny,
+    saveNow: manualSaveCurrentPreset,
     destroy,
   };
 }

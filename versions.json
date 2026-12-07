@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "0.9.66",
+  "latest": "0.9.67",
   "releases": [
     {
-      "version": "0.9.66",
+      "version": "0.9.67",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "1）修复角色绑定预设在切看其他预设时被强制弹回的问题：当你在聊天内导入或临时切换到带内嵌正则/酒馆助手脚本的预设时，酒馆重载当前聊天触发的同角色 CHAT_CHANGED 不再误判为切卡，既不会强制切回旧绑定预设，也不会把正在查看的预设馆面板关闭；真正切到另一张卡或回书架重进时仍正常套用对应绑定预设；2）加固预设保存与宿主内存同步：落盘时精准保留带 Emoji、前后空白或 iOS Unicode NFD 差异的原始预设键名，原位更新宿主 openai_settings 内存副本并同步多槽位 prompt_order，避免显示「已保存」后条目开关仍被脚本或切预设冲回旧状态；3）预设馆右上角升级为可点击的手动「保存 / 已保存」按钮：继续保留修改后自动保存，同时随时点击可立即强制落盘并弹出保存成功提示。"
+    },
+    {
+      "version": "0.9.66",
+      "branch": "release-0.9.66",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "1）适配新版 ST-iPhonie（小手机）等「外层紧凑 fixed 容器设 pointer-events:none + 内层相对定位按钮承接点击」型悬浮球：支持自动识别、拖拽/点选收纳进伴侣悬浮球与一键唤起小手机（名称自动展示为「小手机」），兼容贴边折叠态与正常态；2）修复原版顶栏避让高度测量在「低字号缩放（如 font_scale:0.76 时顶栏仅 26~27px 触发旧 28px 下限过滤）+ 透明超高装饰顶栏（如漫画蕾丝系 #top-bar height:100px + background:none）」叠加下，下拉抽屉与内容区卡在 100px 导致顶栏下方空出一大块的问题；同时将 #top-settings-holder 纳入尺寸监听，切换美化实时贴齐零留白。"

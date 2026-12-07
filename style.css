@@ -6412,6 +6412,45 @@ body.stm-shell-active.stm-pure-reading .stm-preset-dock {
   background: rgba(240, 113, 120, 0.08);
 }
 
+button.stm-preset-save-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--stm-surface-soft);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  padding: 3px 8px;
+  transition: background-color 140ms ease, border-color 140ms ease, transform 120ms ease, opacity 140ms ease;
+}
+
+button.stm-preset-save-btn .stm-inline-svg {
+  width: 11.5px;
+  height: 11.5px;
+  flex: 0 0 auto;
+}
+
+button.stm-preset-save-btn .stm-preset-save-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+button.stm-preset-save-btn:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+button.stm-preset-save-btn:active:not(:disabled) {
+  transform: translateY(0.5px);
+}
+
+button.stm-preset-save-btn:disabled {
+  opacity: 0.68;
+  cursor: default;
+}
+
 .stm-preset-rename-bar {
   display: flex;
   align-items: center;
@@ -8123,6 +8162,11 @@ body.stm-shell-active.stm-pure-reading .stm-preset-dock {
     max-width: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+
+  .stm-preset-topbar-compact button.stm-preset-save-btn {
+    padding: 2px 7px;
+    gap: 3px;
   }
 }
 
