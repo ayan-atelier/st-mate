@@ -19,12 +19,20 @@ export const NATIVE_TOPBAR_DRAWER_ITEMS = Object.freeze([
   { id: 'user-settings-button', label: '界面主题', icon: 'settings' },
   { id: 'backgrounds-button', label: '背景图', icon: 'image' },
   { id: 'stm-native-reader-button', label: '排版与背景', icon: 'palette' },
+  { id: 'stm-native-games-button', label: '小游戏', icon: 'gamepad', defaultVisible: false },
   { id: 'extensions-settings-button', label: '扩展管理', icon: 'grid' },
   { id: 'persona-management-button', label: '人设管理', icon: 'user' },
   { id: 'rightNavHolder', label: '角色管理', icon: 'idcard' },
 ]);
-const NATIVE_TOPBAR_DRAWER_ID_SET = new Set(NATIVE_TOPBAR_DRAWER_ITEMS.map(item => item.id));
+const NATIVE_TOPBAR_DRAWER_ID_SET = new Set(
+  NATIVE_TOPBAR_DRAWER_ITEMS.filter(item => item.defaultVisible !== false).map(item => item.id),
+);
+export const NATIVE_TOPBAR_OPTIONAL_IDS = Object.freeze(
+  NATIVE_TOPBAR_DRAWER_ITEMS.filter(item => item.defaultVisible === false).map(item => item.id),
+);
+const NATIVE_TOPBAR_OPTIONAL_ID_SET = new Set(NATIVE_TOPBAR_OPTIONAL_IDS);
 export const RP_TOPBAR_ICON_ITEMS = Object.freeze([
+  { id: 'games', label: '小游戏', icon: 'gamepad', defaultVisible: false },
   { id: 'api', label: 'API 连接', icon: 'plug', defaultVisible: true },
   { id: 'persona', label: '人设管理', icon: 'user', defaultVisible: true },
   { id: 'reader', label: '排版与背景', icon: 'typography', defaultVisible: true },
@@ -131,7 +139,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   topbarMode: 'native',
   welcomeGuideDismissed: false,
   nativeTopbarHiddenIcons: Object.freeze([]), // 默认全部显示（含原生背景图图标），玩家可在原版顶栏下方按需勾选隐藏
-  rpTopbarRightIcons: DEFAULT_RP_TOPBAR_RIGHT_ICONS, // 伴侣顶栏右侧自选图标（默认保持 API / 人设 / 排版 3 项 + 最右侧固定设置中心；可按需勾选「扩展管理 / 界面主题 / 推理与格式」1 步直达）
+  nativeTopbarExtraIcons: Object.freeze([]), // 原版顶栏默认关闭、按需勾选开启的可选图标（如「小游戏」）
+  rpTopbarRightIcons: DEFAULT_RP_TOPBAR_RIGHT_ICONS, // 伴侣顶栏右侧自选图标（默认保持 API / 人设 / 排版 3 项 + 最右侧固定设置中心；可按需勾选「小游戏 / 扩展管理 / 界面主题 / 推理与格式」1 步直达）
   hideHomeComposer: true, // 默认开启：在角色书架首页隐藏酒馆原生底部输入栏，关闭即可在首页使用底部魔法棒与快捷指令
   chatImageButton: true,
   composerAutoExpand: true, // 默认开启：平时保持单行瘦身底栏，点进打字或框内有草稿时自动展开为上排满宽输入框 + 下排图标行
@@ -715,6 +724,16 @@ export function normalizeSettings(raw = {}) {
       ]
     : [];
 
+  const nativeTopbarExtraIcons = Array.isArray(src.nativeTopbarExtraIcons)
+    ? [
+        ...new Set(
+          src.nativeTopbarExtraIcons
+            .filter(id => typeof id === 'string' && NATIVE_TOPBAR_OPTIONAL_ID_SET.has(id.trim()))
+            .map(id => id.trim()),
+        ),
+      ]
+    : [];
+
   const rpTopbarRightIcons = Array.isArray(src.rpTopbarRightIcons)
     ? [
         ...new Set(
@@ -781,6 +800,7 @@ export function normalizeSettings(raw = {}) {
         : pickEnum(src.topbarMode, TOPBAR_MODES, DEFAULT_SETTINGS.topbarMode),
     welcomeGuideDismissed,
     nativeTopbarHiddenIcons,
+    nativeTopbarExtraIcons,
     rpTopbarRightIcons,
     hideHomeComposer: pickBool(src.hideHomeComposer, DEFAULT_SETTINGS.hideHomeComposer),
     chatImageButton: pickBool(src.chatImageButton, DEFAULT_SETTINGS.chatImageButton),

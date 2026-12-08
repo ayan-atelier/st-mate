@@ -49,6 +49,7 @@ export const INTERACTIVE_ANCESTOR_SELECTOR = [
   '.stm-pure-aa-pill',
   '.stm-float-capsule',
   '.stm-float-popover',
+  '.stm-games-float',
   '.stm-floor-bar',
   '.stm-floor-edit-bar',
   '.stm-floor-menu',

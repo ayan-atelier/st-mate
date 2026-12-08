@@ -16,27 +16,27 @@ import {
   isMoonNoteThemeName,
   listSavedMoonNoteThemes,
   removeSavedMoonNoteThemes,
-} from '../core/companion-kit.js?v=0.9.76';
-import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.76';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.76';
+} from '../core/companion-kit.js?v=0.9.77';
+import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.77';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.77';
 import {
   DEFAULT_RP_TOPBAR_RIGHT_ICONS,
   NATIVE_TOPBAR_DRAWER_ITEMS,
   RP_TOPBAR_ICON_ITEMS,
-} from '../core/schema.js?v=0.9.76';
+} from '../core/schema.js?v=0.9.77';
 import {
   batchCheckExtensionUpdates,
   batchDeleteExtensions,
   batchSetExtensionsEnabled,
   batchUpdateExtensions,
   discoverThirdPartyExtensions,
-} from '../core/extension-batch-manager.js?v=0.9.76';
-import { createVersionManager } from '../core/version-manager.js?v=0.9.76';
-import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.76';
-import { discoverOptionsMenuEntries } from './atmosphere.js?v=0.9.76';
-import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.76';
-import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.76';
-import { discoverExternalTopbarDrawers } from './topbar.js?v=0.9.76';
+} from '../core/extension-batch-manager.js?v=0.9.77';
+import { createVersionManager } from '../core/version-manager.js?v=0.9.77';
+import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.77';
+import { discoverOptionsMenuEntries } from './atmosphere.js?v=0.9.77';
+import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.77';
+import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.77';
+import { discoverExternalTopbarDrawers } from './topbar.js?v=0.9.77';
 
 const TABS = Object.freeze([
   { id: 'modules', icon: 'spark', label: '扩展功能' },
@@ -534,8 +534,13 @@ export function createSettingsDialog({
       const hiddenSet = new Set(
         Array.isArray(current.nativeTopbarHiddenIcons) ? current.nativeTopbarHiddenIcons : [],
       );
+      const extraSet = new Set(
+        Array.isArray(current.nativeTopbarExtraIcons) ? current.nativeTopbarExtraIcons : [],
+      );
+      const isNativeItemVisible = spec =>
+        spec.defaultVisible === false ? extraSet.has(spec.id) : !hiddenSet.has(spec.id);
       const totalIcons = NATIVE_TOPBAR_DRAWER_ITEMS.length;
-      const shownCount = Math.max(0, totalIcons - hiddenSet.size);
+      const shownCount = NATIVE_TOPBAR_DRAWER_ITEMS.filter(isNativeItemVisible).length;
 
       const foldWrap = el(
         'div',
@@ -574,12 +579,12 @@ export function createSettingsDialog({
           el(
             'div',
             'stm-native-bar-fold-hint',
-            '默认保留全部 10 个顶栏图标；若部分美化未适配「排版与背景」调色盘，取消勾选隐藏后仍可从底栏「魔法棒 → 排版与背景」随时打开。',
+            '默认保留 10 个常用顶栏图标，「小游戏」默认不勾选可按需开启；若部分美化未适配「排版与背景」调色盘，取消勾选隐藏后仍可从底栏「魔法棒 → 排版与背景」随时打开。',
           ),
         );
         const iconGrid = el('div', 'stm-native-icon-grid');
         for (const itemSpec of NATIVE_TOPBAR_DRAWER_ITEMS) {
-          const isVisible = !hiddenSet.has(itemSpec.id);
+          const isVisible = isNativeItemVisible(itemSpec);
           const pillBtn = el(
             'button',
             `stm-native-icon-pill${isVisible ? ' is-on' : ' is-off'}`,
@@ -600,6 +605,20 @@ export function createSettingsDialog({
           );
           pillBtn.addEventListener('click', () => {
             if (!current.shellEnabled) return;
+            if (itemSpec.defaultVisible === false) {
+              const nextExtra = new Set(
+                Array.isArray(store.get().nativeTopbarExtraIcons)
+                  ? store.get().nativeTopbarExtraIcons
+                  : [],
+              );
+              if (nextExtra.has(itemSpec.id)) {
+                nextExtra.delete(itemSpec.id);
+              } else {
+                nextExtra.add(itemSpec.id);
+              }
+              updateStoreFromDialog({ nativeTopbarExtraIcons: [...nextExtra] });
+              return;
+            }
             const nextHidden = new Set(
               Array.isArray(store.get().nativeTopbarHiddenIcons)
                 ? store.get().nativeTopbarHiddenIcons
@@ -672,7 +691,7 @@ export function createSettingsDialog({
           el(
             'div',
             'stm-native-bar-fold-hint',
-            '最右侧「设置中心」始终保留；按需勾选「扩展管理」「界面主题」或「推理与格式」即可在伴侣顶栏 1 步直达，手机窄屏也可取消不常用的图标保持清爽。',
+            '最右侧「设置中心」始终保留；按需勾选「小游戏」「扩展管理」「界面主题」或「推理与格式」即可在伴侣顶栏 1 步直达，手机窄屏也可取消不常用的图标保持清爽。',
           ),
         );
         const iconGrid = el('div', 'stm-native-icon-grid');

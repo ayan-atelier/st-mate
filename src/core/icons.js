@@ -166,6 +166,11 @@ const PATHS = Object.freeze({
     '<line x1="9" y1="6.5" x2="20" y2="6.5"/><line x1="9" y1="12" x2="20" y2="12"/>' +
     '<line x1="9" y1="17.5" x2="20" y2="17.5"/><circle cx="5" cy="6.5" r="1"/>' +
     '<circle cx="5" cy="12" r="1"/><circle cx="5" cy="17.5" r="1"/>',
+  gamepad:
+    '<rect x="3" y="7" width="18" height="10" rx="4.5"/>' +
+    '<line x1="7.2" y1="12" x2="10.8" y2="12"/><line x1="9" y1="10.2" x2="9" y2="13.8"/>' +
+    '<circle cx="15" cy="10.8" r="0.9"/><circle cx="17" cy="13.2" r="0.9"/>',
+  minus: '<line x1="6" y1="12" x2="18" y2="12"/>',
 });
 
 export const ICON_NAMES = Object.freeze(Object.keys(PATHS));

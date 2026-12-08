@@ -6,17 +6,17 @@
  * - 性能铁律：窄屏（<= 1000px）跳过 #sheld 几何观察器，桌面宽屏采用 rAF 合批读取，杜绝强制同步回流。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.76';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.77';
 import {
   isQuietRoomActive,
   isQuietRoomSidebarOpen,
   toggleQuietRoomSidebar,
-} from '../core/compat-bridges.js?v=0.9.76';
-import { svgMarkup } from '../core/icons.js?v=0.9.76';
+} from '../core/compat-bridges.js?v=0.9.77';
+import { svgMarkup } from '../core/icons.js?v=0.9.77';
 import {
   DEFAULT_RP_TOPBAR_RIGHT_ICONS,
   NATIVE_TOPBAR_DRAWER_ITEMS,
-} from '../core/schema.js?v=0.9.76';
+} from '../core/schema.js?v=0.9.77';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,
@@ -25,7 +25,7 @@ import {
   openNativeDrawer,
   returnToHomeScreen,
   toastMessage,
-} from './host-actions.js?v=0.9.76';
+} from './host-actions.js?v=0.9.77';
 
 const PRESET_WATCH_IDS = new Set([
   'main_api',
@@ -45,6 +45,7 @@ const SETTINGS_LAUNCHED_DRAWER_IDS = new Set([
 const BUILTIN_TOPBAR_DRAWER_IDS = new Set([
   ...NATIVE_TOPBAR_DRAWER_ITEMS.map(item => item.id),
   'stm-native-reader-button',
+  'stm-native-games-button',
 ]);
 
 const KNOWN_EXTERNAL_TOPBAR_DRAWERS = Object.freeze({
@@ -121,6 +122,8 @@ export function createTopbar({
   isApiDockOpen,
   onToggleReaderDock,
   isReaderDockOpen,
+  onToggleGamesFloat,
+  isGamesFloatOpen,
   onNativeDrawerOpened,
   onNativeDrawerStateChange,
   onExitPureReading,
@@ -133,6 +136,7 @@ export function createTopbar({
   let presetBtn = null;
   let presetTextSpan = null;
   let btnQuietSide = null;
+  let btnGames = null;
   let btnApi = null;
   let btnPersona = null;
   let btnReader = null;
@@ -645,6 +649,91 @@ export function createTopbar({
     return drawer;
   }
 
+  function ensureNativeGamesButton(doc, current) {
+    if (!doc) return null;
+    const holder = doc.getElementById?.('top-settings-holder');
+    const existing = doc.getElementById?.('stm-native-games-button');
+    const extraSet = new Set(
+      Array.isArray(current?.nativeTopbarExtraIcons) ? current.nativeTopbarExtraIcons : [],
+    );
+    const shouldMount = Boolean(
+      current?.shellEnabled &&
+        current?.topbarMode === 'native' &&
+        extraSet.has('stm-native-games-button') &&
+        holder,
+    );
+
+    if (!shouldMount) {
+      existing?.remove?.();
+      return null;
+    }
+
+    let drawer = existing;
+    if (!drawer) {
+      drawer = doc.createElement('div');
+      drawer.id = 'stm-native-games-button';
+      drawer.className = 'drawer stm-native-games-drawer';
+
+      const toggle = doc.createElement('div');
+      toggle.className = 'drawer-toggle stm-native-games-toggle';
+      toggle.setAttribute('role', 'button');
+      toggle.setAttribute('tabindex', '0');
+      toggle.title = '候场小游戏';
+      toggle.setAttribute('aria-label', '候场小游戏');
+
+      const icon = doc.createElement('div');
+      icon.className = 'drawer-icon fa-solid fa-gamepad fa-fw closedIcon interactable stm-native-games-icon';
+      icon.title = '候场小游戏';
+
+      toggle.addEventListener('keydown', evt => {
+        if (evt.key === 'Enter' || evt.key === ' ') {
+          evt.preventDefault?.();
+          toggle.click?.();
+        }
+      });
+
+      toggle.append(icon);
+      drawer.append(toggle);
+    }
+
+    const isAlreadyRightBefore = (parent, node, ref) => {
+      if (node.parentNode !== parent) return false;
+      if (ref && node.nextSibling === ref) return true;
+      const kids = parent.children;
+      if (kids && typeof kids.length === 'number') {
+        for (let i = 0; i < kids.length; i += 1) {
+          if (kids[i] === node) {
+            return ref ? kids[i + 1] === ref : i === kids.length - 1;
+          }
+        }
+      }
+      return false;
+    };
+
+    const extBtn = doc.getElementById?.('extensions-settings-button');
+    const readerBtn = doc.getElementById?.('stm-native-reader-button');
+    const bgBtn = doc.getElementById?.('backgrounds-button');
+    if (extBtn && extBtn.parentNode === holder) {
+      if (!isAlreadyRightBefore(holder, drawer, extBtn)) {
+        holder.insertBefore(drawer, extBtn);
+      }
+    } else if (readerBtn && readerBtn.parentNode === holder) {
+      const targetRef = readerBtn.nextSibling || null;
+      if (!isAlreadyRightBefore(holder, drawer, targetRef)) {
+        holder.insertBefore(drawer, targetRef);
+      }
+    } else if (bgBtn && bgBtn.parentNode === holder) {
+      const targetRef = bgBtn.nextSibling || null;
+      if (!isAlreadyRightBefore(holder, drawer, targetRef)) {
+        holder.insertBefore(drawer, targetRef);
+      }
+    } else if (drawer.parentNode !== holder) {
+      holder.append(drawer);
+    }
+
+    return drawer;
+  }
+
   function syncNativeTopbarHiddenDrawers(doc, current) {
     if (!doc) return;
     const isNativeBar = Boolean(current?.shellEnabled && current?.topbarMode === 'native');
@@ -653,8 +742,19 @@ export function createTopbar({
         ? current.nativeTopbarHiddenIcons
         : [],
     );
+    const extraSet = new Set(
+      isNativeBar && Array.isArray(current?.nativeTopbarExtraIcons)
+        ? current.nativeTopbarExtraIcons
+        : [],
+    );
     let visibleCount = 0;
     for (const item of NATIVE_TOPBAR_DRAWER_ITEMS) {
+      if (item.defaultVisible === false) {
+        if (isNativeBar && extraSet.has(item.id) && doc.getElementById?.(item.id)) {
+          visibleCount += 1;
+        }
+        continue;
+      }
       const drawerEl = doc.getElementById?.(item.id);
       if (!drawerEl) continue;
       if (hiddenSet.has(item.id)) {
@@ -672,9 +772,14 @@ export function createTopbar({
         doc.getElementById?.('stm-native-reader-button') &&
         !hiddenSet.has('stm-native-reader-button'),
     );
+    const gamesMountedAndVisible = Boolean(
+      isNativeBar &&
+        extraSet.has('stm-native-games-button') &&
+        doc.getElementById?.('stm-native-games-button'),
+    );
     doc.body?.classList?.toggle?.(
       'stm-native-topbar-10',
-      Boolean(readerMountedAndVisible && visibleCount >= 10),
+      Boolean((readerMountedAndVisible || gamesMountedAndVisible) && visibleCount >= 10),
     );
   }
 
@@ -703,6 +808,7 @@ export function createTopbar({
       ['ai-config-button', activeNativeMode && Boolean(current.modules?.presets && isPresetDockOpen?.())],
       ['sys-settings-button', activeNativeMode && Boolean(apiEnabled && isApiDockOpen?.())],
       ['stm-native-reader-button', activeNativeMode && Boolean(current.modules?.reader && isReaderDockOpen?.())],
+      ['stm-native-games-button', activeNativeMode && Boolean(isGamesFloatOpen?.())],
       [
         'WI-SP-button',
         activeNativeMode &&
@@ -726,7 +832,7 @@ export function createTopbar({
     for (const [drawerId, highlighted] of map) {
       const toggle = doc.getElementById?.(drawerId)?.querySelector?.('.drawer-toggle');
       toggle?.classList?.toggle?.('stm-native-icon-active', highlighted);
-      if (drawerId === 'stm-native-reader-button') {
+      if (drawerId === 'stm-native-reader-button' || drawerId === 'stm-native-games-button') {
         const icon = toggle?.querySelector?.('.drawer-icon');
         icon?.classList?.toggle?.('openIcon', highlighted);
         icon?.classList?.toggle?.('closedIcon', !highlighted);
@@ -791,6 +897,14 @@ export function createTopbar({
       } else {
         toastMessage('请先进入任意角色对话后再调整页面排版与背景', 'info');
       }
+      syncActiveDrawerHighlights();
+      return;
+    }
+
+    if (drawerId === 'stm-native-games-button' && typeof onToggleGamesFloat === 'function') {
+      consume();
+      closeAllNativeDrawers();
+      onToggleGamesFloat();
       syncActiveDrawerHighlights();
       return;
     }
@@ -940,6 +1054,13 @@ export function createTopbar({
     btnQuietSide.classList.add('stm-topbar-qr-side');
     btnQuietSide.hidden = true;
 
+    btnGames = makeIconBtn('gamepad', '候场小游戏', () => {
+      closeAllNativeDrawers();
+      onToggleGamesFloat?.();
+    });
+    btnGames.classList.add('stm-topbar-games-btn');
+    btnGames.hidden = true;
+
     btnApi = makeIconBtn('plug', 'API连接与模型配置', handleApiClick);
     btnApi.classList.add('stm-topbar-api-btn');
     btnPersona = makeIconBtn('user', '人设馆与用户设定', handlePersonaClick);
@@ -988,6 +1109,7 @@ export function createTopbar({
 
     right.append(
       btnQuietSide,
+      btnGames,
       btnApi,
       btnPersona,
       btnReader,
@@ -1213,6 +1335,7 @@ export function createTopbar({
       'is-active',
       Boolean(isPresetDockOpen?.()) || openIds.includes('ai-config-button'),
     );
+    btnGames?.classList.toggle('is-active', Boolean(isGamesFloatOpen?.()));
     btnApi?.classList.toggle(
       'is-active',
       Boolean(isApiDockOpen?.()) || openIds.includes('sys-settings-button'),
@@ -1253,6 +1376,7 @@ export function createTopbar({
       doc.body.classList.remove('stm-native-drawer-open', 'stm-native-topbar', 'stm-native-topbar-10');
       clearNativeBarOffset(doc);
       ensureNativeReaderButton(doc, current);
+      ensureNativeGamesButton(doc, current);
       syncNativeTopbarHiddenDrawers(doc, current);
       syncNativeFormatIconTitle(doc);
       syncNativeTopbarIconHighlights(doc, current);
@@ -1268,6 +1392,7 @@ export function createTopbar({
 
     syncPersonaTakeoverChrome(doc, Boolean(current.modules.persona));
     ensureNativeReaderButton(doc, current);
+    ensureNativeGamesButton(doc, current);
     syncNativeTopbarHiddenDrawers(doc, current);
     syncNativeFormatIconTitle(doc);
 
@@ -1292,6 +1417,9 @@ export function createTopbar({
         : DEFAULT_RP_TOPBAR_RIGHT_ICONS,
     );
     backBtn.hidden = !hasChat;
+    if (btnGames) {
+      btnGames.hidden = !visibleRpIcons.has('games');
+    }
     if (btnApi) {
       btnApi.hidden = !visibleRpIcons.has('api');
     }
@@ -1365,6 +1493,7 @@ export function createTopbar({
     extDrawerButtons.clear();
     lastExtDrawerSig = '';
     extDrawersWrap = null;
+    btnGames = null;
     btnBackgrounds = null;
     presetSelectObserver = null;
     bodyCompatObserver = null;
@@ -1380,6 +1509,7 @@ export function createTopbar({
     const doc = globalThis.document;
     clearNativeBarOffset(doc);
     ensureNativeReaderButton(doc, { shellEnabled: false });
+    ensureNativeGamesButton(doc, { shellEnabled: false });
     syncNativeTopbarHiddenDrawers(doc, { shellEnabled: false });
     syncNativeFormatIconTitle(doc);
     syncNativeTopbarIconHighlights(doc, { shellEnabled: false });

@@ -8744,7 +8744,7 @@ test('v0.8.8: 原版顶栏模式默认保留原生背景图图标，并支持在
 
     const openedFold = doc.querySelector('.stm-native-bar-fold');
     const pills = openedFold.querySelectorAll('.stm-native-icon-pill');
-    assert.equal(pills.length, 10, '展示全部 10 枚原版顶栏图标开关（含原生高级格式与独立 Aa）');
+    assert.equal(pills.length, 11, '展示全部 11 枚原版顶栏图标开关（含默认关闭的小游戏与原生高级格式/独立 Aa）');
     assert.equal(
       pills.find(p => p.dataset.drawerId === 'advanced-formatting-button')?.querySelector('.stm-native-icon-pill-label')?.textContent,
       '高级格式',
@@ -17080,13 +17080,13 @@ test('rp topbar right-side icon customization: 默认极简 3+1，支持按需�
     assert.ok(rpFold, '伴侣顶栏模式下应显示对称的「伴侣顶栏右侧图标设置」折叠条');
     const foldToggle = rpFold.querySelector('.stm-native-bar-fold-btn');
     assert.ok(
-      foldToggle.querySelector('.stm-native-bar-fold-title')?.textContent?.includes('3/7'),
-      '默认应提示已选 3/7',
+      foldToggle.querySelector('.stm-native-bar-fold-title')?.textContent?.includes('3/8'),
+      '默认应提示已选 3/8',
     );
     foldToggle.click();
 
     const pills = dialogEl.querySelector('.stm-rp-bar-fold').querySelectorAll('.stm-native-icon-pill');
-    assert.equal(pills.length, 7, '应展示 7 枚可自选图标胶囊');
+    assert.equal(pills.length, 8, '应展示 8 枚可自选图标胶囊');
     const extPill = pills.find(p => p.dataset.rpIconId === 'extensions');
     const formatPill = pills.find(p => p.dataset.rpIconId === 'format');
     const readerPill = pills.find(p => p.dataset.rpIconId === 'reader');
@@ -23134,6 +23134,209 @@ test('v0.9.76 extension-batch-manager & settings-dialog: 第三方扩展批量�
     dlg.destroy();
   } finally {
     globalThis.fetch = prevFetch;
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});
+
+test('games topbar & floating mini-games: 双顶栏默认不勾选、勾选后挂载在插头左侧/原版顶栏、轻量可拖浮窗与 4 款游戏逻辑完备', async () => {
+  // 1) Schema 默认全部不勾 + 归一化清洗非法项
+  assert.deepEqual(DEFAULT_SETTINGS.nativeTopbarExtraIcons, [], '原版顶栏可选图标默认空数组');
+  assert.equal(
+    DEFAULT_SETTINGS.rpTopbarRightIcons.includes('games'),
+    false,
+    '伴侣顶栏默认不勾选小游戏',
+  );
+  assert.equal(
+    RP_TOPBAR_ICON_ITEMS.some(item => item.id === 'games' && item.defaultVisible === false),
+    true,
+    'RP_TOPBAR_ICON_ITEMS 应包含默认关闭的「小游戏」项',
+  );
+  assert.deepEqual(
+    normalizeSettings({ nativeTopbarExtraIcons: ['stm-native-games-button', 'bad-id', 'stm-native-games-button'] })
+      .nativeTopbarExtraIcons,
+    ['stm-native-games-button'],
+  );
+  assert.ok(
+    INTERACTIVE_ANCESTOR_SELECTOR.includes('.stm-games-float'),
+    '轻触全屏纯享阅读必须放行 .stm-games-float 浮窗内交互',
+  );
+  assert.ok(ICON_NAMES.includes('gamepad') && ICON_NAMES.includes('minus'));
+
+  // 2) 纯游戏逻辑校验：2048、羊了个羊、五子棋
+  const miniMod = await import('../src/modules/mini-games.js');
+
+  const slideRes = miniMod.slideBoard2048(
+    [2, 2, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    'left',
+  );
+  assert.equal(slideRes.moved, true);
+  assert.deepEqual(slideRes.grid.slice(0, 4), [4, 4, 0, 0], '2048 单次左滑应正确合并且不连并两次');
+  assert.equal(slideRes.scoreDelta, 4);
+  assert.equal(miniMod.hasAvailableMove2048(slideRes.grid), true);
+  assert.equal(
+    miniMod.hasAvailableMove2048([2, 4, 2, 4, 4, 2, 4, 2, 2, 4, 2, 4, 4, 2, 4, 2]),
+    false,
+    '满格且无相邻相同数字时应判为无可用移动',
+  );
+
+  // 羊了个羊：关卡总数为 3 的倍数、层叠遮挡判定与 7 格槽自动三消
+  const lv1 = miniMod.generateSheepLevel(1, () => 0.35);
+  const lv3 = miniMod.generateSheepLevel(3, () => 0.42);
+  assert.equal(lv1.tiles.length % 3, 0, '第 1 关牌数必须是 3 的倍数');
+  assert.equal(lv3.tiles.length % 3, 0, '第 3 关牌数必须是 3 的倍数');
+  const tBottom = { id: 'b', gx: 2, gy: 2, layer: 0, type: 'fan', removed: false };
+  const tTop = { id: 't', gx: 3, gy: 2, layer: 1, type: 'tea', removed: false };
+  assert.equal(miniMod.isSheepTileExposed(tBottom, [tBottom, tTop]), false, '被上层交错压住的牌不可点');
+  assert.equal(miniMod.isSheepTileExposed(tTop, [tBottom, tTop]), true, '顶层牌可点');
+  let tray = [];
+  tray = miniMod.insertIntoSheepTray(tray, { id: '1', type: 'fan' }).tray;
+  tray = miniMod.insertIntoSheepTray(tray, { id: '2', type: 'tea' }).tray;
+  tray = miniMod.insertIntoSheepTray(tray, { id: '3', type: 'fan' }).tray;
+  assert.deepEqual(tray.map(t => t.type), ['fan', 'fan', 'tea'], '同花色入槽应自动聚拢相邻');
+  const clearedRes = miniMod.insertIntoSheepTray(tray, { id: '4', type: 'fan' });
+  assert.equal(clearedRes.clearedType, 'fan', '凑满 3 张同花色自动消除');
+  assert.deepEqual(clearedRes.tray.map(t => t.type), ['tea']);
+
+  // 五子棋：五连判定 + 必赢与必防落子
+  const gBoard = Array.from({ length: miniMod.GOMOKU_SIZE }, () =>
+    new Array(miniMod.GOMOKU_SIZE).fill(0),
+  );
+  for (let i = 0; i < 4; i += 1) gBoard[5][2 + i] = 1; // 黑棋四连 (5,2..5)
+  const blockMove = miniMod.pickGomokuAiMove(gBoard, 'normal', () => 0.5);
+  assert.ok(
+    (blockMove[0] === 5 && blockMove[1] === 1) || (blockMove[0] === 5 && blockMove[1] === 6),
+    '电脑必须堵截玩家四连冲五',
+  );
+  gBoard[5][6] = 1;
+  const winCheck = miniMod.checkGomokuWinner(gBoard, 5, 6);
+  assert.equal(winCheck?.winner, 1, '黑棋五连必须判胜');
+
+  // 3) 顶栏挂载 + 设置勾选 + 轻量可拖浮窗懒加载 & 生成状态联动
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const { doc } = createMiniDomHarness();
+  globalThis.document = doc;
+  globalThis.window = { innerWidth: 390, innerHeight: 844 };
+
+  try {
+    const { createTopbar } = await import('../src/shell/topbar.js');
+    const { createSettingsDialog } = await import('../src/shell/settings-dialog.js');
+    const { clampFloatPosition, createGamesFloat } = await import('../src/shell/games-float.js');
+
+    const clamped = clampFloatPosition(500, -20, 290, 360, { width: 390, height: 844, topPad: 50 });
+    assert.equal(clamped.left, 92, '横向拖拽坐标严守视口右边距防丢窗');
+    assert.equal(clamped.top, 50, '纵向拖拽坐标严守顶栏安全区');
+
+    const holder = doc.createElement('div');
+    holder.id = 'top-settings-holder';
+    const bgDrawer = doc.createElement('div');
+    bgDrawer.id = 'backgrounds-button';
+    bgDrawer.className = 'drawer';
+    const extDrawer = doc.createElement('div');
+    extDrawer.id = 'extensions-settings-button';
+    extDrawer.className = 'drawer';
+    holder.append(bgDrawer, extDrawer);
+    doc.body.append(holder);
+
+    const ctx = {
+      extensionSettings: {},
+      saveSettingsDebounced() {},
+      characterId: 0,
+      characters: [{ name: '测试卡', avatar: 't.png' }],
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+
+    let lazyLoadCalls = 0;
+    const gamesFloat = createGamesFloat({
+      root: { document: doc, window: globalThis.window },
+      store,
+      loadGamesModule: async () => {
+        lazyLoadCalls += 1;
+        return miniMod;
+      },
+    });
+    assert.equal(lazyLoadCalls, 0, '未点开浮窗前绝不懒加载小游戏引擎');
+    assert.equal(doc.getElementById('stm-games-float'), null, '未点开前零 DOM 注入');
+
+    const topbar = createTopbar({
+      getContext: () => ctx,
+      store,
+      moduleBridge: { getRegisteredHandle: () => null },
+      onToggleGamesFloat: () => gamesFloat.toggle(),
+      isGamesFloatOpen: () => gamesFloat.isOpen(),
+    });
+
+    // 原版顶栏默认不挂载 #stm-native-games-button
+    store.update({ topbarMode: 'native' });
+    topbar.refresh();
+    assert.equal(doc.getElementById('stm-native-games-button'), null, '原版顶栏默认不挂载小游戏图标');
+
+    // 设置中心勾选「小游戏」后挂载，取消勾选后移除
+    const dlg = createSettingsDialog({
+      getContext: () => ctx,
+      store,
+      moduleBridge: { getRegisteredHandle: () => null, syncModuleEnabled: async () => {} },
+    });
+    dlg.open('modules');
+    doc.querySelector('.stm-native-bar-fold-btn').click();
+    const nativeGamesPill = doc
+      .querySelector('.stm-native-bar-fold')
+      .querySelectorAll('.stm-native-icon-pill')
+      .find(p => p.dataset.drawerId === 'stm-native-games-button');
+    assert.ok(nativeGamesPill);
+    assert.equal(nativeGamesPill.getAttribute('aria-pressed'), 'false', '原版顶栏小游戏默认未勾选');
+    nativeGamesPill.click();
+    topbar.refresh();
+    assert.deepEqual(store.get().nativeTopbarExtraIcons, ['stm-native-games-button']);
+    assert.ok(doc.getElementById('stm-native-games-button'), '勾选后原版顶栏立刻挂载小游戏图标');
+
+    // 切至伴侣顶栏：默认隐藏，勾选后显示在插头左侧，点击打开轻量浮窗
+    store.update({ topbarMode: 'rp' });
+    topbar.refresh();
+    const btnGames = doc.querySelector('.stm-topbar-games-btn');
+    const btnApi = doc.querySelector('.stm-topbar-api-btn');
+    assert.ok(btnGames && btnApi);
+    assert.equal(btnGames.hidden, true, '伴侣顶栏默认隐藏小游戏图标');
+    const rightKids = btnGames.parentNode.children;
+    assert.ok(
+      rightKids.indexOf(btnGames) < rightKids.indexOf(btnApi),
+      '伴侣顶栏小游戏图标应位于 API 插头图标左侧',
+    );
+
+    store.update({ rpTopbarRightIcons: ['games', 'api', 'persona', 'reader'] });
+    topbar.refresh();
+    assert.equal(btnGames.hidden, false, '勾选后伴侣顶栏显示小游戏图标');
+
+    btnGames.click();
+    await new Promise(r => setTimeout(r, 15));
+    assert.equal(gamesFloat.isOpen(), true, '点击图标应展开轻量小游戏浮窗');
+    assert.equal(lazyLoadCalls, 1, '首次打开时才懒加载引擎');
+    const floatEl = doc.getElementById('stm-games-float');
+    assert.ok(floatEl && !floatEl.hidden);
+
+    // 切换 4 个页签 + 折叠成迷你胶囊 + AI 生成完成提示
+    await gamesFloat.activateTab('sheep');
+    assert.equal(gamesFloat.getActiveTab(), 'sheep');
+    await gamesFloat.activateTab('gomoku');
+    assert.equal(gamesFloat.getActiveTab(), 'gomoku');
+    await gamesFloat.activateTab('flappy');
+    assert.equal(gamesFloat.getActiveTab(), 'flappy');
+
+    gamesFloat.setGenerating(true);
+    assert.ok(floatEl.querySelector('.stm-gf-dot.is-busy'), '生成中显示琥珀色呼吸圆点');
+    gamesFloat.setGenerating(false);
+    assert.ok(floatEl.querySelector('.stm-gf-dot.is-done'), '生成完毕显示「回好啦」提示圆点');
+
+    gamesFloat.setMinimized(true);
+    assert.equal(gamesFloat.isMinimized(), true);
+    assert.equal(floatEl.classList.contains('is-minimized'), true);
+
+    gamesFloat.destroy();
+    assert.equal(doc.getElementById('stm-games-float'), null, '销毁后彻底清理浮窗 DOM');
+    topbar.destroy();
+    dlg.destroy();
+  } finally {
     globalThis.document = prevDoc;
     globalThis.window = prevWin;
   }
