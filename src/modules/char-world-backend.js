@@ -8,8 +8,8 @@
  * 5. 人话蓝绿灯切换、中英文逗号关键词解析、条目增删改搜与 300ms 锁死 `{ bookName, dataSnapshot }` 防串书自动落盘队列。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.74';
-import { saveExportBlob } from '../core/file-saver.js?v=0.9.74';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.75';
+import { saveExportBlob } from '../core/file-saver.js?v=0.9.75';
 import {
   captureCurrentPresetSnapshot,
   getEntityBindingKey,
@@ -19,7 +19,7 @@ import {
   saveHostPreset,
   syncHostPromptManagerAndSettings,
   togglePromptEntryEnabled,
-} from './preset-backend.js?v=0.9.74';
+} from './preset-backend.js?v=0.9.75';
 
 export const WORLD_INFO_AUTO_SAVE_MS = 300;
 export const CHAR_PROFILE_AUTO_SAVE_MS = 350;
@@ -2167,6 +2167,143 @@ export async function bindCharacterPrimaryWorldBook(
 }
 
 /**
+ * 为当前单人角色绑定或解绑「角色附加世界书」（原生 `world_info.charLore[].extraBooks` 多槽位）。
+ * 优先调用官方 `charSetAuxWorlds(fileName, nextBooks)`，并同步维护内存 `charLore` 与防抖落盘。
+ */
+export async function setCharacterExtraWorldBookEnabled(
+  bookName,
+  enabled,
+  {
+    getContext,
+    chid = null,
+    worldInfoModule = null,
+    doc = globalThis.document,
+  } = {},
+) {
+  const targetWorld = String(bookName || '').trim();
+  if (!targetWorld) {
+    throw new Error('未指定要操作的世界书名称');
+  }
+
+  const ctx = getContext?.();
+  const isGroup =
+    ctx?.groupId !== undefined && ctx?.groupId !== null && String(ctx.groupId).trim() !== '';
+  const resolvedChid =
+    chid !== null && chid !== undefined
+      ? chid
+      : !isGroup && hasActiveChatSelection(ctx)
+        ? ctx?.characterId
+        : null;
+  const char =
+    resolvedChid !== null && resolvedChid !== undefined ? ctx?.characters?.[resolvedChid] : null;
+  const rawAvatar = String(char?.avatar || '').trim();
+  const fileName = rawAvatar.replace(/\.[^/.]+$/, '');
+  if (!fileName) {
+    throw new Error('请先进入单人角色对话后再绑定或解绑角色附加世界书');
+  }
+
+  const nextFlag = Boolean(enabled);
+  const wiMod = worldInfoModule || cachedHostWorldInfoMod;
+  if (nextFlag) {
+    ensureWorldBookRegisteredInMemoryAndDom(targetWorld, { ctx, wiMod, doc });
+  }
+
+  const readExtraBooksFromLore = loreList => {
+    const out = [];
+    if (!Array.isArray(loreList)) return out;
+    for (const item of loreList) {
+      if (!item || typeof item.name !== 'string') continue;
+      if (item.name === fileName || (rawAvatar && item.name === rawAvatar)) {
+        for (const extra of Array.isArray(item.extraBooks) ? item.extraBooks : []) {
+          const clean = typeof extra === 'string' ? extra.trim() : '';
+          if (clean && !out.includes(clean)) out.push(clean);
+        }
+      }
+    }
+    return out;
+  };
+
+  const currentBooks = readExtraBooksFromLore(
+    Array.isArray(wiMod?.world_info?.charLore)
+      ? wiMod.world_info.charLore
+      : Array.isArray(ctx?.worldInfo?.charLore)
+        ? ctx.worldInfo.charLore
+        : [],
+  );
+
+  const nextBooks = nextFlag
+    ? currentBooks.includes(targetWorld)
+      ? [...currentBooks]
+      : [...currentBooks, targetWorld]
+    : currentBooks.filter(b => b !== targetWorld);
+
+  const syncCharLoreTarget = hostObj => {
+    if (!hostObj || typeof hostObj !== 'object') return;
+    const list = Array.isArray(hostObj.charLore) ? hostObj.charLore : [];
+    const filtered = list.filter(
+      item => !(item && (item.name === fileName || (rawAvatar && item.name === rawAvatar))),
+    );
+    if (nextBooks.length > 0) {
+      filtered.push({ name: fileName, extraBooks: [...nextBooks] });
+    }
+    hostObj.charLore = filtered;
+  };
+
+  let handledByNative = false;
+  if (typeof wiMod?.charSetAuxWorlds === 'function') {
+    try {
+      wiMod.charSetAuxWorlds(fileName, nextBooks);
+      handledByNative = true;
+    } catch {
+      handledByNative = false;
+    }
+  }
+
+  if (!handledByNative) {
+    if (wiMod?.world_info && typeof wiMod.world_info === 'object') {
+      syncCharLoreTarget(wiMod.world_info);
+    }
+    if (ctx?.worldInfo && typeof ctx.worldInfo === 'object' && ctx.worldInfo !== wiMod?.world_info) {
+      syncCharLoreTarget(ctx.worldInfo);
+    }
+    ctx?.saveSettingsDebounced?.();
+  } else if (
+    ctx?.worldInfo &&
+    typeof ctx.worldInfo === 'object' &&
+    ctx.worldInfo !== wiMod?.world_info
+  ) {
+    syncCharLoreTarget(ctx.worldInfo);
+  }
+
+  const hasPrimary = Boolean(String(char?.data?.extensions?.world || '').trim());
+  if (typeof wiMod?.setWorldInfoButtonClass === 'function') {
+    try {
+      wiMod.setWorldInfoButtonClass(resolvedChid, hasPrimary || nextBooks.length > 0);
+    } catch {
+      // ignore
+    }
+  }
+
+  const evtTypes = ctx?.eventTypes || ctx?.event_types;
+  if (evtTypes?.WORLDINFO_SETTINGS_UPDATED && typeof ctx?.eventSource?.emit === 'function') {
+    try {
+      await ctx.eventSource.emit(evtTypes.WORLDINFO_SETTINGS_UPDATED);
+    } catch {
+      // ignore
+    }
+  }
+
+  return {
+    ok: true,
+    bookName: targetWorld,
+    enabled: nextFlag,
+    extraBooks: nextBooks,
+    chid: resolvedChid,
+    fileName,
+  };
+}
+
+/**
  * 为当前聊天存档绑定或解绑「聊天世界书」（`chat_metadata.world_info`，每条存档原生单槽位）。
  * 同步写入宿主 `ctx.chatMetadata.world_info`、调用 `saveMetadata()` 落盘并通知宿主世界书更新事件。
  */
@@ -3548,6 +3685,60 @@ export function createWorldInfoBookEntry(
 }
 
 /**
+ * 一键复制单条世界书条目：
+ * - 深拷贝源条目的全部原生字段（关键词、次要词、触发模式、插入位置、深度、排序、递归保护与正文等）；
+ * - 分配全新唯一 UID，生成去重 ` · 副本` 标题；
+ * - 若源条目归属于伴侣内置条目分组，自动将副本归入同一分组。
+ */
+export function duplicateWorldInfoBookEntry(bookData, sourceUid) {
+  const hit = findRawEntryByUid(bookData, sourceUid);
+  if (!hit) {
+    return { ok: false, reason: 'not_found' };
+  }
+  if (!bookData.entries || typeof bookData.entries !== 'object') {
+    bookData.entries = {};
+  }
+
+  const rawComments = Object.values(bookData.entries)
+    .map(e => String(e?.comment || '').trim().toLowerCase())
+    .filter(Boolean);
+  const existingCommentsLower = new Set(rawComments);
+
+  const rawBaseName = String(hit.entry.comment || '').trim() || `条目 #${hit.entry.uid ?? sourceUid}`;
+  const cleanStem = rawBaseName.replace(/(?:\s*·\s*副本(?:\s+\d+)?)+$/u, '').trim() || rawBaseName;
+  let copyComment = `${cleanStem} · 副本`.slice(0, 240);
+  let seq = 2;
+  while (existingCommentsLower.has(copyComment.toLowerCase())) {
+    const suffix = ` · 副本 ${seq}`;
+    copyComment = `${cleanStem.slice(0, Math.max(1, 240 - suffix.length))}${suffix}`;
+    seq += 1;
+  }
+
+  const newUid = allocateFreeWorldEntryUid(bookData);
+  const cloned = structuredClone(hit.entry);
+  cloned.uid = newUid;
+  cloned.comment = copyComment;
+  bookData.entries[newUid] = cloned;
+
+  let inheritedGroupId = '';
+  const groupState = readWorldInfoEntryGroups(bookData);
+  if (groupState.source === 'stm') {
+    const srcGid = groupState.entries[String(hit.entry.uid ?? sourceUid)]?.groupId || '';
+    if (srcGid && groupState.groups.some(g => g.id === srcGid)) {
+      assignWorldInfoEntryToGroup(bookData, newUid, srcGid);
+      inheritedGroupId = srcGid;
+    }
+  }
+
+  return {
+    ok: true,
+    uid: newUid,
+    entry: cloned,
+    groupId: inheritedGroupId,
+  };
+}
+
+/**
  * 更新指定世界书条目的字段（标题、触发方式、中英文逗号触发词、插入位置、@D 深度与角色、权重顺序、正文）。
  */
 export function updateWorldInfoBookEntry(bookData, uid, patch = {}) {
@@ -4852,6 +5043,46 @@ export function assignWorldInfoEntryToGroup(bookData, uid, groupId) {
   return { ok: true, state: saved };
 }
 
+/**
+ * 批量将多条世界书条目归入指定伴侣分组，或移出至未分组（`groupId = ''`）。
+ */
+export function batchAssignWorldInfoEntriesToGroup(bookData, uids = [], groupId = '') {
+  if (!bookData || typeof bookData !== 'object') {
+    return { ok: false, reason: 'invalid_book', updatedCount: 0 };
+  }
+  const list = Array.isArray(uids)
+    ? [...new Set(uids.map(v => String(v ?? '').trim()).filter(Boolean))]
+    : [];
+  if (list.length === 0) {
+    return { ok: false, reason: 'empty_selection', updatedCount: 0 };
+  }
+  const state = readWorldInfoEntryGroups(bookData);
+  const cleanGid = String(groupId || '').trim();
+  if (cleanGid && !state.groups.some(g => g.id === cleanGid)) {
+    return { ok: false, reason: 'group_not_found', updatedCount: 0 };
+  }
+
+  let updatedCount = 0;
+  for (const uidKey of list) {
+    const hit = findRawEntryByUid(bookData, uidKey);
+    if (!hit) continue;
+    const canonicalUid = String(hit.entry.uid ?? uidKey);
+    if (!cleanGid) {
+      delete state.entries[canonicalUid];
+    } else {
+      state.entries[canonicalUid] = { groupId: cleanGid };
+    }
+    updatedCount += 1;
+  }
+
+  if (updatedCount === 0) {
+    return { ok: false, reason: 'none_matched', updatedCount: 0 };
+  }
+
+  const saved = writeWorldInfoEntryGroups(bookData, state);
+  return { ok: true, updatedCount, groupId: cleanGid, state: saved };
+}
+
 export function moveWorldInfoEntryGroupOrder(bookData, groupId, direction = 'up') {
   const state = readWorldInfoEntryGroups(bookData);
   const idx = state.groups.findIndex(g => g.id === groupId);
@@ -6057,6 +6288,34 @@ export async function exportRegexScriptToJsonFile(script, { doc = globalThis.doc
   const saveRes = await saveExportBlob(blob, fileName, {
     doc,
     title: `导出正则「${normalized.scriptName}」`,
+  });
+  return {
+    ok: true,
+    fileName,
+    saveMode: saveRes?.mode || 'download',
+    cancelled: Boolean(saveRes?.cancelled),
+  };
+}
+
+/**
+ * 导出当前世界书为标准酒馆 `.json` 文件（PC 直下载、移动端 / TauriTavern 自动适配分享保存）。
+ */
+export async function exportWorldInfoBookToJsonFile(
+  bookName,
+  bookData,
+  { doc = globalThis.document } = {},
+) {
+  if (!bookData || typeof bookData !== 'object') {
+    throw new Error('当前世界书尚未加载，无法导出');
+  }
+  const cleanName = String(bookName || '').trim() || 'worldbook';
+  const stem = sanitizeExportFileStem(cleanName, 'worldbook');
+  const fileName = `${stem}.json`;
+  const jsonText = JSON.stringify(bookData, null, 2);
+  const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8' });
+  const saveRes = await saveExportBlob(blob, fileName, {
+    doc,
+    title: `导出世界书「${cleanName}」`,
   });
   return {
     ok: true,

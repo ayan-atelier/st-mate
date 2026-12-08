@@ -7,8 +7,8 @@
  * 4. 核心生成参数（上下文自动破除锁定上限 / 最大回复 / 温度）与提示词条目 (`prompts` + `prompt_order`) 开关、排序、增删改与防白改自动落盘。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.74';
-import { STM_NAMESPACE, normalizePresetStudio } from '../core/schema.js?v=0.9.74';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.75';
+import { STM_NAMESPACE, normalizePresetStudio } from '../core/schema.js?v=0.9.75';
 
 export const UNLOCKED_MAX_CONTEXT = 2000000;
 
@@ -3531,7 +3531,13 @@ function pruneGroupFromEntryGroupingTarget(target, groupId, groupName = '') {
   }
 }
 
-function syncEntryGroupingMembershipOnTarget(target, identifier, nextGroupId, orderedIds = []) {
+function syncEntryGroupingMembershipOnTarget(
+  target,
+  identifier,
+  nextGroupId,
+  orderedIds = [],
+  promptsMap = null,
+) {
   if (!target?.extensions?.entryGrouping || !identifier) return;
   const raw = target.extensions.entryGrouping;
   let list = null;
@@ -3560,6 +3566,18 @@ function syncEntryGroupingMembershipOnTarget(target, identifier, nextGroupId, or
     }
     const isExclusive = String(item.mode || 'inclusive').toLowerCase() === 'exclusive';
     if (isExclusive) continue;
+
+    // 当传入完整分组归属表 promptsMap 时，直接按当前真实发送顺序重算该范围组的起止锚点，
+    // 避免新增条目归入末尾后再拖到组内中前段时把后续同组成员误截断出组。
+    if (promptsMap && typeof promptsMap === 'object') {
+      const membersInOrder = orderedIds.filter(pid => promptsMap[pid]?.groupId === itemId);
+      if (membersInOrder.length > 0) {
+        item.startIdentifier = membersInOrder[0];
+        item.endIdentifier = membersInOrder[membersInOrder.length - 1];
+      }
+      continue;
+    }
+
     const startIdx = orderedIds.indexOf(String(item.startIdentifier || ''));
     const endIdx = orderedIds.indexOf(String(item.endIdentifier || ''));
     if (startIdx < 0 || endIdx < 0) continue;
@@ -3940,9 +3958,9 @@ export function assignPromptToGroup(
   }
 
   const orderedAfter = readOrderedPromptEntries(oaiSettings, { promptManager }).entries.map(e => e.identifier);
-  syncEntryGroupingMembershipOnTarget(oaiSettings, cleanPid, cleanGid, orderedAfter);
+  syncEntryGroupingMembershipOnTarget(oaiSettings, cleanPid, cleanGid, orderedAfter, state.prompts);
   if (fallbackPreset && fallbackPreset !== oaiSettings) {
-    syncEntryGroupingMembershipOnTarget(fallbackPreset, cleanPid, cleanGid, orderedAfter);
+    syncEntryGroupingMembershipOnTarget(fallbackPreset, cleanPid, cleanGid, orderedAfter, state.prompts);
   }
 
   const saved = writePresetPromptGroups(oaiSettings, state, { fallbackPreset });
@@ -4021,9 +4039,9 @@ export function relocatePromptEntry(
       delete state.prompts[cleanSrc];
     }
     const orderedAfter = readOrderedPromptEntries(oaiSettings, { promptManager }).entries.map(e => e.identifier);
-    syncEntryGroupingMembershipOnTarget(oaiSettings, cleanSrc, nextGroupId, orderedAfter);
+    syncEntryGroupingMembershipOnTarget(oaiSettings, cleanSrc, nextGroupId, orderedAfter, state.prompts);
     if (fallbackPreset && fallbackPreset !== oaiSettings) {
-      syncEntryGroupingMembershipOnTarget(fallbackPreset, cleanSrc, nextGroupId, orderedAfter);
+      syncEntryGroupingMembershipOnTarget(fallbackPreset, cleanSrc, nextGroupId, orderedAfter, state.prompts);
     }
     writePresetPromptGroups(oaiSettings, state, { fallbackPreset });
   }

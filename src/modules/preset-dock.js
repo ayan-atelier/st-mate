@@ -7,16 +7,16 @@
  * 4. 核心参数调节（上下文快捷档位自动解锁高上限 / 最大回复 / 温度）+ 提示词条目开关、上下微调与内联编辑，350ms 防抖自动落盘。
  */
 
-import { saveExportBlob } from '../core/file-saver.js?v=0.9.74';
-import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.74';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.74';
+import { saveExportBlob } from '../core/file-saver.js?v=0.9.75';
+import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.75';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.75';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,
   openNativeDrawer,
   toastMessage,
-} from '../shell/host-actions.js?v=0.9.74';
-import { createPresetAssistantPanel } from './preset-assistant.js?v=0.9.74';
+} from '../shell/host-actions.js?v=0.9.75';
+import { createPresetAssistantPanel } from './preset-assistant.js?v=0.9.75';
 import {
   CONTEXT_QUICK_TIERS,
   MAX_TOKENS_QUICK_TIERS,
@@ -72,7 +72,7 @@ import {
   togglePromptEntryEnabled,
   toggleTtPresetGroupFavorite,
   updatePromptEntryFields,
-} from './preset-backend.js?v=0.9.74';
+} from './preset-backend.js?v=0.9.75';
 import {
   applyDiffItemToCurrent,
   computeLineDiff,
@@ -80,7 +80,7 @@ import {
   parseLocalPresetJsonForStitch,
   readPresetEntriesForStitch,
   stitchPromptEntriesIntoCurrent,
-} from './preset-stitch.js?v=0.9.74';
+} from './preset-stitch.js?v=0.9.75';
 
 const AUTO_SAVE_DEBOUNCE_MS = 350;
 
@@ -1929,6 +1929,7 @@ export function createPresetDock({
 
       const win = globalThis.window || globalThis;
       const pointerId = evt.pointerId;
+      const captureEl = evt.currentTarget || null;
       const startX = Number(evt.clientX) || 0;
       const startY = Number(evt.clientY) || 0;
       let lastX = startX;
@@ -1937,6 +1938,14 @@ export function createPresetDock({
       let ghostEl = null;
       let currentTarget = null;
       let autoScrollRaf = 0;
+
+      if (pointerId !== undefined && typeof captureEl?.setPointerCapture === 'function') {
+        try {
+          captureEl.setPointerCapture(pointerId);
+        } catch {
+          // ignore unsupported synthetic pointer capture
+        }
+      }
 
       const clearDropHighlight = () => {
         if (!currentTarget?.el) return;
@@ -1956,7 +1965,7 @@ export function createPresetDock({
           }
         }
 
-        // 2) 其次命中最近的提示词卡片（上半区插到前面，下半区插到后面）
+        // 2) 其次命中最近的提示词卡片（按边缘距离判定，避免旁边有展开的长卡片时因中点距离超限导致落点丢失）
         const cards = Array.from(wrap.querySelectorAll?.('.stm-prompt-card') || []);
         let bestCard = null;
         let bestDist = Number.POSITIVE_INFINITY;
@@ -1977,14 +1986,14 @@ export function createPresetDock({
               el: card,
             };
           }
-          const dist = Math.abs(cy - mid);
-          if (dist < bestDist) {
-            bestDist = dist;
+          const edgeDist = cy < r.top ? r.top - cy : cy - r.bottom;
+          if (edgeDist < bestDist) {
+            bestDist = edgeDist;
             bestCard = card;
             bestPos = cy < mid ? 'before' : 'after';
           }
         }
-        if (bestCard && bestDist <= 120) {
+        if (bestCard && bestDist <= 180) {
           return {
             kind: 'entry',
             targetId: bestCard.dataset.promptId,
@@ -2051,6 +2060,13 @@ export function createPresetDock({
         ghostEl.style.top = `${top}px`;
       };
 
+      const onTouchMoveGuard = touchEvt => {
+        // 安卓触屏按住拖拽把手移动时阻止外层滚动容器接管手势触发 pointercancel 导致弹回
+        if (touchEvt.cancelable !== false) {
+          touchEvt.preventDefault?.();
+        }
+      };
+
       const cleanupListeners = () => {
         if (autoScrollRaf) {
           if (typeof win.cancelAnimationFrame === 'function') win.cancelAnimationFrame(autoScrollRaf);
@@ -2060,10 +2076,21 @@ export function createPresetDock({
         win.removeEventListener?.('pointermove', onMove, true);
         win.removeEventListener?.('pointerup', onUp, true);
         win.removeEventListener?.('pointercancel', onCancel, true);
+        win.removeEventListener?.('touchmove', onTouchMoveGuard, true);
+        if (pointerId !== undefined && typeof captureEl?.releasePointerCapture === 'function') {
+          try {
+            if (typeof captureEl.hasPointerCapture !== 'function' || captureEl.hasPointerCapture(pointerId)) {
+              captureEl.releasePointerCapture(pointerId);
+            }
+          } catch {
+            // ignore
+          }
+        }
         clearDropHighlight();
         currentTarget = null;
         itemBox.classList?.remove?.('is-dragging-src');
         wrap.classList?.remove?.('is-prompt-dragging');
+        dockEl?.classList?.remove?.('is-prompt-dragging');
         ghostEl?.remove?.();
         ghostEl = null;
         if (promptDragCleanup === cleanupListeners) {
@@ -2081,8 +2108,14 @@ export function createPresetDock({
           if (Math.hypot(lastX - startX, lastY - startY) < 6) return;
           started = true;
           flushTypingSync({ immediateRender: false });
+          // 若当前正拖着刚新建/刚展开的长编辑卡，拖拽起手先原地收起编辑区，
+          // 防止 350px+ 展开态高度遮挡相邻卡片落点导致松手弹回
+          if (expandedPromptId) {
+            setExpandedPromptInPlace('');
+          }
           itemBox.classList?.add?.('is-dragging-src');
           wrap.classList?.add?.('is-prompt-dragging');
+          dockEl?.classList?.add?.('is-prompt-dragging');
           ghostEl = el('div', 'stm-prompt-drag-ghost');
           ghostEl.append(
             createIconNode(doc, 'grip', 'stm-inline-svg'),
@@ -2103,7 +2136,10 @@ export function createPresetDock({
         if (pointerId !== undefined && upEvt.pointerId !== undefined && upEvt.pointerId !== pointerId) {
           return;
         }
-        const finalTarget = started ? currentTarget : null;
+        if (started && typeof upEvt.clientY === 'number' && Number.isFinite(upEvt.clientY)) {
+          lastY = upEvt.clientY;
+        }
+        const finalTarget = started ? currentTarget || computeDropTarget(lastY) : null;
         cleanupListeners();
         if (!finalTarget) return;
 
@@ -2137,6 +2173,7 @@ export function createPresetDock({
       win.addEventListener?.('pointermove', onMove, true);
       win.addEventListener?.('pointerup', onUp, true);
       win.addEventListener?.('pointercancel', onCancel, true);
+      win.addEventListener?.('touchmove', onTouchMoveGuard, { capture: true, passive: false });
     };
 
     const buildPromptCard = entry => {

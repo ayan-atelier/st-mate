@@ -8,8 +8,8 @@
  * 4. 点击卡片原地只读预览（简介 / 开场白 / 备选开场白 / 备注 / 随手归类），想换人再点「切换到此角色」。
  */
 
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.74';
-import { ensureCharacterUnshallowed } from './char-world-backend.js?v=0.9.74';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.75';
+import { ensureCharacterUnshallowed } from './char-world-backend.js?v=0.9.75';
 import {
   CHAR_LIBRARY_NO_TAGS,
   CHAR_LIBRARY_SORT_OPTIONS,
@@ -19,19 +19,22 @@ import {
   collectAllLibraryTags,
   countFolderCards,
   createSharedFolder,
+  deleteLibraryCharacterCard,
   deleteSharedFolder,
   filterAndSortLibraryEntities,
   getChildFolders,
   getFolderDescendantIds,
   getFolderPath,
   listFlattenedFolderTree,
+  listLibraryEntityChats,
   moveSharedFolder,
+  openLibraryEntityChat,
   readEntityPreviewDetail,
   readSharedLibraryOrg,
   renameSharedFolder,
   toggleEntityFavorite,
   toggleEntityPinned,
-} from './char-library-backend.js?v=0.9.74';
+} from './char-library-backend.js?v=0.9.75';
 
 function toastMessage(text, tone = 'info') {
   const toastr = globalThis.toastr;
@@ -119,6 +122,11 @@ export function createCharLibraryModal({
   let previewEntityKey = '';
   let previewGreetingIndex = 0;
   let previewLoadingKey = '';
+  const previewChatsCache = new Map();
+  let previewChatsExpanded = false;
+  let previewDeleteOpen = false;
+  let previewDeleteWithChats = false;
+  let previewDeleteBusy = false;
 
   let bodyScrollEl = null;
   const cleanups = [];
@@ -243,6 +251,63 @@ export function createCharLibraryModal({
     }
   }
 
+  function loadPreviewChats(entity, { force = false } = {}) {
+    if (!entity) return;
+    const key = entity.key;
+    const cached = previewChatsCache.get(key);
+    if (!force && cached && (cached.loading || cached.loaded)) return;
+
+    const ctx = getContext?.();
+    previewChatsCache.set(key, { loading: true, loaded: false, chats: [], error: '' });
+    void listLibraryEntityChats(ctx, entity)
+      .then(res => {
+        previewChatsCache.set(key, {
+          loading: false,
+          loaded: true,
+          chats: Array.isArray(res?.chats) ? res.chats : [],
+          error: '',
+        });
+      })
+      .catch(err => {
+        previewChatsCache.set(key, {
+          loading: false,
+          loaded: true,
+          chats: [],
+          error: err?.message || '读取存档列表失败',
+        });
+      })
+      .finally(() => {
+        if (isOpen && previewEntityKey === key) {
+          render();
+        }
+      });
+  }
+
+  async function openEntityChatAction(entity, { chatStem = '', startNew = false } = {}, triggerBtn = null) {
+    const ctx = getContext?.();
+    const doc = globalThis.document;
+    if (!entity || openingEntityBusy) return;
+    openingEntityBusy = true;
+    if (triggerBtn) triggerBtn.disabled = true;
+    try {
+      await onFlushPendingSaves?.();
+      await openLibraryEntityChat(ctx, entity, { chatStem, startNew, doc });
+      close();
+      onCharacterSwitched?.(entity);
+      toastMessage(
+        startNew
+          ? `已为「${entity.name}」新开对话存档`
+          : `已切换至存档「${chatStem}」`,
+        'success',
+      );
+    } catch (err) {
+      toastMessage(err?.message || (startNew ? '新开存档失败' : '切换存档失败'), 'warning');
+      if (triggerBtn) triggerBtn.disabled = false;
+    } finally {
+      openingEntityBusy = false;
+    }
+  }
+
   function openPreview(entity) {
     if (!entity) return;
     if (bodyScrollEl) {
@@ -251,6 +316,11 @@ export function createCharLibraryModal({
     inlinePanel = null;
     previewEntityKey = entity.key;
     previewGreetingIndex = 0;
+    previewChatsExpanded = false;
+    previewDeleteOpen = false;
+    previewDeleteWithChats = false;
+    previewDeleteBusy = false;
+    loadPreviewChats(entity, { force: true });
     render();
 
     // 若开启了酒馆懒加载角色卡，后台无感拉取完整详情供预览（绝不切换当前聊天）
@@ -276,6 +346,10 @@ export function createCharLibraryModal({
   function exitPreview() {
     previewEntityKey = '';
     previewGreetingIndex = 0;
+    previewChatsExpanded = false;
+    previewDeleteOpen = false;
+    previewDeleteWithChats = false;
+    previewDeleteBusy = false;
     render();
     if (browseScrollTop > 0 && bodyScrollEl) {
       queueMicrotask(() => {
@@ -340,13 +414,114 @@ export function createCharLibraryModal({
       render();
     });
 
-    right.append(favBtn, buildCloseButton());
+    if (entity.kind === 'char') {
+      const delTriggerBtn = el(
+        'button',
+        `stm-charlib-icon-btn stm-charlib-preview-del-trigger${previewDeleteOpen ? ' is-danger-active' : ''}`,
+      );
+      delTriggerBtn.type = 'button';
+      delTriggerBtn.title = '删除此角色卡';
+      delTriggerBtn.setAttribute('aria-label', '删除此角色卡');
+      delTriggerBtn.setAttribute('aria-pressed', String(previewDeleteOpen));
+      delTriggerBtn.append(createIconNode(doc, 'trash', 'stm-inline-svg'));
+      delTriggerBtn.addEventListener('click', () => {
+        if (previewDeleteBusy) return;
+        previewDeleteOpen = !previewDeleteOpen;
+        previewDeleteWithChats = false;
+        render();
+      });
+      right.append(favBtn, delTriggerBtn, buildCloseButton());
+    } else {
+      right.append(favBtn, buildCloseButton());
+    }
     header.append(left, right);
     dialogEl.append(header);
 
     // 2. 正文滚动区
     const body = el('div', 'stm-charlib-body stm-charlib-preview-body');
     bodyScrollEl = body;
+
+    if (previewDeleteOpen && entity.kind === 'char') {
+      const delBox = el('div', 'stm-charlib-delete-panel');
+      delBox.append(
+        el('div', 'stm-charlib-delete-title', `确认删除角色卡「${entity.name}」？`),
+        el(
+          'div',
+          'stm-charlib-delete-desc',
+          isCurrent
+            ? '当前正在与该角色对话，确认删除后将安全退出当前对话并刷新角色列表。'
+            : '此操作会从酒馆移除该角色卡文件，不会打断你当前正在进行的聊天。',
+        ),
+      );
+
+      const delChatsLabel = el('label', 'stm-charlib-delete-check');
+      const delChatsInput = el('input', 'stm-charlib-delete-checkbox');
+      delChatsInput.type = 'checkbox';
+      delChatsInput.checked = previewDeleteWithChats;
+      delChatsInput.disabled = previewDeleteBusy;
+      delChatsInput.addEventListener('change', () => {
+        previewDeleteWithChats = delChatsInput.checked;
+      });
+      delChatsLabel.append(
+        delChatsInput,
+        el('span', '', '同时删除该角色的所有历史聊天存档（默认不勾选，保留存档文件）'),
+      );
+      delBox.append(delChatsLabel);
+
+      const delActions = el('div', 'stm-charlib-delete-actions');
+      const confirmDelBtn = el(
+        'button',
+        'stm-pill-btn is-danger stm-charlib-delete-confirm-btn',
+        previewDeleteBusy ? '正在删除…' : '确认删除角色卡',
+      );
+      confirmDelBtn.type = 'button';
+      confirmDelBtn.disabled = previewDeleteBusy;
+      confirmDelBtn.addEventListener('click', async () => {
+        if (previewDeleteBusy) return;
+        previewDeleteBusy = true;
+        render();
+        try {
+          await onFlushPendingSaves?.();
+          const delRes = await runSharedMutation(() =>
+            deleteLibraryCharacterCard(ctx, entity, {
+              deleteChats: previewDeleteWithChats,
+              doc,
+            }),
+          );
+          if (delRes?.cancelled) {
+            previewDeleteBusy = false;
+            render();
+            return;
+          }
+          previewChatsCache.delete(entity.key);
+          selectedKeys.delete(entity.key);
+          toastMessage(
+            previewDeleteWithChats
+              ? `已删除角色卡「${entity.name}」及其聊天存档`
+              : `已删除角色卡「${entity.name}」（已保留历史存档）`,
+            'success',
+          );
+          exitPreview();
+        } catch (err) {
+          previewDeleteBusy = false;
+          toastMessage(err?.message || '删除角色卡失败，请稍后重试', 'error');
+          render();
+        }
+      });
+
+      const cancelDelBtn = el('button', 'stm-pill-btn', '取消');
+      cancelDelBtn.type = 'button';
+      cancelDelBtn.disabled = previewDeleteBusy;
+      cancelDelBtn.addEventListener('click', () => {
+        previewDeleteOpen = false;
+        previewDeleteWithChats = false;
+        render();
+      });
+
+      delActions.append(confirmDelBtn, cancelDelBtn);
+      delBox.append(delActions);
+      body.append(delBox);
+    }
 
     const hero = el('div', 'stm-charlib-preview-hero');
     const cover = el('div', 'stm-charlib-preview-cover');
@@ -445,6 +620,123 @@ export function createCharLibraryModal({
 
     hero.append(cover, metaCol);
     body.append(hero);
+
+    // 存档记录与快捷新开存档（直接选择历史存档切入，无需先切卡再翻菜单）
+    const chatState = previewChatsCache.get(entity.key) || {
+      loading: false,
+      loaded: false,
+      chats: [],
+      error: '',
+    };
+    const chatsSec = el('div', 'stm-charlib-preview-section stm-charlib-chats-section');
+    const chatsHead = el('div', 'stm-charlib-preview-sec-head');
+    const chatsTitle = el(
+      'div',
+      'stm-charlib-preview-sec-title',
+      chatState.loaded && !chatState.error
+        ? `存档记录 (${chatState.chats.length})`
+        : '存档记录',
+    );
+    const chatsHeadRight = el('div', 'stm-charlib-chats-actions');
+    const newChatBtn = el('button', 'stm-pill-btn stm-charlib-new-chat-btn');
+    newChatBtn.type = 'button';
+    newChatBtn.title = `为「${entity.name}」新开一条空白存档`;
+    newChatBtn.disabled = openingEntityBusy;
+    newChatBtn.append(
+      createIconNode(doc, 'plus', 'stm-inline-svg'),
+      el('span', '', '新开存档'),
+    );
+    newChatBtn.addEventListener('click', () => {
+      void openEntityChatAction(entity, { startNew: true }, newChatBtn);
+    });
+    chatsHeadRight.append(newChatBtn);
+    chatsHead.append(chatsTitle, chatsHeadRight);
+    chatsSec.append(chatsHead);
+
+    if (chatState.loading) {
+      chatsSec.append(el('div', 'stm-charlib-chats-hint', '正在读取该角色的存档记录…'));
+    } else if (chatState.error) {
+      const errRow = el('div', 'stm-charlib-chats-hint');
+      errRow.append(el('span', '', `${chatState.error} `));
+      const retryBtn = el('button', 'stm-ghost-link', '重试');
+      retryBtn.type = 'button';
+      retryBtn.addEventListener('click', () => {
+        loadPreviewChats(entity, { force: true });
+        render();
+      });
+      errRow.append(retryBtn);
+      chatsSec.append(errRow);
+    } else if (chatState.chats.length === 0) {
+      chatsSec.append(
+        el('div', 'stm-charlib-chats-hint', '暂无历史存档，可点右上角「新开存档」或底部按钮直接开始对话。'),
+      );
+    } else {
+      const MAX_VISIBLE_CHATS = 5;
+      const visibleChats = previewChatsExpanded
+        ? chatState.chats
+        : chatState.chats.slice(0, MAX_VISIBLE_CHATS);
+      const chatList = el('div', 'stm-charlib-chat-list');
+      for (const slot of visibleChats) {
+        const slotBtn = el(
+          'button',
+          `stm-charlib-chat-row${slot.isCurrent ? ' is-current' : ''}`,
+        );
+        slotBtn.type = 'button';
+        slotBtn.disabled = openingEntityBusy;
+        slotBtn.title = slot.isCurrent
+          ? `当前正在聊的存档：${slot.stem}`
+          : `点击切换到存档「${slot.stem}」`;
+
+        const rowTop = el('div', 'stm-charlib-chat-row-top');
+        rowTop.append(
+          createIconNode(doc, 'chat', 'stm-inline-svg'),
+          el('span', 'stm-charlib-chat-name', slot.stem),
+        );
+        if (slot.isCurrent) {
+          rowTop.append(el('span', 'stm-charlib-badge is-accent', '当前'));
+        }
+
+        const metaBits = [];
+        if (slot.messageCount > 0) metaBits.push(`${slot.messageCount} 条`);
+        const slotDate = formatCompactDate(slot.lastMesMs);
+        if (slotDate) metaBits.push(slotDate);
+        if (metaBits.length > 0) {
+          rowTop.append(el('span', 'stm-charlib-chat-meta', metaBits.join(' · ')));
+        }
+        slotBtn.append(rowTop);
+
+        if (slot.preview) {
+          slotBtn.append(el('div', 'stm-charlib-chat-preview', slot.preview));
+        }
+
+        slotBtn.addEventListener('click', () => {
+          if (slot.isCurrent) {
+            close();
+            return;
+          }
+          void openEntityChatAction(entity, { chatStem: slot.stem }, slotBtn);
+        });
+        chatList.append(slotBtn);
+      }
+      chatsSec.append(chatList);
+
+      if (chatState.chats.length > MAX_VISIBLE_CHATS) {
+        const moreBtn = el(
+          'button',
+          'stm-ghost-link stm-charlib-chats-more-btn',
+          previewChatsExpanded
+            ? '收起部分存档'
+            : `展开全部 ${chatState.chats.length} 个存档`,
+        );
+        moreBtn.type = 'button';
+        moreBtn.addEventListener('click', () => {
+          previewChatsExpanded = !previewChatsExpanded;
+          render();
+        });
+        chatsSec.append(moreBtn);
+      }
+    }
+    body.append(chatsSec);
 
     if (detail?.shallow && previewLoadingKey === entity.key) {
       body.append(el('div', 'stm-charlib-preview-loading', '正在读取完整设定与开场白…'));
@@ -1602,6 +1894,11 @@ export function createCharLibraryModal({
     inlinePanel = null;
     previewEntityKey = '';
     previewGreetingIndex = 0;
+    previewChatsCache.clear();
+    previewChatsExpanded = false;
+    previewDeleteOpen = false;
+    previewDeleteWithChats = false;
+    previewDeleteBusy = false;
     organizeMode = false;
     selectedKeys.clear();
     if (backdropEl) {
@@ -1614,6 +1911,12 @@ export function createCharLibraryModal({
     if (!isOpen) return false;
     if (inlinePanel) {
       inlinePanel = null;
+      render();
+      return true;
+    }
+    if (previewDeleteOpen) {
+      previewDeleteOpen = false;
+      previewDeleteWithChats = false;
       render();
       return true;
     }

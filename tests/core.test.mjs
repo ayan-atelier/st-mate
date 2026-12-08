@@ -22445,3 +22445,474 @@ test('v0.9.74 floor-actions marks absolute .swipeRightBlock overlay floors to sh
     globalThis.getComputedStyle = prevGcs;
   }
 });
+
+test('v0.9.75 preset drag: 范围分组新建条目归组后组内拖拽不截断成员，且移动端拖拽具备指针捕获与展开态自动收起', async () => {
+  const { readFileSync } = await import('node:fs');
+  const {
+    createCustomPromptEntry,
+    assignPromptToGroup,
+    relocatePromptEntry,
+    readOrderedPromptEntries,
+    readPresetPromptGroups,
+  } = await import('../src/modules/preset-backend.js');
+
+  const oai = {
+    prompts: [
+      { identifier: 'p_a', name: '规则A', role: 'system', content: 'A' },
+      { identifier: 'p_b', name: '规则B', role: 'system', content: 'B' },
+      { identifier: 'p_c', name: '规则C', role: 'system', content: 'C' },
+      { identifier: 'p_out', name: '组外项', role: 'system', content: 'OUT' },
+    ],
+    prompt_order: [
+      {
+        character_id: 100001,
+        order: [
+          { identifier: 'p_a', enabled: true },
+          { identifier: 'p_b', enabled: true },
+          { identifier: 'p_c', enabled: true },
+          { identifier: 'p_out', enabled: true },
+        ],
+      },
+    ],
+    extensions: {
+      entryGrouping: [
+        { id: 'grp_1', name: '核心规则', startIdentifier: 'p_a', endIdentifier: 'p_c', mode: 'inclusive' },
+      ],
+    },
+  };
+
+  // 1) 新建条目并分配至范围分组 grp_1
+  const created = createCustomPromptEntry(oai, { name: '新建文风', role: 'system', content: 'NEW' });
+  assert.ok(created?.identifier);
+  const assignRes = assignPromptToGroup(oai, created.identifier, 'grp_1');
+  assert.equal(assignRes.ok, true);
+  assert.equal(oai.extensions.entryGrouping[0].startIdentifier, 'p_a');
+  assert.equal(oai.extensions.entryGrouping[0].endIdentifier, created.identifier);
+
+  // 2) 将刚新建的条目从组尾拖到 p_b 之前：范围锚点必须重算为 [p_a, p_c]，绝不把 p_b / p_c 踢出组
+  const moveMid = relocatePromptEntry(oai, created.identifier, {
+    kind: 'entry',
+    targetId: 'p_b',
+    position: 'before',
+  });
+  assert.equal(moveMid.ok, true);
+  assert.equal(moveMid.changed, true);
+  assert.deepEqual(
+    readOrderedPromptEntries(oai).entries.map(e => e.identifier),
+    ['p_a', created.identifier, 'p_b', 'p_c', 'p_out'],
+  );
+  assert.equal(oai.extensions.entryGrouping[0].startIdentifier, 'p_a');
+  assert.equal(oai.extensions.entryGrouping[0].endIdentifier, 'p_c');
+  const grpAfterMid = readPresetPromptGroups(oai);
+  assert.equal(grpAfterMid.prompts[created.identifier]?.groupId, 'grp_1');
+  assert.equal(grpAfterMid.prompts.p_b?.groupId, 'grp_1');
+  assert.equal(grpAfterMid.prompts.p_c?.groupId, 'grp_1');
+
+  // 3) 再拖到 p_a 之前：范围起点应平滑更新为新建条目，终点保持 p_c
+  const moveTop = relocatePromptEntry(oai, created.identifier, {
+    kind: 'entry',
+    targetId: 'p_a',
+    position: 'before',
+  });
+  assert.equal(moveTop.ok, true);
+  assert.equal(oai.extensions.entryGrouping[0].startIdentifier, created.identifier);
+  assert.equal(oai.extensions.entryGrouping[0].endIdentifier, 'p_c');
+
+  // 4) 校验 preset-dock.js 与 style.css 移动端触屏防回弹护栏
+  const dockSrc = readFileSync(new URL('../src/modules/preset-dock.js', import.meta.url), 'utf8');
+  assert.ok(dockSrc.includes('setPointerCapture(pointerId)'), '拖拽应捕获 pointer 防止安卓滑动时被外层滚动取消');
+  assert.ok(dockSrc.includes('onTouchMoveGuard'), '拖拽期间应阻断非 passive touchmove 抢占手势');
+  assert.ok(dockSrc.includes('if (expandedPromptId)'), '拖拽起手应先原地收起长编辑卡片避免遮挡落点');
+
+  const css = readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  assert.ok(
+    css.includes('.stm-preset-dock.is-prompt-dragging .stm-dock-body') &&
+      css.includes('touch-action: none !important;'),
+    'style.css 应在拖拽态锁定外层滚动容器 touch-action',
+  );
+});
+
+test('v0.9.75 worldbook suite: 生效栏换行防遮挡 + 角色附加书绑/解绑 + 复制条目 + 导出 JSON + 批量分组', async () => {
+  const { readFileSync } = await import('node:fs');
+  const {
+    resetCachedHostWorldInfoModule,
+    resolveWorldInfoActivationState,
+    setCharacterExtraWorldBookEnabled,
+    duplicateWorldInfoBookEntry,
+    createWorldInfoEntryGroup,
+    assignWorldInfoEntryToGroup,
+    batchAssignWorldInfoEntriesToGroup,
+    readWorldInfoEntryGroups,
+    exportWorldInfoBookToJsonFile,
+  } = await import('../src/modules/char-world-backend.js');
+  const { createCharWorldDock } = await import('../src/modules/char-world-dock.js');
+  const { createSettingsStore } = await import('../src/core/schema.js');
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevUrl = globalThis.URL;
+  const prevFetch = globalThis.fetch;
+  const harness = createMiniDomHarness();
+  const doc = harness.doc;
+  const testWin = harness.win || harness.root || { document: doc };
+  testWin.document = doc;
+  globalThis.document = doc;
+  globalThis.window = testWin;
+
+  try {
+    resetCachedHostWorldInfoModule();
+
+    // 1) CSS 生效世界书栏多行换行防遮挡校验
+    const css = readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+    assert.ok(
+      css.includes('.stm-cw-active-books-row {\n  display: flex;\n  flex-direction: column;') &&
+        css.includes('.stm-cw-active-books-strip {\n  display: flex;\n  align-items: center;\n  flex-wrap: wrap;'),
+      '生效世界书胶囊栏应自动换行且与「当前查看」下拉分层排布，避免多书时互相遮挡',
+    );
+
+    // 2) 角色附加世界书绑/解绑 (world_info.charLore)
+    let savedSettingsCount = 0;
+    const wiMod = {
+      world_names: ['主书A', '附加书1', '附加书2', '未启用书'],
+      selected_world_info: [],
+      world_info: { charLore: [] },
+      charSetAuxWorlds(fileName, books) {
+        const list = this.world_info.charLore;
+        const idx = list.findIndex(item => item.name === fileName);
+        if (!books.length) {
+          if (idx >= 0) list.splice(idx, 1);
+        } else if (idx >= 0) {
+          list[idx] = { name: fileName, extraBooks: [...books] };
+        } else {
+          list.push({ name: fileName, extraBooks: [...books] });
+        }
+        savedSettingsCount += 1;
+      },
+    };
+    const ctx = {
+      extensionSettings: {},
+      characterId: 0,
+      groupId: null,
+      chatId: 'c1',
+      chat: [{ name: '苏砚', is_user: false, mes: 'hi' }],
+      worldNames: [...wiMod.world_names],
+      worldInfo: wiMod.world_info,
+      characters: [
+        {
+          name: '苏砚',
+          avatar: 'suyan.png',
+          data: { name: '苏砚', extensions: { world: '主书A' } },
+        },
+      ],
+      saveSettingsDebounced() {
+        savedSettingsCount += 1;
+      },
+    };
+
+    const add1 = await setCharacterExtraWorldBookEnabled('附加书1', true, {
+      getContext: () => ctx,
+      worldInfoModule: wiMod,
+      doc,
+    });
+    assert.equal(add1.ok, true);
+    assert.deepEqual(add1.extraBooks, ['附加书1']);
+
+    const add2 = await setCharacterExtraWorldBookEnabled('附加书2', true, {
+      getContext: () => ctx,
+      worldInfoModule: wiMod,
+      doc,
+    });
+    assert.deepEqual(add2.extraBooks, ['附加书1', '附加书2']);
+
+    const act1 = resolveWorldInfoActivationState({ getContext: () => ctx, worldInfoModule: wiMod, doc });
+    assert.deepEqual(act1.extraCharBooks, ['附加书1', '附加书2']);
+    assert.ok(act1.activeBooks.some(b => b.name === '附加书1' && b.sources.includes('char_extra')));
+
+    const rem1 = await setCharacterExtraWorldBookEnabled('附加书1', false, {
+      getContext: () => ctx,
+      worldInfoModule: wiMod,
+      doc,
+    });
+    assert.deepEqual(rem1.extraBooks, ['附加书2']);
+    await setCharacterExtraWorldBookEnabled('附加书2', false, {
+      getContext: () => ctx,
+      worldInfoModule: wiMod,
+      doc,
+    });
+    assert.equal(wiMod.world_info.charLore.length, 0, '解绑全部附加书后应干净清理空 charLore 项');
+    assert.ok(savedSettingsCount >= 3);
+
+    // 3) 单条复制条目（含去重副本命名 + 继承伴侣条目分组）
+    const bookData = {
+      entries: {
+        0: { uid: 0, comment: '门派设定', key: ['清风阁'], constant: false, disable: false, order: 120, content: '正文A' },
+        1: { uid: 1, comment: '人物关系', key: ['师兄'], constant: false, disable: false, order: 110, content: '正文B' },
+        2: { uid: 2, comment: '地理风物', key: [], constant: true, disable: false, order: 100, content: '正文C' },
+      },
+    };
+    const grpRes = createWorldInfoEntryGroup(bookData, '核心世界观');
+    assert.equal(grpRes.ok, true);
+    assignWorldInfoEntryToGroup(bookData, 0, grpRes.group.id);
+
+    const dup1 = duplicateWorldInfoBookEntry(bookData, 0);
+    assert.equal(dup1.ok, true);
+    assert.notEqual(dup1.uid, 0);
+    assert.equal(dup1.entry.comment, '门派设定 · 副本');
+    assert.deepEqual(dup1.entry.key, ['清风阁']);
+    assert.equal(dup1.entry.content, '正文A');
+    assert.equal(dup1.groupId, grpRes.group.id, '复制已分组条目时副本应自动继承原分组');
+
+    const dup2 = duplicateWorldInfoBookEntry(bookData, dup1.uid);
+    assert.equal(dup2.ok, true);
+    assert.equal(dup2.entry.comment, '门派设定 · 副本 2');
+
+    // 4) 多选批量分组与批量移出分组
+    const batchIn = batchAssignWorldInfoEntriesToGroup(bookData, [1, 2], grpRes.group.id);
+    assert.equal(batchIn.ok, true);
+    assert.equal(batchIn.updatedCount, 2);
+    const gsAfterIn = readWorldInfoEntryGroups(bookData);
+    assert.equal(gsAfterIn.entries['1']?.groupId, grpRes.group.id);
+    assert.equal(gsAfterIn.entries['2']?.groupId, grpRes.group.id);
+
+    const batchOut = batchAssignWorldInfoEntriesToGroup(bookData, [1], '');
+    assert.equal(batchOut.ok, true);
+    assert.equal(batchOut.updatedCount, 1);
+    assert.equal(readWorldInfoEntryGroups(bookData).entries['1'], undefined);
+
+    // 5) 导出世界书 JSON
+    const downloadedFiles = [];
+    const origCreateEl = doc.createElement.bind(doc);
+    doc.createElement = tag => {
+      const node = origCreateEl(tag);
+      if (String(tag).toLowerCase() === 'a') {
+        node.click = () => downloadedFiles.push(node.download);
+      }
+      return node;
+    };
+    globalThis.URL = {
+      ...prevUrl,
+      createObjectURL: () => 'blob:mock-worldbook',
+      revokeObjectURL: () => {},
+    };
+    const expRes = await exportWorldInfoBookToJsonFile('苏砚/江湖设定', bookData, { doc });
+    assert.equal(expRes.ok, true);
+    assert.equal(expRes.fileName, '苏砚_江湖设定.json');
+    assert.equal(downloadedFiles[0], '苏砚_江湖设定.json');
+    doc.createElement = origCreateEl;
+
+    // 6) 世界书抽屉 UI 集成校验（导出按钮、未启用附加书按钮、复制条目按钮、多选批量分组下拉）
+    globalThis.fetch = async url => {
+      if (String(url).includes('/api/worldinfo/get')) {
+        return { ok: true, status: 200, json: async () => structuredClone(bookData) };
+      }
+      return { ok: true, status: 200, json: async () => ({}) };
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+    const dock = createCharWorldDock({ getContext: () => ctx, store });
+    dock.open('world');
+    await new Promise(r => setTimeout(r, 20));
+    const root = doc.getElementById('stm-char-world-dock');
+    assert.ok(root.querySelector('.stm-cw-export-book-btn'), '世界书顶栏应呈现「导出」JSON 按钮');
+    const batchBtn = root.querySelector('.stm-wi-batch-btn');
+    assert.ok(batchBtn, '条目筛选栏应呈现「多选」按钮');
+    batchBtn.click();
+    assert.ok(root.querySelector('.stm-wi-batch-group-select'), '开启多选后工具栏应呈现「批量分组」下拉控件');
+    dock.destroy();
+  } finally {
+    globalThis.fetch = prevFetch;
+    globalThis.URL = prevUrl;
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});
+
+test('v0.9.75 char-library preview: 单卡存档列表切换/新开存档 + 安全删除角色卡与共享书架清理', async () => {
+  const {
+    buildCharLibraryEntities,
+    listLibraryEntityChats,
+    openLibraryEntityChat,
+    deleteLibraryCharacterCard,
+    toggleEntityFavorite,
+    toggleEntityPinned,
+    assignEntitiesToFolder,
+    createSharedFolder,
+    readSharedLibraryOrg,
+  } = await import('../src/modules/char-library-backend.js');
+  const { createCharLibraryModal } = await import('../src/modules/char-library-modal.js');
+  const { createSettingsStore } = await import('../src/core/schema.js');
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevFetch = globalThis.fetch;
+  const harness = createMiniDomHarness();
+  const doc = harness.doc;
+  const testWin = harness.win || harness.root || { document: doc };
+  testWin.document = doc;
+  globalThis.document = doc;
+  globalThis.window = testWin;
+
+  try {
+    const selectedHistory = [];
+    const openedChats = [];
+    let newChatCalls = 0;
+    const deleteApiCalls = [];
+    const nativeDeleteCalls = [];
+    let getCharactersCalls = 0;
+
+    const ctx = {
+      extensionSettings: {},
+      characterId: 0,
+      groupId: null,
+      chatId: 'alpha_latest',
+      tagMap: { 'alpha.png': ['古风'], 'beta.png': ['现言'] },
+      characters: [
+        { name: '沈清晏', avatar: 'alpha.png', chat: 'alpha_latest', date_added: 2000, data: { name: '沈清晏' } },
+        { name: '陆星沉', avatar: 'beta.png', chat: 'beta_save_2', date_added: 1000, data: { name: '陆星沉' } },
+      ],
+      groups: [],
+      async selectCharacterById(id) {
+        selectedHistory.push(id);
+        this.characterId = id;
+      },
+      async openCharacterChat(stem) {
+        openedChats.push(stem);
+        this.chatId = stem;
+      },
+      async doNewChat() {
+        newChatCalls += 1;
+      },
+      async getCharacters() {
+        getCharactersCalls += 1;
+      },
+      saveSettingsDebounced() {},
+    };
+
+    const mockFetch = async (url, init = {}) => {
+      const href = String(url);
+      if (href.endsWith('/api/characters/chats')) {
+        const body = JSON.parse(init.body || '{}');
+        if (body.avatar_url === 'alpha.png') {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => [
+              { file_name: 'alpha_old.jsonl', chat_items: 12, last_mes: '2026-01-01 10:00:00', mes: '旧线剧情' },
+              { file_name: 'alpha_latest.jsonl', chat_items: 35, last_mes: '2026-06-01 20:30:00', mes: '最新一条回复' },
+            ],
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => [
+            { file_name: 'beta_save_1.jsonl', chat_items: 8, last_mes: '2026-05-01 09:00:00', mes: '分支一' },
+          ],
+        };
+      }
+      if (href.endsWith('/api/characters/delete')) {
+        const body = JSON.parse(init.body || '{}');
+        deleteApiCalls.push(body);
+        ctx.characters = ctx.characters.filter(c => c.avatar !== body.avatar_url);
+        return { ok: true, status: 200, json: async () => ({ ok: true }) };
+      }
+      return { ok: false, status: 404 };
+    };
+    globalThis.fetch = mockFetch;
+
+    const entities = buildCharLibraryEntities(ctx, { doc });
+    const alphaEnt = entities.find(e => e.avatar === 'alpha.png');
+    const betaEnt = entities.find(e => e.avatar === 'beta.png');
+
+    // 1) 读取并排序存档列表（最新在前，并标注当前活跃存档）
+    const alphaChats = await listLibraryEntityChats(ctx, alphaEnt, { fetchImpl: mockFetch });
+    assert.equal(alphaChats.ok, true);
+    assert.equal(alphaChats.chats.length, 2);
+    assert.equal(alphaChats.chats[0].stem, 'alpha_latest');
+    assert.equal(alphaChats.chats[0].isCurrent, true);
+    assert.equal(alphaChats.chats[1].stem, 'alpha_old');
+    assert.equal(alphaChats.chats[1].isCurrent, false);
+
+    // 2) 直接切换非活跃角色的指定历史存档 + 新开存档
+    await openLibraryEntityChat(ctx, betaEnt, { chatStem: 'beta_save_1', doc });
+    assert.deepEqual(selectedHistory, [1], '切入其他角色存档时应先选中该角色');
+    assert.deepEqual(openedChats, ['beta_save_1'], '随后直达目标历史存档');
+
+    await openLibraryEntityChat(ctx, betaEnt, { startNew: true, doc });
+    assert.equal(newChatCalls, 1, '点新开存档应调用 doNewChat');
+
+    // 切回 alpha 为活跃角色
+    ctx.characterId = 0;
+
+    // 3) 预置书架收藏/置顶/文件夹归类，再删除非活跃角色 beta（默认不删存档）
+    const folder = createSharedFolder(ctx, '测试文件夹');
+    toggleEntityFavorite(ctx, betaEnt.key, true);
+    toggleEntityPinned(ctx, betaEnt.key);
+    assignEntitiesToFolder(ctx, [betaEnt.key], folder.id);
+
+    const delBeta = await deleteLibraryCharacterCard(ctx, betaEnt, {
+      deleteChats: false,
+      fetchImpl: mockFetch,
+      doc,
+    });
+    assert.equal(delBeta.ok, true);
+    assert.equal(delBeta.wasActive, false);
+    assert.deepEqual(deleteApiCalls, [{ avatar_url: 'beta.png', delete_chats: false }]);
+    assert.equal(getCharactersCalls, 1, '删除非活跃角色后刷新角色列表且绝不打断当前对话');
+    assert.equal('beta.png' in ctx.tagMap, false, '同步清理已删角色的标签映射');
+
+    const orgAfterDel = readSharedLibraryOrg(ctx);
+    assert.equal(orgAfterDel.favorites.has(betaEnt.key), false, '同步清理已删角色的收藏标记');
+    assert.equal(orgAfterDel.pinned.includes(betaEnt.key), false, '同步清理已删角色的置顶标记');
+    assert.equal(orgAfterDel.assignments[betaEnt.key], undefined, '同步清理已删角色的文件夹归类');
+
+    // 4) 删除当前正在聊的角色 alpha：走原生 deleteCharacter 安全退出当前对话
+    const delAlpha = await deleteLibraryCharacterCard(ctx, alphaEnt, {
+      deleteChats: true,
+      fetchImpl: mockFetch,
+      doc,
+      coreModule: {
+        async deleteCharacter(avatar, opts) {
+          nativeDeleteCalls.push({ avatar, opts });
+          return true;
+        },
+      },
+    });
+    assert.equal(delAlpha.ok, true);
+    assert.equal(delAlpha.wasActive, true);
+    assert.deepEqual(nativeDeleteCalls, [{ avatar: 'alpha.png', opts: { deleteChats: true } }]);
+
+    // 5) 模态窗预览态 UI 集成校验（存档区、新开存档、安全删除确认面板及默认不勾选删存档）
+    ctx.characters = [
+      { name: '沈清晏', avatar: 'alpha.png', chat: 'alpha_latest', date_added: 2000, data: { name: '沈清晏' } },
+    ];
+    ctx.characterId = 0;
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+    const modal = createCharLibraryModal({ getContext: () => ctx, store });
+    modal.open();
+    const dlg = doc.getElementById('stm-charlib-dialog');
+    const firstCard = dlg.querySelector('.stm-charlib-card');
+    assert.ok(firstCard);
+    firstCard.click();
+    await new Promise(r => setTimeout(r, 20));
+
+    assert.ok(dlg.querySelector('.stm-charlib-chats-section'), '预览页应展示「存档记录」区块');
+    assert.ok(dlg.querySelector('.stm-charlib-new-chat-btn'), '预览页应提供「新开存档」按钮');
+    assert.equal(dlg.findAll(n => n.classList.contains('stm-charlib-chat-row')).length, 2, '应列出 2 条角色存档');
+
+    const delTrigger = dlg.querySelector('.stm-charlib-preview-del-trigger');
+    assert.ok(delTrigger, '预览页顶栏应提供克制的「删除此角色卡」图标按钮');
+    delTrigger.click();
+    const delPanel = dlg.querySelector('.stm-charlib-delete-panel');
+    assert.ok(delPanel, '点击删除按钮应展开内联二次确认面板（零原生弹窗）');
+    const delChatsCheckbox = dlg.querySelector('.stm-charlib-delete-checkbox');
+    assert.equal(delChatsCheckbox?.checked, false, '「同时删除历史聊天存档」复选框默认严禁勾选防手滑');
+
+    modal.destroy();
+  } finally {
+    globalThis.fetch = prevFetch;
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});

@@ -8,7 +8,7 @@
  * 3. 纯逻辑无 DOM 依赖，便于单测验证循环保护、删目录安全上移、排序筛选与只读卡片预览提取。
  */
 
-import { parseCharacterAddedAt } from './char-world-backend.js?v=0.9.74';
+import { parseCharacterAddedAt, primeHostCoreModule } from './char-world-backend.js?v=0.9.75';
 
 export const BOOKSHELF_SETTINGS_KEY = 'jingdu_bookshelf';
 export const CHAR_LIBRARY_NO_TAGS = '__NO_TAGS__';
@@ -882,4 +882,369 @@ export function filterAndSortLibraryEntities(
   });
 
   return filtered;
+}
+
+// ============================================================================
+// 四、单卡存档列表读取、直达切换/新开存档、安全删除角色卡（同步清理书架归类）
+// ============================================================================
+
+function stripJsonlExt(rawName) {
+  return String(rawName || '').trim().replace(/\.jsonl$/i, '');
+}
+
+function parseChatTimestampMs(raw) {
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    return raw > 1e12 ? raw : raw > 1e9 ? raw * 1000 : 0;
+  }
+  const str = String(raw || '').trim();
+  if (!str) return 0;
+  const direct = Date.parse(str);
+  if (Number.isFinite(direct) && direct > 0) return direct;
+  const normalized = str
+    .replace(/@/g, ' ')
+    .replace(/(\d{1,2})h\s*(\d{1,2})m\s*(\d{1,2})s(?:\s*\d+ms)?/i, '$1:$2:$3');
+  const parsed = Date.parse(normalized);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+}
+
+function buildJsonHeaders(ctx) {
+  const base =
+    typeof ctx?.getRequestHeaders === 'function' ? ctx.getRequestHeaders() || {} : {};
+  return {
+    'Content-Type': 'application/json',
+    ...base,
+  };
+}
+
+/**
+ * 读取指定角色或群聊的可用聊天存档列表（按最近时间倒序，并标出当前活跃存档）。
+ */
+export async function listLibraryEntityChats(
+  ctx,
+  entity,
+  { fetchImpl = globalThis.fetch } = {},
+) {
+  if (!ctx || !entity) {
+    return { ok: false, chats: [], reason: 'invalid_args' };
+  }
+
+  const activeGroupId =
+    ctx.groupId !== undefined && ctx.groupId !== null && String(ctx.groupId).trim() !== ''
+      ? String(ctx.groupId)
+      : '';
+
+  if (entity.kind === 'group') {
+    const group = (Array.isArray(ctx.groups) ? ctx.groups : []).find(
+      g => g && String(g.id) === String(entity.groupId),
+    );
+    const rawChats = Array.isArray(group?.chats) ? group.chats : [];
+    const currentGroupChat =
+      activeGroupId && activeGroupId === String(entity.groupId)
+        ? stripJsonlExt(group?.chat_id || ctx.chatId || '')
+        : '';
+    const chats = rawChats
+      .map(id => stripJsonlExt(id))
+      .filter(Boolean)
+      .map(stem => ({
+        fileName: `${stem}.jsonl`,
+        stem,
+        messageCount: 0,
+        lastMesMs: 0,
+        lastMesRaw: '',
+        preview: '',
+        isCurrent: Boolean(currentGroupChat && stem === currentGroupChat),
+      }))
+      .reverse();
+    return { ok: true, chats };
+  }
+
+  const avatar = String(entity.avatar || '').trim();
+  if (!avatar || typeof fetchImpl !== 'function') {
+    return { ok: false, chats: [], reason: 'missing_avatar_or_fetch' };
+  }
+
+  const postChats = async bodyObj => {
+    const res = await fetchImpl('/api/characters/chats', {
+      method: 'POST',
+      headers: buildJsonHeaders(ctx),
+      body: JSON.stringify(bodyObj),
+    });
+    if (!res?.ok) return null;
+    const data = await res.json();
+    if (!data || data.error) return null;
+    if (Array.isArray(data)) return data;
+    if (typeof data === 'object') return Object.values(data);
+    return null;
+  };
+
+  let rawList = await postChats({ avatar_url: avatar, simple: true });
+  if (!rawList) {
+    rawList = await postChats({ avatar_url: avatar });
+  }
+  if (!Array.isArray(rawList)) {
+    return { ok: true, chats: [] };
+  }
+
+  const activeChar =
+    !activeGroupId && ctx.characterId !== undefined && ctx.characterId !== null
+      ? ctx.characters?.[ctx.characterId]
+      : null;
+  const isActiveChar = Boolean(activeChar && String(activeChar.avatar || '') === avatar);
+  const activeStem = isActiveChar
+    ? stripJsonlExt(ctx.chatId || activeChar?.chat || '')
+    : '';
+
+  const seen = new Set();
+  const chats = [];
+  for (const item of rawList) {
+    if (!item || typeof item !== 'object') continue;
+    const fileName = String(item.file_name || item.fileName || '').trim();
+    const stem = stripJsonlExt(fileName);
+    if (!stem || seen.has(stem)) continue;
+    seen.add(stem);
+    const lastMesRaw = String(item.last_mes || item.last_message || '').trim();
+    const lastMesMs = parseChatTimestampMs(lastMesRaw);
+    const messageCount = Number(item.chat_items ?? item.chat_length ?? 0) || 0;
+    const preview = String(item.mes || '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 110);
+    chats.push({
+      fileName: fileName || `${stem}.jsonl`,
+      stem,
+      messageCount,
+      lastMesMs,
+      lastMesRaw,
+      preview,
+      isCurrent: Boolean(activeStem && stem === activeStem),
+    });
+  }
+
+  chats.sort((a, b) => {
+    if (b.lastMesMs !== a.lastMesMs) return b.lastMesMs - a.lastMesMs;
+    return b.stem.localeCompare(a.stem, 'zh-CN', { numeric: true, sensitivity: 'base' });
+  });
+
+  return { ok: true, chats };
+}
+
+/**
+ * 切到指定角色的某个历史存档，或直接为该角色/群聊新开一条空白存档。
+ */
+export async function openLibraryEntityChat(
+  ctx,
+  entity,
+  {
+    chatStem = '',
+    startNew = false,
+    doc = globalThis.document,
+    coreModule = null,
+    groupModule = null,
+  } = {},
+) {
+  if (!ctx || !entity) {
+    throw new Error('未指定目标角色或群聊');
+  }
+
+  const activeGroupId =
+    ctx.groupId !== undefined && ctx.groupId !== null && String(ctx.groupId).trim() !== ''
+      ? String(ctx.groupId)
+      : '';
+  const resolveCore = async () => coreModule || (await primeHostCoreModule({ doc }));
+
+  if (entity.kind === 'group') {
+    const targetGid = String(entity.groupId || '');
+    const isAlreadyActive = activeGroupId === targetGid;
+    let grpMod = groupModule;
+    if (!isAlreadyActive || (!startNew && !ctx.openGroupChat)) {
+      const base = doc?.baseURI || globalThis.location?.href;
+      if (!grpMod && base) {
+        try {
+          grpMod = await import(new URL('scripts/group-chats.js', base).href);
+        } catch {
+          grpMod = null;
+        }
+      }
+    }
+    if (!isAlreadyActive) {
+      if (typeof grpMod?.openGroupById === 'function') {
+        await grpMod.openGroupById(targetGid);
+      } else if (typeof ctx.openGroupById === 'function') {
+        await ctx.openGroupById(targetGid);
+      } else {
+        throw new Error('未找到群聊打开接口');
+      }
+    }
+    if (startNew) {
+      if (typeof ctx.doNewChat === 'function') {
+        await ctx.doNewChat({ deleteCurrentChat: false });
+      } else {
+        const core = await resolveCore();
+        if (typeof core?.doNewChat !== 'function') {
+          throw new Error('当前酒馆未提供新建对话接口');
+        }
+        await core.doNewChat({ deleteCurrentChat: false });
+      }
+      return { ok: true, startNew: true, chatStem: '' };
+    }
+    const cleanStem = stripJsonlExt(chatStem);
+    if (cleanStem) {
+      if (typeof ctx.openGroupChat === 'function') {
+        await ctx.openGroupChat(targetGid, cleanStem);
+      } else if (typeof grpMod?.openGroupChat === 'function') {
+        await grpMod.openGroupChat(targetGid, cleanStem);
+      } else {
+        throw new Error('当前酒馆未提供群聊存档切换接口');
+      }
+    }
+    return { ok: true, startNew: false, chatStem: cleanStem };
+  }
+
+  const activeChar =
+    !activeGroupId && ctx.characterId !== undefined && ctx.characterId !== null
+      ? ctx.characters?.[ctx.characterId]
+      : null;
+  const isAlreadyActive = Boolean(activeChar && activeChar.avatar === entity.avatar);
+
+  if (!isAlreadyActive) {
+    if (typeof ctx.selectCharacterById !== 'function') {
+      throw new Error('当前酒馆未提供角色选择接口');
+    }
+    await ctx.selectCharacterById(entity.chid, { switchMenu: false });
+  }
+
+  if (startNew) {
+    if (typeof ctx.doNewChat === 'function') {
+      await ctx.doNewChat({ deleteCurrentChat: false });
+    } else {
+      const core = await resolveCore();
+      if (typeof core?.doNewChat !== 'function') {
+        throw new Error('当前酒馆未提供新建对话接口');
+      }
+      await core.doNewChat({ deleteCurrentChat: false });
+    }
+    return { ok: true, startNew: true, chatStem: '' };
+  }
+
+  const cleanStem = stripJsonlExt(chatStem);
+  if (cleanStem) {
+    if (typeof ctx.openCharacterChat === 'function') {
+      await ctx.openCharacterChat(cleanStem);
+    } else if (typeof coreModule?.openCharacterChat === 'function') {
+      await coreModule.openCharacterChat(cleanStem);
+    } else {
+      const core = await resolveCore();
+      if (typeof core?.openCharacterChat !== 'function') {
+        throw new Error('当前酒馆未提供角色存档切换接口');
+      }
+      await core.openCharacterChat(cleanStem);
+    }
+  }
+
+  return { ok: true, startNew: false, chatStem: cleanStem };
+}
+
+/**
+ * 安全删除角色卡：
+ * - 若删除的是当前正在聊的角色：优先走酒馆原生 `deleteCharacter`，安全收尾退出对话并刷新列表；
+ * - 若删除的是其他非活跃角色：直调 `/api/characters/delete` + `ctx.getCharacters()`，绝不打断你当前正在进行的聊天；
+ * - 默认 `deleteChats = false` 保留聊天存档文件防手滑，并同步清理 `jingdu_bookshelf` 残留的收藏/置顶/文件夹引用。
+ */
+export async function deleteLibraryCharacterCard(
+  ctx,
+  entity,
+  {
+    deleteChats = false,
+    fetchImpl = globalThis.fetch,
+    doc = globalThis.document,
+    coreModule = null,
+  } = {},
+) {
+  if (!ctx || !entity || entity.kind !== 'char' || !entity.avatar) {
+    throw new Error('当前仅支持在卡库中删除单人角色卡');
+  }
+
+  const avatar = String(entity.avatar).trim();
+  const activeGroupId =
+    ctx.groupId !== undefined && ctx.groupId !== null && String(ctx.groupId).trim() !== ''
+      ? String(ctx.groupId)
+      : '';
+  const activeChar =
+    !activeGroupId && ctx.characterId !== undefined && ctx.characterId !== null
+      ? ctx.characters?.[ctx.characterId]
+      : null;
+  const isActiveChar = Boolean(activeChar && activeChar.avatar === avatar);
+  const removeChatsFlag = Boolean(deleteChats);
+
+  let deletedByNative = false;
+  if (isActiveChar) {
+    const core = coreModule || (await primeHostCoreModule({ doc }));
+    if (typeof core?.deleteCharacter === 'function') {
+      const ok = await core.deleteCharacter(avatar, { deleteChats: removeChatsFlag });
+      if (ok === false) {
+        return { ok: false, cancelled: true, deletedKey: entity.key };
+      }
+      deletedByNative = true;
+    }
+  }
+
+  if (!deletedByNative) {
+    if (typeof fetchImpl !== 'function') {
+      throw new Error('当前环境缺少网络请求接口，无法删除角色卡');
+    }
+    const resp = await fetchImpl('/api/characters/delete', {
+      method: 'POST',
+      headers: buildJsonHeaders(ctx),
+      body: JSON.stringify({
+        avatar_url: avatar,
+        delete_chats: removeChatsFlag,
+      }),
+    });
+    if (!resp?.ok) {
+      throw new Error(`删除角色卡失败（HTTP ${resp?.status || '未知'}）`);
+    }
+
+    if (ctx.tagMap && typeof ctx.tagMap === 'object' && avatar in ctx.tagMap) {
+      delete ctx.tagMap[avatar];
+    }
+
+    const evtTypes = ctx.eventTypes || ctx.event_types;
+    if (evtTypes?.CHARACTER_DELETED && typeof ctx.eventSource?.emit === 'function') {
+      try {
+        await ctx.eventSource.emit(evtTypes.CHARACTER_DELETED, {
+          id: entity.chid,
+          character: ctx.characters?.[entity.chid] || { avatar, name: entity.name },
+        });
+      } catch {
+        // ignore
+      }
+    }
+
+    if (typeof ctx.getCharacters === 'function') {
+      await ctx.getCharacters();
+    } else if (Array.isArray(ctx.characters)) {
+      const idx = ctx.characters.findIndex(c => c && c.avatar === avatar);
+      if (idx >= 0) ctx.characters.splice(idx, 1);
+    }
+  }
+
+  // 同步清理共享书架配置里的残留收藏、置顶与文件夹归类引用
+  const raw = ensureSharedBookshelfSettings(ctx);
+  if (raw) {
+    delete raw.favorites[entity.key];
+    raw.pinned = raw.pinned.filter(k => k !== entity.key);
+    delete raw.organizer.assignments[entity.key];
+    persistSharedBookshelf(ctx, { reason: 'character-deleted', entityKey: entity.key });
+  } else {
+    ctx?.saveSettingsDebounced?.();
+  }
+
+  return {
+    ok: true,
+    cancelled: false,
+    deletedKey: entity.key,
+    deletedAvatar: avatar,
+    deleteChats: removeChatsFlag,
+    wasActive: isActiveChar,
+  };
 }

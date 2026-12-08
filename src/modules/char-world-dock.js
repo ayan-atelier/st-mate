@@ -7,16 +7,16 @@
  * 4. Tab 2「清爽世界书」：四源生效聚合、未启用世界书强预警一键绑定、预设世界书槽位双关自检修复、人话蓝绿灯切换、绿灯空词预警、中英文逗号关键词解析与 300ms 防串书自动落盘。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.74';
-import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.74';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.74';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.75';
+import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.75';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.75';
 import {
   closeAllNativeDrawers,
   openNativeDrawer,
   resolveAssetHref,
   returnToHomeScreen,
   toastMessage,
-} from '../shell/host-actions.js?v=0.9.74';
+} from '../shell/host-actions.js?v=0.9.75';
 import {
   formatSubtleImportTime,
   getBoundPresetForEntity,
@@ -26,14 +26,14 @@ import {
   readTtPresetGroupsState,
   selectHostPresetByName,
   setBoundPresetForEntity,
-} from './preset-backend.js?v=0.9.74';
+} from './preset-backend.js?v=0.9.75';
 import {
   getAppearanceBindingForEntity,
   getHostThemeState,
   reapplyBoundAppearanceForEntity,
   setBoundThemeForEntity,
-} from './theme-binding.js?v=0.9.74';
-import { importWorldBookFileToHost } from './smart-importer.js?v=0.9.74';
+} from './theme-binding.js?v=0.9.75';
+import { importWorldBookFileToHost } from './smart-importer.js?v=0.9.75';
 import {
   CHAR_PROFILE_AUTO_SAVE_MS,
   REGEX_PLACEMENT_OPTIONS,
@@ -44,6 +44,7 @@ import {
   adoptGlobalRegexScriptsToCharacter,
   applyGreetingToFirstChatFloor,
   assignWorldInfoEntryToGroup,
+  batchAssignWorldInfoEntriesToGroup,
   batchDeleteWorldInfoBookEntries,
   batchSetWorldInfoEntriesEnabled,
   bindCharacterPrimaryWorldBook,
@@ -63,10 +64,12 @@ import {
   deleteHostWorldBooks,
   deleteWorldInfoBookEntry,
   deleteWorldInfoEntryGroup,
+  duplicateWorldInfoBookEntry,
   enablePresetWorldInfoSlots,
   ensureCharacterUnshallowed,
   exportActiveCharacterCard,
   exportRegexScriptToJsonFile,
+  exportWorldInfoBookToJsonFile,
   filterWorldInfoEntries,
   formatWorldInfoKeywords,
   getCoverCacheRevision,
@@ -99,6 +102,7 @@ import {
   saveHostWorldBook,
   setAllWorldInfoEntriesDoubleRecursion,
   setAllWorldInfoEntryGroupsCollapsed,
+  setCharacterExtraWorldBookEnabled,
   setCharacterScopedRegexAllowed,
   setGlobalWorldBookEnabled,
   setWorldInfoEntryGroupCollapsed,
@@ -110,7 +114,7 @@ import {
   updateWorldInfoBookEntry,
   uploadCharacterGalleryFiles,
   writeCharacterCoverGallery,
-} from './char-world-backend.js?v=0.9.74';
+} from './char-world-backend.js?v=0.9.75';
 
 function appendGroupedBindOptions(doc, select, names, groupsState, { formatLabel, isSelected }) {
   const list = Array.isArray(names) ? names : [];
@@ -271,6 +275,7 @@ export function createCharWorldDock({
   let confirmBatchDeleteBooks = false;
   let deletingBooksBusy = false;
   let importingBooksBusy = false;
+  let exportingBookBusy = false;
   let creatingBookOpen = false;
   let newBookNameDraft = '';
   let reimportBookOpen = false;
@@ -282,6 +287,8 @@ export function createCharWorldDock({
   let wiBatchMode = false;
   const wiSelectedEntryUids = new Set();
   let confirmBatchDeleteWiEntries = false;
+  let wiBatchCreateGroupOpen = false;
+  let wiBatchNewGroupDraft = '';
   let wiGroupManageOpen = false;
   let newWiGroupDraft = '';
   let renamingWiGroupId = '';
@@ -746,6 +753,8 @@ export function createCharWorldDock({
     wiBatchMode = false;
     wiSelectedEntryUids.clear();
     confirmBatchDeleteWiEntries = false;
+    wiBatchCreateGroupOpen = false;
+    wiBatchNewGroupDraft = '';
     creatingBookOpen = false;
     if (switchToWorldTab) {
       activeTab = 'world';
@@ -3939,10 +3948,12 @@ export function createCharWorldDock({
           wiBatchMode ? '退出多选' : '多选',
         );
         batchTogglePill.type = 'button';
-        batchTogglePill.title = '多选世界书条目进行批量启用、批量禁用或批量删除';
+        batchTogglePill.title = '多选世界书条目进行批量启用、批量禁用、批量分组或批量删除';
         batchTogglePill.addEventListener('click', () => {
           wiBatchMode = !wiBatchMode;
           confirmBatchDeleteWiEntries = false;
+          wiBatchCreateGroupOpen = false;
+          wiBatchNewGroupDraft = '';
           if (!wiBatchMode) {
             wiSelectedEntryUids.clear();
           }
@@ -4115,6 +4126,65 @@ export function createCharWorldDock({
 
       batchRight.append(enableBtn, disableBtn);
 
+      if (!isExternalEntryGroups) {
+        const batchGroupSelect = el('select', 'stm-cw-mini-select stm-wi-batch-group-select');
+        batchGroupSelect.disabled = selCount === 0;
+        batchGroupSelect.title = '将已选条目一键移入指定分组、新建分组或移出分组';
+        batchGroupSelect.setAttribute('aria-label', '批量分组');
+
+        const phOpt = el('option', '', '批量分组…');
+        phOpt.value = '__placeholder__';
+        phOpt.selected = true;
+        batchGroupSelect.append(phOpt);
+
+        for (const g of wiGroupState.groups) {
+          const opt = el('option', '', `移入：${g.name}`);
+          opt.value = g.id;
+          batchGroupSelect.append(opt);
+        }
+
+        if (wiHasGroups) {
+          const unOpt = el('option', '', '移出分组（未分组）');
+          unOpt.value = '__ungrouped__';
+          batchGroupSelect.append(unOpt);
+        }
+
+        const createOpt = el('option', '', '+ 新建分组并移入…');
+        createOpt.value = '__create_new__';
+        batchGroupSelect.append(createOpt);
+
+        batchGroupSelect.addEventListener('change', () => {
+          const val = batchGroupSelect.value;
+          if (!val || val === '__placeholder__' || wiSelectedEntryUids.size === 0) return;
+          confirmBatchDeleteWiEntries = false;
+          if (val === '__create_new__') {
+            wiBatchCreateGroupOpen = true;
+            batchGroupSelect.value = '__placeholder__';
+            renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+            return;
+          }
+          const targetGid = val === '__ungrouped__' ? '' : val;
+          const targetUids = Array.from(wiSelectedEntryUids);
+          const res = batchAssignWorldInfoEntriesToGroup(loadedBookData, targetUids, targetGid);
+          if (res.ok) {
+            wiBatchCreateGroupOpen = false;
+            worldAutoSaver.schedule(bookName, loadedBookData);
+            if (targetGid) {
+              const targetGrp = wiGroupState.groups.find(g => g.id === targetGid);
+              toastMessage(
+                `已将 ${res.updatedCount} 条条目归入分组「${targetGrp?.name || ''}」`,
+                'success',
+              );
+            } else {
+              toastMessage(`已将 ${res.updatedCount} 条条目移出分组`, 'success');
+            }
+            renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+          }
+        });
+
+        batchRight.append(batchGroupSelect);
+      }
+
       if (confirmBatchDeleteWiEntries && selCount > 0) {
         const confirmDelBtn = el(
           'button',
@@ -4161,6 +4231,70 @@ export function createCharWorldDock({
 
       batchBar.append(batchLeft, batchRight);
       outNodes.push(batchBar);
+
+      if (wiBatchCreateGroupOpen && !isExternalEntryGroups && selCount > 0) {
+        const createRow = el('div', 'stm-entry-group-bar stm-wi-batch-create-group');
+        const gNameInput = el('input', 'stm-cw-input stm-entry-group-input');
+        gNameInput.type = 'text';
+        gNameInput.placeholder = `输入新分组名，将已选 ${selCount} 条条目一键归入…`;
+        gNameInput.value = wiBatchNewGroupDraft;
+        gNameInput.addEventListener('input', () => {
+          wiBatchNewGroupDraft = gNameInput.value;
+        });
+
+        const commitBatchGroupCreate = () => {
+          const clean = String(wiBatchNewGroupDraft || gNameInput.value || '').trim();
+          if (!clean) {
+            toastMessage('请先输入分组名称', 'warning');
+            return;
+          }
+          const createRes = createWorldInfoEntryGroup(loadedBookData, clean);
+          if (createRes?.ok && createRes.group) {
+            const targetUids = Array.from(wiSelectedEntryUids);
+            const assignRes = batchAssignWorldInfoEntriesToGroup(
+              loadedBookData,
+              targetUids,
+              createRes.group.id,
+            );
+            wiBatchCreateGroupOpen = false;
+            wiBatchNewGroupDraft = '';
+            worldAutoSaver.schedule(bookName, loadedBookData);
+            toastMessage(
+              `已新建分组「${createRes.group.name}」并归入 ${assignRes?.updatedCount || targetUids.length} 条条目`,
+              'success',
+            );
+            renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+          }
+        };
+
+        gNameInput.addEventListener('keydown', evt => {
+          if (evt.key === 'Enter' && !evt.isComposing) {
+            evt.preventDefault();
+            commitBatchGroupCreate();
+          } else if (evt.key === 'Escape') {
+            evt.preventDefault();
+            wiBatchCreateGroupOpen = false;
+            renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+          }
+        });
+
+        const confirmCreateBtn = el('button', 'stm-cw-mini-btn is-accent', '新建并移入');
+        confirmCreateBtn.type = 'button';
+        confirmCreateBtn.addEventListener('click', commitBatchGroupCreate);
+
+        const cancelCreateBtn = el('button', 'stm-cw-mini-btn', '取消');
+        cancelCreateBtn.type = 'button';
+        cancelCreateBtn.addEventListener('click', () => {
+          wiBatchCreateGroupOpen = false;
+          renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+        });
+
+        createRow.append(gNameInput, confirmCreateBtn, cancelCreateBtn);
+        outNodes.push(createRow);
+        queueMicrotask(() => {
+          if (gNameInput.isConnected) gNameInput.focus?.({ preventScroll: true });
+        });
+      }
     }
 
     if (stats.totalCount === 0) {
@@ -4672,9 +4806,32 @@ export function createCharWorldDock({
         contentField.append(contentHead, contentArea);
         editor.append(contentField);
 
-        // 第五行：底部 UID 标记 + 二次确认安全删除
+        // 第五行：底部 UID 标记 + 复制条目 + 二次确认安全删除
         const footRow = el('div', 'stm-wi-editor-foot');
         footRow.append(el('span', 'stm-cw-muted-note', `条目 UID #${item.uid} · 修改后 0.3 秒自动落盘生效`));
+
+        const footActions = el('div', 'stm-wi-editor-foot-actions');
+        const dupBtn = el('button', 'stm-cw-mini-btn stm-wi-entry-dup-btn');
+        dupBtn.type = 'button';
+        dupBtn.title = '完整复制当前条目为新条目（保留关键词、触发方式、位置与正文）';
+        dupBtn.append(
+          createIconNode(doc, 'copy', 'stm-inline-svg'),
+          el('span', '', '复制条目'),
+        );
+        dupBtn.addEventListener('click', () => {
+          const dupRes = duplicateWorldInfoBookEntry(loadedBookData, item.uid);
+          if (!dupRes?.ok) {
+            toastMessage('复制条目失败，请刷新后重试', 'error');
+            return;
+          }
+          confirmDeleteEntryUid = null;
+          expandedEntryUid = dupRes.uid;
+          worldAutoSaver.schedule(bookName, loadedBookData);
+          toastMessage(`已复制为「${dupRes.entry.comment}」`, 'success');
+          renderWorldEntriesInto(listContainer, filterBarContainer, bookName, {
+            anchorUid: dupRes.uid,
+          });
+        });
 
         const isConfirmDel = String(confirmDeleteEntryUid) === String(item.uid);
         const delBtn = el(
@@ -4700,7 +4857,8 @@ export function createCharWorldDock({
           worldAutoSaver.schedule(bookName, loadedBookData);
           renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
         });
-        footRow.append(delBtn);
+        footActions.append(dupBtn, delBtn);
+        footRow.append(footActions);
         editor.append(footRow);
 
         card.append(editor);
@@ -5265,7 +5423,40 @@ export function createCharWorldDock({
       renderBodyPreservingScroll();
     });
 
-    headRight.append(libBtn, importBookBtn, newBookBtn);
+    const exportBookBtn = el('button', 'stm-cw-mini-btn stm-cw-export-book-btn');
+    exportBookBtn.type = 'button';
+    exportBookBtn.disabled = exportingBookBusy || !selectedWorldBook;
+    exportBookBtn.title = selectedWorldBook
+      ? `将当前查看的世界书「${selectedWorldBook}」导出为 JSON 文件`
+      : '请先选择一本世界书';
+    exportBookBtn.append(
+      createIconNode(doc, 'download', 'stm-inline-svg'),
+      el('span', '', exportingBookBusy ? '导出中…' : '导出'),
+    );
+    exportBookBtn.addEventListener('click', async () => {
+      if (exportingBookBusy || !selectedWorldBook) return;
+      exportingBookBusy = true;
+      renderBodyPreservingScroll();
+      try {
+        await flushAllPendingSaves();
+        const bookToExport = selectedWorldBook;
+        const dataToExport =
+          loadedBookName === bookToExport && loadedBookData
+            ? loadedBookData
+            : await loadHostWorldBook(bookToExport, { getContext });
+        const expRes = await exportWorldInfoBookToJsonFile(bookToExport, dataToExport, { doc });
+        if (!expRes?.cancelled) {
+          toastMessage(`已导出世界书「${expRes.fileName}」`, 'success');
+        }
+      } catch (err) {
+        toastMessage(err?.message || '导出世界书失败', 'error');
+      } finally {
+        exportingBookBusy = false;
+        renderBodyPreservingScroll();
+      }
+    });
+
+    headRight.append(libBtn, importBookBtn, exportBookBtn, newBookBtn);
 
     if (embeddedInfo.hasEmbedded) {
       const reimportBtn = el(
@@ -5873,6 +6064,41 @@ export function createCharWorldDock({
               renderBodyPreservingScroll();
             });
 
+            let extraBookBtn = null;
+            if (freshAct.isSingleChar) {
+              const isExtraOn = freshAct.extraCharBooks.includes(wName);
+              extraBookBtn = el(
+                'button',
+                `stm-cw-mini-btn stm-cw-lib-extra-btn${isExtraOn ? ' is-accent' : ''}`,
+                isExtraOn ? '已绑附加书' : '附加书',
+              );
+              extraBookBtn.type = 'button';
+              extraBookBtn.title = isExtraOn
+                ? `取消「${wName}」作为当前角色的附加世界书`
+                : `将「${wName}」绑为当前角色的附加世界书（可同时绑定多本）`;
+              extraBookBtn.setAttribute('aria-pressed', String(isExtraOn));
+              extraBookBtn.addEventListener('click', async evt => {
+                evt.stopPropagation();
+                try {
+                  await setCharacterExtraWorldBookEnabled(wName, !isExtraOn, {
+                    getContext,
+                    chid: profile.chid,
+                    doc,
+                  });
+                  toastMessage(
+                    !isExtraOn
+                      ? `已将「${wName}」绑为当前角色附加世界书`
+                      : `已取消「${wName}」的当前角色附加世界书绑定`,
+                    'success',
+                  );
+                  renderHeader();
+                  renderBodyPreservingScroll();
+                } catch (err) {
+                  toastMessage(err?.message || '更新角色附加世界书失败', 'error');
+                }
+              });
+            }
+
             const singleDelBtn = el('button', 'stm-cw-lib-del-btn');
             singleDelBtn.type = 'button';
             singleDelBtn.title = `从酒馆书库删除「${wName}」`;
@@ -5884,7 +6110,11 @@ export function createCharWorldDock({
               renderLibRows();
             });
 
-            rowActions.append(favBtn, globToggle, singleDelBtn);
+            if (extraBookBtn) {
+              rowActions.append(favBtn, extraBookBtn, globToggle, singleDelBtn);
+            } else {
+              rowActions.append(favBtn, globToggle, singleDelBtn);
+            }
           }
 
           row.append(pickBtn, rowActions);
@@ -6103,6 +6333,25 @@ export function createCharWorldDock({
           renderBodyPreservingScroll();
         });
         alertActions.append(bindCharBtn);
+
+        const bindExtraBtn = el('button', 'stm-cw-alert-btn stm-cw-bind-extra-btn', '绑为当前角色附加书');
+        bindExtraBtn.type = 'button';
+        bindExtraBtn.addEventListener('click', async () => {
+          await flushAllPendingSaves();
+          try {
+            await setCharacterExtraWorldBookEnabled(selectedWorldBook, true, {
+              getContext,
+              chid: profile.chid,
+              doc,
+            });
+            toastMessage(`已将「${selectedWorldBook}」绑为当前角色附加世界书，立即生效！`, 'success');
+            renderHeader();
+            renderBodyPreservingScroll();
+          } catch (err) {
+            toastMessage(err?.message || '绑定角色附加世界书失败', 'error');
+          }
+        });
+        alertActions.append(bindExtraBtn);
       }
 
       if (bookDiag.canBindToChat) {
@@ -6137,6 +6386,47 @@ export function createCharWorldDock({
 
       inactiveAlert.append(alertCopy, alertActions);
       container.append(inactiveAlert);
+    } else if (profile.kind === 'char' && selectedWorldBook) {
+      const isExtraBound = activation.extraCharBooks.includes(selectedWorldBook);
+      const isPrimaryBound = activation.primaryCharBook === selectedWorldBook;
+      if (isExtraBound || !isPrimaryBound) {
+        const auxRow = el('div', 'stm-cw-aux-bind-row');
+        const auxHint = el(
+          'span',
+          'stm-cw-muted-note',
+          isExtraBound
+            ? `「${selectedWorldBook}」已绑为当前角色附加世界书（可同时绑定多本）`
+            : `也可以将「${selectedWorldBook}」额外绑为当前角色附加世界书（切到该角色自动生效）`,
+        );
+        const auxToggleBtn = el(
+          'button',
+          `stm-cw-mini-btn stm-cw-aux-toggle-btn${isExtraBound ? ' is-accent' : ''}`,
+          isExtraBound ? '解绑角色附加书' : '+ 绑为角色附加书',
+        );
+        auxToggleBtn.type = 'button';
+        auxToggleBtn.addEventListener('click', async () => {
+          await flushAllPendingSaves();
+          try {
+            await setCharacterExtraWorldBookEnabled(selectedWorldBook, !isExtraBound, {
+              getContext,
+              chid: profile.chid,
+              doc,
+            });
+            toastMessage(
+              !isExtraBound
+                ? `已将「${selectedWorldBook}」绑为当前角色附加世界书`
+                : `已解绑「${selectedWorldBook}」的当前角色附加世界书`,
+              'success',
+            );
+            renderHeader();
+            renderBodyPreservingScroll();
+          } catch (err) {
+            toastMessage(err?.message || '操作角色附加世界书失败', 'error');
+          }
+        });
+        auxRow.append(auxHint, auxToggleBtn);
+        container.append(auxRow);
+      }
     }
 
     // 5. 当前世界书条目搜索、筛选与「+ 新增条目」工作区
