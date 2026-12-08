@@ -16,20 +16,27 @@ import {
   isMoonNoteThemeName,
   listSavedMoonNoteThemes,
   removeSavedMoonNoteThemes,
-} from '../core/companion-kit.js?v=0.9.75';
-import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.75';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.75';
+} from '../core/companion-kit.js?v=0.9.76';
+import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.76';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.76';
 import {
   DEFAULT_RP_TOPBAR_RIGHT_ICONS,
   NATIVE_TOPBAR_DRAWER_ITEMS,
   RP_TOPBAR_ICON_ITEMS,
-} from '../core/schema.js?v=0.9.75';
-import { createVersionManager } from '../core/version-manager.js?v=0.9.75';
-import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.75';
-import { discoverOptionsMenuEntries } from './atmosphere.js?v=0.9.75';
-import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.75';
-import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.75';
-import { discoverExternalTopbarDrawers } from './topbar.js?v=0.9.75';
+} from '../core/schema.js?v=0.9.76';
+import {
+  batchCheckExtensionUpdates,
+  batchDeleteExtensions,
+  batchSetExtensionsEnabled,
+  batchUpdateExtensions,
+  discoverThirdPartyExtensions,
+} from '../core/extension-batch-manager.js?v=0.9.76';
+import { createVersionManager } from '../core/version-manager.js?v=0.9.76';
+import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.76';
+import { discoverOptionsMenuEntries } from './atmosphere.js?v=0.9.76';
+import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.76';
+import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.76';
+import { discoverExternalTopbarDrawers } from './topbar.js?v=0.9.76';
 
 const TABS = Object.freeze([
   { id: 'modules', icon: 'spark', label: '扩展功能' },
@@ -169,7 +176,7 @@ export function createSettingsDialog({
   let bodyEl = null;
   let statusBadgeEl = null;
   let activeTab = 'modules';
-  let activeSubView = ''; // '' | 'tidy' | 'bookshelf' | 'version'
+  let activeSubView = ''; // '' | 'tidy' | 'bookshelf' | 'version' | 'extensions'
   let tidyListTab = ''; // '' -> 自动优先 'options'（检测到三横菜单时），否则回退 'wand'
   let lastRenderViewKey = '';
   let expandedHelpKey = '';
@@ -189,6 +196,20 @@ export function createSettingsDialog({
     error: '',
     pendingTarget: null,
     appliedInfo: null,
+  };
+  const extMgrUi = {
+    loaded: false,
+    loading: false,
+    busyAction: '', // '' | 'checking' | 'updating' | 'toggling' | 'deleting'
+    abortController: null,
+    items: [],
+    selected: new Set(),
+    query: '',
+    filter: 'all', // 'all' | 'enabled' | 'disabled' | 'outdated'
+    notice: '',
+    error: '',
+    confirmDelete: false,
+    reloadNeeded: false,
   };
 
   function getVersionManager() {
@@ -2429,6 +2450,22 @@ export function createSettingsDialog({
       });
     }
 
+    let extRowTrailingBtn = helperActionBtn;
+    if (!extRowTrailingBtn) {
+      extRowTrailingBtn = el('button', 'stm-pill-btn stm-ext-batch-shortcut-btn', '批量管理');
+      extRowTrailingBtn.type = 'button';
+      extRowTrailingBtn.title = '批量检查更新、批量更新、批量启停或批量卸载第三方扩展（合并刷新一次生效）';
+      extRowTrailingBtn.addEventListener('click', evt => {
+        evt.preventDefault();
+        evt.stopPropagation();
+        activeSubView = 'extensions';
+        expandedHelpKey = '';
+        extMgrUi.confirmDelete = false;
+        void ensureExtMgrLoaded();
+        render();
+      });
+    }
+
     const topShortcutGroup = el('div', 'stm-settings-group stm-shortcut-list');
     topShortcutGroup.append(
       makeNativeShortcutRow(doc, {
@@ -2445,8 +2482,8 @@ export function createSettingsDialog({
         drawerId: 'extensions-settings-button',
         icon: 'grid',
         title: '扩展程序、正则、酒馆助手',
-        desc: '打开酒馆扩展管理抽屉（已按「正则 -> 酒馆助手 -> 快速回复 -> 第三方插件」置顶排好）。若玩前端美化角色卡，请确保已安装《酒馆助手》。',
-        trailingActionNode: helperActionBtn,
+        desc: '打开酒馆扩展管理抽屉（已按「正则 -> 酒馆助手 -> 快速回复 -> 第三方插件」置顶排好）。若玩前端美化角色卡，请确保已安装《酒馆助手》；点右侧「批量管理」可一次更新或卸载多个扩展并合并刷新。',
+        trailingActionNode: extRowTrailingBtn,
       }),
       makeNativeShortcutRow(doc, {
         key: 'backgrounds',
@@ -2532,6 +2569,42 @@ export function createSettingsDialog({
 
     container.append(el('div', 'stm-settings-subhead', '系统设置'));
     const footerGroup = el('div', 'stm-settings-group');
+
+    const extBatchHelpKey = 'native_ext_batch_mgr';
+    const isExtBatchHelpOpen = expandedHelpKey === extBatchHelpKey;
+    const extBatchWrap = el(
+      'div',
+      `stm-shortcut-item is-compact${isExtBatchHelpOpen ? ' is-help-open' : ''}`,
+    );
+    const extBatchBar = el('div', 'stm-shortcut-bar stm-ext-batch-entry-bar');
+    const extBatchHead = el('div', 'stm-switch-head');
+    extBatchHead.append(
+      createIconNode(doc, 'layers', 'stm-row-icon'),
+      el('strong', 'stm-switch-title', '扩展批量管理'),
+      makeHelpTriggerButton(extBatchHelpKey, '扩展批量管理'),
+    );
+    extBatchBar.append(extBatchHead, el('span', 'stm-shortcut-arrow', '›'));
+    extBatchBar.addEventListener('click', evt => {
+      const target = evt.target;
+      if (target && typeof target.closest === 'function' && target.closest('.stm-help-btn')) {
+        return;
+      }
+      activeSubView = 'extensions';
+      expandedHelpKey = '';
+      extMgrUi.confirmDelete = false;
+      void ensureExtMgrLoaded();
+      render();
+    });
+    extBatchWrap.append(extBatchBar);
+    if (isExtBatchHelpOpen) {
+      extBatchWrap.append(
+        el(
+          'div',
+          'stm-switch-help-pop',
+          '一键批量检查更新、批量更新、批量启停与批量卸载第三方扩展（绝不触碰酒馆系统内置扩展）。全部执行完毕后由你统一刷新一次酒馆即可生效，告别删一个重载一次的折磨。',
+        ),
+      );
+    }
 
     const versionHelpKey = 'native_version_mgr';
     const isVersionHelpOpen = expandedHelpKey === versionHelpKey;
@@ -2619,7 +2692,14 @@ export function createSettingsDialog({
       },
     });
 
-    footerGroup.append(makeUiThemeRow(current), makeUiScaleRow(current), versionWrap, diagWrap, masterSwitchRow);
+    footerGroup.append(
+      makeUiThemeRow(current),
+      makeUiScaleRow(current),
+      extBatchWrap,
+      versionWrap,
+      diagWrap,
+      masterSwitchRow,
+    );
     container.append(footerGroup);
   }
 
@@ -2864,6 +2944,597 @@ export function createSettingsDialog({
     );
   }
 
+  async function ensureExtMgrLoaded({ force = false } = {}) {
+    if (extMgrUi.loading) return;
+    if (extMgrUi.loaded && !force) return;
+    extMgrUi.loading = true;
+    extMgrUi.error = '';
+    if (force) {
+      extMgrUi.notice = '';
+      extMgrUi.confirmDelete = false;
+    }
+    if (activeSubView === 'extensions' && isDialogOpen()) {
+      render();
+    }
+    try {
+      const prevByName = new Map(extMgrUi.items.map(it => [it.fullName, it]));
+      const list = await discoverThirdPartyExtensions({ getContext });
+      extMgrUi.items = list.map(item => {
+        const prev = prevByName.get(item.fullName);
+        if (!force && prev && prev.updateState !== 'idle') {
+          return {
+            ...item,
+            updateState: prev.updateState,
+            branchName: prev.branchName,
+            commitHash: prev.commitHash,
+            remoteUrl: prev.remoteUrl,
+            statusText: prev.statusText,
+          };
+        }
+        return item;
+      });
+      const validKeys = new Set(extMgrUi.items.map(it => it.fullName));
+      for (const key of [...extMgrUi.selected]) {
+        if (!validKeys.has(key)) extMgrUi.selected.delete(key);
+      }
+      extMgrUi.loaded = true;
+    } catch (err) {
+      extMgrUi.error = err?.message || '读取第三方扩展列表失败，请稍后重试。';
+    } finally {
+      extMgrUi.loading = false;
+      if (activeSubView === 'extensions' && isDialogOpen()) {
+        render();
+      }
+    }
+  }
+
+  function renderExtensionsSubView(container) {
+    const doc = globalThis.document;
+    const isBusy = Boolean(extMgrUi.busyAction);
+
+    const navRow = el('div', 'stm-subview-bar');
+    const backBtn = el('button', 'stm-subview-back-btn');
+    backBtn.type = 'button';
+    backBtn.append(createIconNode(doc, 'back', 'stm-row-icon'), el('span', '', '返回原生与设置'));
+    backBtn.addEventListener('click', () => {
+      extMgrUi.abortController?.abort?.();
+      extMgrUi.abortController = null;
+      extMgrUi.confirmDelete = false;
+      activeSubView = '';
+      expandedHelpKey = '';
+      render();
+    });
+
+    const refreshBtn = el('button', 'stm-pill-btn stm-extmgr-refresh-btn');
+    refreshBtn.type = 'button';
+    refreshBtn.disabled = extMgrUi.loading || isBusy;
+    refreshBtn.title = '重新扫描已安装的第三方扩展';
+    refreshBtn.append(
+      createIconNode(doc, 'refresh', 'stm-inline-svg'),
+      el('span', '', extMgrUi.loading ? '扫描中…' : '刷新'),
+    );
+    refreshBtn.addEventListener('click', () => {
+      void ensureExtMgrLoaded({ force: true });
+    });
+
+    navRow.append(backBtn, el('strong', 'stm-subview-title', '扩展批量管理'), refreshBtn);
+    container.append(navRow);
+
+    const reloadSlot = el('div', 'stm-extmgr-reload-slot');
+    const bannerSlot = el('div', 'stm-extmgr-banner-slot');
+    const toolbarSlot = el('div', 'stm-extmgr-toolbar-slot');
+    const confirmSlot = el('div', 'stm-extmgr-confirm-slot');
+    const listSlot = el('div', 'stm-extmgr-list-slot');
+
+    // 搜索栏独立持久化，输入中文搜索时不打断焦点
+    const searchRow = el('div', 'stm-extmgr-search-row');
+    const searchInput = el('input', 'stm-api-input stm-compact-input stm-extmgr-search-input');
+    searchInput.type = 'search';
+    searchInput.placeholder = '搜索扩展名、作者或目录名…';
+    searchInput.value = extMgrUi.query;
+    searchInput.addEventListener('input', () => {
+      extMgrUi.query = searchInput.value;
+      renderExtDynamicParts();
+    });
+    searchRow.append(searchInput);
+
+    container.append(reloadSlot, bannerSlot, searchRow, toolbarSlot, confirmSlot, listSlot);
+
+    const getFilteredItems = () => {
+      const q = String(extMgrUi.query || '').trim().toLowerCase();
+      return extMgrUi.items.filter(item => {
+        if (extMgrUi.filter === 'enabled' && !item.enabled) return false;
+        if (extMgrUi.filter === 'disabled' && item.enabled) return false;
+        if (extMgrUi.filter === 'outdated' && item.updateState !== 'outdated') return false;
+        if (q) {
+          const hay = `${item.displayName} ${item.folderName} ${item.author}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+    };
+
+    const getSelectedItems = () => extMgrUi.items.filter(it => extMgrUi.selected.has(it.fullName));
+
+    const runCheckAllUpdates = async () => {
+      if (extMgrUi.busyAction || extMgrUi.items.length === 0) return;
+      const controller = new AbortController();
+      extMgrUi.abortController = controller;
+      extMgrUi.busyAction = 'checking';
+      extMgrUi.confirmDelete = false;
+      extMgrUi.error = '';
+      extMgrUi.notice = `正在检查 ${extMgrUi.items.length} 个第三方扩展的更新状态…`;
+      renderExtDynamicParts();
+
+      try {
+        const res = await batchCheckExtensionUpdates(extMgrUi.items, {
+          getContext,
+          concurrency: 3,
+          signal: controller.signal,
+          onItemUpdate: (item, patch, progress) => {
+            Object.assign(item, patch);
+            extMgrUi.notice = `正在检查更新（${progress.completed}/${progress.total}）…`;
+            renderExtDynamicParts();
+          },
+        });
+        if (controller.signal.aborted) {
+          extMgrUi.notice = '已停止检查更新。';
+        } else {
+          const parts = [];
+          if (res.outdated > 0) parts.push(`${res.outdated} 个可更新`);
+          if (res.upToDate > 0) parts.push(`${res.upToDate} 个已是最新`);
+          if (res.nonGit > 0) parts.push(`${res.nonGit} 个本地手动安装`);
+          if (res.failed > 0) parts.push(`${res.failed} 个检查失败`);
+          extMgrUi.notice = `检查完成：${parts.join('，') || '无结果'}。`;
+          if (res.outdated > 0) {
+            toastMessage(`发现 ${res.outdated} 个第三方扩展有可用更新`, 'info');
+          } else {
+            toastMessage('所有可检查的第三方扩展均已是最新', 'success');
+          }
+        }
+      } catch (err) {
+        extMgrUi.error = err?.message || '检查更新失败，请稍后重试。';
+      } finally {
+        extMgrUi.busyAction = '';
+        extMgrUi.abortController = null;
+        renderExtDynamicParts();
+      }
+    };
+
+    const runBatchUpdate = async targetItems => {
+      if (extMgrUi.busyAction || targetItems.length === 0) return;
+      const controller = new AbortController();
+      extMgrUi.abortController = controller;
+      extMgrUi.busyAction = 'updating';
+      extMgrUi.confirmDelete = false;
+      extMgrUi.error = '';
+      extMgrUi.notice = `正在批量更新 ${targetItems.length} 个扩展，完成后统一刷新生效…`;
+      renderExtDynamicParts();
+
+      try {
+        const res = await batchUpdateExtensions(targetItems, {
+          getContext,
+          signal: controller.signal,
+          onItemUpdate: (item, entry, progress) => {
+            if (entry.outcome === 'running') {
+              item.updateState = 'checking';
+              item.statusText = '更新中…';
+            } else if (entry.outcome === 'updated') {
+              item.updateState = 'up_to_date';
+              item.commitHash = entry.shortCommitHash || item.commitHash;
+              item.statusText = entry.statusText;
+            } else if (entry.outcome === 'up_to_date') {
+              item.updateState = 'up_to_date';
+              item.statusText = '已是最新';
+            } else if (entry.outcome === 'skipped') {
+              item.updateState = 'non_git';
+              item.statusText = entry.statusText;
+            } else {
+              item.updateState = 'error';
+              item.statusText = entry.statusText;
+            }
+            extMgrUi.notice = `正在更新（${progress.index}/${progress.total}）：${item.displayName}`;
+            renderExtDynamicParts();
+          },
+        });
+        if (res.needsReload) {
+          extMgrUi.reloadNeeded = true;
+        }
+        const parts = [];
+        if (res.updated > 0) parts.push(`已更新 ${res.updated} 个`);
+        if (res.upToDate > 0) parts.push(`${res.upToDate} 个已是最新`);
+        if (res.skipped > 0) parts.push(`跳过 ${res.skipped} 个本地安装`);
+        if (res.failed > 0) parts.push(`失败 ${res.failed} 个`);
+        extMgrUi.notice = `批量更新完成：${parts.join('，')}。${
+          res.needsReload ? '点击上方「立即刷新酒馆」即可一次性应用全部更新。' : ''
+        }`;
+        toastMessage(
+          res.updated > 0 ? `已更新 ${res.updated} 个扩展，刷新后统一生效` : '选中扩展均无需更新',
+          res.failed > 0 ? 'warning' : 'success',
+        );
+      } catch (err) {
+        extMgrUi.error = err?.message || '批量更新失败，请稍后重试。';
+      } finally {
+        extMgrUi.busyAction = '';
+        extMgrUi.abortController = null;
+        renderExtDynamicParts();
+      }
+    };
+
+    const runBatchToggle = async enabledFlag => {
+      const targetItems = getSelectedItems();
+      if (extMgrUi.busyAction || targetItems.length === 0) return;
+      extMgrUi.busyAction = 'toggling';
+      extMgrUi.confirmDelete = false;
+      extMgrUi.error = '';
+      renderExtDynamicParts();
+      try {
+        const res = await batchSetExtensionsEnabled(targetItems, enabledFlag, { getContext });
+        for (const item of targetItems) {
+          item.enabled = enabledFlag;
+        }
+        if (res.needsReload) {
+          extMgrUi.reloadNeeded = true;
+        }
+        extMgrUi.notice = res.changedCount
+          ? `已${enabledFlag ? '启用' : '停用'} ${res.changedCount} 个扩展，点击上方「立即刷新酒馆」一次性生效。`
+          : `选中扩展已全部处于「${enabledFlag ? '已启用' : '已停用'}」状态。`;
+        toastMessage(
+          res.changedCount
+            ? `已批量${enabledFlag ? '启用' : '停用'} ${res.changedCount} 个扩展`
+            : '状态无变化',
+          'success',
+        );
+      } catch (err) {
+        extMgrUi.error = err?.message || '修改扩展状态失败，请稍后重试。';
+      } finally {
+        extMgrUi.busyAction = '';
+        renderExtDynamicParts();
+      }
+    };
+
+    const runBatchDelete = async () => {
+      const targetItems = getSelectedItems();
+      if (extMgrUi.busyAction || targetItems.length === 0) return;
+      extMgrUi.busyAction = 'deleting';
+      extMgrUi.confirmDelete = false;
+      extMgrUi.error = '';
+      extMgrUi.notice = `正在批量卸载 ${targetItems.length} 个扩展，请勿关闭页面…`;
+      renderExtDynamicParts();
+
+      try {
+        const res = await batchDeleteExtensions(targetItems, {
+          getContext,
+          onItemUpdate: (item, entry, progress) => {
+            item.statusText = entry.statusText;
+            if (entry.outcome === 'failed') item.updateState = 'error';
+            extMgrUi.notice = `正在卸载（${progress.index}/${progress.total}）：${item.displayName}`;
+            renderExtDynamicParts();
+          },
+        });
+        if (res.deletedFullNames.length > 0) {
+          const removedSet = new Set(res.deletedFullNames);
+          extMgrUi.items = extMgrUi.items.filter(it => !removedSet.has(it.fullName));
+          for (const key of res.deletedFullNames) extMgrUi.selected.delete(key);
+          extMgrUi.reloadNeeded = true;
+        }
+        const parts = [];
+        if (res.deleted > 0) parts.push(`已卸载 ${res.deleted} 个`);
+        if (res.failed > 0) parts.push(`失败 ${res.failed} 个`);
+        extMgrUi.notice = `批量卸载完成：${parts.join('，')}。${
+          res.needsReload ? '点击上方「立即刷新酒馆」即可一次性生效。' : ''
+        }`;
+        toastMessage(
+          res.deleted > 0 ? `已批量卸载 ${res.deleted} 个扩展，刷新一次即可生效` : '未卸载任何扩展',
+          res.failed > 0 ? 'warning' : 'success',
+        );
+      } catch (err) {
+        extMgrUi.error = err?.message || '批量卸载失败，请稍后重试。';
+      } finally {
+        extMgrUi.busyAction = '';
+        renderExtDynamicParts();
+      }
+    };
+
+    const renderExtDynamicParts = () => {
+      const busyNow = Boolean(extMgrUi.busyAction);
+      const filtered = getFilteredItems();
+      const selectedItems = getSelectedItems();
+      const selCount = selectedItems.length;
+      const outdatedItems = extMgrUi.items.filter(it => it.updateState === 'outdated');
+
+      refreshBtn.disabled = extMgrUi.loading || busyNow;
+
+      // 1) 合并重载横幅
+      reloadSlot.replaceChildren();
+      if (extMgrUi.reloadNeeded) {
+        const reloadBar = el('div', 'stm-extmgr-reload-bar');
+        reloadBar.append(
+          el('span', 'stm-extmgr-reload-text', '批量改动已落盘，刷新一次酒馆即可全部生效'),
+        );
+        const reloadNowBtn = el('button', 'stm-pill-btn is-primary stm-extmgr-reload-btn', '立即刷新酒馆');
+        reloadNowBtn.type = 'button';
+        reloadNowBtn.disabled = busyNow;
+        reloadNowBtn.addEventListener('click', () => {
+          globalThis.location?.reload?.();
+        });
+        reloadBar.append(reloadNowBtn);
+        reloadSlot.append(reloadBar);
+      }
+
+      // 2) 状态 / 报错横幅
+      bannerSlot.replaceChildren();
+      if (extMgrUi.error) {
+        bannerSlot.append(el('div', 'stm-ver-banner is-error', extMgrUi.error));
+      } else if (extMgrUi.notice) {
+        bannerSlot.append(el('div', 'stm-ver-banner', extMgrUi.notice));
+      }
+
+      // 3) 筛选胶囊 + 批量动作栏
+      toolbarSlot.replaceChildren();
+      const filterRow = el('div', 'stm-extmgr-filter-row');
+      const enabledCount = extMgrUi.items.filter(it => it.enabled).length;
+      const disabledCount = extMgrUi.items.length - enabledCount;
+      const filterDefs = [
+        { id: 'all', label: `全部 (${extMgrUi.items.length})` },
+        { id: 'enabled', label: `已启用 (${enabledCount})` },
+        { id: 'disabled', label: `已停用 (${disabledCount})` },
+      ];
+      if (outdatedItems.length > 0 || extMgrUi.filter === 'outdated') {
+        filterDefs.push({ id: 'outdated', label: `有更新 (${outdatedItems.length})` });
+      }
+      for (const f of filterDefs) {
+        const pill = el(
+          'button',
+          `stm-pill-btn stm-extmgr-filter-pill${extMgrUi.filter === f.id ? ' is-active' : ''}`,
+          f.label,
+        );
+        pill.type = 'button';
+        pill.addEventListener('click', () => {
+          extMgrUi.filter = f.id;
+          renderExtDynamicParts();
+        });
+        filterRow.append(pill);
+      }
+
+      const checkUpdatesBtn = el(
+        'button',
+        `stm-pill-btn stm-extmgr-check-btn${extMgrUi.busyAction === 'checking' ? ' is-active' : ''}`,
+        extMgrUi.busyAction === 'checking' ? '停止检查' : '检查全部更新',
+      );
+      checkUpdatesBtn.type = 'button';
+      checkUpdatesBtn.disabled =
+        extMgrUi.loading ||
+        extMgrUi.items.length === 0 ||
+        (busyNow && extMgrUi.busyAction !== 'checking');
+      checkUpdatesBtn.addEventListener('click', () => {
+        if (extMgrUi.busyAction === 'checking') {
+          extMgrUi.abortController?.abort?.();
+          return;
+        }
+        void runCheckAllUpdates();
+      });
+      filterRow.append(checkUpdatesBtn);
+
+      if (outdatedItems.length > 0) {
+        const pickOutdatedBtn = el(
+          'button',
+          'stm-pill-btn is-primary stm-extmgr-pick-outdated-btn',
+          `选中可更新 (${outdatedItems.length})`,
+        );
+        pickOutdatedBtn.type = 'button';
+        pickOutdatedBtn.disabled = busyNow;
+        pickOutdatedBtn.addEventListener('click', () => {
+          extMgrUi.selected.clear();
+          for (const it of outdatedItems) extMgrUi.selected.add(it.fullName);
+          extMgrUi.confirmDelete = false;
+          renderExtDynamicParts();
+        });
+        filterRow.append(pickOutdatedBtn);
+      }
+      toolbarSlot.append(filterRow);
+
+      const batchBar = el('div', 'stm-extmgr-batch-bar');
+      const batchLeft = el('div', 'stm-extmgr-batch-group');
+      const allFilteredSelected =
+        filtered.length > 0 && filtered.every(it => extMgrUi.selected.has(it.fullName));
+      const selectAllBtn = el(
+        'button',
+        'stm-pill-btn stm-extmgr-select-all-btn',
+        allFilteredSelected ? '取消全选' : `全选当前 (${filtered.length})`,
+      );
+      selectAllBtn.type = 'button';
+      selectAllBtn.disabled = busyNow || filtered.length === 0;
+      selectAllBtn.addEventListener('click', () => {
+        extMgrUi.confirmDelete = false;
+        if (allFilteredSelected) {
+          for (const it of filtered) extMgrUi.selected.delete(it.fullName);
+        } else {
+          for (const it of filtered) extMgrUi.selected.add(it.fullName);
+        }
+        renderExtDynamicParts();
+      });
+      batchLeft.append(selectAllBtn);
+      if (selCount > 0) {
+        batchLeft.append(el('span', 'stm-extmgr-sel-count', `已选 ${selCount} 个`));
+      }
+
+      const batchRight = el('div', 'stm-extmgr-batch-group');
+      const batchUpdateBtn = el(
+        'button',
+        'stm-pill-btn is-primary stm-extmgr-batch-update-btn',
+        extMgrUi.busyAction === 'updating' ? '更新中…' : '批量更新',
+      );
+      batchUpdateBtn.type = 'button';
+      batchUpdateBtn.disabled = busyNow || selCount === 0;
+      batchUpdateBtn.addEventListener('click', () => {
+        void runBatchUpdate(getSelectedItems());
+      });
+
+      const batchEnableBtn = el('button', 'stm-pill-btn stm-extmgr-batch-enable-btn', '批量启用');
+      batchEnableBtn.type = 'button';
+      batchEnableBtn.disabled = busyNow || selCount === 0;
+      batchEnableBtn.addEventListener('click', () => {
+        void runBatchToggle(true);
+      });
+
+      const batchDisableBtn = el('button', 'stm-pill-btn stm-extmgr-batch-disable-btn', '批量停用');
+      batchDisableBtn.type = 'button';
+      batchDisableBtn.disabled = busyNow || selCount === 0;
+      batchDisableBtn.addEventListener('click', () => {
+        void runBatchToggle(false);
+      });
+
+      const batchDeleteBtn = el(
+        'button',
+        'stm-pill-btn is-danger stm-extmgr-batch-delete-btn',
+        extMgrUi.busyAction === 'deleting' ? '卸载中…' : '批量卸载',
+      );
+      batchDeleteBtn.type = 'button';
+      batchDeleteBtn.disabled = busyNow || selCount === 0;
+      batchDeleteBtn.addEventListener('click', () => {
+        extMgrUi.confirmDelete = !extMgrUi.confirmDelete;
+        renderExtDynamicParts();
+      });
+
+      batchRight.append(batchUpdateBtn, batchEnableBtn, batchDisableBtn, batchDeleteBtn);
+      batchBar.append(batchLeft, batchRight);
+      toolbarSlot.append(batchBar);
+
+      // 4) 内联批量卸载二次确认面板
+      confirmSlot.replaceChildren();
+      if (extMgrUi.confirmDelete && selCount > 0 && !busyNow) {
+        const box = el('div', 'stm-extmgr-confirm-box');
+        const includesSelf = selectedItems.some(it => it.isSelf);
+        box.append(
+          el('div', 'stm-extmgr-confirm-title', `确认永久卸载这 ${selCount} 个第三方扩展？`),
+          el(
+            'div',
+            'stm-extmgr-confirm-list',
+            selectedItems.map(it => it.displayName).join('、'),
+          ),
+        );
+        if (includesSelf) {
+          box.append(
+            el(
+              'div',
+              'stm-extmgr-confirm-warn',
+              '提示：勾选名单包含「SillyTavern 伴侣」自身，卸载后会排在最后移除，刷新后将退回纯原生酒馆。',
+            ),
+          );
+        }
+        const actions = el('div', 'stm-extmgr-confirm-actions');
+        const confirmBtn = el(
+          'button',
+          'stm-pill-btn is-danger stm-extmgr-confirm-del-btn',
+          `确认卸载 (${selCount})`,
+        );
+        confirmBtn.type = 'button';
+        confirmBtn.addEventListener('click', () => {
+          void runBatchDelete();
+        });
+        const cancelBtn = el('button', 'stm-pill-btn', '取消');
+        cancelBtn.type = 'button';
+        cancelBtn.addEventListener('click', () => {
+          extMgrUi.confirmDelete = false;
+          renderExtDynamicParts();
+        });
+        actions.append(confirmBtn, cancelBtn);
+        box.append(actions);
+        confirmSlot.append(box);
+      }
+
+      // 5) 第三方扩展清单
+      listSlot.replaceChildren();
+      if (extMgrUi.loading && !extMgrUi.loaded) {
+        listSlot.append(el('div', 'stm-extmgr-empty', '正在扫描已安装的第三方扩展…'));
+        return;
+      }
+      if (extMgrUi.items.length === 0) {
+        listSlot.append(
+          el('div', 'stm-extmgr-empty', '暂未发现已安装的第三方扩展（系统内置扩展默认隐藏防误删）。'),
+        );
+        return;
+      }
+      if (filtered.length === 0) {
+        listSlot.append(el('div', 'stm-extmgr-empty', '没有符合当前筛选条件的第三方扩展。'));
+        return;
+      }
+
+      const listEl = el('div', 'stm-extmgr-list');
+      for (const item of filtered) {
+        const checked = extMgrUi.selected.has(item.fullName);
+        const row = el(
+          'label',
+          `stm-extmgr-row${checked ? ' is-selected' : ''}${item.enabled ? '' : ' is-disabled'}`,
+        );
+        row.dataset.extFullname = item.fullName;
+
+        const cb = el('input', 'stm-extmgr-check');
+        cb.type = 'checkbox';
+        cb.checked = checked;
+        cb.disabled = busyNow;
+        cb.addEventListener('change', () => {
+          extMgrUi.confirmDelete = false;
+          if (cb.checked) extMgrUi.selected.add(item.fullName);
+          else extMgrUi.selected.delete(item.fullName);
+          renderExtDynamicParts();
+        });
+
+        const info = el('div', 'stm-extmgr-row-info');
+        const head = el('div', 'stm-extmgr-row-head');
+        head.append(el('strong', 'stm-extmgr-row-name', item.displayName));
+        if (item.version) {
+          head.append(el('span', 'stm-extmgr-tag', `v${item.version.replace(/^v/i, '')}`));
+        }
+        head.append(
+          el('span', 'stm-extmgr-tag', item.isGlobal ? '全局' : '个人'),
+          el(
+            'span',
+            `stm-extmgr-tag ${item.enabled ? 'is-on' : 'is-off'}`,
+            item.enabled ? '已启用' : '已停用',
+          ),
+        );
+        if (item.isSelf) {
+          head.append(el('span', 'stm-extmgr-tag is-self', '本插件'));
+        }
+        info.append(head);
+
+        const subBits = [item.folderName];
+        if (item.author) subBits.push(item.author);
+        if (item.commitHash) subBits.push(`#${item.commitHash}`);
+        info.append(el('div', 'stm-extmgr-row-sub', subBits.join(' · ')));
+
+        row.append(cb, info);
+
+        if (item.statusText) {
+          const toneClass =
+            item.updateState === 'outdated'
+              ? 'is-outdated'
+              : item.updateState === 'up_to_date'
+                ? 'is-fresh'
+                : item.updateState === 'error'
+                  ? 'is-error'
+                  : '';
+          row.append(el('span', `stm-extmgr-status ${toneClass}`, item.statusText));
+        }
+
+        listEl.append(row);
+      }
+      listSlot.append(listEl);
+
+      listSlot.append(
+        el(
+          'p',
+          'stm-ver-foot-hint',
+          '仅管理第三方扩展（不触碰酒馆系统扩展）。本地手动解压安装的非 Git 扩展会自动跳过更新，但仍支持批量启停与卸载。',
+        ),
+      );
+    };
+
+    renderExtDynamicParts();
+  }
+
   function render() {
     const dlg = ensureDialog();
     if (!dlg || !bodyEl) return;
@@ -2905,6 +3576,8 @@ export function createSettingsDialog({
       renderBookshelfSubView(targetContainer, current);
     } else if (activeSubView === 'version') {
       renderVersionSubView(targetContainer);
+    } else if (activeSubView === 'extensions') {
+      renderExtensionsSubView(targetContainer);
     } else if (activeTab === 'modules') {
       renderModulesTab(targetContainer, current);
     } else {
@@ -2933,6 +3606,10 @@ export function createSettingsDialog({
     } else if (tabId === 'version') {
       activeTab = 'native';
       activeSubView = 'version';
+    } else if (tabId === 'extensions') {
+      activeTab = 'native';
+      activeSubView = 'extensions';
+      void ensureExtMgrLoaded();
     } else if (tabId === 'reading') {
       activeTab = 'modules';
     } else if (tabId === 'api') {
@@ -3073,6 +3750,8 @@ export function createSettingsDialog({
   }
 
   function destroy() {
+    extMgrUi.abortController?.abort?.();
+    extMgrUi.abortController = null;
     ownedVersionManager?.dispose?.();
     ownedVersionManager = null;
     close();

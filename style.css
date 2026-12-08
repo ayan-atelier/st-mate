@@ -12183,6 +12183,262 @@ select.stm-wi-sort-select {
 }
 
 /* ==========================================================================
+   扩展批量管理二级页 (settings-dialog.js + extension-batch-manager.js)
+   ========================================================================== */
+
+.stm-extmgr-refresh-btn {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  font-size: 12px;
+}
+
+.stm-extmgr-reload-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 9px 12px;
+  margin-bottom: 8px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--stm-accent) 52%, var(--stm-border));
+  background: color-mix(in srgb, var(--stm-accent) 14%, var(--stm-sub-bg));
+}
+
+.stm-extmgr-reload-text {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--stm-ink);
+}
+
+.stm-extmgr-search-row {
+  margin-bottom: 8px;
+}
+
+.stm-extmgr-search-input {
+  width: 100%;
+}
+
+.stm-extmgr-filter-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.stm-extmgr-filter-pill.is-active {
+  border-color: var(--stm-accent);
+  background: color-mix(in srgb, var(--stm-accent) 18%, transparent);
+  color: var(--stm-ink);
+  font-weight: 600;
+}
+
+.stm-extmgr-check-btn {
+  margin-left: auto;
+}
+
+.stm-extmgr-batch-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 10px;
+  margin-bottom: 8px;
+  border-radius: 10px;
+  border: 1px dashed color-mix(in srgb, var(--stm-accent) 40%, var(--stm-border));
+  background: color-mix(in srgb, var(--stm-accent) 6%, var(--stm-sub-bg));
+}
+
+.stm-extmgr-batch-group {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.stm-extmgr-sel-count {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--stm-ink);
+}
+
+.stm-extmgr-confirm-box {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 11px 12px;
+  margin-bottom: 10px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--stm-danger, #c45656) 50%, var(--stm-border));
+  background: color-mix(in srgb, var(--stm-danger, #c45656) 8%, var(--stm-sub-bg));
+}
+
+.stm-extmgr-confirm-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--stm-danger, #c45656);
+}
+
+.stm-extmgr-confirm-list {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--stm-ink);
+  word-break: break-word;
+}
+
+.stm-extmgr-confirm-warn {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--stm-warn, #c98a3b);
+}
+
+.stm-extmgr-confirm-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.stm-extmgr-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.stm-extmgr-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--stm-border);
+  background: var(--stm-card-bg);
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.stm-extmgr-row:hover {
+  border-color: color-mix(in srgb, var(--stm-accent) 55%, var(--stm-border));
+}
+
+.stm-extmgr-row.is-selected {
+  border-color: var(--stm-accent);
+  background: color-mix(in srgb, var(--stm-accent) 10%, var(--stm-card-bg));
+}
+
+.stm-extmgr-row.is-disabled {
+  opacity: 0.72;
+}
+
+.stm-extmgr-check {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--stm-accent);
+  cursor: pointer;
+}
+
+.stm-extmgr-row-info {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.stm-extmgr-row-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.stm-extmgr-row-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--stm-ink);
+  word-break: break-word;
+}
+
+.stm-extmgr-row-sub {
+  font-size: 11.5px;
+  color: var(--stm-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stm-extmgr-tag {
+  font-size: 10.5px;
+  line-height: 1.3;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--stm-border);
+  background: var(--stm-sub-bg);
+  color: var(--stm-muted);
+  white-space: nowrap;
+}
+
+.stm-extmgr-tag.is-on {
+  color: var(--stm-accent);
+  border-color: color-mix(in srgb, var(--stm-accent) 42%, var(--stm-border));
+}
+
+.stm-extmgr-tag.is-off {
+  color: var(--stm-muted);
+  opacity: 0.85;
+}
+
+.stm-extmgr-tag.is-self {
+  color: var(--stm-ink);
+  background: color-mix(in srgb, var(--stm-accent) 16%, transparent);
+  border-color: color-mix(in srgb, var(--stm-accent) 45%, var(--stm-border));
+}
+
+.stm-extmgr-status {
+  flex-shrink: 0;
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--stm-border);
+  background: var(--stm-sub-bg);
+  color: var(--stm-muted);
+  white-space: nowrap;
+}
+
+.stm-extmgr-status.is-outdated {
+  color: var(--stm-accent);
+  border-color: var(--stm-accent);
+  background: color-mix(in srgb, var(--stm-accent) 16%, transparent);
+  font-weight: 600;
+}
+
+.stm-extmgr-status.is-fresh {
+  color: var(--stm-ink);
+}
+
+.stm-extmgr-status.is-error {
+  color: var(--stm-danger, #c45656);
+  border-color: color-mix(in srgb, var(--stm-danger, #c45656) 45%, var(--stm-border));
+}
+
+.stm-extmgr-empty {
+  padding: 18px 12px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--stm-muted);
+  border-radius: 9px;
+  border: 1px dashed var(--stm-border);
+}
+
+/* ==========================================================================
    楼层底部操作条、编辑底栏与人话浮层菜单 (floor-actions.js)
    ========================================================================== */
 

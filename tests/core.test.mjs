@@ -22916,3 +22916,225 @@ test('v0.9.75 char-library preview: 单卡存档列表切换/新开存档 + 安�
     globalThis.window = prevWin;
   }
 });
+
+test('v0.9.76 extension-batch-manager & settings-dialog: 第三方扩展批量检查更新/更新/启停/卸载（合并刷新一次，自身排末位，绝不触碰系统扩展）', async () => {
+  const {
+    discoverThirdPartyExtensions,
+    sortBatchQueueSelfLast,
+    batchCheckExtensionUpdates,
+    batchUpdateExtensions,
+    batchSetExtensionsEnabled,
+    batchDeleteExtensions,
+  } = await import('../src/core/extension-batch-manager.js');
+  const { createSettingsDialog } = await import('../src/shell/settings-dialog.js');
+  const { createSettingsStore } = await import('../src/core/schema.js');
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevFetch = globalThis.fetch;
+  const harness = createMiniDomHarness();
+  const doc = harness.doc;
+  const testWin = harness.win || harness.root || { document: doc };
+  testWin.document = doc;
+  globalThis.document = doc;
+  globalThis.window = testWin;
+
+  try {
+    let saveCalls = 0;
+    const ctx = {
+      extensionSettings: {
+        disabledExtensions: ['third-party/ext-disabled'],
+      },
+      async saveSettings() {
+        saveCalls += 1;
+      },
+      saveSettingsDebounced() {
+        saveCalls += 1;
+      },
+      getRequestHeaders: () => ({ 'X-CSRF-Token': 'tok' }),
+    };
+
+    const manifests = {
+      'third-party/st-mate': { display_name: '砚台 · SillyTavern 伴侣', version: '0.9.76', author: '砚台' },
+      'third-party/ext-alpha': { display_name: 'Alpha 扩展', version: '1.2.0', author: 'Alice' },
+      'third-party/ext-local': { display_name: '本地解压扩展', version: '0.5.0', author: 'Bob' },
+      'third-party/ext-disabled': { display_name: '已停用扩展', version: '2.0.1', author: 'Carol' },
+    };
+
+    const updateOrder = [];
+    const deleteOrder = [];
+    const mockFetch = async (url, init = {}) => {
+      const href = String(url);
+      if (href.endsWith('/api/extensions/discover')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => [
+            { type: 'system', name: 'expressions' },
+            { type: 'local', name: 'third-party/st-mate' },
+            { type: 'global', name: 'third-party/ext-alpha' },
+            { type: 'local', name: 'third-party/ext-local' },
+            { type: 'local', name: 'third-party/ext-disabled' },
+          ],
+        };
+      }
+      if (href.includes('/manifest.json')) {
+        const key = Object.keys(manifests).find(k => href.includes(`/scripts/extensions/${k}/manifest.json`));
+        if (key) return { ok: true, status: 200, json: async () => manifests[key] };
+        return { ok: false, status: 404, json: async () => ({}) };
+      }
+      if (href.endsWith('/api/extensions/version')) {
+        const body = JSON.parse(init.body || '{}');
+        if (body.extensionName === 'ext-alpha') {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              currentBranchName: 'main',
+              currentCommitHash: '1111111aaaa',
+              isUpToDate: false,
+              remoteUrl: 'https://github.com/test/ext-alpha',
+            }),
+          };
+        }
+        if (body.extensionName === 'ext-local') {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              currentBranchName: '',
+              currentCommitHash: '',
+              isUpToDate: true,
+              remoteUrl: '',
+            }),
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            currentBranchName: 'main',
+            currentCommitHash: '2222222bbbb',
+            isUpToDate: true,
+            remoteUrl: 'https://github.com/test/repo',
+          }),
+        };
+      }
+      if (href.endsWith('/api/extensions/update')) {
+        const body = JSON.parse(init.body || '{}');
+        updateOrder.push(`${body.extensionName}:${body.global ? 'g' : 'l'}`);
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            shortCommitHash: body.extensionName === 'ext-alpha' ? '9999aaa' : '2222bbb',
+            isUpToDate: body.extensionName !== 'ext-alpha',
+          }),
+        };
+      }
+      if (href.endsWith('/api/extensions/delete')) {
+        const body = JSON.parse(init.body || '{}');
+        deleteOrder.push(`${body.extensionName}:${body.global ? 'g' : 'l'}`);
+        return { ok: true, status: 200, text: async () => 'ok' };
+      }
+      return { ok: false, status: 404, text: async () => 'not found' };
+    };
+    globalThis.fetch = mockFetch;
+
+    // 1) 扫描列表：过滤 system 扩展、读取 manifest、识别启用/停用与伴侣自身
+    const list = await discoverThirdPartyExtensions({ getContext: () => ctx, fetcher: mockFetch });
+    assert.equal(list.length, 4, '严格排除 system 内置扩展，仅返回 4 个第三方扩展');
+    assert.equal(list.some(it => it.folderName === 'expressions'), false);
+    const selfItem = list.find(it => it.folderName === 'st-mate');
+    const alphaItem = list.find(it => it.folderName === 'ext-alpha');
+    const localItem = list.find(it => it.folderName === 'ext-local');
+    const disItem = list.find(it => it.folderName === 'ext-disabled');
+    assert.equal(selfItem.isSelf, true);
+    assert.equal(alphaItem.isGlobal, true);
+    assert.equal(disItem.enabled, false);
+
+    // 2) 自身排到队列最末保护
+    assert.deepEqual(
+      sortBatchQueueSelfLast([selfItem, alphaItem, localItem]).map(it => it.folderName),
+      ['ext-alpha', 'ext-local', 'st-mate'],
+    );
+
+    // 3) 批量检查更新
+    const checkSummary = await batchCheckExtensionUpdates(list, {
+      getContext: () => ctx,
+      fetcher: mockFetch,
+      concurrency: 2,
+      onItemUpdate(item, patch) {
+        Object.assign(item, patch);
+      },
+    });
+    assert.equal(checkSummary.outdated, 1);
+    assert.equal(checkSummary.upToDate, 2);
+    assert.equal(checkSummary.nonGit, 1);
+    assert.equal(alphaItem.updateState, 'outdated');
+    assert.equal(localItem.updateState, 'non_git');
+
+    // 4) 批量更新（自动跳过非 Git，伴侣自身放最后，仅在有实际更新时标记 needsReload）
+    const updRes = await batchUpdateExtensions([selfItem, alphaItem, localItem], {
+      getContext: () => ctx,
+      fetcher: mockFetch,
+    });
+    assert.equal(updRes.updated, 1);
+    assert.equal(updRes.upToDate, 1);
+    assert.equal(updRes.skipped, 1);
+    assert.equal(updRes.needsReload, true);
+    assert.deepEqual(updateOrder, ['ext-alpha:g', 'st-mate:l'], '伴侣自身排在最后，且非 Git 项不发请求');
+
+    // 5) 批量启停（一次性 saveSettings，不中途刷新）
+    saveCalls = 0;
+    const enRes = await batchSetExtensionsEnabled([disItem], true, { getContext: () => ctx });
+    assert.equal(enRes.changedCount, 1);
+    assert.equal(enRes.needsReload, true);
+    assert.equal(saveCalls, 1);
+    assert.equal(ctx.extensionSettings.disabledExtensions.includes('third-party/ext-disabled'), false);
+
+    const disRes = await batchSetExtensionsEnabled([alphaItem, disItem], false, { getContext: () => ctx });
+    assert.equal(disRes.changedCount, 2);
+    assert.equal(saveCalls, 2);
+    assert.ok(ctx.extensionSettings.disabledExtensions.includes('third-party/ext-alpha'));
+    assert.ok(ctx.extensionSettings.disabledExtensions.includes('third-party/ext-disabled'));
+
+    // 6) 批量卸载（伴侣自身排末位 + 清理 disabledExtensions + 仅落盘一次）
+    saveCalls = 0;
+    const delRes = await batchDeleteExtensions([selfItem, disItem], {
+      getContext: () => ctx,
+      fetcher: mockFetch,
+    });
+    assert.equal(delRes.deleted, 2);
+    assert.equal(delRes.needsReload, true);
+    assert.deepEqual(deleteOrder, ['ext-disabled:l', 'st-mate:l'], '批量卸载将伴侣自身自动排在最后执行');
+    assert.equal(ctx.extensionSettings.disabledExtensions.includes('third-party/ext-disabled'), false);
+    assert.equal(saveCalls, 1, '全部卸载完毕后仅保存一次配置');
+
+    // 7) 设置中心 UI 集成校验（入口按钮 + 二级页渲染 + 勾选伴侣自身弹内联保护警告）
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+    const dlg = createSettingsDialog({ getContext: () => ctx, store, stmVersion: '0.9.76' });
+    dlg.open('native');
+    const dlgEl = doc.getElementById('stm-settings-dialog');
+    assert.ok(dlgEl.querySelector('.stm-ext-batch-entry-bar'), '原生与设置页系统设置区呈现「扩展批量管理」入口');
+
+    dlg.open('extensions');
+    await new Promise(r => setTimeout(r, 30));
+    assert.ok(dlgEl.querySelector('.stm-extmgr-search-input'), '二级页呈现搜索框');
+    assert.ok(dlgEl.querySelector('.stm-extmgr-check-btn'), '二级页呈现「检查全部更新」按钮');
+    assert.equal(dlgEl.findAll(n => n.classList.contains('stm-extmgr-row')).length, 4, '展示 4 个第三方扩展');
+
+    // 全选并点「批量卸载」弹出内联二次确认与自身保护提醒
+    dlgEl.querySelector('.stm-extmgr-select-all-btn').click();
+    dlgEl.querySelector('.stm-extmgr-batch-delete-btn').click();
+    assert.ok(dlgEl.querySelector('.stm-extmgr-confirm-box'), '点批量卸载弹出内联二次确认框（零原生 confirm）');
+    assert.ok(dlgEl.querySelector('.stm-extmgr-confirm-warn'), '勾选包含伴侣自身时展示尾序移除保护提示');
+
+    dlg.destroy();
+  } finally {
+    globalThis.fetch = prevFetch;
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});
