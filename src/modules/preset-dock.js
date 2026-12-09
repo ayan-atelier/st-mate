@@ -7,16 +7,17 @@
  * 4. 核心参数调节（上下文快捷档位自动解锁高上限 / 最大回复 / 温度）+ 提示词条目开关、上下微调与内联编辑，350ms 防抖自动落盘。
  */
 
-import { saveExportBlob } from '../core/file-saver.js?v=0.9.77';
-import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.77';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.77';
+import { saveExportBlob } from '../core/file-saver.js?v=0.9.78';
+import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.78';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.78';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,
+  isExternalFloatingOverlayTarget,
   openNativeDrawer,
   toastMessage,
-} from '../shell/host-actions.js?v=0.9.77';
-import { createPresetAssistantPanel } from './preset-assistant.js?v=0.9.77';
+} from '../shell/host-actions.js?v=0.9.78';
+import { createPresetAssistantPanel } from './preset-assistant.js?v=0.9.78';
 import {
   CONTEXT_QUICK_TIERS,
   MAX_TOKENS_QUICK_TIERS,
@@ -72,7 +73,7 @@ import {
   togglePromptEntryEnabled,
   toggleTtPresetGroupFavorite,
   updatePromptEntryFields,
-} from './preset-backend.js?v=0.9.77';
+} from './preset-backend.js?v=0.9.78';
 import {
   applyDiffItemToCurrent,
   computeLineDiff,
@@ -80,7 +81,7 @@ import {
   parseLocalPresetJsonForStitch,
   readPresetEntriesForStitch,
   stitchPromptEntriesIntoCurrent,
-} from './preset-stitch.js?v=0.9.77';
+} from './preset-stitch.js?v=0.9.78';
 
 const AUTO_SAVE_DEBOUNCE_MS = 350;
 
@@ -4878,6 +4879,10 @@ export function createPresetDock({
             '.stm-topbar-preset, #ai-config-button > .drawer-toggle, .stm-fs-editor-overlay, #toast-container, .toast',
           )
         ) {
+          return;
+        }
+        if (isExternalFloatingOverlayTarget(elTarget, dockEl)) {
+          lastControlInteractAt = Date.now();
           return;
         }
         close();

@@ -8,8 +8,8 @@
  * 4. 点击卡片原地只读预览（简介 / 开场白 / 备选开场白 / 备注 / 随手归类），想换人再点「切换到此角色」。
  */
 
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.77';
-import { ensureCharacterUnshallowed } from './char-world-backend.js?v=0.9.77';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.78';
+import { ensureCharacterUnshallowed } from './char-world-backend.js?v=0.9.78';
 import {
   CHAR_LIBRARY_NO_TAGS,
   CHAR_LIBRARY_SORT_OPTIONS,
@@ -34,7 +34,7 @@ import {
   renameSharedFolder,
   toggleEntityFavorite,
   toggleEntityPinned,
-} from './char-library-backend.js?v=0.9.77';
+} from './char-library-backend.js?v=0.9.78';
 
 function toastMessage(text, tone = 'info') {
   const toastr = globalThis.toastr;
@@ -108,7 +108,12 @@ export function createCharLibraryModal({
   let searchQuery = '';
   let organizeMode = false;
   const selectedKeys = new Set();
+  const CHUNK_STEP = 60;
   let browseScrollTop = 0;
+  let browseVisibleLimit = CHUNK_STEP;
+  let lastBrowseScrollAt = 0;
+  let lastRenderedSignature = '';
+  let deferredRefreshTimer = 0;
 
   // 上下文内联面板（无阻塞 prompt/confirm）：
   // null | { type: 'create-folder', parentId: string, error?: string, moveKeys?: string[] }
@@ -228,6 +233,8 @@ export function createCharLibraryModal({
     if (triggerBtn) triggerBtn.disabled = true;
     try {
       await onFlushPendingSaves?.();
+      // 先收起卡库浮窗再触发酒馆切卡，防止「是否启用内置正则 / 导入内嵌世界书」等酒馆原生确认弹窗被卡库浮窗遮挡夹层
+      close();
       if (entity.kind === 'group') {
         const base = doc?.baseURI || globalThis.location?.href;
         const grpMod = base ? await import(new URL('scripts/group-chats.js', base).href) : null;
@@ -241,11 +248,10 @@ export function createCharLibraryModal({
       } else {
         throw new Error('当前酒馆未提供角色选择接口');
       }
-      close();
       onCharacterSwitched?.(entity);
     } catch (err) {
       toastMessage(err?.message || '切换角色失败，请稍后重试', 'warning');
-      if (triggerBtn) triggerBtn.disabled = false;
+      if (triggerBtn && triggerBtn.isConnected) triggerBtn.disabled = false;
     } finally {
       openingEntityBusy = false;
     }
@@ -291,8 +297,8 @@ export function createCharLibraryModal({
     if (triggerBtn) triggerBtn.disabled = true;
     try {
       await onFlushPendingSaves?.();
-      await openLibraryEntityChat(ctx, entity, { chatStem, startNew, doc });
       close();
+      await openLibraryEntityChat(ctx, entity, { chatStem, startNew, doc });
       onCharacterSwitched?.(entity);
       toastMessage(
         startNew
@@ -302,7 +308,7 @@ export function createCharLibraryModal({
       );
     } catch (err) {
       toastMessage(err?.message || (startNew ? '新开存档失败' : '切换存档失败'), 'warning');
-      if (triggerBtn) triggerBtn.disabled = false;
+      if (triggerBtn && triggerBtn.isConnected) triggerBtn.disabled = false;
     } finally {
       openingEntityBusy = false;
     }
@@ -1406,8 +1412,6 @@ export function createCharLibraryModal({
     body.append(subfoldersHost, cardsHost);
     dialogEl.append(body);
 
-    const CHUNK_STEP = 60;
-    let visibleLimit = CHUNK_STEP;
     let currentFiltered = [];
     let renderedCount = 0;
     let moreBtnEl = null;
@@ -1650,7 +1654,7 @@ export function createCharLibraryModal({
       }
       moreBtnEl?.remove();
       moreBtnEl = null;
-      const targetEnd = Math.min(currentFiltered.length, visibleLimit);
+      const targetEnd = Math.min(currentFiltered.length, browseVisibleLimit);
       for (let i = renderedCount; i < targetEnd; i += 1) {
         gridOrListEl.append(
           prefs.viewMode === 'list'
@@ -1668,7 +1672,7 @@ export function createCharLibraryModal({
         );
         moreBtn.type = 'button';
         moreBtn.addEventListener('click', () => {
-          visibleLimit += CHUNK_STEP;
+          browseVisibleLimit += CHUNK_STEP;
           appendNextChunk();
         });
         moreBtnEl = moreBtn;
@@ -1676,13 +1680,17 @@ export function createCharLibraryModal({
       }
     };
 
-    const renderDirectoryContent = () => {
+    const renderDirectoryContent = ({ resetLimit = false } = {}) => {
       subfoldersHost.replaceChildren();
       cardsHost.replaceChildren();
       gridOrListEl.replaceChildren();
       moreBtnEl = null;
       renderedCount = 0;
-      visibleLimit = CHUNK_STEP;
+      if (resetLimit || browseScrollTop <= 0) {
+        browseVisibleLimit = CHUNK_STEP;
+      } else {
+        browseVisibleLimit = Math.max(CHUNK_STEP, browseVisibleLimit);
+      }
 
       const trimmedQuery = searchQuery.trim();
       const showSubfolders =
@@ -1764,12 +1772,13 @@ export function createCharLibraryModal({
       'scroll',
       () => {
         browseScrollTop = body.scrollTop || 0;
+        lastBrowseScrollAt = Date.now();
         if (
           renderedCount < currentFiltered.length &&
           body.scrollHeight > 0 &&
           body.scrollTop + body.clientHeight >= body.scrollHeight - 240
         ) {
-          visibleLimit += CHUNK_STEP;
+          browseVisibleLimit += CHUNK_STEP;
           appendNextChunk();
         }
       },
@@ -1780,7 +1789,7 @@ export function createCharLibraryModal({
       searchQuery = searchInput.value;
       clearSearchBtn.hidden = !searchQuery;
       browseScrollTop = 0;
-      renderDirectoryContent();
+      renderDirectoryContent({ resetLimit: true });
     });
 
     clearSearchBtn.addEventListener('click', () => {
@@ -1788,7 +1797,7 @@ export function createCharLibraryModal({
       searchInput.value = '';
       clearSearchBtn.hidden = true;
       browseScrollTop = 0;
-      renderDirectoryContent();
+      renderDirectoryContent({ resetLimit: true });
       searchInput.focus?.({ preventScroll: true });
     });
 
@@ -1853,11 +1862,38 @@ export function createCharLibraryModal({
     }
   }
 
+  function buildLibraryStateSignature(ctx, entities, org) {
+    const prefs = getPrefs();
+    const activeKey = getActiveEntityKey(ctx);
+    const entSig = entities
+      .map(e => `${e.key}|${e.name}|${e.lastTs || 0}|${e.addedAt || 0}|${(e.tags || []).join(',')}`)
+      .join('\n');
+    const folderSig = org.folders.map(f => `${f.id}:${f.parentId || ''}:${f.name}`).join('|');
+    const favSig = [...org.favorites].sort().join(',');
+    const pinSig = org.pinned.join(',');
+    const assignSig = Object.entries(org.assignments)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([k, v]) => `${k}=${v}`)
+      .join(',');
+    return [
+      activeKey,
+      previewEntityKey,
+      prefs.sortMode,
+      prefs.viewMode,
+      folderSig,
+      favSig,
+      pinSig,
+      assignSig,
+      entSig,
+    ].join('\u001f');
+  }
+
   function render() {
     if (!dialogEl) return;
     const ctx = getContext?.();
     const entities = buildCharLibraryEntities(ctx, { doc: globalThis.document });
     const org = readSharedLibraryOrg(ctx);
+    lastRenderedSignature = buildLibraryStateSignature(ctx, entities, org);
 
     dialogEl.replaceChildren();
     bodyScrollEl = null;
@@ -1882,6 +1918,8 @@ export function createCharLibraryModal({
       previewGreetingIndex = 0;
     }
     inlinePanel = null;
+    browseScrollTop = 0;
+    browseVisibleLimit = CHUNK_STEP;
     isOpen = true;
     backdropEl.hidden = false;
     render();
@@ -1889,6 +1927,10 @@ export function createCharLibraryModal({
   }
 
   function close() {
+    if (deferredRefreshTimer) {
+      globalThis.clearTimeout(deferredRefreshTimer);
+      deferredRefreshTimer = 0;
+    }
     if (!isOpen) return;
     isOpen = false;
     inlinePanel = null;
@@ -1901,6 +1943,7 @@ export function createCharLibraryModal({
     previewDeleteBusy = false;
     organizeMode = false;
     selectedKeys.clear();
+    lastRenderedSignature = '';
     if (backdropEl) {
       backdropEl.hidden = true;
     }
@@ -1928,7 +1971,7 @@ export function createCharLibraryModal({
     return true;
   }
 
-  function refresh() {
+  function refresh({ force = false } = {}) {
     if (!isOpen || !dialogEl) return;
     const doc = globalThis.document;
     const activeEl = doc?.activeElement;
@@ -1942,6 +1985,27 @@ export function createCharLibraryModal({
     ) {
       return;
     }
+
+    const ctx = getContext?.();
+    const entities = buildCharLibraryEntities(ctx, { doc });
+    const org = readSharedLibraryOrg(ctx);
+    const nextSig = buildLibraryStateSignature(ctx, entities, org);
+    // 状态签名未变时零重建：彻底杜绝「活跃时长统计 / 聊天统计」等后台定时触发 SETTINGS_UPDATED 导致 900+ 角色卡库浏览途中被清空重置并回弹顶部！
+    if (!force && nextSig === lastRenderedSignature) {
+      return;
+    }
+
+    // 正在手指惯性滚动列表时延后重绘，避免打断滑动手势
+    if (!force && !previewEntityKey && Date.now() - lastBrowseScrollAt < 480) {
+      if (!deferredRefreshTimer) {
+        deferredRefreshTimer = globalThis.setTimeout(() => {
+          deferredRefreshTimer = 0;
+          refresh();
+        }, 500);
+      }
+      return;
+    }
+
     render();
   }
 

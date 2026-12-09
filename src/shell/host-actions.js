@@ -3,7 +3,7 @@
  * 封装返回首页、打开/关闭原生抽屉、读取当前角色/群聊头像与名称等标准动作。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.77';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.78';
 
 let coreModulePromise = null;
 let groupModulePromise = null;
@@ -38,6 +38,92 @@ export function resolveAssetHref(rawUrl) {
   }
   const cleanRel = trimmed.startsWith('/') ? trimmed.slice(1) : trimmed;
   return resolveAppAsset(cleanRel);
+}
+
+const EXTERNAL_OVERLAY_FAST_SELECTOR = [
+  '.select2-container',
+  '.select2-dropdown',
+  '.choices__list',
+  '.ts-dropdown',
+  '[role="listbox"]',
+  '[role="option"]',
+  '[role="menu"]',
+  '[role="dialog"]',
+  'dialog[open]',
+  '.popup',
+  '.swal2-container',
+  '#toast-container',
+  '.toast',
+  '[class*="select-dropdown"]',
+  '[class*="select_dropdown"]',
+  '[class*="custom-select"]',
+  '[class*="dropdown-menu"]',
+  '[class*="dropdown-list"]',
+  '[class*="dropdown-popup"]',
+  '[id*="dropdown"]',
+  '[id*="select-menu"]',
+].join(', ');
+
+const MAIN_HOST_SURFACE_IDS = new Set([
+  'chat',
+  'sheld',
+  'top-bar',
+  'top-settings-holder',
+  'form_sheld',
+  'send_form',
+  'stm-topbar',
+  'stm-float-capsule',
+]);
+
+/**
+ * 识别第三方美化脚本（如「下拉框美化」/ Select2 / 自定义悬浮选择器）挂载在 body 下的独立浮层菜单，
+ * 避免用户在伴侣抽屉内点开被脚本接管的下拉框后，滑动或点选悬浮菜单项时被误判为「点外部关闭抽屉」。
+ */
+export function isExternalFloatingOverlayTarget(elTarget, dockEl = null) {
+  if (!elTarget || typeof elTarget.closest !== 'function') return false;
+  if (elTarget.closest(EXTERNAL_OVERLAY_FAST_SELECTOR)) {
+    return true;
+  }
+
+  const getStyle = globalThis.getComputedStyle;
+  if (typeof getStyle !== 'function') return false;
+
+  let dockZ = 1000;
+  if (dockEl) {
+    try {
+      const parsed = Number.parseInt(getStyle(dockEl)?.zIndex || '', 10);
+      if (Number.isFinite(parsed) && parsed > 0) dockZ = parsed;
+    } catch {
+      // ignore
+    }
+  }
+
+  let cur = elTarget;
+  let steps = 0;
+  while (cur && steps < 18) {
+    steps += 1;
+    const tag = String(cur.tagName || '').toUpperCase();
+    if (tag === 'BODY' || tag === 'HTML') break;
+    if (cur === dockEl) return false;
+    const id = String(cur.id || '');
+    if (id && MAIN_HOST_SURFACE_IDS.has(id)) {
+      return false;
+    }
+    try {
+      const st = getStyle(cur);
+      const pos = st?.position || '';
+      if (pos === 'fixed' || pos === 'absolute') {
+        const z = Number.parseInt(st?.zIndex || '', 10);
+        if (Number.isFinite(z) && z >= Math.min(dockZ, 900)) {
+          return true;
+        }
+      }
+    } catch {
+      // ignore
+    }
+    cur = cur.parentElement || cur.parentNode || null;
+  }
+  return false;
 }
 
 /**

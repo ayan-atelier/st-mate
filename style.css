@@ -9626,9 +9626,15 @@ body.stm-shell-active.stm-pure-reading .stm-char-world-dock {
   display: inline-flex;
   align-items: center;
   justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 6px;
   min-width: 0;
   flex: 1 1 auto;
+}
+
+.stm-cw-char-import-embedded-btn {
+  width: 100%;
+  justify-content: center;
 }
 
 .stm-cw-inline-binds .stm-cw-inline-world-right {

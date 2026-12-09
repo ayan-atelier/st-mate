@@ -23341,3 +23341,158 @@ test('games topbar & floating mini-games: 双顶栏默认不勾选、勾选后�
     globalThis.window = prevWin;
   }
 });
+
+test('v0.9.78: 角色卡库防定时刷新回弹与切卡先关窗 + 第三方下拉框美化悬浮层防误关伴侣抽屉 + 缺失卡内世界书一键导入提醒', async () => {
+  const { isExternalFloatingOverlayTarget } = await import('../src/shell/host-actions.js');
+  const { createCharLibraryModal } = await import('../src/modules/char-library-modal.js');
+  const { createCharWorldDock } = await import('../src/modules/char-world-dock.js');
+  const { resetCachedHostWorldInfoModule } = await import('../src/modules/char-world-backend.js');
+  const { createSettingsStore } = await import('../src/core/schema.js');
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevGcs = globalThis.getComputedStyle;
+  const prevFetch = globalThis.fetch;
+  const harness = createMiniDomHarness();
+  const doc = harness.doc;
+  const testWin = harness.win || harness.root || { document: doc };
+  testWin.document = doc;
+  globalThis.document = doc;
+  globalThis.window = testWin;
+
+  try {
+    // 1) 第三方「下拉框美化」悬浮菜单识别：高 z-index 独立 fixed 浮层放行，点 #chat 仍正常关闭
+    const dock = doc.createElement('div');
+    dock.id = 'stm-preset-dock';
+    dock._mockPos = 'fixed';
+    dock._mockZ = '1800';
+
+    const beautifiedDropdown = doc.createElement('div');
+    beautifiedDropdown.className = 'custom-select-popup-xyz';
+    beautifiedDropdown._mockPos = 'fixed';
+    beautifiedDropdown._mockZ = '99999';
+    const optItem = doc.createElement('div');
+    optItem.textContent = '插在「顶部越狱①」后';
+    beautifiedDropdown.append(optItem);
+
+    const chatEl = doc.createElement('div');
+    chatEl.id = 'chat';
+    chatEl._mockPos = 'relative';
+    chatEl._mockZ = '1';
+    const mesNode = doc.createElement('div');
+    mesNode.className = 'mes_text';
+    chatEl.append(mesNode);
+
+    doc.body.append(chatEl, dock, beautifiedDropdown);
+
+    globalThis.getComputedStyle = node => ({
+      position: node?._mockPos || 'static',
+      zIndex: node?._mockZ || 'auto',
+    });
+
+    assert.equal(
+      isExternalFloatingOverlayTarget(optItem, dock),
+      true,
+      '挂载在 body 上方的高层级第三方下拉框美化浮层必须被识别放行，绝不误关伴侣抽屉',
+    );
+    assert.equal(
+      isExternalFloatingOverlayTarget(mesNode, dock),
+      false,
+      '点击正文聊天区 #chat 仍正常判定为抽屉外部点击以关闭抽屉',
+    );
+
+    // 2) 角色卡库：状态未变时外部高频 refresh() 零重建 DOM、不重置滚动条与懒加载数量；切卡先收起浮窗再 await selectCharacterById
+    let modalOpenDuringSelect = null;
+    const chars = Array.from({ length: 130 }, (_, idx) => ({
+      name: `角色_${idx + 1}`,
+      avatar: `char_${idx + 1}.png`,
+      date_added: 100000 - idx,
+      data: { name: `角色_${idx + 1}` },
+    }));
+    const ctx = {
+      extensionSettings: {},
+      characterId: 0,
+      groupId: null,
+      characters: chars,
+      groups: [],
+      worldNames: ['全局书A'],
+      worldInfo: { globalSelect: ['全局书A'], charLore: [] },
+      saveSettingsDebounced() {},
+      async selectCharacterById(id) {
+        modalOpenDuringSelect = modal.isOpen();
+        this.characterId = id;
+      },
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+
+    const modal = createCharLibraryModal({ getContext: () => ctx, store });
+    modal.open();
+    const dlg = doc.getElementById('stm-charlib-dialog');
+    const bodyBefore = dlg.querySelector('.stm-charlib-body');
+    const moreBtn = dlg.querySelector('.stm-charlib-more-btn');
+    assert.ok(moreBtn, '130 张卡首屏分批加载 60 张并展示展开更多按钮');
+    moreBtn.click();
+    assert.equal(dlg.findAll(n => n.classList.contains('stm-charlib-card')).length, 120);
+    bodyBefore.scrollTop = 1480;
+
+    // 模拟后台「活跃时长统计」触发 SETTINGS_UPDATED -> modal.refresh()
+    modal.refresh();
+    const bodyAfter = dlg.querySelector('.stm-charlib-body');
+    assert.strictEqual(bodyAfter, bodyBefore, '卡库数据未变时 refresh() 必须零重建 DOM，绝不闪空回弹顶部');
+    assert.equal(bodyAfter.scrollTop, 1480, '滚动位置完整保留');
+    assert.equal(dlg.findAll(n => n.classList.contains('stm-charlib-card')).length, 120, '已展开 120 张卡绝不退回 60 张');
+
+    // 点卡片预览再点「切换到此角色」：先收起卡库浮窗，防止挡住原生正则/世界书确认弹窗
+    const secondCard = dlg.findAll(n => n.classList.contains('stm-charlib-card'))[1];
+    secondCard.click();
+    const switchBtn = dlg.querySelector('.stm-charlib-primary-btn');
+    assert.ok(switchBtn && !switchBtn.disabled);
+    switchBtn.click();
+    await new Promise(r => setTimeout(r, 20));
+    assert.equal(modalOpenDuringSelect, false, '调用 selectCharacterById 之前应先关闭卡库浮窗防遮挡酒馆原生弹窗');
+
+    modal.destroy();
+
+    // 3) 角色卡自带未导入内嵌世界书（书目缺失）时，角色档案与世界书页签均直接展示一键导入按钮
+    resetCachedHostWorldInfoModule();
+    ctx.characters = [
+      {
+        name: '江敛之',
+        avatar: 'jiang.png',
+        data: {
+          name: '江敛之',
+          extensions: { world: '【江敛之dk】恨天地生万物而仅非你我' },
+          character_book: {
+            name: '【江敛之dk】恨天地生万物而仅非你我',
+            entries: [
+              { id: 0, keys: ['北城'], comment: '世界观', content: '设定正文', enabled: true },
+              { id: 1, keys: ['npc'], comment: '人物关系', content: '关系正文', enabled: true },
+            ],
+          },
+        },
+      },
+    ];
+    ctx.characterId = 0;
+    globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({ entries: {} }) });
+
+    const cwDock = createCharWorldDock({ getContext: () => ctx, store });
+    cwDock.open('char');
+    const cwRoot = doc.getElementById('stm-char-world-dock');
+    const charImportBtn = cwRoot.querySelector('.stm-cw-char-import-embedded-btn');
+    assert.ok(charImportBtn, '角色档案页发现书目缺失且卡内自带世界书时应直出「一键导入卡内世界书」按钮');
+    assert.match(charImportBtn.textContent, /2 条/);
+
+    cwDock.open('world');
+    const worldMissingAlert = cwRoot.querySelector('.stm-cw-missing-embed-alert');
+    const worldImportBtn = cwRoot.querySelector('.stm-cw-import-embed-now-btn');
+    assert.ok(worldMissingAlert && worldImportBtn, '世界书页顶部应显式弹出未导入卡内书横幅与「一键导入并绑为主书」按钮');
+
+    cwDock.destroy();
+  } finally {
+    globalThis.fetch = prevFetch;
+    globalThis.getComputedStyle = prevGcs;
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});

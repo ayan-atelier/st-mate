@@ -6,9 +6,14 @@
  * 3. 「副 API 通道」独立卡片清晰呈现，选定站子后支持直接下拉搜索该站子模型列表（收藏置顶）或后台静默拉取模型，告别纯手填。
  */
 
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.77';
-import { normalizeApiStation, sanitizeEndpointUrl } from '../core/schema.js?v=0.9.77';
-import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from '../shell/host-actions.js?v=0.9.77';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.78';
+import { normalizeApiStation, sanitizeEndpointUrl } from '../core/schema.js?v=0.9.78';
+import {
+  closeAllNativeDrawers,
+  isExternalFloatingOverlayTarget,
+  openNativeDrawer,
+  toastMessage,
+} from '../shell/host-actions.js?v=0.9.78';
 import {
   API_SOURCES,
   MORE_SOURCE_IDS,
@@ -37,7 +42,7 @@ import {
   testStationChatReply,
   toggleFavoriteModel,
   writeStationSecret,
-} from './api-backend.js?v=0.9.77';
+} from './api-backend.js?v=0.9.78';
 
 export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOpen }) {
   let dockEl = null;
@@ -2370,7 +2375,8 @@ export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOp
         if (
           elTarget.closest(
             '.stm-topbar-api-btn, #sys-settings-button > .drawer-toggle, .stm-fs-editor-overlay, #toast-container, .toast',
-          )
+          ) ||
+          isExternalFloatingOverlayTarget(elTarget, dockEl)
         ) {
           return;
         }

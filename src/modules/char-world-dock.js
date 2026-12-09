@@ -7,16 +7,17 @@
  * 4. Tab 2「清爽世界书」：四源生效聚合、未启用世界书强预警一键绑定、预设世界书槽位双关自检修复、人话蓝绿灯切换、绿灯空词预警、中英文逗号关键词解析与 300ms 防串书自动落盘。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.77';
-import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.77';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.77';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.78';
+import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.78';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.78';
 import {
   closeAllNativeDrawers,
+  isExternalFloatingOverlayTarget,
   openNativeDrawer,
   resolveAssetHref,
   returnToHomeScreen,
   toastMessage,
-} from '../shell/host-actions.js?v=0.9.77';
+} from '../shell/host-actions.js?v=0.9.78';
 import {
   formatSubtleImportTime,
   getBoundPresetForEntity,
@@ -26,14 +27,14 @@ import {
   readTtPresetGroupsState,
   selectHostPresetByName,
   setBoundPresetForEntity,
-} from './preset-backend.js?v=0.9.77';
+} from './preset-backend.js?v=0.9.78';
 import {
   getAppearanceBindingForEntity,
   getHostThemeState,
   reapplyBoundAppearanceForEntity,
   setBoundThemeForEntity,
-} from './theme-binding.js?v=0.9.77';
-import { importWorldBookFileToHost } from './smart-importer.js?v=0.9.77';
+} from './theme-binding.js?v=0.9.78';
+import { importWorldBookFileToHost } from './smart-importer.js?v=0.9.78';
 import {
   CHAR_PROFILE_AUTO_SAVE_MS,
   REGEX_PLACEMENT_OPTIONS,
@@ -114,7 +115,7 @@ import {
   updateWorldInfoBookEntry,
   uploadCharacterGalleryFiles,
   writeCharacterCoverGallery,
-} from './char-world-backend.js?v=0.9.77';
+} from './char-world-backend.js?v=0.9.78';
 
 function appendGroupedBindOptions(doc, select, names, groupsState, { formatLabel, isSelected }) {
   const list = Array.isArray(names) ? names : [];
@@ -1857,6 +1858,49 @@ export function createCharWorldDock({
           }
         });
         wRight.append(worldSelect);
+
+        const isMissingPrimary =
+          activation.worldNames.length > 0 &&
+          !activation.worldNames.includes(profile.primaryWorld);
+        if (isMissingPrimary) {
+          const cardEmbedded = inspectEmbeddedCharacterBook(ctx);
+          if (cardEmbedded.hasEmbedded) {
+            const quickImportBtn = el(
+              'button',
+              'stm-cw-mini-btn is-accent stm-cw-char-import-embedded-btn',
+              reimportingBookBusy
+                ? '正在导入…'
+                : `一键导入卡内世界书 (${cardEmbedded.entryCount} 条)`,
+            );
+            quickImportBtn.type = 'button';
+            quickImportBtn.disabled = reimportingBookBusy;
+            quickImportBtn.title = `角色卡自带内嵌世界书「${cardEmbedded.bookName}」尚未导入酒馆书库，点此一键导入并绑定`;
+            quickImportBtn.addEventListener('click', async () => {
+              if (reimportingBookBusy) return;
+              reimportingBookBusy = true;
+              renderBodyPreservingScroll();
+              try {
+                await flushAllPendingSaves();
+                const res = await reimportEmbeddedCharacterBook({ getContext });
+                selectedWorldBook = res.bookName;
+                setSaveBadge('ok', `已导入卡内书：${res.bookName}`);
+                toastMessage(
+                  `已一键导入卡内世界书「${res.bookName}」（共 ${res.entryCount} 条）并绑为主书`,
+                  'success',
+                );
+                renderHeader();
+                await ensureWorldBookLoaded(res.bookName, { forceReload: true });
+                renderBodyPreservingScroll();
+              } catch (err) {
+                toastMessage(err?.message || '导入卡内世界书失败', 'error');
+              } finally {
+                reimportingBookBusy = false;
+                renderBodyPreservingScroll();
+              }
+            });
+            wRight.append(quickImportBtn);
+          }
+        }
       } else {
         const bookTagBtn = el('button', 'stm-cw-world-jump-chip', targetJumpBook);
         bookTagBtn.type = 'button';
@@ -5598,6 +5642,34 @@ export function createCharWorldDock({
       topCard.append(capsuleRow);
     }
 
+    // 显式提醒：当角色卡自带内嵌世界书但酒馆书库尚未导入（书目缺失）时，直接展示一键导入横幅，无需用户到处找「重导卡内书」
+    if (embeddedInfo.hasEmbedded && !embeddedInfo.matchesExisting && !reimportBookOpen) {
+      const missingEmbedAlert = el('div', 'stm-cw-alert is-inactive-book stm-cw-missing-embed-alert');
+      const alertCopy = el('div', 'stm-cw-alert-text');
+      alertCopy.append(
+        createIconNode(doc, 'alert', 'stm-row-icon'),
+        el(
+          'strong',
+          '',
+          `当前角色卡自带内嵌世界书「${embeddedInfo.bookName}」（${embeddedInfo.entryCount} 条）尚未导入酒馆书库`,
+        ),
+      );
+      const alertActions = el('div', 'stm-cw-inline-actions');
+      const importNowBtn = el(
+        'button',
+        'stm-cw-alert-btn is-primary stm-cw-import-embed-now-btn',
+        reimportingBookBusy ? '正在导入…' : '一键导入并绑为主书',
+      );
+      importNowBtn.type = 'button';
+      importNowBtn.disabled = reimportingBookBusy;
+      importNowBtn.addEventListener('click', () => {
+        void runEmbeddedReimport();
+      });
+      alertActions.append(importNowBtn);
+      missingEmbedAlert.append(alertCopy, alertActions);
+      topCard.append(missingEmbedAlert);
+    }
+
     // 内联「从角色卡强制重导内嵌世界书」面板（专治同名世界书在酒馆无法覆盖更新的痛点）
     if (reimportBookOpen && embeddedInfo.hasEmbedded) {
       const reimportBar = el('div', 'stm-cw-subdrawer stm-cw-reimport-drawer');
@@ -6594,7 +6666,8 @@ export function createCharWorldDock({
           elTarget.closest(
             '.stm-topbar-identity, #rightNavHolder > .drawer-toggle, #WI-SP-button > .drawer-toggle',
           ) ||
-          elTarget.closest('.stm-portrait-lightbox, .stm-fs-editor-overlay')
+          elTarget.closest('.stm-portrait-lightbox, .stm-fs-editor-overlay') ||
+          isExternalFloatingOverlayTarget(elTarget, dockEl)
         ) {
           return;
         }
