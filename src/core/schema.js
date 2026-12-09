@@ -200,6 +200,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
     bookPageFlow: false,
     fontChoice: 'default', // default | serif | sans | kai | custom
     customFontUrl: '',
+    customFontLocalName: '', // 导入本地字体文件时记录显示文件名（二进制存在本机 IndexedDB）
     bodyColor: '', // '' 跟随原美化主题，或 '#rrggbb' 覆盖叙述正文颜色
     quoteColor: '', // '' 跟随原美化主题，或 '#rrggbb' 覆盖引号对话颜色
     quoteStyle: 'none', // 'none' | 'marker' | 'dashed' | 'solid' | 'wavy' | 'mist'
@@ -360,6 +361,100 @@ export function sanitizeAssetUrl(rawUrl) {
     return '';
   }
   return '';
+}
+
+export const LOCAL_FONT_SENTINEL = 'local-font://reader';
+export const SYSTEM_FONT_PREFIX = 'system-font://';
+
+export function sanitizeSystemFontName(rawName) {
+  if (typeof rawName !== 'string') return '';
+  return rawName
+    .trim()
+    .replace(/['"`\\;{}<>()\r\n]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 80);
+}
+
+/**
+ * 校验并归一化自定义字体引用：支持 https:// 远程字体、local-font://reader 本地文件与 system-font://<本机字体名>。
+ */
+export function sanitizeCustomFontRef(rawRef) {
+  if (typeof rawRef !== 'string') return '';
+  const trimmed = rawRef.trim();
+  if (!trimmed) return '';
+  if (trimmed === LOCAL_FONT_SENTINEL) return LOCAL_FONT_SENTINEL;
+  if (trimmed.startsWith(SYSTEM_FONT_PREFIX)) {
+    const cleanName = sanitizeSystemFontName(trimmed.slice(SYSTEM_FONT_PREFIX.length));
+    return cleanName ? `${SYSTEM_FONT_PREFIX}${cleanName}` : '';
+  }
+  return sanitizeAssetUrl(trimmed);
+}
+
+/**
+ * 智能提取并归一化用户输入的自定义字体内容：
+ * 1. 自动剥离 `@import url("...")`、`url(...)` 或 `<link ... href="...">` 外壳；
+ * 2. 自动将 ZeoSeven 字体详情页网址 `https://fonts.zeoseven.com/items/256/` 转为可用直链 `https://fontsapi.zeoseven.com/256/main/result.css`；
+ * 3. 若输入的是纯字体名（如 `猫啃什锦圆体` / `PingFang SC`，不含 URL 特征），自动识别为本机已装系统字体 `system-font://<字体名>`。
+ */
+export function normalizeCustomFontUrl(rawInput) {
+  if (typeof rawInput !== 'string') {
+    return { url: '', kind: 'invalid', convertedFromPage: false, label: '' };
+  }
+  let candidate = rawInput.trim();
+  if (!candidate) {
+    return { url: '', kind: 'invalid', convertedFromPage: false, label: '' };
+  }
+
+  const hrefMatch = candidate.match(/href\s*=\s*(['"])(https?:\/\/[^'"]+)\1/i);
+  if (hrefMatch?.[2]) {
+    candidate = hrefMatch[2].trim();
+  } else {
+    const cssUrlMatch =
+      candidate.match(/url\(\s*(['"]?)(https?:\/\/[^)'"\s]+)\1\s*\)/i) ||
+      candidate.match(/@import\s+(['"])(https?:\/\/[^'"]+)\1/i);
+    if (cssUrlMatch?.[2]) {
+      candidate = cssUrlMatch[2].trim();
+    }
+  }
+
+  let convertedFromPage = false;
+  const zeoItemMatch = candidate.match(
+    /^https?:\/\/(?:www\.)?fonts\.zeoseven\.com\/items\/(\d+)(?:\/.*)?$/i,
+  );
+  if (zeoItemMatch?.[1]) {
+    candidate = `https://fontsapi.zeoseven.com/${zeoItemMatch[1]}/main/result.css`;
+    convertedFromPage = true;
+  }
+
+  const safeUrl = sanitizeAssetUrl(candidate);
+  if (safeUrl) {
+    return {
+      url: safeUrl,
+      kind: 'url',
+      convertedFromPage,
+      label: '',
+    };
+  }
+
+  if (!/[:/<>@]/.test(candidate) && !/\.(?:css|woff2?|ttf|otf|html?)$/i.test(candidate)) {
+    const sysName = sanitizeSystemFontName(candidate);
+    if (sysName) {
+      return {
+        url: `${SYSTEM_FONT_PREFIX}${sysName}`,
+        kind: 'system',
+        convertedFromPage: false,
+        label: sysName,
+      };
+    }
+  }
+
+  return {
+    url: '',
+    kind: 'invalid',
+    convertedFromPage: false,
+    label: '',
+  };
 }
 
 /**
@@ -552,7 +647,11 @@ export function normalizeVibeSnapshot(rawVibe = {}, { omitLargeDataUrl = false }
     hideAvatars: pickBool(rv.hideAvatars, DEFAULT_SETTINGS.vibe.hideAvatars),
     bookPageFlow: pickBool(rv.bookPageFlow, DEFAULT_SETTINGS.vibe.bookPageFlow),
     fontChoice: pickEnum(rv.fontChoice, FONT_CHOICES, DEFAULT_SETTINGS.vibe.fontChoice),
-    customFontUrl: sanitizeAssetUrl(rv.customFontUrl),
+    customFontUrl: sanitizeCustomFontRef(rv.customFontUrl),
+    customFontLocalName:
+      typeof rv.customFontLocalName === 'string'
+        ? rv.customFontLocalName.trim().slice(0, 120)
+        : '',
     bodyColor: sanitizeHexColor(rv.bodyColor),
     quoteColor: sanitizeHexColor(rv.quoteColor),
     quoteStyle: pickEnum(rv.quoteStyle, TEXT_DECO_STYLES, DEFAULT_SETTINGS.vibe.quoteStyle),

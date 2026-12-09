@@ -8,8 +8,8 @@
  * 5. 人话蓝绿灯切换、中英文逗号关键词解析、条目增删改搜与 300ms 锁死 `{ bookName, dataSnapshot }` 防串书自动落盘队列。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.84';
-import { saveExportBlob } from '../core/file-saver.js?v=0.9.84';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.85';
+import { saveExportBlob } from '../core/file-saver.js?v=0.9.85';
 import {
   captureCurrentPresetSnapshot,
   getEntityBindingKey,
@@ -19,7 +19,7 @@ import {
   saveHostPreset,
   syncHostPromptManagerAndSettings,
   togglePromptEntryEnabled,
-} from './preset-backend.js?v=0.9.84';
+} from './preset-backend.js?v=0.9.85';
 
 export const WORLD_INFO_AUTO_SAVE_MS = 300;
 export const CHAR_PROFILE_AUTO_SAVE_MS = 350;
@@ -3033,6 +3033,16 @@ export function inspectEmbeddedCharacterBook(
   };
 }
 
+function parseOptionalDisplayIndex(entry, extObj = null) {
+  const candidates = [entry?.displayIndex, extObj?.display_index, entry?.extensions?.display_index];
+  for (const val of candidates) {
+    if (val === null || val === undefined || val === '') continue;
+    const num = Number(val);
+    if (Number.isFinite(num)) return num;
+  }
+  return null;
+}
+
 /**
  * 将角色卡内嵌的 V2 `character_book` 转换为酒馆磁盘世界书结构（优先复用官方 `convertCharacterBook`，离线 1:1 兜底）。
  */
@@ -3116,9 +3126,7 @@ export function convertEmbeddedCharacterBookToWorldInfo(
       delayUntilRecursion: ext.delay_until_recursion ?? entry.delayUntilRecursion ?? false,
       disable: isDisabled,
       addMemo: Boolean(entry.comment),
-      displayIndex: Number.isFinite(Number(ext.display_index ?? entry.displayIndex))
-        ? Number(ext.display_index ?? entry.displayIndex)
-        : index,
+      displayIndex: parseOptionalDisplayIndex(entry, ext) ?? index,
       probability: clampInt(ext.probability ?? entry.probability, 0, 100, 100),
       useProbability: Boolean(ext.useProbability ?? entry.useProbability ?? true),
       depth: clampInt(ext.depth ?? entry.depth, 0, 999, 4),
@@ -3335,7 +3343,7 @@ export function readWorldInfoEntries(bookData) {
     const role = clampInt(raw.role, 0, 2, 0);
     const roleMeta = WI_DEPTH_ROLE_OPTIONS.find(r => r.value === role) || WI_DEPTH_ROLE_OPTIONS[0];
     const order = clampInt(raw.order, -9999, 99999, 100);
-    const displayIndex = Number.isFinite(Number(raw.displayIndex)) ? Number(raw.displayIndex) : null;
+    const displayIndex = parseOptionalDisplayIndex(raw);
     const excludeRecursion = Boolean(raw.excludeRecursion);
     const preventRecursion = Boolean(raw.preventRecursion);
 
@@ -3384,10 +3392,16 @@ export function readWorldInfoEntries(bookData) {
     });
   }
 
-  // 稳定排序：若有 displayIndex 优先按 displayIndex，否则按 uid 升序，防止用户改 order 或开关时条目在鼠标下乱跳
+  // 稳定排序：优先遵循 displayIndex / extensions.display_index（未设 displayIndex 的条目排在已设项之后，再按 uid 升序），
+  // 杜绝旧版 Number(null) === 0 将缺省条目误顶到最前导致导入乱序
   list.sort((a, b) => {
-    if (a.displayIndex !== null && b.displayIndex !== null && a.displayIndex !== b.displayIndex) {
+    const hasA = a.displayIndex !== null;
+    const hasB = b.displayIndex !== null;
+    if (hasA && hasB && a.displayIndex !== b.displayIndex) {
       return a.displayIndex - b.displayIndex;
+    }
+    if (hasA !== hasB) {
+      return hasA ? -1 : 1;
     }
     const na = Number(a.uid);
     const nb = Number(b.uid);
@@ -3428,13 +3442,72 @@ export function readWorldInfoEntries(bookData) {
 }
 
 export const WORLD_ENTRY_SORT_OPTIONS = Object.freeze([
-  { id: 'default', label: '排序：默认' },
+  { id: 'default', label: '排序：自定义' },
   { id: 'order_asc', label: '顺序 ↑' },
   { id: 'order_desc', label: '顺序 ↓' },
   { id: 'title_asc', label: '名称 A-Z' },
   { id: 'enabled_first', label: '已启优先' },
   { id: 'position', label: '位置 / 深度' },
 ]);
+
+/**
+ * 手动自定义重排世界书条目顺序：将 sourceUid 移动到 targetUid 之前或之后，
+ * 并同步重编全部条目的原生 `displayIndex` 与 `extensions.display_index`（与酒馆原生「自定义排序」100% 互通）。
+ */
+export function reorderWorldInfoBookEntry(bookData, sourceUid, targetUid, position = 'before') {
+  if (!bookData || typeof bookData !== 'object' || !bookData.entries || typeof bookData.entries !== 'object') {
+    return { ok: false, orderedUids: [] };
+  }
+  const srcKey = String(sourceUid ?? '');
+  const tgtKey = String(targetUid ?? '');
+  if (!srcKey || !tgtKey || srcKey === tgtKey) {
+    return { ok: false, orderedUids: [] };
+  }
+
+  const ordered = readWorldInfoEntries(bookData).entries;
+  const srcIdx = ordered.findIndex(item => String(item.uid) === srcKey);
+  const tgtIdx = ordered.findIndex(item => String(item.uid) === tgtKey);
+  if (srcIdx < 0 || tgtIdx < 0) {
+    return { ok: false, orderedUids: [] };
+  }
+
+  const nextList = [...ordered];
+  const [moved] = nextList.splice(srcIdx, 1);
+  let insertIdx = nextList.findIndex(item => String(item.uid) === tgtKey);
+  if (insertIdx < 0) return { ok: false, orderedUids: [] };
+  if (position === 'after') insertIdx += 1;
+  nextList.splice(insertIdx, 0, moved);
+
+  const origEntries = Array.isArray(bookData.originalData?.entries)
+    ? bookData.originalData.entries
+    : null;
+
+  nextList.forEach((item, idx) => {
+    const raw = bookData.entries[item.dictKey];
+    if (!raw || typeof raw !== 'object') return;
+    raw.displayIndex = idx;
+    if (raw.extensions && typeof raw.extensions === 'object' && !Array.isArray(raw.extensions)) {
+      raw.extensions.display_index = idx;
+    } else {
+      raw.extensions = { display_index: idx };
+    }
+    if (origEntries) {
+      const origMatch = origEntries.find(e => e && String(e.id ?? e.uid) === String(item.uid));
+      if (origMatch && typeof origMatch === 'object') {
+        if (!origMatch.extensions || typeof origMatch.extensions !== 'object') {
+          origMatch.extensions = {};
+        }
+        origMatch.extensions.display_index = idx;
+      }
+    }
+  });
+
+  return {
+    ok: true,
+    movedUid: moved.uid,
+    orderedUids: nextList.map(item => item.uid),
+  };
+}
 
 const WI_TITLE_COLLATOR =
   typeof Intl !== 'undefined' && typeof Intl.Collator === 'function'

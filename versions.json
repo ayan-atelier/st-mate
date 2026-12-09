@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "0.9.84",
+  "latest": "0.9.85",
   "releases": [
     {
-      "version": "0.9.84",
+      "version": "0.9.85",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "1）彻底根治本地 127.0.0.1 / 局域网 IP（Termux、云端 IP 等）访问 ZeoSeven 等云端字体（含自定义字体与内置汇文/宋体/楷体）静默失效的问题：ZeoSeven 对 IP 地址 Referer 会直接返回 HTTP 204 空响应导致内联字体全军覆没；现全链路补齐 referrerPolicy: no-referrer，并将远程字体 CSS 改为外链 <link referrerpolicy=\"no-referrer\"> 挂载（分片 .woff2 自动携带字体站自身 Referer、0KB 内联膨胀且享受浏览器原生缓存），同时自动支持粘贴 @import / <link> 片段与 ZeoSeven 字体详情页网址自动转直链，加载失败时诚实提示具体原因；2）自定义字体新增「本地字体」双方式加载：① 新增「导入本地字体（.ttf / .otf / .woff2 / .woff）」按钮，直接导入电脑或手机本地字体文件并持久缓存在本机 IndexedDB（离线秒载、零跨域、不膨胀酒馆 settings.json）；② 输入框亦支持直接填写电脑/手机本机已装系统字体名称（如猫啃什锦圆体、PingFang SC 等）；3）世界书新增「条目自定义拖拽排序」并修复导入乱序问题：修复 displayIndex 为 null 被误判为 0 顶到顶部及未读取 extensions.display_index 导致的导入条目乱序；在「排序：自定义」模式下每条世界书均配备触屏/键鼠拖拽把手（支持拖入伴侣分组），松手自动同步写回酒馆原生 displayIndex 与 extensions.display_index，与原生自定义排序 100% 互通。"
+    },
+    {
+      "version": "0.9.84",
+      "branch": "release-0.9.84",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "1）全处自定义取色新增「手动输入 #RRGGBB 色号」文本框：设置中心「面板配色 → 自定义」（面板底色 / 主要文字 / 主题强调）以及「排版和背景（Aa）→ 文字配色」（正文 / 对话 / 内心、底纹、光晕）均支持直接粘贴或敲入 6 位/3 位十六进制色号（不带 # 自动补齐，敲完实时生效），手机端无需再与系统原生取色弹窗较劲；2）兼容《失物招领》等在 #sheld::before 绘制流式顶栏装饰头的美化主题：自动识别 #sheld::before 流式头部并在非纯享态下由 #sheld 自身退让顶栏高度，彻底消除通知卡与页头重叠，同时对《观月札记》与其他主题零影响；3）优化左下角「☰ 三横菜单」交互动线：由于菜单向上弹出，将高频使用的「续写」与「重新生成」移至菜单最底端（紧邻 ☰ 触发按钮），手机拇指与鼠标点击更顺手；4）优化「楼层目录」跳楼与摘要提取：跳楼改用 getBoundingClientRect() 精准扣除顶栏留白并增加轻量重排校准（同时兼容 TT 虚拟容器嵌套 .mes），每次准确停在本楼正顶部；目录摘要过滤新增对预填导致的残缺 </think> 及 <cot>/<analysis>/<reasoning>/<status>/<meta> 标签块的剥离，直接展示正文首句。"

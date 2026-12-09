@@ -7,9 +7,9 @@
  * 4. Tab 2「清爽世界书」：四源生效聚合、未启用世界书强预警一键绑定、预设世界书槽位双关自检修复、人话蓝绿灯切换、绿灯空词预警、中英文逗号关键词解析与 300ms 防串书自动落盘。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.84';
-import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.84';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.84';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.85';
+import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.85';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.85';
 import {
   closeAllNativeDrawers,
   isExternalFloatingOverlayTarget,
@@ -17,7 +17,7 @@ import {
   resolveAssetHref,
   returnToHomeScreen,
   toastMessage,
-} from '../shell/host-actions.js?v=0.9.84';
+} from '../shell/host-actions.js?v=0.9.85';
 import {
   formatSubtleImportTime,
   getBoundPresetForEntity,
@@ -27,14 +27,14 @@ import {
   readTtPresetGroupsState,
   selectHostPresetByName,
   setBoundPresetForEntity,
-} from './preset-backend.js?v=0.9.84';
+} from './preset-backend.js?v=0.9.85';
 import {
   getAppearanceBindingForEntity,
   getHostThemeState,
   reapplyBoundAppearanceForEntity,
   setBoundThemeForEntity,
-} from './theme-binding.js?v=0.9.84';
-import { importWorldBookFileToHost } from './smart-importer.js?v=0.9.84';
+} from './theme-binding.js?v=0.9.85';
+import { importWorldBookFileToHost } from './smart-importer.js?v=0.9.85';
 import {
   CHAR_PROFILE_AUTO_SAVE_MS,
   REGEX_PLACEMENT_OPTIONS,
@@ -94,6 +94,7 @@ import {
   refreshHostWorldInfoList,
   reimportEmbeddedCharacterBook,
   renameWorldInfoEntryGroup,
+  reorderWorldInfoBookEntry,
   replacePrimaryCharacterAvatarFile,
   resolveGalleryImageHref,
   resolveWorldInfoActivationState,
@@ -115,7 +116,7 @@ import {
   updateWorldInfoBookEntry,
   uploadCharacterGalleryFiles,
   writeCharacterCoverGallery,
-} from './char-world-backend.js?v=0.9.84';
+} from './char-world-backend.js?v=0.9.85';
 
 function appendGroupedBindOptions(doc, select, names, groupsState, { formatLabel, isSelected }) {
   const list = Array.isArray(names) ? names : [];
@@ -227,6 +228,15 @@ export function createCharWorldDock({
   let internalBusy = false;
   let pointerInsideDown = false;
   let pendingRefreshAfterPointerUp = false;
+  let wiEntryDragCleanup = null;
+
+  function cancelWiEntryDrag() {
+    if (typeof wiEntryDragCleanup === 'function') {
+      const fn = wiEntryDragCleanup;
+      wiEntryDragCleanup = null;
+      fn();
+    }
+  }
 
   // 角色档案局部交互状态
   let lastEntityKey = '';
@@ -4383,6 +4393,15 @@ export function createCharWorldDock({
       return;
     }
 
+    const currentSortMode = getWorldStudioState().entrySortMode || 'default';
+    const canDragReorderEntries = Boolean(
+      currentSortMode === 'default' &&
+        !wiBatchMode &&
+        !wiSearchQuery.trim() &&
+        wiFilterMode === 'all' &&
+        (visibleEntries.length > 1 || (wiHasGroups && !isExternalEntryGroups)),
+    );
+
     const buildWorldEntryCard = item => {
       const uidKey = String(item.uid);
       const isExpanded = String(expandedEntryUid) === uidKey;
@@ -4394,6 +4413,288 @@ export function createCharWorldDock({
         }`,
       );
       card.dataset.entryUid = uidKey;
+
+      const startWiEntryPointerDrag = evt => {
+        if (!canDragReorderEntries) return;
+        if (evt.pointerType === 'mouse' && evt.button !== 0) return;
+        evt.stopPropagation?.();
+        evt.preventDefault?.();
+        cancelWiEntryDrag();
+
+        const win = globalThis.window || globalThis;
+        const pointerId = evt.pointerId;
+        const captureEl = evt.currentTarget || null;
+        const startX = Number(evt.clientX) || 0;
+        const startY = Number(evt.clientY) || 0;
+        let lastX = startX;
+        let lastY = startY;
+        let started = false;
+        let ghostEl = null;
+        let currentTarget = null;
+        let autoScrollRaf = 0;
+
+        if (pointerId !== undefined && typeof captureEl?.setPointerCapture === 'function') {
+          try {
+            captureEl.setPointerCapture(pointerId);
+          } catch {
+            // ignore unsupported synthetic pointer capture
+          }
+        }
+
+        const clearDropHighlight = () => {
+          if (!currentTarget?.el) return;
+          currentTarget.el.classList?.remove?.('is-drop-before', 'is-drop-after', 'is-drop-into');
+        };
+
+        const computeDropTarget = cy => {
+          if (wiHasGroups && !isExternalEntryGroups) {
+            const groupHeads = Array.from(listContainer.querySelectorAll?.('.stm-entry-group-head') || []);
+            for (const head of groupHeads) {
+              const sec = head.parentElement;
+              const gid = sec?.dataset?.stmWiGroupId || '';
+              if (!gid || typeof head.getBoundingClientRect !== 'function') continue;
+              const r = head.getBoundingClientRect();
+              if (r.height > 0 && cy >= r.top - 2 && cy <= r.bottom + 2) {
+                return { kind: 'group', groupId: gid, el: head };
+              }
+            }
+          }
+
+          const cards = Array.from(listContainer.querySelectorAll?.('.stm-wi-entry-card') || []);
+          let bestCard = null;
+          let bestDist = Number.POSITIVE_INFINITY;
+          let bestPos = 'after';
+          for (const targetCard of cards) {
+            const tid = targetCard?.dataset?.entryUid || '';
+            if (!tid || tid === uidKey || typeof targetCard.getBoundingClientRect !== 'function') {
+              continue;
+            }
+            const r = targetCard.getBoundingClientRect();
+            if (r.height <= 0) continue;
+            const mid = r.top + r.height / 2;
+            if (cy >= r.top && cy <= r.bottom) {
+              return {
+                kind: 'entry',
+                targetUid: tid,
+                position: cy < mid ? 'before' : 'after',
+                el: targetCard,
+              };
+            }
+            const edgeDist = cy < r.top ? r.top - cy : cy - r.bottom;
+            if (edgeDist < bestDist) {
+              bestDist = edgeDist;
+              bestCard = targetCard;
+              bestPos = cy < mid ? 'before' : 'after';
+            }
+          }
+          if (bestCard && bestDist <= 180) {
+            return {
+              kind: 'entry',
+              targetUid: bestCard.dataset.entryUid,
+              position: bestPos,
+              el: bestCard,
+            };
+          }
+          return null;
+        };
+
+        const applyDropTarget = nextTarget => {
+          const same =
+            currentTarget &&
+            nextTarget &&
+            currentTarget.kind === nextTarget.kind &&
+            currentTarget.el === nextTarget.el &&
+            currentTarget.position === nextTarget.position;
+          if (same) return;
+          clearDropHighlight();
+          currentTarget = nextTarget;
+          if (!currentTarget?.el) return;
+          if (currentTarget.kind === 'group') {
+            currentTarget.el.classList?.add?.('is-drop-into');
+          } else {
+            currentTarget.el.classList?.add?.(
+              currentTarget.position === 'before' ? 'is-drop-before' : 'is-drop-after',
+            );
+          }
+        };
+
+        const tickAutoScroll = () => {
+          autoScrollRaf = 0;
+          if (!started) return;
+          const scroller =
+            bodyEl && bodyEl.scrollHeight > bodyEl.clientHeight + 8 ? bodyEl : null;
+          if (scroller && typeof scroller.getBoundingClientRect === 'function') {
+            const sr = scroller.getBoundingClientRect();
+            const edge = 50;
+            let delta = 0;
+            if (lastY < sr.top + edge) {
+              delta = -Math.max(4, Math.round(((sr.top + edge - lastY) / edge) * 14));
+            } else if (lastY > sr.bottom - edge) {
+              delta = Math.max(4, Math.round(((lastY - (sr.bottom - edge)) / edge) * 14));
+            }
+            if (delta !== 0) {
+              scroller.scrollTop = Math.max(0, (scroller.scrollTop || 0) + delta);
+              applyDropTarget(computeDropTarget(lastY));
+              const req = win.requestAnimationFrame || (fn => setTimeout(fn, 16));
+              autoScrollRaf = req(tickAutoScroll);
+            }
+          }
+        };
+
+        const positionGhost = (cx, cy) => {
+          if (!ghostEl) return;
+          const vw = Number(win.innerWidth) || 390;
+          const left = Math.max(12, Math.min(vw - 232, Math.round(cx - 28)));
+          const top = Math.max(12, Math.round(cy - 18));
+          ghostEl.style.left = `${left}px`;
+          ghostEl.style.top = `${top}px`;
+        };
+
+        const onTouchMoveGuard = touchEvt => {
+          if (touchEvt.cancelable !== false) {
+            touchEvt.preventDefault?.();
+          }
+        };
+
+        const cleanupListeners = () => {
+          if (autoScrollRaf) {
+            if (typeof win.cancelAnimationFrame === 'function') win.cancelAnimationFrame(autoScrollRaf);
+            else clearTimeout(autoScrollRaf);
+            autoScrollRaf = 0;
+          }
+          win.removeEventListener?.('pointermove', onMove, true);
+          win.removeEventListener?.('pointerup', onUp, true);
+          win.removeEventListener?.('pointercancel', onCancel, true);
+          win.removeEventListener?.('touchmove', onTouchMoveGuard, true);
+          if (pointerId !== undefined && typeof captureEl?.releasePointerCapture === 'function') {
+            try {
+              if (
+                typeof captureEl.hasPointerCapture !== 'function' ||
+                captureEl.hasPointerCapture(pointerId)
+              ) {
+                captureEl.releasePointerCapture(pointerId);
+              }
+            } catch {
+              // ignore
+            }
+          }
+          clearDropHighlight();
+          currentTarget = null;
+          card.classList?.remove?.('is-dragging-src');
+          listContainer.classList?.remove?.('is-wi-dragging');
+          dockEl?.classList?.remove?.('is-wi-dragging');
+          ghostEl?.remove?.();
+          ghostEl = null;
+          if (wiEntryDragCleanup === cleanupListeners) {
+            wiEntryDragCleanup = null;
+          }
+        };
+
+        const onMove = moveEvt => {
+          if (
+            pointerId !== undefined &&
+            moveEvt.pointerId !== undefined &&
+            moveEvt.pointerId !== pointerId
+          ) {
+            return;
+          }
+          lastX = Number(moveEvt.clientX) || 0;
+          lastY = Number(moveEvt.clientY) || 0;
+          if (!started) {
+            if (Math.hypot(lastX - startX, lastY - startY) < 6) return;
+            started = true;
+            if (expandedEntryUid !== null) {
+              expandedEntryUid = null;
+              for (const openEditor of listContainer.querySelectorAll?.('.stm-wi-entry-editor') || []) {
+                openEditor.style.display = 'none';
+              }
+              for (const openCard of listContainer.querySelectorAll?.('.stm-wi-entry-card.is-expanded') || []) {
+                openCard.classList?.remove?.('is-expanded');
+              }
+            }
+            card.classList?.add?.('is-dragging-src');
+            listContainer.classList?.add?.('is-wi-dragging');
+            dockEl?.classList?.add?.('is-wi-dragging');
+            ghostEl = el('div', 'stm-prompt-drag-ghost');
+            ghostEl.append(
+              createIconNode(doc, 'grip', 'stm-inline-svg'),
+              el('span', 'stm-prompt-drag-ghost-text', item.displayTitle),
+            );
+            doc.body?.append?.(ghostEl);
+          }
+          moveEvt.preventDefault?.();
+          positionGhost(lastX, lastY);
+          applyDropTarget(computeDropTarget(lastY));
+          if (!autoScrollRaf) {
+            const req = win.requestAnimationFrame || (fn => setTimeout(fn, 16));
+            autoScrollRaf = req(tickAutoScroll);
+          }
+        };
+
+        const onUp = upEvt => {
+          if (
+            pointerId !== undefined &&
+            upEvt.pointerId !== undefined &&
+            upEvt.pointerId !== pointerId
+          ) {
+            return;
+          }
+          const finalTarget = started ? currentTarget : null;
+          cleanupListeners();
+          if (!finalTarget || !loadedBookData) return;
+
+          if (finalTarget.kind === 'group' && wiHasGroups && !isExternalEntryGroups) {
+            assignWorldInfoEntryToGroup(loadedBookData, item.uid, finalTarget.groupId);
+            setWorldInfoEntryGroupCollapsed(loadedBookData, finalTarget.groupId, false);
+            worldAutoSaver.schedule(bookName, loadedBookData);
+            renderWorldEntriesInto(listContainer, filterBarContainer, bookName, {
+              anchorUid: item.uid,
+            });
+            return;
+          }
+
+          if (finalTarget.kind === 'entry' && finalTarget.targetUid) {
+            const res = reorderWorldInfoBookEntry(
+              loadedBookData,
+              item.uid,
+              finalTarget.targetUid,
+              finalTarget.position,
+            );
+            let groupChanged = false;
+            if (wiHasGroups && !isExternalEntryGroups) {
+              const srcGid = wiGroupState.entries[uidKey]?.groupId || '';
+              const tgtGid = wiGroupState.entries[String(finalTarget.targetUid)]?.groupId || '';
+              if (srcGid !== tgtGid) {
+                assignWorldInfoEntryToGroup(loadedBookData, item.uid, tgtGid);
+                groupChanged = true;
+              }
+            }
+            if (res.ok || groupChanged) {
+              worldAutoSaver.schedule(bookName, loadedBookData);
+              renderWorldEntriesInto(listContainer, filterBarContainer, bookName, {
+                anchorUid: item.uid,
+              });
+            }
+          }
+        };
+
+        const onCancel = cancelEvt => {
+          if (
+            pointerId !== undefined &&
+            cancelEvt.pointerId !== undefined &&
+            cancelEvt.pointerId !== pointerId
+          ) {
+            return;
+          }
+          cleanupListeners();
+        };
+
+        wiEntryDragCleanup = cleanupListeners;
+        win.addEventListener?.('pointermove', onMove, { capture: true, passive: false });
+        win.addEventListener?.('pointerup', onUp, true);
+        win.addEventListener?.('pointercancel', onCancel, true);
+        win.addEventListener?.('touchmove', onTouchMoveGuard, { capture: true, passive: false });
+      };
 
       const toggleEntryBatchSelection = () => {
         confirmBatchDeleteWiEntries = false;
@@ -4532,6 +4833,18 @@ export function createCharWorldDock({
 
       if (batchCheckBtn) {
         rowHead.append(batchCheckBtn);
+      } else if (canDragReorderEntries) {
+        const dragHandleBtn = el('button', 'stm-prompt-drag-handle stm-wi-drag-handle');
+        dragHandleBtn.type = 'button';
+        dragHandleBtn.title = '按住上下拖拽自定义世界书条目顺序（自动同步原生自定义排序）';
+        dragHandleBtn.setAttribute('aria-label', `拖动调整「${item.displayTitle}」顺序`);
+        dragHandleBtn.append(createIconNode(doc, 'grip', 'stm-inline-svg'));
+        dragHandleBtn.addEventListener('click', evt => {
+          evt.preventDefault();
+          evt.stopPropagation();
+        });
+        dragHandleBtn.addEventListener('pointerdown', startWiEntryPointerDrag);
+        rowHead.append(dragHandleBtn);
       }
       rowHead.append(switchLabel, modePill, mainInfoBtn, headRightGroup);
       card.append(rowHead);
@@ -6989,6 +7302,7 @@ export function createCharWorldDock({
     coverStudioOpen = false;
     resetScopedRegexUiState();
     confirmDeleteEntryUid = null;
+    cancelWiEntryDrag();
     pointerInsideDown = false;
     pendingRefreshAfterPointerUp = false;
     homeDirVisibleLimit = HOME_DIR_CHUNK_STEP;
@@ -7163,6 +7477,7 @@ export function createCharWorldDock({
   }
 
   function destroy() {
+    cancelWiEntryDrag();
     clearSwipeSyncTimers();
     if (deferredRefreshTimer) {
       globalThis.clearTimeout(deferredRefreshTimer);

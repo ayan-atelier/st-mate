@@ -4374,6 +4374,7 @@ function createMiniDomHarness() {
       }
       child.parentNode = this;
       this.children.push(child);
+      if (child._id) idMap.set(child._id, child);
       if (this.tagName === 'SELECT' && child.tagName === 'OPTION' && (child.selected || !this.value)) {
         if (child.selected) this.value = child.value;
       }
@@ -4400,6 +4401,7 @@ function createMiniDomHarness() {
         if (n.parentNode) n.remove();
         n.parentNode = this;
         this.children.unshift(n);
+        if (n._id) idMap.set(n._id, n);
       }
     }
 
@@ -4410,6 +4412,7 @@ function createMiniDomHarness() {
       const idx = this.children.indexOf(refNode);
       if (idx === -1) this.children.push(newNode);
       else this.children.splice(idx, 0, newNode);
+      if (newNode._id) idMap.set(newNode._id, newNode);
       return newNode;
     }
 
@@ -23726,7 +23729,7 @@ test('v0.9.80: TT 聊天 DOM 虚拟化让位 + 全局世界书快捷 × 关闭 +
     globalThis.window = { document: doc, innerWidth: 400, innerHeight: 800 };
 
     try {
-      const { primeHostWorldInfoModule } = await import('../src/modules/char-world-backend.js?v=0.9.84');
+      const { primeHostWorldInfoModule } = await import('../src/modules/char-world-backend.js?v=0.9.85');
       const mockWiMod80 = {
         world_names: ['全球通用书', '角色主书A'],
         selected_world_info: ['全球通用书'],
@@ -24467,5 +24470,245 @@ test('v0.9.84: 全处手输 #RRGGBB 色号 + 《失物招领》#sheld::before �
   } finally {
     globalThis.document = prevDoc;
     globalThis.window = prevWin;
+  }
+});
+
+test('v0.9.85: 世界书防乱序 + 自定义拖拽重排 + ZeoSeven IP 来源 204 修复 + 本地字体文件与本机字体名加载', async () => {
+  const {
+    LOCAL_FONT_SENTINEL,
+    SYSTEM_FONT_PREFIX,
+    normalizeCustomFontUrl,
+    createSettingsStore,
+  } = await import('../src/core/schema.js');
+  const {
+    saveLocalFontFile,
+    loadLocalFontFile,
+    clearLocalFontFile,
+  } = await import('../src/core/local-font-store.js');
+  const {
+    readWorldInfoEntries,
+    reorderWorldInfoBookEntry,
+    convertEmbeddedCharacterBookToWorldInfo,
+  } = await import('../src/modules/char-world-backend.js');
+  const {
+    buildPageOverrideCss,
+    createAtmosphere,
+    extractCustomFontFamilies,
+    resolveCssRelativeUrls,
+    rewriteCustomFontCss,
+  } = await import('../src/shell/atmosphere.js');
+
+  // 1. 修复 displayIndex === null 被 Number(null) 错判为 0 顶到最前 + 兼容 extensions.display_index
+  const mixedBook = {
+    entries: {
+      '0': { uid: 0, comment: '未设序号条目', displayIndex: null, key: ['a'], content: 'A' },
+      '1': { uid: 1, comment: '原第2条', displayIndex: 2, key: ['b'], content: 'B' },
+      '2': { uid: 2, comment: '原第1条(仅在extensions)', extensions: { display_index: 1 }, key: ['c'], content: 'C' },
+      '3': { uid: 3, comment: '未设序号条目2', displayIndex: '', key: ['d'], content: 'D' },
+    },
+  };
+  const parsedOrder = readWorldInfoEntries(mixedBook).entries.map(e => e.uid);
+  assert.deepEqual(
+    parsedOrder,
+    [2, 1, 0, 3],
+    '已设 displayIndex/extensions.display_index 的条目应严格按序在前，null/空串绝不得被当成 0 冲到顶部',
+  );
+
+  // 角色卡内嵌书转换同样保留 null 兜底为数组自然顺序而不误归 0
+  const cardConverted = convertEmbeddedCharacterBookToWorldInfo({
+    entries: [
+      { id: 10, comment: '首条', keys: ['k1'], content: 'c1', extensions: { display_index: null } },
+      { id: 11, comment: '次条', keys: ['k2'], content: 'c2', extensions: { display_index: null } },
+    ],
+  });
+  assert.equal(cardConverted.entries[10].displayIndex, 0);
+  assert.equal(cardConverted.entries[11].displayIndex, 1);
+
+  // 2. 自定义拖拽重排世界书条目并同步写入原生 displayIndex + extensions.display_index
+  const moveRes = reorderWorldInfoBookEntry(mixedBook, 3, 2, 'before');
+  assert.equal(moveRes.ok, true);
+  assert.deepEqual(moveRes.orderedUids, [3, 2, 1, 0]);
+  assert.equal(mixedBook.entries['3'].displayIndex, 0);
+  assert.equal(mixedBook.entries['3'].extensions.display_index, 0);
+  assert.equal(mixedBook.entries['2'].displayIndex, 1);
+  assert.equal(mixedBook.entries['0'].displayIndex, 3);
+
+  const afterRes = reorderWorldInfoBookEntry(mixedBook, 3, 1, 'after');
+  assert.equal(afterRes.ok, true);
+  assert.deepEqual(afterRes.orderedUids, [2, 1, 3, 0]);
+
+  // 3. 自定义字体链接智能提取、ZeoSeven 网页转换与本机字体名识别
+  assert.deepEqual(
+    normalizeCustomFontUrl('https://fonts.zeoseven.com/items/993/'),
+    {
+      url: 'https://fontsapi.zeoseven.com/993/main/result.css',
+      kind: 'url',
+      convertedFromPage: true,
+      label: '',
+    },
+    'ZeoSeven 字体详情页网址应自动转为 result.css 直链',
+  );
+  assert.equal(
+    normalizeCustomFontUrl('@import url("https://cdn.example.com/fonts/result.css");').url,
+    'https://cdn.example.com/fonts/result.css',
+    '粘贴整段 @import CSS 代码应自动提取内部 URL',
+  );
+  assert.equal(
+    normalizeCustomFontUrl('<link rel="stylesheet" href="https://cdn.example.com/a.css">').url,
+    'https://cdn.example.com/a.css',
+    '粘贴整段 <link> HTML 标签应自动提取 href URL',
+  );
+  assert.deepEqual(
+    normalizeCustomFontUrl('猫啃什锦圆体'),
+    {
+      url: `${SYSTEM_FONT_PREFIX}猫啃什锦圆体`,
+      kind: 'system',
+      convertedFromPage: false,
+      label: '猫啃什锦圆体',
+    },
+    '输入纯本机字体名应识别为 system-font:// 协议',
+  );
+
+  const sysCss = buildPageOverrideCss(
+    { fontChoice: 'custom', customFontUrl: `${SYSTEM_FONT_PREFIX}猫啃什锦圆体` },
+    { readerActive: true },
+  );
+  assert.ok(sysCss.includes('"猫啃什锦圆体"'), '本机字体名应直接前置进字体栈');
+
+  // 4. resolveCssRelativeUrls / extractCustomFontFamilies / rewriteCustomFontCss
+  const resolvedSpace = resolveCssRelativeUrls(
+    'src: url("./My Font Bold.woff2") format("woff2");',
+    'https://cdn.example.com/f/result.css',
+  );
+  assert.ok(
+    resolvedSpace.includes('url("https://cdn.example.com/f/My%20Font%20Bold.woff2")'),
+    '带空格的相对字体路径也应正确解析为绝对地址',
+  );
+
+  const rawFontCss = [
+    '/* font-family: CommentNoise; */',
+    'body { font-family: "ShouldNotMatch"; }',
+    '@font-face { font-family: "LXGW Bright"; src: url("./reg.woff2") format("woff2"); font-weight: 400; }',
+    '@font-face { font-family: "LXGW Bright Bold"; src: url("./bold.woff2") format("woff2"); font-weight: 700; }',
+  ].join('\n');
+  assert.deepEqual(extractCustomFontFamilies(rawFontCss), ['LXGW Bright', 'LXGW Bright Bold']);
+  const rewritten = rewriteCustomFontCss(rawFontCss, 'https://cdn.example.com/f/result.css');
+  assert.equal(rewritten.faceCount, 2);
+  assert.equal(
+    (rewritten.cssText.match(/font-family:"StmReaderCustomFont"/g) || []).length,
+    2,
+    '全部 @font-face 块内的 font-family 均应改写为 StmReaderCustomFont 且不受注释或 body 规则干扰',
+  );
+
+  // 5. ZeoSeven IP 来源 204 绕过：fetch 必须带 referrerPolicy: 'no-referrer'，并以外链 <link referrerpolicy="no-referrer"> 挂载
+  const prevDoc = globalThis.document;
+  const prevFetch = globalThis.fetch;
+  const prevCreateObjUrl = globalThis.URL?.createObjectURL;
+  const prevRevokeObjUrl = globalThis.URL?.revokeObjectURL;
+  const harness = createMiniDomHarness();
+  globalThis.document = harness.doc;
+  const revokedUrls = [];
+  if (globalThis.URL) {
+    globalThis.URL.createObjectURL = () => 'blob:stm-test-local-font';
+    globalThis.URL.revokeObjectURL = u => revokedUrls.push(u);
+  }
+
+  try {
+    const ctx = {
+      extensionSettings: {},
+      powerUserSettings: {},
+      characterId: 0,
+      chatId: 'chat_font_test',
+      characters: [{ name: '测试角色', avatar: 'a.png' }],
+      chat: [{ name: '测试角色', is_user: false, mes: '雨停了。' }],
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.update({
+      shellEnabled: true,
+      modules: { reader: true },
+      vibe: { fontChoice: 'custom', customFontUrl: 'https://fontsapi.zeoseven.com/993/main/result.css' },
+    });
+    const atm = createAtmosphere({
+      getContext: () => ctx,
+      store,
+      isHomeCloaked: () => false,
+      loadLocalFont: loadLocalFontFile,
+    });
+    atm.refresh();
+
+    // 5a) HTTP 204 应诚实返回失败且不锁死重试
+    let capturedFetchOpts = null;
+    globalThis.fetch = async (_u, opts) => {
+      capturedFetchOpts = opts;
+      return {
+        ok: true,
+        status: 204,
+        headers: { get: () => '' },
+        async text() {
+          return '';
+        },
+      };
+    };
+    const res204 = await atm.applyCustomFontNow();
+    assert.equal(capturedFetchOpts?.referrerPolicy, 'no-referrer', '拉取远程字体 CSS 必须声明 no-referrer 避免 127.0.0.1 触发 ZeoSeven 204');
+    assert.equal(res204.ok, false);
+    assert.equal(res204.reason, 'http_204');
+
+    // 5b) 正常 ZeoSeven 993 返回 200 时应以外链 <link referrerpolicy="no-referrer"> 挂载并把 "LXGW Bright" 写入覆盖样式
+    globalThis.fetch = async () => ({
+      ok: true,
+      status: 200,
+      url: 'https://fontsapi.zeoseven.com/993/main/result.css',
+      headers: { get: k => (k.toLowerCase() === 'content-type' ? 'text/css; charset=utf-8' : '') },
+      async text() {
+        return '@font-face{font-family:"LXGW Bright";src:url("./a.woff2")format("woff2");font-weight:400;}';
+      },
+    });
+    const okRes = await atm.applyCustomFontNow();
+    assert.equal(okRes.ok, true);
+    const linkEl = harness.doc.getElementById('stm-reader-font-link');
+    assert.ok(linkEl, '远程字体 CSS 应通过外链 <link> 挂载以确保分片 woff2 以字体域名为 Referer');
+    assert.equal(linkEl.referrerPolicy, 'no-referrer');
+    assert.equal(linkEl.href, 'https://fontsapi.zeoseven.com/993/main/result.css');
+    const overrideEl = harness.doc.getElementById('stm-page-overrides');
+    assert.ok(overrideEl?.textContent.includes('"LXGW Bright"'), '覆盖样式表应自动前置解析出的真实字体族名');
+
+    // 5c) 本地字体文件保存、加载与清理
+    const savedLocal = await saveLocalFontFile({
+      name: 'MaokenRound.ttf',
+      type: 'font/ttf',
+      size: 1024,
+    });
+    assert.equal(savedLocal.name, 'MaokenRound.ttf');
+    assert.equal((await loadLocalFontFile())?.name, 'MaokenRound.ttf');
+
+    store.update({
+      vibe: {
+        fontChoice: 'custom',
+        customFontUrl: LOCAL_FONT_SENTINEL,
+        customFontLocalName: 'MaokenRound.ttf',
+      },
+    });
+    const localRes = await atm.applyCustomFontNow();
+    assert.equal(localRes.ok, true);
+    assert.equal(localRes.kind, 'local');
+    const faceStyle = harness.doc.getElementById('stm-reader-fontface');
+    assert.ok(
+      faceStyle?.textContent.includes('blob:stm-test-local-font') &&
+        faceStyle?.textContent.includes('format("truetype")'),
+      '本地字体文件应通过 ObjectURL 与正确 format 注册 @font-face',
+    );
+
+    atm.destroy();
+    assert.ok(revokedUrls.includes('blob:stm-test-local-font'), '销毁时应释放本地字体 ObjectURL 防止内存泄漏');
+    await clearLocalFontFile();
+    assert.equal(await loadLocalFontFile(), null);
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.fetch = prevFetch;
+    if (globalThis.URL) {
+      globalThis.URL.createObjectURL = prevCreateObjUrl;
+      globalThis.URL.revokeObjectURL = prevRevokeObjUrl;
+    }
   }
 });

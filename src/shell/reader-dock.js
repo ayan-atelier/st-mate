@@ -7,15 +7,19 @@
  * 4. 其它：字体切换 · 隐去头像 · 无框书页 · 右滑重Roll开关（直连酒馆底层 power_user.gestures）
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.84';
-import { svgMarkup } from '../core/icons.js?v=0.9.84';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.85';
+import { svgMarkup } from '../core/icons.js?v=0.9.85';
+import { clearLocalFontFile, saveLocalFontFile } from '../core/local-font-store.js?v=0.9.85';
 import {
+  LOCAL_FONT_SENTINEL,
+  SYSTEM_FONT_PREFIX,
   hexLuminance,
+  normalizeCustomFontUrl,
   parseHexColorInput,
   sanitizeAssetUrl,
   sanitizeHexColor,
-} from '../core/schema.js?v=0.9.84';
-import { warmBuiltinFontPreconnect } from './atmosphere.js?v=0.9.84';
+} from '../core/schema.js?v=0.9.85';
+import { warmBuiltinFontPreconnect } from './atmosphere.js?v=0.9.85';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,
@@ -24,8 +28,8 @@ import {
   setSwipeGesturesEnabled,
   toastMessage,
   uploadBackgroundAsset,
-} from './host-actions.js?v=0.9.84';
-import { openImageCropDialog } from './image-cropper.js?v=0.9.84';
+} from './host-actions.js?v=0.9.85';
+import { openImageCropDialog } from './image-cropper.js?v=0.9.85';
 import {
   bindCurrentAppearanceToEntity,
   getAppearanceBindingForEntity,
@@ -33,7 +37,7 @@ import {
   reapplyBoundAppearanceForEntity,
   syncBoundVibeEditIfActive,
   unbindAppearanceForEntity,
-} from '../modules/theme-binding.js?v=0.9.84';
+} from '../modules/theme-binding.js?v=0.9.85';
 
 const FONT_OPTIONS = Object.freeze([
   { id: 'default', shortLabel: '默认', label: '跟随原美化' },
@@ -335,6 +339,7 @@ export function createReaderDock({
   store,
   baselineTracker = null,
   onPreviewAtmosphere,
+  onApplyCustomFont = null,
   onAppearanceChanged = null,
   onOpenStateChange,
   onToggleAutoScroll = null,
@@ -1775,22 +1780,109 @@ export function createReaderDock({
       fontBox.append(fontPills);
 
       if (vibe.fontChoice === 'custom') {
+        const isLocalFile = vibe.customFontUrl === LOCAL_FONT_SENTINEL;
+        const isSystemFont =
+          typeof vibe.customFontUrl === 'string' && vibe.customFontUrl.startsWith(SYSTEM_FONT_PREFIX);
+        const inputInitVal = isLocalFile
+          ? ''
+          : isSystemFont
+            ? vibe.customFontUrl.slice(SYSTEM_FONT_PREFIX.length)
+            : vibe.customFontUrl || '';
+
         fontBox.append(
           makeInlineUrlRow({
-            initialValue: vibe.customFontUrl || '',
-            placeholder: '粘贴 woff2/ttf 直链或 ZeoSeven 字体 result.css 链接…',
+            initialValue: inputInitVal,
+            placeholder: '粘贴 ZeoSeven / CSS / woff2 链接，或填本机已装字体名…',
             buttonText: '应用字体',
-            onApply: raw => {
-              const safe = sanitizeAssetUrl(raw);
+            onApply: async raw => {
+              const { url: safe, kind, convertedFromPage, label } = normalizeCustomFontUrl(raw);
               if (!safe) {
-                toastMessage('请粘贴有效的 https:// 字体文件或 CSS 链接', 'warning');
+                toastMessage('请粘贴有效的 https:// 字体链接，或输入本机已装字体名称', 'warning');
                 return;
               }
               commitVibe({ fontChoice: 'custom', customFontUrl: safe });
-              toastMessage('已加载自定义字体', 'success');
+              if (typeof onApplyCustomFont === 'function') {
+                const res = await onApplyCustomFont(safe);
+                if (res && res.ok === false) {
+                  if (res.reason !== 'aborted' && res.message) {
+                    toastMessage(res.message, 'warning');
+                  }
+                  return;
+                }
+              }
+              if (kind === 'system') {
+                toastMessage(`已切换至本机字体「${label}」`, 'success');
+              } else {
+                toastMessage(
+                  convertedFromPage ? '已自动转为 ZeoSeven 字体直链并加载' : '已加载自定义字体',
+                  'success',
+                );
+              }
             },
           }),
         );
+
+        const localFontRow = el('div', 'stm-font-local-row');
+        const localFileInput = el('input', 'stm-font-local-input');
+        localFileInput.type = 'file';
+        localFileInput.accept = '.ttf,.otf,.woff2,.woff,font/ttf,font/otf,font/woff2,font/woff';
+        localFileInput.hidden = true;
+        localFileInput.addEventListener('change', async () => {
+          const file = localFileInput.files?.[0];
+          localFileInput.value = '';
+          if (!file) return;
+          try {
+            const saved = await saveLocalFontFile(file);
+            commitVibe({
+              fontChoice: 'custom',
+              customFontUrl: LOCAL_FONT_SENTINEL,
+              customFontLocalName: saved.name,
+            });
+            if (typeof onApplyCustomFont === 'function') {
+              const res = await onApplyCustomFont(LOCAL_FONT_SENTINEL);
+              if (res && res.ok === false && res.message) {
+                toastMessage(res.message, 'warning');
+                return;
+              }
+            }
+            toastMessage(`已加载本地字体「${saved.name}」（本机离线缓存）`, 'success');
+          } catch (err) {
+            toastMessage(err?.message || '导入本地字体失败', 'warning');
+          }
+        });
+
+        const pickLocalBtn = el(
+          'button',
+          `stm-dock-chip-btn stm-font-local-btn${isLocalFile ? ' is-active' : ''}`,
+          isLocalFile ? '更换本地字体' : '导入本地字体 (.ttf/.otf/.woff2)',
+        );
+        pickLocalBtn.type = 'button';
+        pickLocalBtn.title = '直接选择手机或电脑里的本地字体文件，存入当前设备浏览器离线生效，不占酒馆配置空间';
+        pickLocalBtn.addEventListener('click', () => {
+          localFileInput.click();
+        });
+        localFontRow.append(localFileInput, pickLocalBtn);
+
+        if (isLocalFile && vibe.customFontLocalName) {
+          localFontRow.append(
+            el('span', 'stm-font-local-name', vibe.customFontLocalName),
+          );
+          const clearLocalBtn = el('button', 'stm-dock-chip-btn stm-font-local-clear', '清除');
+          clearLocalBtn.type = 'button';
+          clearLocalBtn.title = '移除本机缓存的本地字体文件';
+          clearLocalBtn.addEventListener('click', async () => {
+            await clearLocalFontFile();
+            commitVibe({
+              fontChoice: 'default',
+              customFontUrl: '',
+              customFontLocalName: '',
+            });
+            toastMessage('已清除本地字体', 'info');
+          });
+          localFontRow.append(clearLocalBtn);
+        }
+
+        fontBox.append(localFontRow);
       }
       secOther.append(fontBox);
     }

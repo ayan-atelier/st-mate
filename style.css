@@ -4445,6 +4445,28 @@ body.stm-shell-active.stm-pure-reading .stm-reader-dock {
   background: var(--stm-card-bg, rgba(128, 128, 128, 0.14));
 }
 
+.stm-font-local-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.stm-font-local-name {
+  flex: 1 1 110px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--stm-muted);
+}
+
+.stm-font-local-clear {
+  flex-shrink: 0;
+}
+
 .stm-deco-list,
 .stm-italic-pair {
   display: flex;
@@ -7705,13 +7727,15 @@ button.stm-preset-save-btn:disabled {
   cursor: not-allowed;
 }
 
-.stm-prompt-list.is-prompt-dragging {
+.stm-prompt-list.is-prompt-dragging,
+.stm-wi-entry-list.is-wi-dragging {
   user-select: none;
   -webkit-user-select: none;
   touch-action: none !important;
 }
 
-.stm-preset-dock.is-prompt-dragging .stm-dock-body {
+.stm-preset-dock.is-prompt-dragging .stm-dock-body,
+.stm-cw-dock.is-wi-dragging .stm-dock-body {
   touch-action: none !important;
   overscroll-behavior: contain;
 }
@@ -7725,16 +7749,19 @@ button.stm-preset-save-btn:disabled {
   }
 }
 
-.stm-prompt-card.is-dragging-src {
+.stm-prompt-card.is-dragging-src,
+.stm-wi-entry-card.is-dragging-src {
   opacity: 0.36;
   border-style: dashed;
 }
 
-.stm-prompt-card.is-drop-before {
+.stm-prompt-card.is-drop-before,
+.stm-wi-entry-card.is-drop-before {
   box-shadow: inset 0 2.5px 0 0 var(--stm-accent);
 }
 
-.stm-prompt-card.is-drop-after {
+.stm-prompt-card.is-drop-after,
+.stm-wi-entry-card.is-drop-after {
   box-shadow: inset 0 -2.5px 0 0 var(--stm-accent);
 }
 
