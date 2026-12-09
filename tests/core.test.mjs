@@ -23726,7 +23726,7 @@ test('v0.9.80: TT 聊天 DOM 虚拟化让位 + 全局世界书快捷 × 关闭 +
     globalThis.window = { document: doc, innerWidth: 400, innerHeight: 800 };
 
     try {
-      const { primeHostWorldInfoModule } = await import('../src/modules/char-world-backend.js?v=0.9.82');
+      const { primeHostWorldInfoModule } = await import('../src/modules/char-world-backend.js?v=0.9.83');
       const mockWiMod80 = {
         world_names: ['全球通用书', '角色主书A'],
         selected_world_info: ['全球通用书'],
@@ -24188,4 +24188,125 @@ test('v0.9.82: TauriTavern ChatSurface 虚拟容器兼容（观月居中校准�
     'TT ChatSurface 虚拟容器包裹 .mes 时，楼层底部操作条仍应正常挂载',
   );
   fa.destroy();
+});
+
+test('v0.9.83: 排版与背景支持引号内文字加粗、发光与光晕调色（持久化、CSS 生成与 Aa 交互完整生效）', async () => {
+  const { createSettingsStore, normalizeVibeSnapshot } = await import('../src/core/schema.js');
+  const { buildPageOverrideCss } = await import('../src/shell/atmosphere.js');
+  const { createReaderDock } = await import('../src/shell/reader-dock.js');
+
+  // 1. normalizeVibeSnapshot 正确归一化 quoteBold / quoteGlow / quoteGlowColor
+  const snap = normalizeVibeSnapshot({
+    quoteBold: true,
+    quoteGlow: true,
+    quoteGlowColor: '#F7DFE6',
+  });
+  assert.equal(snap.quoteBold, true);
+  assert.equal(snap.quoteGlow, true);
+  assert.equal(snap.quoteGlowColor, '#f7dfe6');
+
+  const invalidSnap = normalizeVibeSnapshot({
+    quoteBold: 'yes',
+    quoteGlow: false,
+    quoteGlowColor: 'not-a-color',
+  });
+  assert.equal(invalidSnap.quoteBold, false);
+  assert.equal(invalidSnap.quoteGlow, false);
+  assert.equal(invalidSnap.quoteGlowColor, '');
+
+  // 2. buildPageOverrideCss 在深/浅底与自动/自定义光晕下生成预期样式，且不引入 #chat > .mes
+  const darkAutoCss = buildPageOverrideCss(
+    { quoteBold: true, quoteGlow: true, quoteGlowColor: '' },
+    { readerActive: true, isLightSurface: false },
+  );
+  assert.ok(darkAutoCss.includes('font-weight: 700 !important;'), '开启引号加粗应输出 font-weight: 700');
+  assert.ok(
+    darkAutoCss.includes('text-shadow:') && darkAutoCss.includes('currentColor 78%'),
+    '深底自动光晕应跟随 currentColor 发光',
+  );
+  assert.equal(
+    /#chat[^>\n]*>\s*\.mes(?![a-zA-Z0-9_-])/.test(darkAutoCss),
+    false,
+    '引号加粗与发光样式须保持后代选择器兼容 TT ChatSurface',
+  );
+
+  const lightCustomCss = buildPageOverrideCss(
+    { quoteBold: false, quoteGlow: true, quoteGlowColor: '#ff99cc' },
+    { readerActive: true, isLightSurface: true },
+  );
+  assert.equal(lightCustomCss.includes('font-weight: 700'), false);
+  assert.ok(
+    lightCustomCss.includes('text-shadow:') && lightCustomCss.includes('#ff99cc 74%'),
+    '浅底自定义光晕色应按自定义十六进制颜色生成柔和光晕',
+  );
+
+  // 3. Aa 抽屉「对话」托盘交互：加粗、发光、光晕调色与一键清空复位
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const harness = createMiniDomHarness();
+  const doc = harness.doc;
+  globalThis.document = doc;
+  globalThis.window = {
+    document: doc,
+    innerWidth: 420,
+    innerHeight: 820,
+    getComputedStyle() {
+      return { getPropertyValue: () => '' };
+    },
+  };
+
+  try {
+    const ctx = { extensionSettings: {}, powerUserSettings: {} };
+    const store = createSettingsStore({ getContext: () => ctx });
+    const dock = createReaderDock({ getContext: () => ctx, store });
+    dock.open();
+
+    const dockEl = doc.getElementById('stm-reader-dock');
+    const quoteTrigger = [...dockEl.querySelectorAll('.stm-color-trigger')].find(
+      btn => btn.querySelector('.stm-color-label')?.textContent === '对话',
+    );
+    assert.ok(quoteTrigger, '应渲染「对话」文字样式胶囊');
+    quoteTrigger.click();
+
+    const boldBtn = dockEl.querySelector('.stm-quote-bold-btn');
+    const glowBtn = dockEl.querySelector('.stm-quote-glow-btn');
+    assert.ok(boldBtn && glowBtn, '点开「对话」托盘后应显示「加粗」与「发光」开关');
+    assert.equal(dockEl.querySelector('.stm-quote-glow-row'), null, '未开启发光时不展开光晕色盘');
+
+    boldBtn.click();
+    assert.equal(store.get().vibe.quoteBold, true, '点击「加粗」应写入 vibe.quoteBold = true');
+
+    dockEl.querySelector('.stm-quote-glow-btn').click();
+    assert.equal(store.get().vibe.quoteGlow, true, '点击「发光」应写入 vibe.quoteGlow = true');
+
+    const glowRow = dockEl.querySelector('.stm-quote-glow-row');
+    assert.ok(glowRow, '开启「发光」后应在下方展开「光晕」色盘行');
+    const sakuraDot = [...glowRow.querySelectorAll('.stm-swatch-dot')].find(dot =>
+      String(dot.title || '').includes('樱雾粉'),
+    );
+    assert.ok(sakuraDot, '光晕色盘应提供预设梦幻光晕色点');
+    sakuraDot.click();
+    assert.equal(store.get().vibe.quoteGlowColor, '#f7dfe6', '点选光晕色点应持久化至 vibe.quoteGlowColor');
+
+    const quotePill = [...dockEl.querySelectorAll('.stm-color-pill')].find(
+      p => p.querySelector('.stm-color-label')?.textContent === '对话',
+    );
+    assert.equal(
+      quotePill.querySelector('.stm-color-state')?.textContent,
+      '粗·光',
+      '同时开启加粗与发光时胶囊状态应简洁提示「粗·光」',
+    );
+
+    const clearBtn = quotePill.querySelector('.stm-color-reset');
+    assert.ok(clearBtn, '自定义对话样式后应出现单槽恢复默认按钮');
+    clearBtn.click();
+    assert.equal(store.get().vibe.quoteBold, false);
+    assert.equal(store.get().vibe.quoteGlow, false);
+    assert.equal(store.get().vibe.quoteGlowColor, '');
+
+    dock.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
 });

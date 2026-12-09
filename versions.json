@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "0.9.82",
+  "latest": "0.9.83",
   "releases": [
     {
-      "version": "0.9.82",
+      "version": "0.9.83",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "「排版和背景（Aa）」文字配色 →「对话」新增引号内文字「加粗」与「发光」开关：1）点开「对话」样式托盘即可一键切换引号内对话文字加粗与柔和发光效果（深浅底自适应光晕强度，兼容 TauriTavern 虚拟容器）；2）开启「发光」后下方自动浮出「光晕」色盘，默认「同字色」自动发光，也可自由挑选梦幻光晕预设色或使用自定义取色器；3）全部引号加粗与发光设置均支持随角色外观绑定自动保存与切卡还原。"
+    },
+    {
+      "version": "0.9.82",
+      "branch": "release-0.9.82",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "深度适配 TauriTavern（TT）开启「聊天 DOM 虚拟化（ChatSurface）」时的虚拟包裹容器结构：1）将《观月札记》宽屏版心居中校准、Aa 排版全部字号/行高/缩进/字体/颜色/隐藏头像覆盖规则以及配套主题样式从 #chat > .mes 直接子代选择器升级为后代选择器，解决 TT 虚拟化下正文版心整体偏右与部分排版项不生效的问题；2）同步升级楼层底部操作条（floor-actions）的楼层发现与 subgrid / 翻页角标避让样式，在 TT 虚拟容器包裹 .mes 时同样完整挂载且零重叠。"

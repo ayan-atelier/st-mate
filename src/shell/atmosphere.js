@@ -6,14 +6,14 @@
  * 3. 动态高优先级覆盖表 (#stm-page-overrides) 驻留于 document.head 末尾，未调项零覆盖，已调项破除主题锁定即刻生效。
  */
 
-import { clarityToBlurPx, createBackdropCache } from '../core/backdrop-cache.js?v=0.9.82';
+import { clarityToBlurPx, createBackdropCache } from '../core/backdrop-cache.js?v=0.9.83';
 import {
   EM_ITALIC_MODES,
   TEXT_DECO_STYLES,
   hexLuminance,
   sanitizeHexColor,
-} from '../core/schema.js?v=0.9.82';
-import { getCurrentEntityMeta, resolveAssetHref } from './host-actions.js?v=0.9.82';
+} from '../core/schema.js?v=0.9.83';
+import { getCurrentEntityMeta, resolveAssetHref } from './host-actions.js?v=0.9.83';
 
 export const LOW_FREQ_OPTION_IDS = Object.freeze([
   'option_toggle_AN',
@@ -548,6 +548,27 @@ ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text :is(em, i):not(q *):not(
     rules.push(`
 ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text q:not([style*="color"]):not([style*="background"]):not([style*="color"] *):not(font[color] *) {
 ${quoteDecoDecls}
+}`);
+  }
+
+  if (vibe.quoteBold) {
+    rules.push(`
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text q:not([style*="font-weight"]) {
+  font-weight: 700 !important;
+}`);
+  }
+
+  if (vibe.quoteGlow) {
+    const safeGlowColor = sanitizeHexColor(vibe.quoteGlowColor);
+    const glowBase = safeGlowColor || 'currentColor';
+    const glowShadow = !isLightSurface
+      ? `0 0 6px color-mix(in srgb, ${glowBase} 78%, transparent), 0 0 14px color-mix(in srgb, ${glowBase} 44%, transparent)`
+      : safeGlowColor
+        ? `0 0 6px color-mix(in srgb, ${safeGlowColor} 74%, transparent), 0 0 13px color-mix(in srgb, ${safeGlowColor} 42%, transparent)`
+        : `0 0 5px color-mix(in srgb, currentColor 48%, transparent), 0 0 11px color-mix(in srgb, currentColor 24%, transparent)`;
+    rules.push(`
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text q:not([style*="text-shadow"]) {
+  text-shadow: ${glowShadow} !important;
 }`);
   }
 

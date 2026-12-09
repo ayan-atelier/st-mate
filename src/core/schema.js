@@ -204,6 +204,9 @@ export const DEFAULT_SETTINGS = Object.freeze({
     quoteColor: '', // '' 跟随原美化主题，或 '#rrggbb' 覆盖引号对话颜色
     quoteStyle: 'none', // 'none' | 'marker' | 'dashed' | 'solid' | 'wavy' | 'mist'
     quoteMarkColor: '', // '' 跟随字色自动柔化，或 '#rrggbb' 自定义荧光笔/柔雾底纹色
+    quoteBold: false, // true 时将引号对话（<q>）内文字加粗
+    quoteGlow: false, // true 时为引号对话（<q>）内文字添加柔和发光晕染
+    quoteGlowColor: '', // '' 跟随对话字色发光，或 '#rrggbb' 自定义光晕颜色
     emColor: '', // '' 跟随原美化主题，或 '#rrggbb' 覆盖内心独白/斜体颜色
     emStyle: 'none', // 'none' | 'marker' | 'dashed' | 'solid' | 'wavy' | 'mist'
     emMarkColor: '', // '' 跟随字色自动柔化，或 '#rrggbb' 自定义内心底纹色
@@ -544,6 +547,9 @@ export function normalizeVibeSnapshot(rawVibe = {}, { omitLargeDataUrl = false }
     quoteColor: sanitizeHexColor(rv.quoteColor),
     quoteStyle: pickEnum(rv.quoteStyle, TEXT_DECO_STYLES, DEFAULT_SETTINGS.vibe.quoteStyle),
     quoteMarkColor: sanitizeHexColor(rv.quoteMarkColor),
+    quoteBold: pickBool(rv.quoteBold, DEFAULT_SETTINGS.vibe.quoteBold),
+    quoteGlow: pickBool(rv.quoteGlow, DEFAULT_SETTINGS.vibe.quoteGlow),
+    quoteGlowColor: sanitizeHexColor(rv.quoteGlowColor),
     emColor: sanitizeHexColor(rv.emColor),
     emStyle: pickEnum(rv.emStyle, TEXT_DECO_STYLES, DEFAULT_SETTINGS.vibe.emStyle),
     emMarkColor: sanitizeHexColor(rv.emMarkColor),

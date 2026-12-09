@@ -7,10 +7,10 @@
  * 4. 其它：字体切换 · 隐去头像 · 无框书页 · 右滑重Roll开关（直连酒馆底层 power_user.gestures）
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.82';
-import { svgMarkup } from '../core/icons.js?v=0.9.82';
-import { hexLuminance, sanitizeAssetUrl, sanitizeHexColor } from '../core/schema.js?v=0.9.82';
-import { warmBuiltinFontPreconnect } from './atmosphere.js?v=0.9.82';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.83';
+import { svgMarkup } from '../core/icons.js?v=0.9.83';
+import { hexLuminance, sanitizeAssetUrl, sanitizeHexColor } from '../core/schema.js?v=0.9.83';
+import { warmBuiltinFontPreconnect } from './atmosphere.js?v=0.9.83';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,
@@ -19,8 +19,8 @@ import {
   setSwipeGesturesEnabled,
   toastMessage,
   uploadBackgroundAsset,
-} from './host-actions.js?v=0.9.82';
-import { openImageCropDialog } from './image-cropper.js?v=0.9.82';
+} from './host-actions.js?v=0.9.83';
+import { openImageCropDialog } from './image-cropper.js?v=0.9.83';
 import {
   bindCurrentAppearanceToEntity,
   getAppearanceBindingForEntity,
@@ -28,7 +28,7 @@ import {
   reapplyBoundAppearanceForEntity,
   syncBoundVibeEditIfActive,
   unbindAppearanceForEntity,
-} from '../modules/theme-binding.js?v=0.9.82';
+} from '../modules/theme-binding.js?v=0.9.83';
 
 const FONT_OPTIONS = Object.freeze([
   { id: 'default', shortLabel: '默认', label: '跟随原美化' },
@@ -54,11 +54,14 @@ export const TEXT_COLOR_SLOTS = Object.freeze([
     key: 'quoteColor',
     styleKey: 'quoteStyle',
     markKey: 'quoteMarkColor',
+    boldKey: 'quoteBold',
+    glowKey: 'quoteGlow',
+    glowColorKey: 'quoteGlowColor',
     label: '对话',
     cssVar: '--SmartThemeQuoteColor',
     fallbackHex: '#d4b98c',
     supportsDeco: true,
-    hint: '点击展开引号对话（“…”）调色、荧光笔与下划线款式',
+    hint: '点击展开引号对话（“…”）调色、加粗、发光、荧光笔与下划线款式',
   },
   {
     id: 'em',
@@ -295,6 +298,10 @@ function matchActiveStyleRecipe(vibe) {
         vibe.quoteColor === r.quoteColor &&
         (vibe.quoteStyle || 'none') === r.quoteStyle &&
         (vibe.quoteMarkColor || '') === r.quoteMarkColor &&
+        Boolean(vibe.quoteBold) === Boolean(r.quoteBold) &&
+        Boolean(vibe.quoteGlow) === Boolean(r.quoteGlow) &&
+        (vibe.quoteGlow ? vibe.quoteGlowColor || '' : '') ===
+          (r.quoteGlow ? r.quoteGlowColor || '' : '') &&
         vibe.emColor === r.emColor &&
         (vibe.emStyle || 'none') === r.emStyle &&
         (vibe.emMarkColor || '') === r.emMarkColor &&
@@ -309,6 +316,8 @@ function isDefaultTextStyle(vibe) {
     !vibe.quoteColor &&
     (!vibe.quoteStyle || vibe.quoteStyle === 'none') &&
     !vibe.quoteMarkColor &&
+    !vibe.quoteBold &&
+    !vibe.quoteGlow &&
     !vibe.emColor &&
     (!vibe.emStyle || vibe.emStyle === 'none') &&
     !vibe.emMarkColor &&
@@ -777,6 +786,9 @@ export function createReaderDock({
         quoteColor: '',
         quoteStyle: 'none',
         quoteMarkColor: '',
+        quoteBold: false,
+        quoteGlow: false,
+        quoteGlowColor: '',
         emColor: '',
         emStyle: 'none',
         emMarkColor: '',
@@ -1092,6 +1104,9 @@ export function createReaderDock({
         quoteColor: '',
         quoteStyle: 'none',
         quoteMarkColor: '',
+        quoteBold: false,
+        quoteGlow: false,
+        quoteGlowColor: '',
         emColor: '',
         emStyle: 'none',
         emMarkColor: '',
@@ -1110,8 +1125,10 @@ export function createReaderDock({
       const curStyle = slot.styleKey ? vibe[slot.styleKey] || 'none' : 'none';
       const curMark = slot.markKey ? sanitizeHexColor(vibe[slot.markKey]) : '';
       const curItalic = slot.italicKey ? vibe[slot.italicKey] || 'default' : 'default';
+      const curBold = Boolean(slot.boldKey && vibe[slot.boldKey]);
+      const curGlow = Boolean(slot.glowKey && vibe[slot.glowKey]);
       const hasCustom = Boolean(
-        customHex || curStyle !== 'none' || curMark || curItalic !== 'default',
+        customHex || curStyle !== 'none' || curMark || curItalic !== 'default' || curBold || curGlow,
       );
       const slotOpen = styleTrayMode === slot.id;
 
@@ -1120,6 +1137,12 @@ export function createReaderDock({
         const decoOpt = TEXT_DECO_OPTIONS.find(d => d.id === curStyle);
         if (decoOpt?.shortLabel) {
           stateText = decoOpt.shortLabel;
+        } else if (curBold && curGlow) {
+          stateText = '粗·光';
+        } else if (curBold) {
+          stateText = '加粗';
+        } else if (curGlow) {
+          stateText = '发光';
         } else if (slot.italicKey && curItalic !== 'default') {
           stateText = curItalic === 'normal' ? '正体' : '斜体';
         } else {
@@ -1163,6 +1186,9 @@ export function createReaderDock({
           if (slot.styleKey) patch[slot.styleKey] = 'none';
           if (slot.markKey) patch[slot.markKey] = '';
           if (slot.italicKey) patch[slot.italicKey] = 'default';
+          if (slot.boldKey) patch[slot.boldKey] = false;
+          if (slot.glowKey) patch[slot.glowKey] = false;
+          if (slot.glowColorKey) patch[slot.glowColorKey] = '';
           commitVibe(patch);
         });
         pill.append(clearBtn);
@@ -1217,6 +1243,9 @@ export function createReaderDock({
               quoteColor: recipe.quoteColor,
               quoteStyle: recipe.quoteStyle,
               quoteMarkColor: recipe.quoteMarkColor,
+              quoteBold: Boolean(recipe.quoteBold),
+              quoteGlow: Boolean(recipe.quoteGlow),
+              quoteGlowColor: recipe.quoteGlowColor || '',
               emColor: recipe.emColor,
               emStyle: recipe.emStyle,
               emMarkColor: recipe.emMarkColor,
@@ -1324,6 +1353,44 @@ export function createReaderDock({
           }
           decoRow.append(decoList);
 
+          if (activeSlot.boldKey || activeSlot.glowKey) {
+            const curBold = Boolean(activeSlot.boldKey && vibe[activeSlot.boldKey]);
+            const curGlow = Boolean(activeSlot.glowKey && vibe[activeSlot.glowKey]);
+            const fxPair = el('div', 'stm-italic-pair stm-quote-fx-pair');
+
+            if (activeSlot.boldKey) {
+              const boldBtn = el(
+                'button',
+                `stm-deco-chip is-compact stm-quote-bold-btn${curBold ? ' is-active' : ''}`,
+                '加粗',
+              );
+              boldBtn.type = 'button';
+              boldBtn.setAttribute('aria-pressed', curBold ? 'true' : 'false');
+              boldBtn.title = '加粗引号内对话文字（再次点击恢复默认字重）';
+              boldBtn.addEventListener('click', () => {
+                commitVibe({ [activeSlot.boldKey]: !curBold });
+              });
+              fxPair.append(boldBtn);
+            }
+
+            if (activeSlot.glowKey) {
+              const glowBtn = el(
+                'button',
+                `stm-deco-chip is-compact stm-quote-glow-btn${curGlow ? ' is-active' : ''}`,
+                '发光',
+              );
+              glowBtn.type = 'button';
+              glowBtn.setAttribute('aria-pressed', curGlow ? 'true' : 'false');
+              glowBtn.title = '为引号内对话文字添加柔和光晕（开启后可在下方选择光晕颜色）';
+              glowBtn.addEventListener('click', () => {
+                commitVibe({ [activeSlot.glowKey]: !curGlow });
+              });
+              fxPair.append(glowBtn);
+            }
+
+            decoRow.append(fxPair);
+          }
+
           if (activeSlot.italicKey) {
             const curItalic = vibe[activeSlot.italicKey] || 'default';
             const italicPair = el('div', 'stm-italic-pair');
@@ -1424,6 +1491,81 @@ export function createReaderDock({
 
             markRow.append(markList);
             tray.append(markRow);
+          }
+
+          // 光晕颜色行（仅在引号「发光」开启时浮现）：同字色自动光晕 + 梦幻光晕色点 + 自由取色
+          if (activeSlot.glowKey && activeSlot.glowColorKey && vibe[activeSlot.glowKey]) {
+            const curGlowColor = sanitizeHexColor(vibe[activeSlot.glowColorKey]);
+            const glowRow = el('div', 'stm-tray-row is-bordered stm-quote-glow-row');
+            glowRow.append(el('span', 'stm-tray-sublabel', '光晕'));
+
+            const glowList = el('div', 'stm-swatch-list');
+            for (const gItem of TEXT_MARKER_SWATCHES) {
+              if (!gItem.hex) {
+                const autoGlowChip = el(
+                  'button',
+                  `stm-deco-chip is-compact${!curGlowColor ? ' is-active' : ''}`,
+                  gItem.name,
+                );
+                autoGlowChip.type = 'button';
+                autoGlowChip.title = '自动跟随当前对话文字颜色散发柔和光晕';
+                autoGlowChip.addEventListener('click', () => {
+                  commitVibe({ [activeSlot.glowColorKey]: '' });
+                });
+                glowList.append(autoGlowChip);
+              } else {
+                const selected = curGlowColor.toLowerCase() === gItem.hex.toLowerCase();
+                const gDot = el(
+                  'button',
+                  `stm-swatch-dot is-marker-dot${selected ? ' is-selected' : ''}`,
+                );
+                gDot.type = 'button';
+                gDot.title = `光晕·${gItem.name}`;
+                gDot.setAttribute('aria-label', `${activeSlot.label}光晕·${gItem.name}`);
+                gDot.style.setProperty('--stm-swatch', gItem.hex);
+                gDot.addEventListener('click', () => {
+                  commitVibe({ [activeSlot.glowColorKey]: gItem.hex });
+                });
+                glowList.append(gDot);
+              }
+            }
+
+            const isCustomGlow = Boolean(
+              curGlowColor &&
+                !TEXT_MARKER_SWATCHES.some(
+                  g => g.hex && g.hex.toLowerCase() === curGlowColor.toLowerCase(),
+                ),
+            );
+            const customGlowWrap = el(
+              'label',
+              `stm-swatch-custom${isCustomGlow ? ' is-selected' : ''}`,
+            );
+            customGlowWrap.title = `自选任意${activeSlot.label}光晕颜色`;
+            if (isCustomGlow) {
+              customGlowWrap.style.setProperty('--stm-swatch', curGlowColor);
+            }
+            const gPlus = el('span', 'stm-swatch-plus', '+');
+            const gInput = el('input', 'stm-tray-color-input');
+            gInput.type = 'color';
+            gInput.value = curGlowColor || curEffectiveHex || '#ffffff';
+            gInput.setAttribute('aria-label', `自由选择${activeSlot.label}光晕颜色`);
+            gInput.addEventListener('input', () => {
+              const picked = sanitizeHexColor(gInput.value);
+              if (!picked) return;
+              customGlowWrap.classList.add('is-selected');
+              customGlowWrap.style.setProperty('--stm-swatch', picked);
+              scheduleLiveVibe({ [activeSlot.glowColorKey]: picked });
+            });
+            gInput.addEventListener('change', () => {
+              const picked = sanitizeHexColor(gInput.value);
+              if (!picked) return;
+              commitVibe({ [activeSlot.glowColorKey]: picked });
+            });
+            customGlowWrap.append(gPlus, gInput);
+            glowList.append(customGlowWrap);
+
+            glowRow.append(glowList);
+            tray.append(glowRow);
           }
         }
 
