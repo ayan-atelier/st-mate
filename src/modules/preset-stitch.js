@@ -8,6 +8,7 @@
  */
 
 import {
+  assignPromptToGroup,
   createCustomPromptEntry,
   createPresetPromptGroup,
   deleteCustomPromptEntry,
@@ -17,7 +18,7 @@ import {
   sanitizePresetForImport,
   togglePromptEntryEnabled,
   updatePromptEntryFields,
-} from './preset-backend.js?v=0.9.80';
+} from './preset-backend.js?v=0.9.81';
 
 const DIFF_LINE_LCS_CELL_LIMIT = 240000;
 const DIFF_CONTEXT_LINES = 2;
@@ -502,11 +503,21 @@ export function stitchPromptEntriesIntoCurrent(
   }
 
   let nextInsertIndex = -1;
+  let anchorGroupMeta = null;
   if (placement === 'start') {
     nextInsertIndex = 0;
   } else if (placement === 'after' && afterIdentifier) {
     const idx = bucket.order.findIndex(item => item && item.identifier === afterIdentifier);
     nextInsertIndex = idx >= 0 ? idx + 1 : bucket.order.length;
+    // 若用户选择「插到指定条目后面」且未勾选新建分组，提前记录目标条目当前所属分组，
+    // 缝合后自动将新条目归入该原有分组（兼容 stmGroups 与 TT/柏宝箱范围型 entryGrouping 锚点扩展）。
+    if (!createGroup && idx >= 0) {
+      const beforeGroupState = readPresetPromptGroups(currentOai, { fallbackPreset, promptManager });
+      const anchorGid = beforeGroupState?.prompts?.[afterIdentifier]?.groupId || '';
+      if (anchorGid) {
+        anchorGroupMeta = beforeGroupState.groups.find(g => g.id === anchorGid) || null;
+      }
+    }
   }
 
   const createdIdentifiers = [];
@@ -544,6 +555,7 @@ export function stitchPromptEntriesIntoCurrent(
   }
 
   let group = null;
+  let inheritedGroup = null;
   if (createGroup && createdIdentifiers.length > 0) {
     const finalGroupName = String(groupName || '').trim().slice(0, 60) || '缝合条目';
     const gRes = createPresetPromptGroup(currentOai, finalGroupName, {
@@ -554,6 +566,19 @@ export function stitchPromptEntriesIntoCurrent(
     if (gRes.ok) {
       group = gRes.group;
     }
+  } else if (!createGroup && anchorGroupMeta && createdIdentifiers.length > 0) {
+    let assignedAny = false;
+    for (const createdId of createdIdentifiers) {
+      const aRes = assignPromptToGroup(currentOai, createdId, anchorGroupMeta.id, {
+        fallbackPreset,
+        promptManager,
+        syncPromptOrder: false,
+      });
+      if (aRes?.ok) assignedAny = true;
+    }
+    if (assignedAny) {
+      inheritedGroup = { id: anchorGroupMeta.id, name: anchorGroupMeta.name };
+    }
   }
 
   return {
@@ -562,6 +587,7 @@ export function stitchPromptEntriesIntoCurrent(
     createdIdentifiers,
     skippedMarkers,
     group,
+    inheritedGroup,
   };
 }
 

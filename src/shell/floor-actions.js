@@ -7,9 +7,9 @@
  * 4. 100% 代理触发酒馆原生按钮事件与官方 `deleteMessage`，零 DOM 破坏、关闭开关即瞬间无损退回原版布局。
  */
 
-import { createIconNode } from '../core/icons.js?v=0.9.80';
-import { primeHostCoreModule } from '../modules/char-world-backend.js?v=0.9.80';
-import { toastMessage } from './host-actions.js?v=0.9.80';
+import { createIconNode } from '../core/icons.js?v=0.9.81';
+import { primeHostCoreModule } from '../modules/char-world-backend.js?v=0.9.81';
+import { toastMessage } from './host-actions.js?v=0.9.81';
 
 const BODY_ACTIVE_CLASS = 'stm-floor-actions-bottom';
 
@@ -251,6 +251,13 @@ export function createFloorActions({
   let keydownHandler = null;
   let scrollCloseHandler = null;
   let resizeCloseHandler = null;
+  let lastFloorEnvSig = '';
+
+  function computeFloorEnvSig(doc) {
+    const themeVal = String(doc?.getElementById?.('themes')?.value || '').trim();
+    const isNarrow = Number(root?.innerWidth || 1024) <= 768 ? 'm' : 'd';
+    return `${themeVal}|${isNarrow}`;
+  }
 
   function getDoc() {
     return root?.document || globalThis.document;
@@ -1151,10 +1158,34 @@ export function createFloorActions({
     }
     dirtyFloors.clear();
     fullScanNeeded = true;
+    lastFloorEnvSig = '';
     active = false;
   }
 
-  function refresh() {
+  function refresh({ lightweight = false } = {}) {
+    const doc = getDoc();
+    const current = store?.get?.();
+    const shouldEnable = Boolean(
+      current?.shellEnabled && current?.floorActionsBottom !== false,
+    );
+    if (!shouldEnable) {
+      teardownActiveDom();
+      return;
+    }
+
+    const nextEnvSig = computeFloorEnvSig(doc);
+    // 后台 SETTINGS_UPDATED 且楼底条已活跃、主题与横竖屏宽度段均未变化时，
+    // 仅处理待刷脏楼层，绝不对几十层楼反复执行全量 getComputedStyle 回流扫描！
+    if (lightweight && active && nextEnvSig === lastFloorEnvSig) {
+      if (dirtyFloors.size > 0 || fullScanNeeded) {
+        syncAllFloorsNow();
+      } else if (isMenuOpen() && menuMesEl && !menuMesEl.isConnected) {
+        closeMenu();
+      }
+      return;
+    }
+
+    lastFloorEnvSig = nextEnvSig;
     fullScanNeeded = true;
     syncAllFloorsNow();
   }

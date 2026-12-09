@@ -16,27 +16,27 @@ import {
   isMoonNoteThemeName,
   listSavedMoonNoteThemes,
   removeSavedMoonNoteThemes,
-} from '../core/companion-kit.js?v=0.9.80';
-import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.80';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.80';
+} from '../core/companion-kit.js?v=0.9.81';
+import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.81';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.81';
 import {
   DEFAULT_RP_TOPBAR_RIGHT_ICONS,
   NATIVE_TOPBAR_DRAWER_ITEMS,
   RP_TOPBAR_ICON_ITEMS,
-} from '../core/schema.js?v=0.9.80';
+} from '../core/schema.js?v=0.9.81';
 import {
   batchCheckExtensionUpdates,
   batchDeleteExtensions,
   batchSetExtensionsEnabled,
   batchUpdateExtensions,
   discoverThirdPartyExtensions,
-} from '../core/extension-batch-manager.js?v=0.9.80';
-import { createVersionManager } from '../core/version-manager.js?v=0.9.80';
-import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.80';
-import { discoverOptionsMenuEntries } from './atmosphere.js?v=0.9.80';
-import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.80';
-import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.80';
-import { discoverExternalTopbarDrawers } from './topbar.js?v=0.9.80';
+} from '../core/extension-batch-manager.js?v=0.9.81';
+import { createVersionManager } from '../core/version-manager.js?v=0.9.81';
+import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.81';
+import { discoverOptionsMenuEntries } from './atmosphere.js?v=0.9.81';
+import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.81';
+import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.81';
+import { discoverExternalTopbarDrawers } from './topbar.js?v=0.9.81';
 
 const TABS = Object.freeze([
   { id: 'modules', icon: 'spark', label: '扩展功能' },

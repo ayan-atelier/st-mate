@@ -7,10 +7,10 @@
  * 4. 其它：字体切换 · 隐去头像 · 无框书页 · 右滑重Roll开关（直连酒馆底层 power_user.gestures）
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.80';
-import { svgMarkup } from '../core/icons.js?v=0.9.80';
-import { hexLuminance, sanitizeAssetUrl, sanitizeHexColor } from '../core/schema.js?v=0.9.80';
-import { warmBuiltinFontPreconnect } from './atmosphere.js?v=0.9.80';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.81';
+import { svgMarkup } from '../core/icons.js?v=0.9.81';
+import { hexLuminance, sanitizeAssetUrl, sanitizeHexColor } from '../core/schema.js?v=0.9.81';
+import { warmBuiltinFontPreconnect } from './atmosphere.js?v=0.9.81';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,
@@ -19,8 +19,8 @@ import {
   setSwipeGesturesEnabled,
   toastMessage,
   uploadBackgroundAsset,
-} from './host-actions.js?v=0.9.80';
-import { openImageCropDialog } from './image-cropper.js?v=0.9.80';
+} from './host-actions.js?v=0.9.81';
+import { openImageCropDialog } from './image-cropper.js?v=0.9.81';
 import {
   bindCurrentAppearanceToEntity,
   getAppearanceBindingForEntity,
@@ -28,7 +28,7 @@ import {
   reapplyBoundAppearanceForEntity,
   syncBoundVibeEditIfActive,
   unbindAppearanceForEntity,
-} from '../modules/theme-binding.js?v=0.9.80';
+} from '../modules/theme-binding.js?v=0.9.81';
 
 const FONT_OPTIONS = Object.freeze([
   { id: 'default', shortLabel: '默认', label: '跟随原美化' },

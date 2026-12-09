@@ -140,10 +140,23 @@ export function parseCssColorRgba(raw) {
 }
 
 function probeResolvedCssColor(root, doc, cssValue, cssVarName = '') {
+  // 热路径快查：绝大多数酒馆主题把 --SmartTheme* 直接设为 #hex / rgb() / rgba()，
+  // 直接从 documentElement 计算样式解析即可，无需向 body 插拔临时探针 <div> 触发强制同步回流与 MutationObserver！
+  if (cssVarName && doc?.documentElement) {
+    const directRaw = String(
+      root?.getComputedStyle?.(doc.documentElement)?.getPropertyValue?.(cssVarName) || '',
+    ).trim();
+    const directParsed = parseCssColorRgba(directRaw);
+    if (directParsed) {
+      return directParsed;
+    }
+  }
+
   let raw = '';
   if (doc?.body && typeof doc.createElement === 'function') {
     const probe = doc.createElement('div');
     probe.setAttribute?.('aria-hidden', 'true');
+    probe.setAttribute?.('data-stm-internal-probe', '1');
     if (probe.style) {
       probe.style.cssText = `position:fixed;top:0;left:0;width:0;height:0;visibility:hidden;pointer-events:none;z-index:-1;background-color:${cssValue};`;
     }
@@ -153,9 +166,6 @@ function probeResolvedCssColor(root, doc, cssValue, cssVarName = '') {
     } finally {
       probe.remove?.();
     }
-  }
-  if (!raw && cssVarName && doc?.documentElement) {
-    raw = String(root?.getComputedStyle?.(doc.documentElement)?.getPropertyValue?.(cssVarName) || '').trim();
   }
   return parseCssColorRgba(raw);
 }
@@ -367,6 +377,8 @@ export function clearCompanionUiTheme(root = globalThis) {
  * 依次采样同色系实底写入 `--stm-surface-override`；主题本身已不透明 (>= 0.84) 时零干预；
  * 同时自动识别当前有效面板底色的亮暗写入 `data-stm-ui-tone`，令浅色美化下的卡片与输入框告别脏灰暗底。
  */
+const surfaceGuardCacheByRoot = new WeakMap();
+
 export function syncSurfaceOpacityGuard(root = globalThis) {
   const doc = root?.document;
   const docEl = doc?.documentElement;
@@ -384,24 +396,49 @@ export function syncSurfaceOpacityGuard(root = globalThis) {
     };
   }
 
-  const blurColor = probeResolvedCssColor(
-    root,
-    doc,
-    'var(--SmartThemeBlurTintColor, rgba(24, 24, 28, 0.92))',
-    '--SmartThemeBlurTintColor',
-  );
+  const rootComp = root?.getComputedStyle?.(docEl);
+  const rawBlurVar = String(rootComp?.getPropertyValue?.('--SmartThemeBlurTintColor') || '').trim();
+  const rawBodyVar = String(rootComp?.getPropertyValue?.('--SmartThemeBodyColor') || '').trim();
+  const activeThemeVal = String(doc.getElementById?.('themes')?.value || '').trim();
+  const cacheKey = rawBlurVar
+    ? `${activeThemeVal}|${rawBlurVar}|${rawBodyVar}|${docEl.dataset?.stmSurfaceGuarded || ''}|${docEl.dataset?.stmUiTone || ''}`
+    : '';
+  if (cacheKey && root && typeof root === 'object') {
+    const cached = surfaceGuardCacheByRoot.get(root);
+    if (cached && cached.key === cacheKey) {
+      return cached.result;
+    }
+  }
+  const cacheAndReturn = result => {
+    if (cacheKey && root && typeof root === 'object') {
+      const postKey = `${activeThemeVal}|${rawBlurVar}|${rawBodyVar}|${docEl.dataset?.stmSurfaceGuarded || ''}|${docEl.dataset?.stmUiTone || ''}`;
+      surfaceGuardCacheByRoot.set(root, { key: postKey, result });
+    }
+    return result;
+  };
+
+  const blurColor =
+    parseCssColorRgba(rawBlurVar) ||
+    probeResolvedCssColor(
+      root,
+      doc,
+      'var(--SmartThemeBlurTintColor, rgba(24, 24, 28, 0.92))',
+      '--SmartThemeBlurTintColor',
+    );
 
   const syncFollowTone = sampleBg => {
     let isLight = false;
     if (sampleBg && sampleBg.a >= 0.45) {
       isLight = rgbLuminance(sampleBg) >= 0.56;
     } else {
-      const bodyText = probeResolvedCssColor(
-        root,
-        doc,
-        'var(--SmartThemeBodyColor, #ebedf2)',
-        '--SmartThemeBodyColor',
-      );
+      const bodyText =
+        parseCssColorRgba(rawBodyVar) ||
+        probeResolvedCssColor(
+          root,
+          doc,
+          'var(--SmartThemeBodyColor, #ebedf2)',
+          '--SmartThemeBodyColor',
+        );
       if (bodyText) {
         isLight = rgbLuminance(bodyText) < 0.48;
       }
@@ -419,7 +456,7 @@ export function syncSurfaceOpacityGuard(root = globalThis) {
       delete docEl.dataset.stmSurfaceGuarded;
     }
     const tone = syncFollowTone(blurColor);
-    return { applied: false, alpha: blurColor?.a ?? 1, resolved: '', tone };
+    return cacheAndReturn({ applied: false, alpha: blurColor?.a ?? 1, resolved: '', tone });
   }
 
   let picked = null;
@@ -469,13 +506,16 @@ export function syncSurfaceOpacityGuard(root = globalThis) {
     docEl.dataset.stmSurfaceGuarded = '1';
   }
   const tone = syncFollowTone(picked);
-  return { applied: true, alpha: blurColor.a, resolved, tone };
+  return cacheAndReturn({ applied: true, alpha: blurColor.a, resolved, tone });
 }
 
 /**
  * 清理 `syncSurfaceOpacityGuard` 写入的内联面板底色覆盖变量。
  */
 export function clearSurfaceOpacityGuard(root = globalThis) {
+  if (root && typeof root === 'object') {
+    surfaceGuardCacheByRoot.delete(root);
+  }
   const docEl = root?.document?.documentElement;
   if (!docEl) return;
   docEl.style?.removeProperty?.('--stm-surface-override');
@@ -523,6 +563,7 @@ export function syncTauriSafeAreaGuard(root = globalThis) {
   const probe = doc.createElement('div');
   probe.className = 'stm-safe-area-probe';
   probe.setAttribute('aria-hidden', 'true');
+  probe.setAttribute('data-stm-internal-probe', '1');
   if (probe.style) {
     probe.style.cssText =
       'position:fixed;top:0;left:0;width:0;height:0;padding-top:max(env(safe-area-inset-top, 0px), var(--tt-inset-top, 0px));padding-bottom:max(env(safe-area-inset-bottom, 0px), var(--tt-inset-bottom, 0px));height:var(--tt-window-height, 0px);visibility:hidden;pointer-events:none;z-index:-1;';

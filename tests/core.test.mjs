@@ -23726,7 +23726,7 @@ test('v0.9.80: TT 聊天 DOM 虚拟化让位 + 全局世界书快捷 × 关闭 +
     globalThis.window = { document: doc, innerWidth: 400, innerHeight: 800 };
 
     try {
-      const { primeHostWorldInfoModule } = await import('../src/modules/char-world-backend.js?v=0.9.80');
+      const { primeHostWorldInfoModule } = await import('../src/modules/char-world-backend.js?v=0.9.81');
       const mockWiMod80 = {
         world_names: ['全球通用书', '角色主书A'],
         selected_world_info: ['全球通用书'],
@@ -23899,5 +23899,221 @@ test('v0.9.80: TT 聊天 DOM 虚拟化让位 + 全局世界书快捷 × 关闭 +
       globalThis.document = prevDoc;
       globalThis.localStorage = prevLS;
     }
+  }
+});
+
+test('v0.9.81: 预设缝合插到分组内条目后自动归入原分组(含TT范围型entryGrouping) + 点击/刷新热路径性能清淤', async () => {
+  const { stitchPromptEntriesIntoCurrent } = await import('../src/modules/preset-stitch.js');
+  const { readPresetPromptGroups } = await import('../src/modules/preset-backend.js');
+  const { syncSurfaceOpacityGuard, clearSurfaceOpacityGuard } = await import('../src/core/env.js');
+  const { createFloatCapsule } = await import('../src/shell/float-capsule.js');
+  const { createFloorActions } = await import('../src/shell/floor-actions.js');
+  const { createSettingsStore } = await import('../src/core/schema.js');
+
+  // 1) 范围型 entryGrouping（TT/柏宝箱常见格式）：插到分组末尾条目 p2 后且未勾选新建分组 -> 必须留在原分组内并顺延 endIdentifier
+  {
+    const oai = {
+      prompts: [
+        { identifier: 'p1', name: '文风·起', role: 'system', content: 'A' },
+        { identifier: 'p2', name: '文风·止', role: 'system', content: 'B' },
+        { identifier: 'p3', name: '其他条目', role: 'system', content: 'C' },
+      ],
+      prompt_order: [
+        {
+          character_id: 100001,
+          order: [
+            { identifier: 'p1', enabled: true },
+            { identifier: 'p2', enabled: true },
+            { identifier: 'p3', enabled: true },
+          ],
+        },
+      ],
+      extensions: {
+        entryGrouping: [
+          { id: 'grp_style', name: '文风模块', startIdentifier: 'p1', endIdentifier: 'p2', mode: 'inclusive' },
+        ],
+      },
+    };
+    const res = stitchPromptEntriesIntoCurrent(
+      oai,
+      [
+        { identifier: 'src_1', name: '缝入细节1', role: 'system', content: 'X', enabled: true },
+        { identifier: 'src_2', name: '缝入细节2', role: 'system', content: 'Y', enabled: true },
+      ],
+      { placement: 'after', afterIdentifier: 'p2', enableMode: 'keep', createGroup: false },
+    );
+    assert.equal(res.ok, true);
+    assert.equal(res.group, null, '未勾选新建分组时 group 应保持 null');
+    assert.equal(res.inheritedGroup?.name, '文风模块', '应自动识别并继承锚点条目原有分组');
+    const orderIds = oai.prompt_order[0].order.map(x => x.identifier);
+    assert.deepEqual(
+      orderIds,
+      ['p1', 'p2', res.createdIdentifiers[0], res.createdIdentifiers[1], 'p3'],
+      '缝入条目应紧贴在指定条目 p2 之后',
+    );
+    assert.equal(
+      oai.extensions.entryGrouping[0].endIdentifier,
+      res.createdIdentifiers[1],
+      '范围型 entryGrouping 的 endIdentifier 应顺延覆盖新缝入条目，绝不掉到分组外面',
+    );
+    const groupsAfter = readPresetPromptGroups(oai);
+    assert.equal(groupsAfter.prompts[res.createdIdentifiers[0]]?.groupId, 'grp_style');
+    assert.equal(groupsAfter.prompts[res.createdIdentifiers[1]]?.groupId, 'grp_style');
+  }
+
+  // 2) syncSurfaceOpacityGuard 热路径直读 CSS 变量：0 次 body 插拔探针 + 缓存命中
+  {
+    const harness = createMiniDomHarness();
+    const doc = harness.doc;
+    let bodyAppendCount = 0;
+    const origAppendChild = doc.body.appendChild.bind(doc.body);
+    doc.body.appendChild = node => {
+      bodyAppendCount += 1;
+      return origAppendChild(node);
+    };
+    const rootMock = {
+      document: doc,
+      getComputedStyle(el) {
+        if (el === doc.documentElement) {
+          return {
+            getPropertyValue(prop) {
+              if (prop === '--SmartThemeBlurTintColor') return 'rgba(24, 24, 28, 0.94)';
+              if (prop === '--SmartThemeBodyColor') return '#ebedf2';
+              return '';
+            },
+          };
+        }
+        return { backgroundColor: '' };
+      },
+    };
+    const r1 = syncSurfaceOpacityGuard(rootMock);
+    const r2 = syncSurfaceOpacityGuard(rootMock);
+    assert.equal(r1.applied, false);
+    assert.equal(r2.tone, 'dark');
+    assert.equal(bodyAppendCount, 0, '常规 #hex/rgba 主题变量应直读，0 次往 body 插拔探针节点');
+    clearSurfaceOpacityGuard(rootMock);
+  }
+
+  // 3) 悬浮胶囊平时绝不常驻 passive:false touchstart 监听器，且点击 #chat 内元素时 0 次 getComputedStyle
+  {
+    const harness = createMiniDomHarness();
+    const doc = harness.doc;
+    const chatEl = doc.createElement('div');
+    chatEl.id = 'chat';
+    const mes = doc.createElement('div');
+    mes.className = 'mes';
+    const mesText = doc.createElement('div');
+    mesText.className = 'mes_text';
+    const span = doc.createElement('span');
+    span.textContent = '正文点击目标';
+    mesText.append(span);
+    mes.append(mesText);
+    chatEl.append(mes);
+    doc.body.append(chatEl);
+
+    const passiveFalseTouchListeners = [];
+    const origAdd = doc.addEventListener.bind(doc);
+    doc.addEventListener = (type, fn, opts) => {
+      if (type === 'touchstart' && opts && opts.passive === false) {
+        passiveFalseTouchListeners.push(fn);
+      }
+      return origAdd(type, fn, opts);
+    };
+
+    let computedCallsDuringClick = 0;
+    let countingClicks = false;
+    const fakeRoot = {
+      document: doc,
+      innerWidth: 390,
+      innerHeight: 800,
+      navigator: { userAgent: 'Android Chrome' },
+      getComputedStyle() {
+        if (countingClicks) computedCallsDuringClick += 1;
+        return {
+          position: 'static',
+          display: 'block',
+          visibility: 'visible',
+          opacity: '1',
+          pointerEvents: 'auto',
+          zIndex: 'auto',
+        };
+      },
+    };
+    const ctx = { characterId: 0, characters: [{ avatar: 'a.png', name: 'A' }], extensionSettings: {} };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.update({ shellEnabled: true, floatCapsuleEnabled: true });
+
+    const cap = createFloatCapsule({ store, getContext: () => ctx, root: fakeRoot });
+    cap.refresh();
+    assert.equal(
+      passiveFalseTouchListeners.length,
+      0,
+      '平时绝不可在 document 上常驻 passive:false 的 touchstart 监听器阻塞移动端滚动与点击',
+    );
+
+    // 模拟在 #chat 正文内按下点击：应 0 次 getComputedStyle 快筛短路
+    countingClicks = true;
+    doc.dispatchEvent({
+      type: 'pointerdown',
+      button: 0,
+      clientX: 100,
+      clientY: 200,
+      target: span,
+      composedPath: () => [span, mesText, mes, chatEl, doc.body, doc.documentElement],
+    });
+    countingClicks = false;
+    assert.equal(
+      computedCallsDuringClick,
+      0,
+      '点击 #chat 内部元素时悬浮胶囊热路径应 0 次调用 getComputedStyle',
+    );
+
+    // 进入点选收纳模式才按需挂载 touchstart，退出后立即卸载
+    cap.startPickMode();
+    assert.equal(passiveFalseTouchListeners.length, 1, '开启点选模式时才按需挂接 touchstart');
+    cap.stopPickMode();
+    cap.destroy();
+  }
+
+  // 4) floorActions.refresh({ lightweight: true }) 同主题同视口下不重复全量重扫楼层
+  {
+    const harness = createMiniDomHarness();
+    const doc = harness.doc;
+    const chatEl = doc.createElement('div');
+    chatEl.id = 'chat';
+    for (let i = 0; i < 6; i += 1) {
+      const m = doc.createElement('div');
+      m.className = 'mes';
+      m.setAttribute('mesid', String(i));
+      const blk = doc.createElement('div');
+      blk.className = 'mes_block';
+      m.append(blk);
+      chatEl.append(m);
+    }
+    doc.body.append(chatEl);
+
+    let styleCalls = 0;
+    const fakeRoot = {
+      document: doc,
+      innerWidth: 390,
+      innerHeight: 800,
+      getComputedStyle() {
+        styleCalls += 1;
+        return { display: 'block', position: 'static', visibility: 'visible', opacity: '1' };
+      },
+    };
+    const store = createSettingsStore({ getContext: () => ({ extensionSettings: {} }) });
+    store.update({ shellEnabled: true, floorActionsBottom: true });
+    const fa = createFloorActions({ store, getContext: () => ({}), root: fakeRoot });
+    fa.refresh();
+    const afterFirst = styleCalls;
+    fa.refresh({ lightweight: true });
+    fa.refresh({ lightweight: true });
+    assert.equal(
+      styleCalls,
+      afterFirst,
+      '后台 SETTINGS_UPDATED 轻量刷新且主题/视口未变时，楼底条不应反复全量调用 getComputedStyle',
+    );
+    fa.destroy();
   }
 });

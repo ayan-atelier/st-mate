@@ -11,9 +11,9 @@
  *    - 页面上若有角色卡或外部脚本挂出的小型 position:fixed 野生悬浮球（如大梁邸报卷轴球、柏宝书、千千结、两三事等），按住它直接拖到伴侣圆球上松手即可「吞入收纳」（亦支持在收纳面板内一键吸纳或点选收纳，全局跨角色卡自动记忆，随时可点「放出」还原）。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.80';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.80';
-import { toastMessage } from './host-actions.js?v=0.9.80';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.81';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.81';
+import { toastMessage } from './host-actions.js?v=0.9.81';
 
 export const DEFAULT_STEP_FLOORS = 5;
 export const DOUBLE_TAP_WINDOW_MS = 750;
@@ -1448,6 +1448,10 @@ export function createFloatCapsule({
   let pickModeActive = false;
   let pickBannerEl = null;
   let pickSuppressUntil = 0;
+  let pickSwallowAttached = false;
+  let pickSwallowDetachTimer = 0;
+  let lastRefreshActive = false;
+  let lastRefreshInChat = null;
   let delayedScanTimers = [];
   let cachedClutterItems = [];
   let cachedUntuckedWildItems = [];
@@ -2401,19 +2405,33 @@ export function createFloatCapsule({
       }
     }
 
+    const isIgnorableBodyMutationNode = node => {
+      if (!node || node.nodeType !== 1) return true;
+      if (node.getAttribute?.('data-stm-internal-probe') === '1') return true;
+      if (node === capsuleEl || node === pickBannerEl || node === popoverEl) return true;
+      return Boolean(isYantaiInternalNode(node));
+    };
+
     if (!bodyChildObserver && doc?.body && typeof root?.MutationObserver === 'function') {
       bodyChildObserver = new root.MutationObserver(mutations => {
-        let addedOrRemoved = false;
+        let hasExternalChange = false;
         for (const m of mutations) {
           if (m.type !== 'childList') continue;
-          addedOrRemoved = true;
           for (const added of Array.from(m.addedNodes || [])) {
-            if (isFloatingIframeTag(added)) {
-              watchPendingIframeLoad(added);
+            if (!isIgnorableBodyMutationNode(added)) {
+              hasExternalChange = true;
+              if (isFloatingIframeTag(added)) {
+                watchPendingIframeLoad(added);
+              }
+            }
+          }
+          for (const removed of Array.from(m.removedNodes || [])) {
+            if (!isIgnorableBodyMutationNode(removed)) {
+              hasExternalChange = true;
             }
           }
         }
-        if (addedOrRemoved) {
+        if (hasExternalChange) {
           scheduleClutterScan();
         }
       });
@@ -2422,17 +2440,24 @@ export function createFloatCapsule({
 
     if (!docElChildObserver && doc?.documentElement && typeof root?.MutationObserver === 'function') {
       docElChildObserver = new root.MutationObserver(mutations => {
-        let addedOrRemoved = false;
+        let hasExternalChange = false;
         for (const m of mutations) {
           if (m.type !== 'childList') continue;
-          addedOrRemoved = true;
           for (const added of Array.from(m.addedNodes || [])) {
-            if (isFloatingIframeTag(added)) {
-              watchPendingIframeLoad(added);
+            if (!isIgnorableBodyMutationNode(added)) {
+              hasExternalChange = true;
+              if (isFloatingIframeTag(added)) {
+                watchPendingIframeLoad(added);
+              }
+            }
+          }
+          for (const removed of Array.from(m.removedNodes || [])) {
+            if (!isIgnorableBodyMutationNode(removed)) {
+              hasExternalChange = true;
             }
           }
         }
-        if (addedOrRemoved) {
+        if (hasExternalChange) {
           scheduleClutterScan();
         }
       });
@@ -3130,9 +3155,9 @@ export function createFloatCapsule({
       }
     }
 
-    // 预扫描链条以识别所属的 Shadow Host、是否处于透明 fixed 壳内，以及是否命中排除区域
+    // 第一遍零 getComputedStyle 快筛：99.9% 的正常点击落在 #chat / #form_sheld / 顶栏 / 原生抽屉 / 伴侣面板内，
+    // 直接在此 O(depth) 毫秒级短路返回，绝不在每次点击时对 10~15 层祖先逐一触发 getComputedStyle 强制回流！
     let shadowHost = null;
-    let hasFixedOverlayAncestor = false;
     for (const item of chain) {
       if (item === doc?.body || item === doc?.documentElement || item === root) break;
       if (!item?.tagName) {
@@ -3151,12 +3176,20 @@ export function createFloatCapsule({
       ) {
         return null;
       }
+    }
+
+    // 第二遍仅在确认命中独立外部挂件时，才轻量检测是否处于透明 fixed 壳内
+    let hasFixedOverlayAncestor = false;
+    for (const item of chain) {
+      if (item === doc?.body || item === doc?.documentElement || item === root) break;
+      if (!item?.tagName) continue;
       const pos = readEffectivePosition(item, root);
       const pe = String(item.style?.pointerEvents || readComputedStyleSafe(item, root)?.pointerEvents || '')
         .trim()
         .toLowerCase();
       if (pos === 'fixed' && pe === 'none') {
         hasFixedOverlayAncestor = true;
+        break;
       }
     }
 
@@ -3325,12 +3358,63 @@ export function createFloatCapsule({
     };
   }
 
+  const onDocPickSwallow = evt => {
+    if (!pickModeActive && Date.now() > pickSuppressUntil) return;
+    const composedPath = typeof evt.composedPath === 'function' ? evt.composedPath() : null;
+    const target = (Array.isArray(composedPath) && composedPath[0]) || evt.target;
+    const elTarget =
+      target && typeof target.closest === 'function' ? target : target?.parentElement || target;
+    const hitBanner =
+      pickBannerEl &&
+      ((elTarget && pickBannerEl.contains?.(elTarget)) ||
+        (Array.isArray(composedPath) && composedPath.includes(pickBannerEl)));
+    if (hitBanner) return;
+    evt.preventDefault?.();
+    evt.stopPropagation?.();
+    evt.stopImmediatePropagation?.();
+  };
+
+  function detachPickSwallowListeners(doc = root?.document) {
+    if (pickSwallowDetachTimer) {
+      clearTimeout(pickSwallowDetachTimer);
+      pickSwallowDetachTimer = 0;
+    }
+    if (!pickSwallowAttached || !doc) return;
+    pickSwallowAttached = false;
+    doc.removeEventListener?.('mousedown', onDocPickSwallow, true);
+    doc.removeEventListener?.('touchstart', onDocPickSwallow, true);
+    doc.removeEventListener?.('click', onDocPickSwallow, true);
+  }
+
+  function attachPickSwallowListeners(doc = root?.document) {
+    if (pickSwallowDetachTimer) {
+      clearTimeout(pickSwallowDetachTimer);
+      pickSwallowDetachTimer = 0;
+    }
+    if (pickSwallowAttached || !doc) return;
+    pickSwallowAttached = true;
+    // 仅在主动开启「点选收纳悬浮球」模式期间临时挂接，平时完全卸载，避免全局 passive:false touchstart 拖慢移动端点击与滚动！
+    doc.addEventListener?.('mousedown', onDocPickSwallow, true);
+    doc.addEventListener?.('touchstart', onDocPickSwallow, { capture: true, passive: false });
+    doc.addEventListener?.('click', onDocPickSwallow, true);
+  }
+
   function stopPickMode() {
     pickModeActive = false;
     pickBannerEl?.remove?.();
     pickBannerEl = null;
     if (capsuleEl) {
       capsuleEl.classList.remove('is-picking');
+    }
+    const remainMs = Math.max(0, pickSuppressUntil - Date.now());
+    if (remainMs > 0) {
+      if (pickSwallowDetachTimer) clearTimeout(pickSwallowDetachTimer);
+      pickSwallowDetachTimer = setTimeout(() => {
+        pickSwallowDetachTimer = 0;
+        if (!pickModeActive) detachPickSwallowListeners(root?.document);
+      }, remainMs + 20);
+    } else {
+      detachPickSwallowListeners(root?.document);
     }
     syncClutterNow();
   }
@@ -3340,6 +3424,7 @@ export function createFloatCapsule({
     if (!doc?.body || !isActiveInChat()) return;
     closePopover();
     pickModeActive = true;
+    attachPickSwallowListeners(doc);
     capsuleEl?.classList?.add?.('is-picking');
 
     if (!pickBannerEl || !pickBannerEl.isConnected) {
@@ -3555,22 +3640,6 @@ export function createFloatCapsule({
         completeWildDrag(evt?.clientX, evt?.clientY);
       };
 
-      const onDocPickSwallow = evt => {
-        if (!pickModeActive && Date.now() > pickSuppressUntil) return;
-        const composedPath = typeof evt.composedPath === 'function' ? evt.composedPath() : null;
-        const target = (Array.isArray(composedPath) && composedPath[0]) || evt.target;
-        const elTarget =
-          target && typeof target.closest === 'function' ? target : target?.parentElement || target;
-        const hitBanner =
-          pickBannerEl &&
-          ((elTarget && pickBannerEl.contains?.(elTarget)) ||
-            (Array.isArray(composedPath) && composedPath.includes(pickBannerEl)));
-        if (hitBanner) return;
-        evt.preventDefault?.();
-        evt.stopPropagation?.();
-        evt.stopImmediatePropagation?.();
-      };
-
       const onDocKeyDown = evt => {
         if (evt.key === 'Escape') {
           if (pickModeActive) {
@@ -3586,9 +3655,6 @@ export function createFloatCapsule({
       };
 
       doc.addEventListener?.('pointerdown', onDocPointerDown, true);
-      doc.addEventListener?.('mousedown', onDocPickSwallow, true);
-      doc.addEventListener?.('touchstart', onDocPickSwallow, { capture: true, passive: false });
-      doc.addEventListener?.('click', onDocPickSwallow, true);
       doc.addEventListener?.('pointermove', onDocPointerMove, true);
       doc.addEventListener?.('pointerup', finishWildDrag, true);
       doc.addEventListener?.('pointercancel', finishWildDrag, true);
@@ -3599,9 +3665,6 @@ export function createFloatCapsule({
 
       cleanups.push(
         () => doc.removeEventListener?.('pointerdown', onDocPointerDown, true),
-        () => doc.removeEventListener?.('mousedown', onDocPickSwallow, true),
-        () => doc.removeEventListener?.('touchstart', onDocPickSwallow, true),
-        () => doc.removeEventListener?.('click', onDocPickSwallow, true),
         () => doc.removeEventListener?.('pointermove', onDocPointerMove, true),
         () => doc.removeEventListener?.('pointerup', finishWildDrag, true),
         () => doc.removeEventListener?.('pointercancel', finishWildDrag, true),
@@ -3615,12 +3678,14 @@ export function createFloatCapsule({
     return capsuleEl;
   }
 
-  function refresh() {
+  function refresh({ lightweight = false } = {}) {
     const doc = root?.document;
     if (!doc) return;
 
     const active = isCapsuleEnabled();
     if (!active) {
+      lastRefreshActive = false;
+      lastRefreshInChat = null;
       clearDelayedScanTimers();
       wildDragState = null;
       if (pickModeActive) {
@@ -3628,6 +3693,7 @@ export function createFloatCapsule({
         pickBannerEl?.remove?.();
         pickBannerEl = null;
       }
+      detachPickSwallowListeners(doc);
       closePopover();
       clearQuickJump();
       tapTracker.reset();
@@ -3640,6 +3706,10 @@ export function createFloatCapsule({
     }
 
     const inChat = isInChatView();
+    const stateTransitioned = !lastRefreshActive || lastRefreshInChat !== inChat;
+    lastRefreshActive = true;
+    lastRefreshInChat = inChat;
+
     ensureDom();
     if (!inChat) {
       clearQuickJump();
@@ -3655,21 +3725,32 @@ export function createFloatCapsule({
         capsuleEl.hidden = false;
       }
     }
+
+    // 后台 SETTINGS_UPDATED 突发刷新且胶囊已处同态时，免去同步全页扫描与 600/1800ms 延迟连扫，彻底消除点击卡顿
+    if (lightweight && !stateTransitioned) {
+      if (capsuleEl && !capsuleEl.hidden) {
+        scheduleBoundsSync();
+      }
+      return;
+    }
+
     syncClutterNow();
     if (capsuleEl && !capsuleEl.hidden) {
       syncPositionAndBoundsNow();
     }
 
-    // 为异步挂载的 Shadow DOM / Vue / React 悬浮球（如柏宝书、构画、千千结）安排两次轻量延迟补扫
-    clearDelayedScanTimers();
-    delayedScanTimers.push(
-      setTimeout(() => {
-        if (isCapsuleEnabled()) syncClutterNow();
-      }, 600),
-      setTimeout(() => {
-        if (isCapsuleEnabled()) syncClutterNow();
-      }, 1800),
-    );
+    // 仅在首次激活或切页进出对话时安排异步外挂延迟补扫（如柏宝书、构画、千千结）
+    if (stateTransitioned) {
+      clearDelayedScanTimers();
+      delayedScanTimers.push(
+        setTimeout(() => {
+          if (isCapsuleEnabled()) syncClutterNow();
+        }, 600),
+        setTimeout(() => {
+          if (isCapsuleEnabled()) syncClutterNow();
+        }, 1800),
+      );
+    }
   }
 
   function destroy() {
@@ -3698,6 +3779,9 @@ export function createFloatCapsule({
     docElChildObserver = null;
     wildDragState = null;
     pickModeActive = false;
+    lastRefreshActive = false;
+    lastRefreshInChat = null;
+    detachPickSwallowListeners(root?.document);
     pickBannerEl?.remove?.();
     pickBannerEl = null;
     pickedWildMap.clear();
