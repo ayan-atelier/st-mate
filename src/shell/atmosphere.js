@@ -6,14 +6,14 @@
  * 3. 动态高优先级覆盖表 (#stm-page-overrides) 驻留于 document.head 末尾，未调项零覆盖，已调项破除主题锁定即刻生效。
  */
 
-import { clarityToBlurPx, createBackdropCache } from '../core/backdrop-cache.js?v=0.9.81';
+import { clarityToBlurPx, createBackdropCache } from '../core/backdrop-cache.js?v=0.9.82';
 import {
   EM_ITALIC_MODES,
   TEXT_DECO_STYLES,
   hexLuminance,
   sanitizeHexColor,
-} from '../core/schema.js?v=0.9.81';
-import { getCurrentEntityMeta, resolveAssetHref } from './host-actions.js?v=0.9.81';
+} from '../core/schema.js?v=0.9.82';
+import { getCurrentEntityMeta, resolveAssetHref } from './host-actions.js?v=0.9.82';
 
 export const LOW_FREQ_OPTION_IDS = Object.freeze([
   'option_toggle_AN',
@@ -283,19 +283,20 @@ html body.stm-shell-active.stm-backdrop-live:not(.stm-home-cloak) #form_sheld#fo
 }`);
   }
 
-  // 校准《观月札记》电脑端 .mes_block 左侧硬编码 42px 偏移导致的整栏版心偏右问题（仅让标题行避让左上角圆头像）
+  // 校准《观月札记》电脑端 .mes_block 左侧硬编码 42px 偏移导致的整栏版心偏右问题（仅让标题行避让左上角圆头像）；
+  // 使用后代选择器而非 > 直接子元素，确保 TauriTavern 开启 ChatSurface 虚拟化容器时依然精准命中居中！
   if (isNotionTheme && !vibe.hideAvatars) {
     rules.push(`
 @media screen and (min-width: 601px) {
-  ${CHAT_OVERRIDE_SCOPE} > .mes:not(.smallSysMes) > .mes_block {
+  ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) > .mes_block {
     margin-left: 0 !important;
     width: 100% !important;
   }
-  html body:not(.stm-home-cloak):not(.hideChatAvatars):not(.documentstyle) #chat#chat:not(.jd-bookshelf-home) > .mes:not(.smallSysMes) .ch_name > .flex-container {
+  html body:not(.stm-home-cloak):not(.hideChatAvatars):not(.documentstyle) #chat#chat:not(.jd-bookshelf-home) .mes:not(.smallSysMes) .ch_name > .flex-container {
     margin-left: 38px !important;
     max-width: calc(100% - 38px) !important;
   }
-  ${CHAT_OVERRIDE_SCOPE} > .mes:not(.smallSysMes) > .mesAvatarWrapper {
+  ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) > .mesAvatarWrapper {
     margin-left: 0 !important;
   }
 }`);
@@ -303,17 +304,17 @@ html body.stm-shell-active.stm-backdrop-live:not(.stm-home-cloak) #form_sheld#fo
 
   if (vibe.fontSizePx > 0) {
     rules.push(`
-${CHAT_OVERRIDE_SCOPE} > .mes:not(.smallSysMes) {
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) {
   --nt-body: ${vibe.fontSizePx}px !important;
 }
-${CHAT_OVERRIDE_SCOPE} > .mes:not(.smallSysMes) .mes_text,
-${CHAT_OVERRIDE_SCOPE} > .mes:not(.smallSysMes) .mes_text :is(p, li, q, blockquote) {
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text,
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text :is(p, li, q, blockquote) {
   font-size: ${vibe.fontSizePx}px !important;
 }`);
   } else if (vibe.fontScale !== 100) {
     const scale = (vibe.fontScale / 100).toFixed(2);
     rules.push(`
-${CHAT_OVERRIDE_SCOPE} > .mes:not(.smallSysMes) .mes_text {
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text {
   font-size: calc(var(--mainFontSize, 1rem) * ${scale}) !important;
 }`);
   }
@@ -347,12 +348,12 @@ ${CHAT_OVERRIDE_SCOPE} > .mes:not(.smallSysMes) .mes_text {
   if (vibe.lineHeight > 0) {
     const lh = (vibe.lineHeight / 100).toFixed(2);
     rules.push(`
-${CHAT_OVERRIDE_SCOPE} > .mes:not(.smallSysMes) {
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) {
   --nt-body-line-height: ${lh} !important;
   --jd-leading: ${lh} !important;
 }
-${CHAT_OVERRIDE_SCOPE} > .mes:not(.smallSysMes) .mes_text,
-${CHAT_OVERRIDE_SCOPE} > .mes:not(.smallSysMes) .mes_text p {
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text,
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text p {
   line-height: ${lh} !important;
 }`);
   }
@@ -363,10 +364,10 @@ ${CHAT_OVERRIDE_SCOPE} > .mes:not(.smallSysMes) .mes_text p {
       ? Math.min(4, Math.max(1, Math.round(rawIndentEm * 2) / 2))
       : 2;
     rules.push(`
-${CHAT_OVERRIDE_SCOPE} > .mes:not(.smallSysMes) .mes_text p:not(:is(blockquote p, details p, li p, td p, th p)) {
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text p:not(:is(blockquote p, details p, li p, td p, th p)) {
   text-indent: ${indentEm}em !important;
 }
-${CHAT_OVERRIDE_SCOPE} > .mes:not(.smallSysMes) .mes_text .stm-br-indent {
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text .stm-br-indent {
   display: inline-block !important;
   width: ${indentEm}em !important;
   height: 0 !important;
@@ -378,7 +379,7 @@ ${CHAT_OVERRIDE_SCOPE} > .mes:not(.smallSysMes) .mes_text .stm-br-indent {
 }`);
   } else if (vibe.paragraphIndent === 'flush') {
     rules.push(`
-${CHAT_OVERRIDE_SCOPE} > .mes:not(.smallSysMes) .mes_text p {
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text p {
   text-indent: 0 !important;
 }`);
   }
@@ -392,7 +393,7 @@ ${CHAT_OVERRIDE_SCOPE} > .mes:not(.smallSysMes) .mes_text p {
     vibe.paragraphIndent !== 'default';
   if (hasTypographyAdjustment) {
     rules.push(`
-${CHAT_OVERRIDE_SCOPE} > .mes:not(.smallSysMes) .mes_text p:not([align]):not([style*="text-align"]):not(:is(blockquote p, details p, td p, th p)) {
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text p:not([align]):not([style*="text-align"]):not(:is(blockquote p, details p, td p, th p)) {
   text-align: justify !important;
   text-justify: inter-ideograph;
 }`);
@@ -428,35 +429,35 @@ ${CHAT_OVERRIDE_SCOPE} > .mes:not(.smallSysMes) .mes_text p:not([align]):not([st
   if (useFont) {
     const stack = FONT_STACKS[vibe.fontChoice];
     rules.push(`
-${CHAT_OVERRIDE_SCOPE} > .mes:not(.smallSysMes) {
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) {
   --mainFontFamily: ${stack} !important;
   --nt-serif: ${stack} !important;
   --jd-font: ${stack} !important;
 }
-${CHAT_OVERRIDE_SCOPE} > .mes:not(.smallSysMes) .mes_text,
-${CHAT_OVERRIDE_SCOPE} > .mes:not(.smallSysMes) .mes_text :not(:is(pre, code, kbd, samp, .fa, .fas, .far, .fab, .fa-solid, .fa-regular, .fa-brands, i[class*="fa-"])) {
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text,
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text :not(:is(pre, code, kbd, samp, .fa, .fas, .far, .fab, .fa-solid, .fa-regular, .fa-brands, i[class*="fa-"])) {
   font-family: ${stack} !important;
 }`);
   }
 
   if (vibe.hideAvatars) {
     rules.push(`
-${CHAT_OVERRIDE_SCOPE} > .mes:not(.smallSysMes) > .mesAvatarWrapper {
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) > .mesAvatarWrapper {
   display: none !important;
 }
-${CHAT_OVERRIDE_SCOPE} > .mes:not(.smallSysMes) > .mes_block {
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) > .mes_block {
   margin-left: 0 !important;
   padding-left: 0 !important;
   padding-top: 0 !important;
   width: 100% !important;
   max-width: 100% !important;
 }
-${CHAT_OVERRIDE_SCOPE} > .mes:not(.smallSysMes) .ch_name > .flex-container {
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .ch_name > .flex-container {
   margin-left: 0 !important;
   max-width: 100% !important;
 }
-${CHAT_OVERRIDE_SCOPE} > .mes:not(.smallSysMes)::before,
-${CHAT_OVERRIDE_SCOPE} > .mes:not(.smallSysMes)::after {
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes)::before,
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes)::after {
   display: none !important;
   content: none !important;
 }`);
@@ -464,9 +465,9 @@ ${CHAT_OVERRIDE_SCOPE} > .mes:not(.smallSysMes)::after {
 
   if (vibe.bookPageFlow) {
     rules.push(`
-${CHAT_OVERRIDE_SCOPE} > .mes:not(.smallSysMes),
-${CHAT_OVERRIDE_SCOPE} > .mes:not(.smallSysMes) > .mes_block,
-${CHAT_OVERRIDE_SCOPE} > .mes:not(.smallSysMes) .mes_text {
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes),
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) > .mes_block,
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text {
   background: transparent !important;
   background-color: transparent !important;
   background-image: none !important;
@@ -508,31 +509,31 @@ ${CHAT_OVERRIDE_SCOPE} > .mes:not(.smallSysMes) .mes_text {
       );
     }
     rules.push(`
-${CHAT_OVERRIDE_SCOPE} > .mes:not(.smallSysMes) {
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) {
 ${mesVarLines.join('\n')}
 }`);
   }
 
   if (bodyColor) {
     rules.push(`
-${CHAT_OVERRIDE_SCOPE} > .mes:not(.smallSysMes) .mes_text,
-${CHAT_OVERRIDE_SCOPE} > .mes:not(.smallSysMes) .mes_text > :is(p, ul, ol):not([style*="color"]),
-${CHAT_OVERRIDE_SCOPE} > .mes:not(.smallSysMes) .mes_text > :is(p, ul, ol) :is(strong, b):not([class]):not([style*="color"]):not([style*="color"] *):not(q *):not(em *):not(i *):not(font[color] *) {
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text,
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text > :is(p, ul, ol):not([style*="color"]),
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text > :is(p, ul, ol) :is(strong, b):not([class]):not([style*="color"]):not([style*="color"] *):not(q *):not(em *):not(i *):not(font[color] *) {
   color: ${bodyColor} !important;
 }`);
   }
 
   if (quoteColor) {
     rules.push(`
-${CHAT_OVERRIDE_SCOPE} > .mes:not(.smallSysMes) .mes_text q:not([style*="color"]):not([style*="color"] *):not(font[color] *),
-${CHAT_OVERRIDE_SCOPE} > .mes:not(.smallSysMes) .mes_text q:not([style*="color"]):not([style*="color"] *):not(font[color] *) :is(em, i, strong, b):not([style*="color"]) {
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text q:not([style*="color"]):not([style*="color"] *):not(font[color] *),
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text q:not([style*="color"]):not([style*="color"] *):not(font[color] *) :is(em, i, strong, b):not([style*="color"]) {
   color: ${quoteColor} !important;
 }`);
   }
 
   if (emColor) {
     rules.push(`
-${CHAT_OVERRIDE_SCOPE} > .mes:not(.smallSysMes) .mes_text :is(em, i):not(q *):not([class*="fa-"]):not(.fa):not(.fas):not(.far):not(.fab):not([style*="color"]):not([style*="color"] *):not(font[color] *) {
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text :is(em, i):not(q *):not([class*="fa-"]):not(.fa):not(.fas):not(.far):not(.fab):not([style*="color"]):not([style*="color"] *):not(font[color] *) {
   color: ${emColor} !important;
 }`);
   }
@@ -545,7 +546,7 @@ ${CHAT_OVERRIDE_SCOPE} > .mes:not(.smallSysMes) .mes_text :is(em, i):not(q *):no
   });
   if (quoteDecoDecls) {
     rules.push(`
-${CHAT_OVERRIDE_SCOPE} > .mes:not(.smallSysMes) .mes_text q:not([style*="color"]):not([style*="background"]):not([style*="color"] *):not(font[color] *) {
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text q:not([style*="color"]):not([style*="background"]):not([style*="color"] *):not(font[color] *) {
 ${quoteDecoDecls}
 }`);
   }
@@ -558,7 +559,7 @@ ${quoteDecoDecls}
   });
   if (emDecoDecls) {
     rules.push(`
-${CHAT_OVERRIDE_SCOPE} > .mes:not(.smallSysMes) .mes_text :is(em, i):not(q *):not([class*="fa-"]):not(.fa):not(.fas):not(.far):not(.fab):not([style*="color"]):not([style*="background"]):not([style*="color"] *):not(font[color] *) {
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text :is(em, i):not(q *):not([class*="fa-"]):not(.fa):not(.fas):not(.far):not(.fab):not([style*="color"]):not([style*="background"]):not([style*="color"] *):not(font[color] *) {
 ${emDecoDecls}
 }`);
   }
@@ -566,7 +567,7 @@ ${emDecoDecls}
   const emItalic = EM_ITALIC_MODES.includes(vibe.emItalic) ? vibe.emItalic : 'default';
   if (emItalic !== 'default') {
     rules.push(`
-${CHAT_OVERRIDE_SCOPE} > .mes:not(.smallSysMes) .mes_text :is(em, i):not(q *):not([class*="fa-"]):not(.fa):not(.fas):not(.far):not(.fab):not([style*="font-style"]):not([style*="color"]):not([style*="color"] *):not(font[color] *) {
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text :is(em, i):not(q *):not([class*="fa-"]):not(.fa):not(.fas):not(.far):not(.fab):not([style*="font-style"]):not([style*="color"]):not([style*="color"] *):not(font[color] *) {
   font-style: ${emItalic} !important;
 }`);
   }

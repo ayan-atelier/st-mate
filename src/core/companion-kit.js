@@ -11,7 +11,7 @@ import {
   getHostPresetState,
   importPresetItems,
   selectHostPresetByName,
-} from '../modules/preset-backend.js?v=0.9.81';
+} from '../modules/preset-backend.js?v=0.9.82';
 
 export const COMPANION_THEME_NIGHT_NAME = '伴侣主题 · 静夜';
 export const COMPANION_THEME_DAY_NAME = '伴侣主题 · 浅昼';
@@ -507,7 +507,7 @@ button.fa-brands, button.fa-brands::before,
   box-sizing: border-box;
 }
 
-#chat:not(.jd-bookshelf-home) > .mes:not(.smallSysMes) {
+#chat:not(.jd-bookshelf-home) .mes:not(.smallSysMes) {
   position: relative;
   display: flex;
   flex-direction: column;
@@ -526,13 +526,13 @@ button.fa-brands, button.fa-brands::before,
   -webkit-backdrop-filter: none;
 }
 
-#chat:not(.jd-bookshelf-home) > .mes[is_user="true"]:not(.smallSysMes) {
+#chat:not(.jd-bookshelf-home) .mes[is_user="true"]:not(.smallSysMes) {
   background: var(--yt-glass-card-user);
   border-color: var(--yt-line-strong);
 }
 
 /* 头像精确锚定卡片左上角与角色名同行；统计数字归于卡片右下角，正文中轴线 100% 零偏移！ */
-#chat:not(.jd-bookshelf-home) > .mes:not(.smallSysMes) > .mesAvatarWrapper {
+#chat:not(.jd-bookshelf-home) .mes:not(.smallSysMes) > .mesAvatarWrapper {
   position: static !important;
   order: 99;
   width: 100% !important;
@@ -547,7 +547,7 @@ button.fa-brands, button.fa-brands::before,
   gap: 8px;
   background: transparent;
 }
-#chat:not(.jd-bookshelf-home) > .mes:not(.smallSysMes) > .mesAvatarWrapper > .avatar {
+#chat:not(.jd-bookshelf-home) .mes:not(.smallSysMes) > .mesAvatarWrapper > .avatar {
   position: absolute !important;
   top: 12px;
   left: 16px;
@@ -557,7 +557,7 @@ button.fa-brands, button.fa-brands::before,
   margin: 0 !important;
   z-index: 2;
 }
-#chat:not(.jd-bookshelf-home) > .mes:not(.smallSysMes) > .mesAvatarWrapper > .avatar img {
+#chat:not(.jd-bookshelf-home) .mes:not(.smallSysMes) > .mesAvatarWrapper > .avatar img {
   width: var(--yt-avatar) !important;
   height: var(--yt-avatar) !important;
   object-fit: cover;
@@ -565,11 +565,11 @@ button.fa-brands, button.fa-brands::before,
   border: 1px solid var(--yt-line-strong);
   box-shadow: none;
 }
-body.hideChatAvatars #chat:not(.jd-bookshelf-home) > .mes:not(.smallSysMes) > .mesAvatarWrapper > .avatar {
+body.hideChatAvatars #chat:not(.jd-bookshelf-home) .mes:not(.smallSysMes) > .mesAvatarWrapper > .avatar {
   display: none !important;
 }
 
-#chat:not(.jd-bookshelf-home) > .mes:not(.smallSysMes) > .mes_block {
+#chat:not(.jd-bookshelf-home) .mes:not(.smallSysMes) > .mes_block {
   order: 1;
   width: 100% !important;
   max-width: 100% !important;
@@ -580,7 +580,7 @@ body.hideChatAvatars #chat:not(.jd-bookshelf-home) > .mes:not(.smallSysMes) > .m
   border: 0 !important;
   box-shadow: none !important;
 }
-#chat:not(.jd-bookshelf-home) > .mes:not(.smallSysMes) > .mes_block > .ch_name {
+#chat:not(.jd-bookshelf-home) .mes:not(.smallSysMes) > .mes_block > .ch_name {
   min-height: var(--yt-avatar);
   padding-left: calc(var(--yt-avatar) + 10px);
   margin: 0 0 8px !important;
@@ -589,7 +589,7 @@ body.hideChatAvatars #chat:not(.jd-bookshelf-home) > .mes:not(.smallSysMes) > .m
   justify-content: space-between;
   gap: 8px;
 }
-body.hideChatAvatars #chat:not(.jd-bookshelf-home) > .mes:not(.smallSysMes) > .mes_block > .ch_name {
+body.hideChatAvatars #chat:not(.jd-bookshelf-home) .mes:not(.smallSysMes) > .mes_block > .ch_name {
   padding-left: 0;
 }
 
@@ -1027,16 +1027,16 @@ body.hideChatAvatars #chat:not(.jd-bookshelf-home) > .mes:not(.smallSysMes) > .m
 @media screen and (max-width: 768px) {
   :root { --yt-avatar: 26px; }
   #chat:not(.jd-bookshelf-home) { padding-left: 8px; padding-right: 8px; }
-  #chat:not(.jd-bookshelf-home) > .mes:not(.smallSysMes) {
+  #chat:not(.jd-bookshelf-home) .mes:not(.smallSysMes) {
     padding: 11px 12px 12px !important;
     margin-bottom: 10px !important;
     border-radius: 12px;
   }
-  #chat:not(.jd-bookshelf-home) > .mes:not(.smallSysMes) > .mesAvatarWrapper > .avatar {
+  #chat:not(.jd-bookshelf-home) .mes:not(.smallSysMes) > .mesAvatarWrapper > .avatar {
     top: 10px;
     left: 12px;
   }
-  #chat:not(.jd-bookshelf-home) > .mes:not(.smallSysMes) > .mes_block > .ch_name {
+  #chat:not(.jd-bookshelf-home) .mes:not(.smallSysMes) > .mes_block > .ch_name {
     padding-left: calc(var(--yt-avatar) + 8px);
     margin-bottom: 6px !important;
   }

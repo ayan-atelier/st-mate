@@ -7,9 +7,9 @@
  * 4. 100% 代理触发酒馆原生按钮事件与官方 `deleteMessage`，零 DOM 破坏、关闭开关即瞬间无损退回原版布局。
  */
 
-import { createIconNode } from '../core/icons.js?v=0.9.81';
-import { primeHostCoreModule } from '../modules/char-world-backend.js?v=0.9.81';
-import { toastMessage } from './host-actions.js?v=0.9.81';
+import { createIconNode } from '../core/icons.js?v=0.9.82';
+import { primeHostCoreModule } from '../modules/char-world-backend.js?v=0.9.82';
+import { toastMessage } from './host-actions.js?v=0.9.82';
 
 const BODY_ACTIVE_CLASS = 'stm-floor-actions-bottom';
 
@@ -924,9 +924,13 @@ export function createFloorActions({
     if (fullScanNeeded) {
       fullScanNeeded = false;
       dirtyFloors.clear();
-      const floors = chatEl.children
+      const directFloors = chatEl.children
         ? [...chatEl.children].filter(node => node?.classList?.contains('mes'))
-        : chatEl.querySelectorAll?.('.mes') || [];
+        : [];
+      const floors =
+        directFloors.length > 0
+          ? directFloors
+          : Array.from(chatEl.querySelectorAll?.('.mes') || []);
       for (const mesEl of floors) {
         ensureFloorBarsOnMessage(mesEl, { recheckSubgrid: true });
       }
@@ -1037,14 +1041,24 @@ export function createFloorActions({
           const target = m.target;
           if (!target) continue;
 
-          if (target === chatEl) {
-            if (m.type === 'childList') {
-              for (const added of Array.from(m.addedNodes || [])) {
-                if (added?.classList?.contains?.('mes')) {
-                  dirtyFloors.add(added);
+          const collectAddedFloors = nodes => {
+            for (const added of Array.from(nodes || [])) {
+              if (added?.classList?.contains?.('mes')) {
+                dirtyFloors.add(added);
+                shouldSchedule = true;
+              } else if (typeof added?.querySelectorAll === 'function') {
+                const nested = added.querySelectorAll('.mes');
+                if (nested && nested.length > 0) {
+                  for (const n of nested) dirtyFloors.add(n);
                   shouldSchedule = true;
                 }
               }
+            }
+          };
+
+          if (target === chatEl) {
+            if (m.type === 'childList') {
+              collectAddedFloors(m.addedNodes);
               if (
                 isMenuOpen() &&
                 menuMesEl &&
@@ -1061,7 +1075,13 @@ export function createFloorActions({
           }
 
           const mesEl = resolveEnclosingMes(target);
-          if (!mesEl) continue;
+          if (!mesEl) {
+            // 兼容 TauriTavern ChatSurface 虚拟化外包容器：新增 .mes 挂载在中间虚拟层内时同样即时挂载楼底条
+            if (m.type === 'childList' && m.addedNodes?.length) {
+              collectAddedFloors(m.addedNodes);
+            }
+            continue;
+          }
 
           if (m.type === 'attributes') {
             if (target === mesEl) {

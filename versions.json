@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "0.9.81",
+  "latest": "0.9.82",
   "releases": [
     {
-      "version": "0.9.81",
+      "version": "0.9.82",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "深度适配 TauriTavern（TT）开启「聊天 DOM 虚拟化（ChatSurface）」时的虚拟包裹容器结构：1）将《观月札记》宽屏版心居中校准、Aa 排版全部字号/行高/缩进/字体/颜色/隐藏头像覆盖规则以及配套主题样式从 #chat > .mes 直接子代选择器升级为后代选择器，解决 TT 虚拟化下正文版心整体偏右与部分排版项不生效的问题；2）同步升级楼层底部操作条（floor-actions）的楼层发现与 subgrid / 翻页角标避让样式，在 TT 虚拟容器包裹 .mes 时同样完整挂载且零重叠。"
+    },
+    {
+      "version": "0.9.81",
+      "branch": "release-0.9.81",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "1）专项热路径性能优化（大幅改善老用户长用后的点击迟滞与移动端触控卡顿）：① 卸载悬浮胶囊在 document 上常驻的全局非被动 touchstart 监听器（改为仅在主动开启「点选收纳悬浮球」期间临时挂接），恢复移动端与 TT 的原生高频触控滚动快通道；② 为每次点击的外部悬浮球探测增加零 getComputedStyle 快筛，点击聊天区/输入框/顶栏/面板内部时从每次 20+ 次强制样式计算骤降至 0 次；③ 面板配色与刘海安全区检测改为直读 CSS 变量 + 缓存，不再在后台设置更新时向 body 反复插拔探针 DOM 引发强制回流与整页扫描链式反应，且悬浮球扫描自动忽略伴侣自身面板与菜单；④ 后台高频 SETTINGS_UPDATED / WORLDINFO_SETTINGS_UPDATED 等事件改为单帧合并轻量调度，楼层底栏与悬浮胶囊不再同步全扫 60 楼与三连延迟重扫；2）修复预设缝合选择「插到指定条目后面」且未勾选新建分组时，若原预设有分组（含 TT / 柏宝箱范围型 entryGrouping 与普通分组），新缝入条目掉到原分组下方外面、没有自动进到原分组里的问题：现在会自动继承目标条目的原有分组并同步顺延范围分组边界，一步落位到位。"

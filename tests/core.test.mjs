@@ -23726,7 +23726,7 @@ test('v0.9.80: TT 聊天 DOM 虚拟化让位 + 全局世界书快捷 × 关闭 +
     globalThis.window = { document: doc, innerWidth: 400, innerHeight: 800 };
 
     try {
-      const { primeHostWorldInfoModule } = await import('../src/modules/char-world-backend.js?v=0.9.81');
+      const { primeHostWorldInfoModule } = await import('../src/modules/char-world-backend.js?v=0.9.82');
       const mockWiMod80 = {
         world_names: ['全球通用书', '角色主书A'],
         selected_world_info: ['全球通用书'],
@@ -24116,4 +24116,76 @@ test('v0.9.81: 预设缝合插到分组内条目后自动归入原分组(含TT�
     );
     fa.destroy();
   }
+});
+
+test('v0.9.82: TauriTavern ChatSurface 虚拟容器兼容（观月居中校准、Aa排版与楼底操作条均支持非直接子代 .mes）', async () => {
+  const { buildPageOverrideCss } = await import('../src/shell/atmosphere.js');
+  const { createFloorActions } = await import('../src/shell/floor-actions.js');
+  const { createSettingsStore } = await import('../src/core/schema.js');
+
+  const css = buildPageOverrideCss(
+    {
+      fontSizePx: 17,
+      fontScale: 100,
+      paddingX: 16,
+      desktopPaddingX: 24,
+      lineHeight: 185,
+      paragraphIndent: 'indent',
+      paragraphIndentEm: 2,
+      fontChoice: 'serif',
+      hideAvatars: false,
+      bookPageFlow: true,
+      bodyColor: '#37352f',
+      quoteColor: '#526c78',
+      emColor: '#686762',
+      quoteStyle: 'marker',
+      emStyle: 'underline',
+      emItalic: 'normal',
+    },
+    { readerActive: true, backdropLive: false, isNotionTheme: true, isLightSurface: true },
+  );
+  assert.equal(
+    /#chat[^>\n]*>\s*\.mes(?![a-zA-Z0-9_-])/.test(css),
+    false,
+    'buildPageOverrideCss 不得使用 #chat > .mes 直接子代选择器，以兼容 TT ChatSurface 虚拟容器包裹层',
+  );
+  assert.ok(
+    css.includes('#chat#chat:not(.jd-bookshelf-home) .mes:not(.smallSysMes) > .mes_block'),
+    '观月札记居中校准应使用后代选择器命中 TT 虚拟容器内的 .mes',
+  );
+
+  // 模拟 TT ChatSurface 在 #chat 内包了一层虚拟容器 div，.mes 不再是 #chat 直接子元素
+  const harness = createMiniDomHarness();
+  const doc = harness.doc;
+  const chatEl = doc.createElement('div');
+  chatEl.id = 'chat';
+  const virtualWrap = doc.createElement('div');
+  virtualWrap.className = 'tt-chat-surface-list';
+  const mes = doc.createElement('div');
+  mes.className = 'mes last_mes';
+  mes.setAttribute('mesid', '1');
+  const blk = doc.createElement('div');
+  blk.className = 'mes_block';
+  mes.append(blk);
+  virtualWrap.append(mes);
+  chatEl.append(virtualWrap);
+  doc.body.append(chatEl);
+
+  const fakeRoot = {
+    document: doc,
+    innerWidth: 390,
+    innerHeight: 800,
+    getComputedStyle() {
+      return { display: 'block', position: 'static', visibility: 'visible', opacity: '1' };
+    },
+  };
+  const store = createSettingsStore({ getContext: () => ({ extensionSettings: {} }) });
+  store.update({ shellEnabled: true, floorActionsBottom: true });
+  const fa = createFloorActions({ store, getContext: () => ({}), root: fakeRoot });
+  fa.refresh();
+  assert.ok(
+    blk.querySelector('.stm-floor-bar'),
+    'TT ChatSurface 虚拟容器包裹 .mes 时，楼层底部操作条仍应正常挂载',
+  );
+  fa.destroy();
 });
