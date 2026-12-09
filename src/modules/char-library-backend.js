@@ -8,7 +8,7 @@
  * 3. 纯逻辑无 DOM 依赖，便于单测验证循环保护、删目录安全上移、排序筛选与只读卡片预览提取。
  */
 
-import { parseCharacterAddedAt, primeHostCoreModule } from './char-world-backend.js?v=0.9.78';
+import { parseCharacterAddedAt, primeHostCoreModule } from './char-world-backend.js?v=0.9.79';
 
 export const BOOKSHELF_SETTINGS_KEY = 'jingdu_bookshelf';
 export const CHAR_LIBRARY_NO_TAGS = '__NO_TAGS__';
@@ -1028,8 +1028,90 @@ export async function listLibraryEntityChats(
   return { ok: true, chats };
 }
 
+const STM_CHAT_SAVE_WAIT_MS = 15000;
+const STM_CHAT_SAVE_POLL_MS = 50;
+const STM_CHAT_SWITCH_RETRY_DELAYS_MS = Object.freeze([400, 800, 1200]);
+
+function isHostConditionTimeout(error) {
+  return /timed out waiting for condition/i.test(String(error?.message || error || ''));
+}
+
+async function waitForHostSaveIdle(core, timeoutMs = STM_CHAT_SAVE_WAIT_MS, pollMs = STM_CHAT_SAVE_POLL_MS) {
+  if (!core?.isChatSaving) return true;
+  const deadline = Date.now() + Math.max(0, Number(timeoutMs) || 0);
+  while (core?.isChatSaving) {
+    if (Date.now() >= deadline) return false;
+    await new Promise(resolve => setTimeout(resolve, pollMs));
+  }
+  return true;
+}
+
+async function runHostChatOpenWithRetry(
+  openFn,
+  core,
+  { timeoutMs = STM_CHAT_SAVE_WAIT_MS, pollMs = STM_CHAT_SAVE_POLL_MS, retryDelays = STM_CHAT_SWITCH_RETRY_DELAYS_MS } = {},
+) {
+  if (!(await waitForHostSaveIdle(core, timeoutMs, pollMs))) {
+    throw new Error('存档正在保存中，等待超时，请稍后再试');
+  }
+  let lastError;
+  for (let attempt = 0; attempt <= retryDelays.length; attempt += 1) {
+    try {
+      await openFn();
+      return;
+    } catch (error) {
+      lastError = error;
+      const retryable = isHostConditionTimeout(error) || Boolean(core?.isChatSaving);
+      if (!retryable || attempt >= retryDelays.length) break;
+      if (core?.isChatSaving) {
+        if (!(await waitForHostSaveIdle(core, timeoutMs, pollMs))) {
+          throw new Error('存档正在保存中，等待超时，请稍后再试');
+        }
+      } else {
+        const delayMs = Number(retryDelays[attempt]) || 0;
+        if (delayMs > 0) await new Promise(resolve => setTimeout(resolve, delayMs));
+      }
+    }
+  }
+  if (isHostConditionTimeout(lastError)) {
+    throw new Error('酒馆仍在保存大体积存档，请稍等一两秒后再点一次');
+  }
+  throw lastError;
+}
+
+async function persistCharacterChatSelection(
+  ctx,
+  entity,
+  cleanStem,
+  core,
+  { doc = globalThis.document, timeoutMs = STM_CHAT_SAVE_WAIT_MS, pollMs = STM_CHAT_SAVE_POLL_MS } = {},
+) {
+  if (!doc || typeof core?.createOrEditCharacter !== 'function') return;
+  const form = doc.getElementById?.('form_create');
+  const avatarPole = doc.getElementById?.('avatar_url_pole');
+  const chatPole = doc.getElementById?.('selected_chat_pole');
+  if (!form || !avatarPole || !chatPole) return;
+  if (form.getAttribute?.('actiontype') !== 'editcharacter' || avatarPole.value !== entity.avatar) return;
+  chatPole.value = cleanStem;
+  if (!(await waitForHostSaveIdle(core, timeoutMs, pollMs))) return;
+  const activeNow = ctx.characters?.[ctx.characterId];
+  const currentStem = stripJsonlExt(typeof ctx.getCurrentChatId === 'function' ? ctx.getCurrentChatId() : ctx.chatId || '');
+  if (activeNow?.avatar !== entity.avatar || currentStem !== cleanStem) return;
+  if (form.getAttribute?.('actiontype') !== 'editcharacter' || avatarPole.value !== entity.avatar) return;
+  chatPole.value = cleanStem;
+  try {
+    const evt = typeof CustomEvent === 'function' ? new CustomEvent('newChat') : { type: 'newChat' };
+    await core.createOrEditCharacter(evt);
+  } catch {
+    // 已成功切入目标存档，静默忽略默认指针持久化异常
+  }
+}
+
 /**
  * 切到指定角色的某个历史存档，或直接为该角色/群聊新开一条空白存档。
+ * 针对 TauriTavern (TT) 与大体积分支存档（如搭配 MVU 脚本）：
+ * 1. 跨角色切指定存档时先 unshallow 并预置目标 chat，同时透传 chatFile 一步直达目标档，避免白白先拉起旧默认档触发写盘；
+ * 2. 若宿主退化到两步切换或遇原生 1 秒保存锁超时（Timed out waiting for condition to be true），自动耐心等待保存结束并退避重试。
  */
 export async function openLibraryEntityChat(
   ctx,
@@ -1040,6 +1122,9 @@ export async function openLibraryEntityChat(
     doc = globalThis.document,
     coreModule = null,
     groupModule = null,
+    saveWaitMs = STM_CHAT_SAVE_WAIT_MS,
+    savePollMs = STM_CHAT_SAVE_POLL_MS,
+    retryDelays = STM_CHAT_SWITCH_RETRY_DELAYS_MS,
   } = {},
 ) {
   if (!ctx || !entity) {
@@ -1051,6 +1136,18 @@ export async function openLibraryEntityChat(
       ? String(ctx.groupId)
       : '';
   const resolveCore = async () => coreModule || (await primeHostCoreModule({ doc }));
+  const waitOpts = { timeoutMs: saveWaitMs, pollMs: savePollMs, retryDelays };
+  let resolvedCore = coreModule || null;
+  const ensureCore = async () => {
+    if (!resolvedCore) {
+      resolvedCore = await resolveCore().catch(() => null);
+    }
+    return resolvedCore;
+  };
+  const preCheckCore = coreModule || (await ensureCore());
+  if (preCheckCore?.isChatSaving && !(await waitForHostSaveIdle(preCheckCore, saveWaitMs, savePollMs))) {
+    throw new Error('酒馆正在保存存档，请稍后再切换');
+  }
 
   if (entity.kind === 'group') {
     const targetGid = String(entity.groupId || '');
@@ -1079,7 +1176,7 @@ export async function openLibraryEntityChat(
       if (typeof ctx.doNewChat === 'function') {
         await ctx.doNewChat({ deleteCurrentChat: false });
       } else {
-        const core = await resolveCore();
+        const core = await ensureCore();
         if (typeof core?.doNewChat !== 'function') {
           throw new Error('当前酒馆未提供新建对话接口');
         }
@@ -1089,12 +1186,21 @@ export async function openLibraryEntityChat(
     }
     const cleanStem = stripJsonlExt(chatStem);
     if (cleanStem) {
-      if (typeof ctx.openGroupChat === 'function') {
-        await ctx.openGroupChat(targetGid, cleanStem);
-      } else if (typeof grpMod?.openGroupChat === 'function') {
-        await grpMod.openGroupChat(targetGid, cleanStem);
-      } else {
-        throw new Error('当前酒馆未提供群聊存档切换接口');
+      const core = await ensureCore();
+      const activeGroup = (Array.isArray(ctx.groups) ? ctx.groups : []).find(
+        g => g && String(g.id) === targetGid,
+      );
+      const exactGroupChat =
+        activeGroup?.chats?.find(name => stripJsonlExt(name) === cleanStem) || cleanStem;
+      const loadedGroupStem = stripJsonlExt(activeGroup?.chat_id || '');
+      if (loadedGroupStem !== cleanStem) {
+        if (typeof ctx.openGroupChat === 'function') {
+          await runHostChatOpenWithRetry(() => ctx.openGroupChat(targetGid, exactGroupChat), core, waitOpts);
+        } else if (typeof grpMod?.openGroupChat === 'function') {
+          await runHostChatOpenWithRetry(() => grpMod.openGroupChat(targetGid, exactGroupChat), core, waitOpts);
+        } else {
+          throw new Error('当前酒馆未提供群聊存档切换接口');
+        }
       }
     }
     return { ok: true, startNew: false, chatStem: cleanStem };
@@ -1105,19 +1211,63 @@ export async function openLibraryEntityChat(
       ? ctx.characters?.[ctx.characterId]
       : null;
   const isAlreadyActive = Boolean(activeChar && activeChar.avatar === entity.avatar);
+  const cleanStem = startNew ? '' : stripJsonlExt(chatStem);
+
+  let pretargeted = false;
+  let pretargetedChar = null;
+  let prevChat;
 
   if (!isAlreadyActive) {
     if (typeof ctx.selectCharacterById !== 'function') {
       throw new Error('当前酒馆未提供角色选择接口');
     }
-    await ctx.selectCharacterById(entity.chid, { switchMenu: false });
+    let targetChid = entity.chid;
+    if (cleanStem) {
+      const core = await ensureCore();
+      if (typeof core?.unshallowCharacter === 'function') {
+        try {
+          await core.unshallowCharacter(targetChid);
+        } catch {}
+      }
+      const list = Array.isArray(ctx.characters) ? ctx.characters : [];
+      const freshIdx = list.findIndex(c => c && c.avatar === entity.avatar);
+      if (freshIdx >= 0) targetChid = freshIdx;
+      const charObj = list[targetChid];
+      if (charObj && stripJsonlExt(charObj.chat) !== cleanStem) {
+        prevChat = charObj.chat;
+        pretargetedChar = charObj;
+        charObj.chat = cleanStem;
+        pretargeted = true;
+      }
+    }
+    try {
+      const selectOpts = cleanStem ? { switchMenu: false, chatFile: cleanStem } : { switchMenu: false };
+      await ctx.selectCharacterById(targetChid, selectOpts);
+    } catch (error) {
+      if (pretargeted && pretargetedChar) {
+        pretargetedChar.chat = prevChat;
+      }
+      throw error;
+    }
+    if (Array.isArray(ctx.characters)) {
+      const selectedNow =
+        ctx.characterId !== undefined && ctx.characterId !== null && !ctx.groupId
+          ? ctx.characters[ctx.characterId]
+          : null;
+      if (selectedNow?.avatar !== entity.avatar) {
+        if (pretargeted && pretargetedChar) {
+          pretargetedChar.chat = prevChat;
+        }
+        throw new Error('酒馆正在保存或生成，请稍后再切换');
+      }
+    }
   }
 
   if (startNew) {
     if (typeof ctx.doNewChat === 'function') {
       await ctx.doNewChat({ deleteCurrentChat: false });
     } else {
-      const core = await resolveCore();
+      const core = await ensureCore();
       if (typeof core?.doNewChat !== 'function') {
         throw new Error('当前酒馆未提供新建对话接口');
       }
@@ -1126,18 +1276,25 @@ export async function openLibraryEntityChat(
     return { ok: true, startNew: true, chatStem: '' };
   }
 
-  const cleanStem = stripJsonlExt(chatStem);
   if (cleanStem) {
-    if (typeof ctx.openCharacterChat === 'function') {
-      await ctx.openCharacterChat(cleanStem);
-    } else if (typeof coreModule?.openCharacterChat === 'function') {
-      await coreModule.openCharacterChat(cleanStem);
-    } else {
-      const core = await resolveCore();
-      if (typeof core?.openCharacterChat !== 'function') {
-        throw new Error('当前酒馆未提供角色存档切换接口');
+    const core = await ensureCore();
+    const loadedStem = stripJsonlExt(
+      typeof ctx.getCurrentChatId === 'function' ? ctx.getCurrentChatId() : ctx.chatId || '',
+    );
+    if (loadedStem === cleanStem) {
+      if (!isAlreadyActive && pretargeted) {
+        await persistCharacterChatSelection(ctx, entity, cleanStem, core, {
+          doc,
+          timeoutMs: saveWaitMs,
+          pollMs: savePollMs,
+        });
       }
-      await core.openCharacterChat(cleanStem);
+    } else if (typeof ctx.openCharacterChat === 'function') {
+      await runHostChatOpenWithRetry(() => ctx.openCharacterChat(cleanStem), core, waitOpts);
+    } else if (typeof core?.openCharacterChat === 'function') {
+      await runHostChatOpenWithRetry(() => core.openCharacterChat(cleanStem), core, waitOpts);
+    } else {
+      throw new Error('当前酒馆未提供角色存档切换接口');
     }
   }
 

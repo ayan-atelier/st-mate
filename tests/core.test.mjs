@@ -23496,3 +23496,163 @@ test('v0.9.78: 角色卡库防定时刷新回弹与切卡先关窗 + 第三方�
     globalThis.window = prevWin;
   }
 });
+
+test('openLibraryEntityChat 跨角色直达目标分支存档并在 TT/MVU 大存档保存锁超时时自动重试', async () => {
+  const { openLibraryEntityChat } = await import('../src/modules/char-library-backend.js');
+  // 场景 A：标准酒馆先 unshallow 再预置 char.chat + 透传 chatFile，直接加载三号存档（绝不先拉起 5.5MB 一号存档）
+  const loadedChats = [];
+  let openCalls = 0;
+  let editCalls = 0;
+  const formPoles = {
+    form_create: { getAttribute: k => (k === 'actiontype' ? 'editcharacter' : null) },
+    avatar_url_pole: { value: 'daoyuan.png' },
+    selected_chat_pole: { value: 'chat1' },
+  };
+  const mockDoc = { getElementById: id => formPoles[id] || null };
+  const charsA = [{ name: '道渊', avatar: 'daoyuan.png', chat: 'chat1', shallow: true }];
+  const coreA = {
+    isChatSaving: false,
+    async unshallowCharacter(idx) {
+      if (charsA[idx].shallow) {
+        charsA[idx] = { name: '道渊', avatar: 'daoyuan.png', chat: 'chat1', shallow: false };
+      }
+    },
+    async createOrEditCharacter() {
+      editCalls += 1;
+    },
+  };
+  const ctxA = {
+    characterId: undefined,
+    groupId: null,
+    characters: charsA,
+    getCurrentChatId() {
+      return this.characterId != null ? this.characters[this.characterId]?.chat : '';
+    },
+    async selectCharacterById(id, opts) {
+      assert.equal(opts.chatFile, 'chat3');
+      this.characterId = id;
+      loadedChats.push(this.characters[id].chat);
+      formPoles.selected_chat_pole.value = this.characters[id].chat;
+    },
+    async openCharacterChat(stem) {
+      openCalls += 1;
+      this.characters[this.characterId].chat = stem;
+    },
+  };
+
+  await openLibraryEntityChat(
+    ctxA,
+    { kind: 'char', chid: 0, avatar: 'daoyuan.png' },
+    { chatStem: 'chat3.jsonl', doc: mockDoc, coreModule: coreA, saveWaitMs: 500, savePollMs: 5, retryDelays: [10, 10] },
+  );
+  assert.deepEqual(loadedChats, ['chat3'], '应一步直达目标分支存档，不白白加载默认一号大存档');
+  assert.equal(openCalls, 0, '一步直达后无需重复调用 openCharacterChat');
+  assert.equal(editCalls, 1, '一步直达后应持久化默认存档指针');
+
+  // 场景 B：TT 宿主忽略 chatFile 退化为两段跳，且 MVU 触发大存档写盘导致 openCharacterChat 抛出 condition timeout -> 自动等待并重试成功
+  const charsB = [{ name: '道渊', avatar: 'daoyuan.png', chat: 'chat1' }];
+  let attempts = 0;
+  const coreB = { isChatSaving: false };
+  const ctxB = {
+    characterId: undefined,
+    groupId: null,
+    characters: charsB,
+    chatId: '',
+    getCurrentChatId() {
+      return this.chatId;
+    },
+    async selectCharacterById(id) {
+      this.characterId = id;
+      this.characters[id].chat = 'chat1';
+      this.chatId = 'chat1';
+    },
+    async openCharacterChat(stem) {
+      attempts += 1;
+      if (attempts <= 2) {
+        throw new Error('Timed out waiting for condition to be true');
+      }
+      this.characters[this.characterId].chat = stem;
+      this.chatId = stem;
+    },
+  };
+
+  await openLibraryEntityChat(
+    ctxB,
+    { kind: 'char', chid: 0, avatar: 'daoyuan.png' },
+    { chatStem: 'chat3', doc: mockDoc, coreModule: coreB, saveWaitMs: 500, savePollMs: 5, retryDelays: [10, 15, 20] },
+  );
+  assert.equal(attempts, 3, '遇到原生 1 秒保存锁超时后应自动退避重试直至切入三号存档');
+  assert.equal(ctxB.chatId, 'chat3');
+
+  // 场景 C：点默认存档（pretargeted=false）或点当前已打开存档，绝不重复调用 openCharacterChat / createOrEditCharacter
+  let openCallsC = 0;
+  let editCallsC = 0;
+  const charsC = [{ name: '道渊', avatar: 'daoyuan.png', chat: 'chat1' }];
+  const coreC = {
+    isChatSaving: false,
+    async createOrEditCharacter() {
+      editCallsC += 1;
+    },
+  };
+  const ctxC = {
+    characterId: undefined,
+    groupId: null,
+    characters: charsC,
+    getCurrentChatId() {
+      return this.characterId != null ? this.characters[this.characterId]?.chat : '';
+    },
+    async selectCharacterById(id) {
+      this.characterId = id;
+    },
+    async openCharacterChat(stem) {
+      openCallsC += 1;
+      this.characters[this.characterId].chat = stem;
+    },
+  };
+  await openLibraryEntityChat(
+    ctxC,
+    { kind: 'char', chid: 0, avatar: 'daoyuan.png' },
+    { chatStem: 'chat1', doc: mockDoc, coreModule: coreC, saveWaitMs: 200, savePollMs: 5, retryDelays: [10] },
+  );
+  assert.equal(openCallsC, 0, '选卡后已在默认存档时不应二次重载 openCharacterChat');
+  assert.equal(editCallsC, 0, '默认存档未改动指针时不应多余触发 createOrEditCharacter');
+
+  await openLibraryEntityChat(
+    ctxC,
+    { kind: 'char', chid: 0, avatar: 'daoyuan.png' },
+    { chatStem: 'chat1', doc: mockDoc, coreModule: coreC, saveWaitMs: 200, savePollMs: 5, retryDelays: [10] },
+  );
+  assert.equal(openCallsC, 0, '同角色点击当前已在聊的存档不应触发重复重载');
+
+  // 场景 D：selectCharacterById 因宿主保存/生成静默未切卡时，应回滚 pretargeted char.chat 并拦截 openCharacterChat
+  let wrongOpenCalls = 0;
+  const charsD = [
+    { name: '旧角色', avatar: 'old.png', chat: 'old_chat' },
+    { name: '道渊', avatar: 'daoyuan.png', chat: 'chat1' },
+  ];
+  const ctxD = {
+    characterId: 0,
+    groupId: null,
+    characters: charsD,
+    getCurrentChatId() {
+      return this.characters[this.characterId]?.chat || '';
+    },
+    async selectCharacterById() {
+      // 模拟酒馆原生 isChatSaving 时静默 return（characterId 仍停在 0）
+    },
+    async openCharacterChat() {
+      wrongOpenCalls += 1;
+    },
+  };
+  await assert.rejects(
+    () =>
+      openLibraryEntityChat(
+        ctxD,
+        { kind: 'char', chid: 1, avatar: 'daoyuan.png' },
+        { chatStem: 'chat3', doc: mockDoc, coreModule: { isChatSaving: false }, saveWaitMs: 200, savePollMs: 5 },
+      ),
+    /正在保存或生成/,
+  );
+  assert.equal(charsD[1].chat, 'chat1', '切卡静默失败时必须恢复预置前的 char.chat');
+  assert.equal(wrongOpenCalls, 0, '切卡失败时绝不能在旧角色上误调 openCharacterChat');
+});
