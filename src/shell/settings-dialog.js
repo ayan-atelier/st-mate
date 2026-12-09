@@ -16,27 +16,28 @@ import {
   isMoonNoteThemeName,
   listSavedMoonNoteThemes,
   removeSavedMoonNoteThemes,
-} from '../core/companion-kit.js?v=0.9.83';
-import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.83';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.83';
+} from '../core/companion-kit.js?v=0.9.84';
+import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.84';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.84';
 import {
   DEFAULT_RP_TOPBAR_RIGHT_ICONS,
   NATIVE_TOPBAR_DRAWER_ITEMS,
   RP_TOPBAR_ICON_ITEMS,
-} from '../core/schema.js?v=0.9.83';
+  parseHexColorInput,
+} from '../core/schema.js?v=0.9.84';
 import {
   batchCheckExtensionUpdates,
   batchDeleteExtensions,
   batchSetExtensionsEnabled,
   batchUpdateExtensions,
   discoverThirdPartyExtensions,
-} from '../core/extension-batch-manager.js?v=0.9.83';
-import { createVersionManager } from '../core/version-manager.js?v=0.9.83';
-import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.83';
-import { discoverOptionsMenuEntries } from './atmosphere.js?v=0.9.83';
-import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.83';
-import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.83';
-import { discoverExternalTopbarDrawers } from './topbar.js?v=0.9.83';
+} from '../core/extension-batch-manager.js?v=0.9.84';
+import { createVersionManager } from '../core/version-manager.js?v=0.9.84';
+import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.84';
+import { discoverOptionsMenuEntries } from './atmosphere.js?v=0.9.84';
+import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.84';
+import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.84';
+import { discoverExternalTopbarDrawers } from './topbar.js?v=0.9.84';
 
 const TABS = Object.freeze([
   { id: 'modules', icon: 'spark', label: '扩展功能' },
@@ -857,26 +858,42 @@ export function createSettingsDialog({
       const slotsGrid = el('div', 'stm-ui-theme-slots');
       for (const slot of UI_THEME_COLOR_SLOTS) {
         const curHex = uiTheme[slot.key] || '#1b1d23';
-        const pill = el('label', 'stm-ui-theme-color-pill');
-        pill.title = `点击自定义${slot.label}`;
+        const pill = el('div', 'stm-ui-theme-color-pill');
+        pill.title = `点击色块取色，或在色号框直接输入 ${slot.label}（#RRGGBB）`;
+
+        const swatchWrap = el('label', 'stm-ui-theme-swatch-wrap');
+        swatchWrap.title = `点击呼出取色器选择${slot.label}`;
         const swatch = el('span', 'stm-ui-theme-swatch');
         swatch.style.background = curHex;
-        const textWrap = el('span', 'stm-ui-theme-slot-meta');
-        const labelSpan = el('span', 'stm-ui-theme-slot-label', slot.label);
-        const hexSpan = el('span', 'stm-ui-theme-slot-hex', curHex.toUpperCase());
-        textWrap.append(labelSpan, hexSpan);
 
         const inputColor = el('input', 'stm-ui-theme-color-input');
         inputColor.type = 'color';
         inputColor.value = curHex;
         inputColor.dataset.uiThemeSlot = slot.key;
         inputColor.setAttribute('aria-label', slot.label);
+        swatchWrap.append(swatch, inputColor);
 
-        const commitHex = (rawVal, { persistOnly = false } = {}) => {
-          const nextHex = String(rawVal || '').trim().toLowerCase();
-          if (!/^#[0-9a-f]{6}$/.test(nextHex)) return;
+        const textWrap = el('span', 'stm-ui-theme-slot-meta');
+        const labelSpan = el('span', 'stm-ui-theme-slot-label', slot.label);
+        const hexInput = el('input', 'stm-ui-theme-slot-hex stm-ui-theme-hex-input');
+        hexInput.type = 'text';
+        hexInput.maxLength = 7;
+        hexInput.spellcheck = false;
+        hexInput.autocomplete = 'off';
+        hexInput.value = curHex.toUpperCase();
+        hexInput.placeholder = '#RRGGBB';
+        hexInput.dataset.uiThemeHex = slot.key;
+        hexInput.setAttribute('aria-label', `${slot.label}色号`);
+        textWrap.append(labelSpan, hexInput);
+
+        const commitHex = (rawVal, { persistOnly = false, syncHexText = true } = {}) => {
+          const nextHex = parseHexColorInput(rawVal);
+          if (!nextHex) return false;
           swatch.style.background = nextHex;
-          hexSpan.textContent = nextHex.toUpperCase();
+          inputColor.value = nextHex;
+          if (syncHexText) {
+            hexInput.value = nextHex.toUpperCase();
+          }
           const latest = store.get().uiTheme || uiTheme;
           const nextTheme = { ...latest, mode: 'custom', [slot.key]: nextHex };
           applyUiThemeImmediate(nextTheme);
@@ -885,12 +902,35 @@ export function createSettingsDialog({
           } else {
             updateStoreFromDialog({ uiTheme: { mode: 'custom', [slot.key]: nextHex } }, { reRender: false });
           }
+          return true;
         };
 
         inputColor.addEventListener('input', () => commitHex(inputColor.value, { persistOnly: true }));
         inputColor.addEventListener('change', () => commitHex(inputColor.value, { persistOnly: false }));
 
-        pill.append(swatch, textWrap, inputColor);
+        hexInput.addEventListener('input', () => {
+          const raw = String(hexInput.value || '').trim().replace(/^#+/, '');
+          if (/^[0-9a-f]{6}$/i.test(raw)) {
+            commitHex(`#${raw}`, { persistOnly: true, syncHexText: false });
+          }
+        });
+        const finalizeHexInput = () => {
+          if (!commitHex(hexInput.value, { persistOnly: false, syncHexText: true })) {
+            const latestHex = store.get().uiTheme?.[slot.key] || curHex;
+            hexInput.value = String(latestHex).toUpperCase();
+          }
+        };
+        hexInput.addEventListener('change', finalizeHexInput);
+        hexInput.addEventListener('blur', finalizeHexInput);
+        hexInput.addEventListener('keydown', evt => {
+          if (evt.key === 'Enter') {
+            evt.preventDefault();
+            finalizeHexInput();
+            hexInput.blur?.();
+          }
+        });
+
+        pill.append(swatchWrap, textWrap);
         slotsGrid.append(pill);
       }
       customBox.append(slotsGrid);

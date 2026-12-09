@@ -6,17 +6,17 @@
  * - 性能铁律：窄屏（<= 1000px）跳过 #sheld 几何观察器，桌面宽屏采用 rAF 合批读取，杜绝强制同步回流。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.83';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.84';
 import {
   isQuietRoomActive,
   isQuietRoomSidebarOpen,
   toggleQuietRoomSidebar,
-} from '../core/compat-bridges.js?v=0.9.83';
-import { svgMarkup } from '../core/icons.js?v=0.9.83';
+} from '../core/compat-bridges.js?v=0.9.84';
+import { svgMarkup } from '../core/icons.js?v=0.9.84';
 import {
   DEFAULT_RP_TOPBAR_RIGHT_ICONS,
   NATIVE_TOPBAR_DRAWER_ITEMS,
-} from '../core/schema.js?v=0.9.83';
+} from '../core/schema.js?v=0.9.84';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,
@@ -25,7 +25,7 @@ import {
   openNativeDrawer,
   returnToHomeScreen,
   toastMessage,
-} from './host-actions.js?v=0.9.83';
+} from './host-actions.js?v=0.9.84';
 
 const PRESET_WATCH_IDS = new Set([
   'main_api',
@@ -66,6 +66,30 @@ function isNodeExplicitlyHidden(node) {
   if (inlineDisplay === 'none') return true;
   if (node.getAttribute?.('data-stm-native-hidden') === '1') return true;
   return false;
+}
+
+/**
+ * 检测当前美化主题是否在 #sheld::before 上绘制了流式顶栏装饰头（如《失物招领》的 3番線/通知头）。
+ * 命中时，非纯享态下由 #sheld 自身退让顶栏高度，防止 #sheld::before / ::after 上移撞进顶部栏。
+ */
+export function detectSheldTopHeader(doc, win = globalThis.window || globalThis) {
+  const sheld = doc?.getElementById?.('sheld');
+  if (!sheld || typeof win?.getComputedStyle !== 'function') return false;
+  let cs = null;
+  try {
+    cs = win.getComputedStyle(sheld, '::before');
+  } catch {
+    return false;
+  }
+  if (!cs) return false;
+  const content = String(cs.content || '').trim();
+  if (!content || content === 'none' || content === 'normal') return false;
+  const display = String(cs.display || '').trim().toLowerCase();
+  if (!display || display === 'none') return false;
+  const pos = String(cs.position || 'static').trim().toLowerCase();
+  if (pos === 'fixed' || pos === 'absolute') return false;
+  const height = parseFloat(cs.height || '0');
+  return Number.isFinite(height) && height >= 16;
 }
 
 /**
@@ -513,9 +537,16 @@ export function createTopbar({
     }
   }
 
+  function syncSheldTopHeaderClass(doc, active) {
+    if (!doc?.body?.classList) return;
+    const hasHeader = Boolean(active && detectSheldTopHeader(doc, globalThis.window || globalThis));
+    doc.body.classList.toggle('stm-sheld-top-header', hasHeader);
+  }
+
   function syncNativeBarOffsetNow(doc) {
     if (!doc?.documentElement?.style) return;
     if (doc.body?.classList?.contains?.('stm-pure-reading')) return;
+    syncSheldTopHeaderClass(doc, true);
     const win = globalThis.window || globalThis;
     const holder = doc.getElementById?.('top-settings-holder');
     const topBar = doc.getElementById?.('top-bar');
@@ -1382,6 +1413,7 @@ export function createTopbar({
       syncNativeTopbarIconHighlights(doc, current);
       syncPersonaTakeoverChrome(doc, false);
       syncOpenDrawerGeometry(doc, false);
+      syncSheldTopHeaderClass(doc, false);
       if (lastHadOpenNativeDrawer) {
         lastHadOpenNativeDrawer = false;
         onNativeDrawerStateChange?.(false, []);
@@ -1406,6 +1438,7 @@ export function createTopbar({
     }
 
     clearNativeBarOffset(doc);
+    syncSheldTopHeaderClass(doc, true);
     rootEl.hidden = false;
     rootEl.dataset.mode = 'rp';
 
@@ -1515,7 +1548,13 @@ export function createTopbar({
     syncNativeTopbarIconHighlights(doc, { shellEnabled: false });
     syncPersonaTakeoverChrome(doc, false);
     syncOpenDrawerGeometry(doc, false);
-    doc?.body.classList.remove('stm-shell-active', 'stm-native-drawer-open', 'stm-native-topbar', 'stm-native-topbar-10');
+    doc?.body.classList.remove(
+      'stm-shell-active',
+      'stm-native-drawer-open',
+      'stm-native-topbar',
+      'stm-native-topbar-10',
+      'stm-sheld-top-header',
+    );
     rootEl?.remove();
     rootEl = null;
   }

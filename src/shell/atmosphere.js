@@ -6,14 +6,14 @@
  * 3. 动态高优先级覆盖表 (#stm-page-overrides) 驻留于 document.head 末尾，未调项零覆盖，已调项破除主题锁定即刻生效。
  */
 
-import { clarityToBlurPx, createBackdropCache } from '../core/backdrop-cache.js?v=0.9.83';
+import { clarityToBlurPx, createBackdropCache } from '../core/backdrop-cache.js?v=0.9.84';
 import {
   EM_ITALIC_MODES,
   TEXT_DECO_STYLES,
   hexLuminance,
   sanitizeHexColor,
-} from '../core/schema.js?v=0.9.83';
-import { getCurrentEntityMeta, resolveAssetHref } from './host-actions.js?v=0.9.83';
+} from '../core/schema.js?v=0.9.84';
+import { getCurrentEntityMeta, resolveAssetHref } from './host-actions.js?v=0.9.84';
 
 export const LOW_FREQ_OPTION_IDS = Object.freeze([
   'option_toggle_AN',
@@ -125,8 +125,6 @@ export function discoverOptionsMenuEntries(doc = globalThis.document) {
 }
 
 export const OPTIONS_MENU_PRIMARY_ORDER = Object.freeze([
-  { id: 'option_regenerate', label: '重新生成', group: 'gen' },
-  { id: 'option_continue', label: '续写', group: 'gen' },
   { id: 'yt-memory-menu', label: '记忆增强', group: 'chat' },
   { id: 'option_start_new_chat', label: '开启新对话', group: 'chat' },
   { id: 'option_new_bookmark', label: '保存', group: 'chat' },
@@ -134,6 +132,8 @@ export const OPTIONS_MENU_PRIMARY_ORDER = Object.freeze([
   { id: 'option_delete_mes', label: '批量删除', group: 'chat' },
   { id: 'option_back_to_main', label: '返回主分支', group: 'chat' },
   { id: 'option_close_chat', label: '退出', group: 'chat' },
+  { id: 'option_continue', label: '续写', group: 'gen' },
+  { id: 'option_regenerate', label: '重新生成', group: 'gen' },
 ]);
 
 export const BUILTIN_FONT_CDN_ORIGIN = 'https://fontsapi.zeoseven.com';
@@ -1405,7 +1405,17 @@ export function createAtmosphere({ getContext, store, isHomeCloaked, onOpenCatal
       }
     }
 
-    if (genNodes.length > 0 && chatNodes.length > 0) {
+    const hasItemsAboveGen =
+      chatNodes.length > 0 ||
+      (container.children ? [...container.children] : []).some(
+        n =>
+          n &&
+          !genNodes.includes(n) &&
+          n !== menuDividerEl &&
+          !n.classList?.contains?.('stm-options-hr-hidden'),
+      );
+
+    if (genNodes.length > 0 && hasItemsAboveGen) {
       if (!menuDividerEl) {
         menuDividerEl = doc.createElement('hr');
         menuDividerEl.className = 'stm-options-divider';
@@ -1415,18 +1425,17 @@ export function createAtmosphere({ getContext, store, isHomeCloaked, onOpenCatal
       menuDividerEl = null;
     }
 
-    const desiredHead = [
-      ...genNodes,
-      ...(menuDividerEl ? [menuDividerEl] : []),
-      ...chatNodes,
-    ];
-    const headSet = new Set(desiredHead);
-    const tailAnchor =
-      (container.children ? [...container.children] : []).find(n => !headSet.has(n)) || null;
+    // 1) 会话类主项置顶排齐（其余外露项与「更多原生工具」居中）
+    const chatSet = new Set(chatNodes);
+    const tailSet = new Set([...(menuDividerEl ? [menuDividerEl] : []), ...genNodes]);
+    const middleAnchor =
+      (container.children ? [...container.children] : []).find(
+        n => !chatSet.has(n) && !tailSet.has(n),
+      ) || null;
 
-    let nextRef = tailAnchor;
-    for (let i = desiredHead.length - 1; i >= 0; i -= 1) {
-      const target = desiredHead[i];
+    let nextRef = middleAnchor;
+    for (let i = chatNodes.length - 1; i >= 0; i -= 1) {
+      const target = chatNodes[i];
       if (!target) continue;
       if (typeof container.insertBefore === 'function') {
         container.insertBefore(target, nextRef);
@@ -1434,6 +1443,17 @@ export function createAtmosphere({ getContext, store, isHomeCloaked, onOpenCatal
         container.append(target);
       }
       nextRef = target;
+    }
+
+    // 2) 因左下角菜单向上弹出，将高频「续写 / 重新生成」稳稳锚定在最底端（离手指/鼠标最近）
+    const desiredTail = [...(menuDividerEl ? [menuDividerEl] : []), ...genNodes];
+    for (const target of desiredTail) {
+      if (!target) continue;
+      if (typeof container.appendChild === 'function') {
+        container.appendChild(target);
+      } else {
+        container.append(target);
+      }
     }
   }
 
@@ -1551,12 +1571,12 @@ export function createAtmosphere({ getContext, store, isHomeCloaked, onOpenCatal
       restoreOptionsMenuFold();
     }
 
-    // 3. 主操作区排序与人话命名优化（重新生成/续写置顶 -> 横线 -> 开启新对话/保存/存档管理/批量删除/退出）
+    // 3. 主操作区排序与人话命名优化（会话操作 -> 更多原生工具 -> 横线 -> 续写/重新生成置底贴近 ☰ 按钮）
     if (current.tidy?.optimizeOptionsMenu !== false) {
-      applyOptionsMenuOptimize(doc, container);
       if (menuExtraWrap?.parentNode === container && container.lastElementChild !== menuExtraWrap) {
         container.appendChild(menuExtraWrap);
       }
+      applyOptionsMenuOptimize(doc, container);
     } else {
       restoreOptionsMenuNamesAndOrder(doc);
     }

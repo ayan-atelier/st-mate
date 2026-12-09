@@ -307,6 +307,21 @@ html body.stm-shell-active:not(.movingUI):not(.waifuMode):not(.stm-home-cloak) #
   touch-action: manipulation;
 }
 
+/* 兼容《失物招领》等在 #sheld::before 绘制流式顶栏装饰头的美化主题：
+   非纯享态下由 #sheld 自身退让顶栏高度并免除 #chat 重复顶距，防止 #sheld::before / ::after 上移撞进顶部栏 */
+html body.stm-shell-active.stm-sheld-top-header:not(.movingUI):not(.waifuMode):not(.stm-home-cloak):not(.stm-pure-reading) #sheld,
+html body.stm-shell-active.stm-sheld-top-header:not(.movingUI):not(.waifuMode):not(.stm-home-cloak):not(.stm-pure-reading) #sheld#sheld {
+  top: var(--stm-active-top-offset) !important;
+  height: calc(100vh - var(--stm-active-top-offset)) !important;
+  height: calc(100dvh - var(--stm-active-top-offset)) !important;
+  max-height: calc(100dvh - var(--stm-active-top-offset)) !important;
+}
+
+html body.stm-shell-active.stm-sheld-top-header:not(.movingUI):not(.waifuMode):not(.stm-home-cloak):not(.stm-pure-reading) #chat,
+html body.stm-shell-active.stm-sheld-top-header:not(.movingUI):not(.waifuMode):not(.stm-home-cloak):not(.stm-pure-reading) #chat#chat:not(.jd-bookshelf-home) {
+  padding-top: 0 !important;
+}
+
 /* 零权重默认定位与安全区兜底：普通主题照常贴底居中；悬浮底栏美化自带的 bottom / margin-bottom / padding-bottom / left / right / width 均 100% 优先保留 */
 :where(html body.stm-shell-active:not(.movingUI):not(.waifuMode):not(.stm-home-cloak) #form_sheld) {
   padding-bottom: var(--stm-safe-bottom);
@@ -367,6 +382,17 @@ html body.stm-shell-active.stm-tap-pure-enabled:not(.movingUI):not(.waifuMode):n
     max-height: none !important;
     bottom: 0 !important;
     margin-bottom: 0 !important;
+  }
+
+  html body.stm-shell-active.stm-sheld-top-header:not(.waifuMode):not(.stm-home-cloak):not(.stm-pure-reading) #sheld#sheld {
+    top: var(--stm-active-top-offset) !important;
+    height: calc(100vh - var(--stm-active-top-offset)) !important;
+    height: calc(100dvh - var(--stm-active-top-offset)) !important;
+    max-height: calc(100dvh - var(--stm-active-top-offset)) !important;
+  }
+
+  html body.stm-shell-active.stm-sheld-top-header:not(.waifuMode):not(.stm-home-cloak):not(.stm-pure-reading) #chat#chat:not(.jd-bookshelf-home) {
+    padding-top: 0 !important;
   }
 
   html body.stm-shell-active.stm-tap-pure-enabled:not(.waifuMode):not(.stm-home-cloak) #sheld#sheld {
@@ -4388,6 +4414,35 @@ body.stm-shell-active.stm-pure-reading .stm-reader-dock {
   border: 0;
   opacity: 0;
   cursor: pointer;
+}
+
+.stm-hex-code-input {
+  width: 66px;
+  min-width: 62px;
+  height: 22px;
+  padding: 0 5px;
+  margin: 0;
+  border-radius: 6px;
+  border: 1px solid var(--stm-border);
+  background: rgba(128, 128, 128, 0.08);
+  color: var(--stm-ink);
+  font-size: 10.5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  text-transform: uppercase;
+  box-sizing: border-box;
+  outline: none;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.stm-hex-code-input::placeholder {
+  color: var(--stm-muted);
+  text-transform: none;
+  opacity: 0.78;
+}
+
+.stm-hex-code-input:focus {
+  border-color: var(--stm-accent);
+  background: var(--stm-card-bg, rgba(128, 128, 128, 0.14));
 }
 
 .stm-deco-list,
@@ -13131,13 +13186,26 @@ html[data-stm-ui-tone="light"] .stm-wi-switch-input:checked + .stm-wi-switch-tra
   border-radius: 8px;
   border: 1px solid var(--stm-border);
   background: var(--stm-card-bg);
-  cursor: pointer;
   overflow: hidden;
   transition: border-color 0.14s ease;
 }
 
-.stm-ui-theme-color-pill:hover {
+.stm-ui-theme-color-pill:hover,
+.stm-ui-theme-color-pill:focus-within {
   border-color: var(--stm-accent);
+}
+
+.stm-ui-theme-swatch-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  padding: 0;
+  flex-shrink: 0;
+  cursor: pointer;
 }
 
 .stm-ui-theme-swatch {
@@ -13146,11 +13214,13 @@ html[data-stm-ui-tone="light"] .stm-wi-switch-input:checked + .stm-wi-switch-tra
   border-radius: 50%;
   border: 1.5px solid color-mix(in srgb, var(--stm-ink) 28%, transparent);
   flex-shrink: 0;
+  pointer-events: none;
 }
 
 .stm-ui-theme-slot-meta {
   display: flex;
   flex-direction: column;
+  flex: 1 1 auto;
   min-width: 0;
   line-height: 1.25;
 }
@@ -13167,6 +13237,30 @@ html[data-stm-ui-tone="light"] .stm-wi-switch-input:checked + .stm-wi-switch-tra
   color: var(--stm-muted);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   white-space: nowrap;
+}
+
+.stm-ui-theme-hex-input {
+  width: 100%;
+  min-width: 0;
+  height: 17px;
+  padding: 0 3px;
+  margin: 1px 0 0 -3px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--stm-muted);
+  font-size: 10px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  text-transform: uppercase;
+  box-sizing: border-box;
+  outline: none;
+  cursor: text;
+}
+
+.stm-ui-theme-hex-input:focus {
+  color: var(--stm-ink);
+  border-color: color-mix(in srgb, var(--stm-accent) 65%, transparent);
+  background: rgba(128, 128, 128, 0.1);
 }
 
 .stm-ui-theme-color-input {

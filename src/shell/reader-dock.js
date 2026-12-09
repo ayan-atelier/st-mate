@@ -7,10 +7,15 @@
  * 4. 其它：字体切换 · 隐去头像 · 无框书页 · 右滑重Roll开关（直连酒馆底层 power_user.gestures）
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.83';
-import { svgMarkup } from '../core/icons.js?v=0.9.83';
-import { hexLuminance, sanitizeAssetUrl, sanitizeHexColor } from '../core/schema.js?v=0.9.83';
-import { warmBuiltinFontPreconnect } from './atmosphere.js?v=0.9.83';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.84';
+import { svgMarkup } from '../core/icons.js?v=0.9.84';
+import {
+  hexLuminance,
+  parseHexColorInput,
+  sanitizeAssetUrl,
+  sanitizeHexColor,
+} from '../core/schema.js?v=0.9.84';
+import { warmBuiltinFontPreconnect } from './atmosphere.js?v=0.9.84';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,
@@ -19,8 +24,8 @@ import {
   setSwipeGesturesEnabled,
   toastMessage,
   uploadBackgroundAsset,
-} from './host-actions.js?v=0.9.83';
-import { openImageCropDialog } from './image-cropper.js?v=0.9.83';
+} from './host-actions.js?v=0.9.84';
+import { openImageCropDialog } from './image-cropper.js?v=0.9.84';
 import {
   bindCurrentAppearanceToEntity,
   getAppearanceBindingForEntity,
@@ -28,7 +33,7 @@ import {
   reapplyBoundAppearanceForEntity,
   syncBoundVibeEditIfActive,
   unbindAppearanceForEntity,
-} from '../modules/theme-binding.js?v=0.9.83';
+} from '../modules/theme-binding.js?v=0.9.84';
 
 const FONT_OPTIONS = Object.freeze([
   { id: 'default', shortLabel: '默认', label: '跟随原美化' },
@@ -1304,6 +1309,64 @@ export function createReaderDock({
               p => p.hex.toLowerCase() === curCustomHex.toLowerCase(),
             ),
         );
+        const makeHexCodeInput = ({
+          currentHex,
+          vibeKey,
+          swatchWrap,
+          colorInput,
+          ariaLabel,
+          title,
+          dataKind,
+        }) => {
+          const hexInput = el('input', 'stm-hex-code-input');
+          hexInput.type = 'text';
+          hexInput.maxLength = 7;
+          hexInput.spellcheck = false;
+          hexInput.autocomplete = 'off';
+          hexInput.placeholder = '#色号';
+          hexInput.value = currentHex ? currentHex.toUpperCase() : '';
+          hexInput.title = title;
+          hexInput.dataset.hexKind = dataKind;
+          hexInput.setAttribute('aria-label', ariaLabel);
+
+          hexInput.addEventListener('input', () => {
+            const raw = String(hexInput.value || '').trim().replace(/^#+/, '');
+            if (/^[0-9a-f]{6}$/i.test(raw)) {
+              const parsed = `#${raw.toLowerCase()}`;
+              swatchWrap.classList.add('is-selected');
+              swatchWrap.style.setProperty('--stm-swatch', parsed);
+              colorInput.value = parsed;
+              scheduleLiveVibe({ [vibeKey]: parsed });
+            }
+          });
+          const commitTextHex = () => {
+            const rawStr = String(hexInput.value || '').trim();
+            if (!rawStr) {
+              if (currentHex) {
+                commitVibe({ [vibeKey]: '' });
+              }
+              return;
+            }
+            const parsed = parseHexColorInput(rawStr);
+            if (!parsed) {
+              hexInput.value = currentHex ? currentHex.toUpperCase() : '';
+              return;
+            }
+            hexInput.value = parsed.toUpperCase();
+            colorInput.value = parsed;
+            commitVibe({ [vibeKey]: parsed });
+          };
+          hexInput.addEventListener('change', commitTextHex);
+          hexInput.addEventListener('keydown', evt => {
+            if (evt.key === 'Enter') {
+              evt.preventDefault();
+              commitTextHex();
+              hexInput.blur?.();
+            }
+          });
+          return hexInput;
+        };
+
         const customWrap = el(
           'label',
           `stm-swatch-custom${isCustomNonPreset ? ' is-selected' : ''}`,
@@ -1317,20 +1380,31 @@ export function createReaderDock({
         customInput.type = 'color';
         customInput.value = curEffectiveHex;
         customInput.setAttribute('aria-label', `自由选择${activeSlot.label}颜色`);
+        const textHexInput = makeHexCodeInput({
+          currentHex: curCustomHex,
+          vibeKey: activeSlot.key,
+          swatchWrap: customWrap,
+          colorInput: customInput,
+          ariaLabel: `手动输入${activeSlot.label}色号`,
+          title: `直接输入或粘贴${activeSlot.label}十六进制色号（如 #E2CAA5；清空回车恢复默认）`,
+          dataKind: `text-${activeSlot.id}`,
+        });
         customInput.addEventListener('input', () => {
           const picked = sanitizeHexColor(customInput.value);
           if (!picked) return;
           customWrap.classList.add('is-selected');
           customWrap.style.setProperty('--stm-swatch', picked);
+          textHexInput.value = picked.toUpperCase();
           scheduleLiveVibe({ [activeSlot.key]: picked });
         });
         customInput.addEventListener('change', () => {
           const picked = sanitizeHexColor(customInput.value);
           if (!picked) return;
+          textHexInput.value = picked.toUpperCase();
           commitVibe({ [activeSlot.key]: picked });
         });
         customWrap.append(plusSpan, customInput);
-        swatchList.append(customWrap);
+        swatchList.append(customWrap, textHexInput);
         colorRow.append(swatchList);
         tray.append(colorRow);
 
@@ -1474,20 +1548,31 @@ export function createReaderDock({
             mInput.type = 'color';
             mInput.value = curMark || '#ffffff';
             mInput.setAttribute('aria-label', `自由选择${activeSlot.label}底纹颜色`);
+            const markHexInput = makeHexCodeInput({
+              currentHex: curMark,
+              vibeKey: activeSlot.markKey,
+              swatchWrap: customMarkWrap,
+              colorInput: mInput,
+              ariaLabel: `手动输入${activeSlot.label}底纹色号`,
+              title: `直接输入或粘贴${activeSlot.label}底纹色号（如 #F7DFE6；清空回车恢复同字色）`,
+              dataKind: `mark-${activeSlot.id}`,
+            });
             mInput.addEventListener('input', () => {
               const picked = sanitizeHexColor(mInput.value);
               if (!picked) return;
               customMarkWrap.classList.add('is-selected');
               customMarkWrap.style.setProperty('--stm-swatch', picked);
+              markHexInput.value = picked.toUpperCase();
               scheduleLiveVibe({ [activeSlot.markKey]: picked });
             });
             mInput.addEventListener('change', () => {
               const picked = sanitizeHexColor(mInput.value);
               if (!picked) return;
+              markHexInput.value = picked.toUpperCase();
               commitVibe({ [activeSlot.markKey]: picked });
             });
             customMarkWrap.append(mPlus, mInput);
-            markList.append(customMarkWrap);
+            markList.append(customMarkWrap, markHexInput);
 
             markRow.append(markList);
             tray.append(markRow);
@@ -1549,20 +1634,31 @@ export function createReaderDock({
             gInput.type = 'color';
             gInput.value = curGlowColor || curEffectiveHex || '#ffffff';
             gInput.setAttribute('aria-label', `自由选择${activeSlot.label}光晕颜色`);
+            const glowHexInput = makeHexCodeInput({
+              currentHex: curGlowColor,
+              vibeKey: activeSlot.glowColorKey,
+              swatchWrap: customGlowWrap,
+              colorInput: gInput,
+              ariaLabel: `手动输入${activeSlot.label}光晕色号`,
+              title: `直接输入或粘贴${activeSlot.label}光晕色号（如 #F7DFE6；清空回车恢复同字色）`,
+              dataKind: `glow-${activeSlot.id}`,
+            });
             gInput.addEventListener('input', () => {
               const picked = sanitizeHexColor(gInput.value);
               if (!picked) return;
               customGlowWrap.classList.add('is-selected');
               customGlowWrap.style.setProperty('--stm-swatch', picked);
+              glowHexInput.value = picked.toUpperCase();
               scheduleLiveVibe({ [activeSlot.glowColorKey]: picked });
             });
             gInput.addEventListener('change', () => {
               const picked = sanitizeHexColor(gInput.value);
               if (!picked) return;
+              glowHexInput.value = picked.toUpperCase();
               commitVibe({ [activeSlot.glowColorKey]: picked });
             });
             customGlowWrap.append(gPlus, gInput);
-            glowList.append(customGlowWrap);
+            glowList.append(customGlowWrap, glowHexInput);
 
             glowRow.append(glowList);
             tray.append(glowRow);

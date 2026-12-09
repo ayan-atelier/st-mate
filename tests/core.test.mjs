@@ -7261,17 +7261,17 @@ test('v0.8.1 suite polish: ☰ 三横菜单人话重排 + 角色档案多封面�
             : n.querySelector('span')?.textContent || n.className,
       ),
       [
-        '重新生成',
-        '续写',
-        '---',
         '开启新对话',
         '保存',
         '存档管理',
         '批量删除',
         '退出',
         'stm-options-more',
+        '---',
+        '续写',
+        '重新生成',
       ],
-      '三横菜单严格按「重新生成 -> 续写 -> 分割线 -> 开启新对话/保存/存档管理/批量删除/退出 -> 更多原生工具」排列',
+      '三横菜单严格按「会话主项 -> 更多原生工具 -> 分割线 -> 续写 -> 重新生成（置底贴近 ☰ 按钮）」排列',
     );
 
     // 关闭 optimizeOptionsMenu 开关后，100% 恢复原有机翻文案与节点顺序
@@ -23726,7 +23726,7 @@ test('v0.9.80: TT 聊天 DOM 虚拟化让位 + 全局世界书快捷 × 关闭 +
     globalThis.window = { document: doc, innerWidth: 400, innerHeight: 800 };
 
     try {
-      const { primeHostWorldInfoModule } = await import('../src/modules/char-world-backend.js?v=0.9.83');
+      const { primeHostWorldInfoModule } = await import('../src/modules/char-world-backend.js?v=0.9.84');
       const mockWiMod80 = {
         world_names: ['全球通用书', '角色主书A'],
         selected_world_info: ['全球通用书'],
@@ -24305,6 +24305,165 @@ test('v0.9.83: 排版与背景支持引号内文字加粗、发光与光晕调�
     assert.equal(store.get().vibe.quoteGlowColor, '');
 
     dock.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});
+
+test('v0.9.84: 全处手输 #RRGGBB 色号 + 《失物招领》#sheld::before 顶栏避让 + 续写/重生成置底 + 跳楼落顶与残缺</think>过滤', async () => {
+  const { createSettingsStore, parseHexColorInput } = await import('../src/core/schema.js');
+  const { createSettingsDialog } = await import('../src/shell/settings-dialog.js');
+  const { createReaderDock } = await import('../src/shell/reader-dock.js');
+  const { createTopbar, detectSheldTopHeader } = await import('../src/shell/topbar.js');
+  const { createReadingTools, extractFloorCatalogTitle } = await import('../src/shell/reading-tools.js');
+
+  // 1. 宽松十六进制色号解析
+  assert.equal(parseHexColorInput('E2CAA5'), '#e2caa5');
+  assert.equal(parseHexColorInput(' #F7DFE6 '), '#f7dfe6');
+  assert.equal(parseHexColorInput('abc'), '#aabbcc');
+  assert.equal(parseHexColorInput('#fff'), '#ffffff');
+  assert.equal(parseHexColorInput('not-hex'), '');
+
+  // 2. 设置中心面板自定义配色 + Aa 抽屉文字/底纹/光晕全部支持直接输入色号
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const harness = createMiniDomHarness();
+  const doc = harness.doc;
+  const sheld = doc.createElement('div');
+  sheld.id = 'sheld';
+  const chat = doc.createElement('div');
+  chat.id = 'chat';
+  sheld.append(chat);
+  doc.body.append(sheld);
+
+  let fakeBeforeStyle = { content: '""', display: 'block', position: 'static', height: '66px' };
+  const fakeWin = {
+    document: doc,
+    innerWidth: 420,
+    innerHeight: 820,
+    getComputedStyle(el, pseudo) {
+      if (el === sheld && pseudo === '::before') return fakeBeforeStyle;
+      if (el === chat && !pseudo) return { scrollPaddingTop: '66px', paddingTop: '66px' };
+      return { getPropertyValue: () => '' };
+    },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  globalThis.document = doc;
+  globalThis.window = fakeWin;
+
+  try {
+    const ctx = { extensionSettings: {}, powerUserSettings: {} };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.update({ uiTheme: { mode: 'custom', surfaceColor: '#1b1d23' } });
+
+    const dlg = createSettingsDialog({
+      getContext: () => ctx,
+      store,
+    });
+    dlg.open('native');
+    const surfaceHexInput = [...doc.querySelectorAll('.stm-ui-theme-hex-input')].find(
+      el => el.dataset?.uiThemeHex === 'surfaceColor',
+    );
+    assert.ok(surfaceHexInput, '面板自定义配色应渲染可直接输入的色号文本框');
+    surfaceHexInput.value = '2a3b40';
+    surfaceHexInput.dispatchEvent({ type: 'change' });
+    assert.equal(store.get().uiTheme.surfaceColor, '#2a3b40', '输入不带 # 的 6 位色号应自动归一化并持久化');
+    dlg.destroy();
+
+    const rDock = createReaderDock({ getContext: () => ctx, store });
+    rDock.open();
+    const rEl = doc.getElementById('stm-reader-dock');
+    const quoteTrig = [...rEl.querySelectorAll('.stm-color-trigger')].find(
+      b => b.querySelector('.stm-color-label')?.textContent === '对话',
+    );
+    quoteTrig.click();
+    const quoteHex = [...rEl.querySelectorAll('.stm-hex-code-input')].find(
+      el => el.dataset?.hexKind === 'text-quote',
+    );
+    assert.ok(quoteHex, 'Aa 对话色盘应提供手动色号输入框');
+    quoteHex.value = 'e2caa5';
+    quoteHex.dispatchEvent({ type: 'change' });
+    assert.equal(store.get().vibe.quoteColor, '#e2caa5', 'Aa 对话手输色号应写入 vibe.quoteColor');
+
+    rEl.querySelector('.stm-quote-glow-btn').click();
+    const glowHex = [...rEl.querySelectorAll('.stm-hex-code-input')].find(
+      el => el.dataset?.hexKind === 'glow-quote',
+    );
+    assert.ok(glowHex, '开启发光后光晕色盘应提供手动色号输入框');
+    glowHex.value = '#f5a';
+    glowHex.dispatchEvent({ type: 'change' });
+    assert.equal(store.get().vibe.quoteGlowColor, '#ff55aa', '光晕手输 3 位缩写色号应自动展开为 6 位');
+    rDock.destroy();
+
+    // 3. 《失物招领》#sheld::before 流式头部检测与清理
+    assert.equal(detectSheldTopHeader(doc, fakeWin), true, '66px 流式 #sheld::before 应被准确识别');
+    const topbar = createTopbar({
+      getContext: () => ctx,
+      store,
+      onToggleReader() {},
+      onOpenSettings() {},
+      onOpenPreset() {},
+      onOpenApi() {},
+      onOpenCharWorld() {},
+      onBackHome() {},
+    });
+    topbar.refresh();
+    assert.equal(
+      doc.body.classList.contains('stm-sheld-top-header'),
+      true,
+      '命中 #sheld::before 流式头部时应挂上 stm-sheld-top-header 类',
+    );
+    fakeBeforeStyle = { content: 'none', display: 'block', position: 'static', height: '0px' };
+    assert.equal(detectSheldTopHeader(doc, fakeWin), false, '普通主题 content:none 不得误触发');
+    fakeBeforeStyle = { content: '""', display: 'block', position: 'fixed', height: '66px' };
+    assert.equal(detectSheldTopHeader(doc, fakeWin), false, 'fixed 装饰层不得误触发');
+    topbar.destroy();
+    assert.equal(doc.body.classList.contains('stm-sheld-top-header'), false, '销毁顶栏时应清理类名');
+
+    // 4. 楼层目录过滤预填导致的残缺 </think> 与 <cot>/<status> 标签，且跳楼精准扣除顶栏高度
+    const extractedOrphan = extractFloorCatalogTitle(
+      '第一重：审理人格 · 玩家行为核查\n第二重：状态推演\n</think>\n<status>时间：雨夜</status>\n雨点敲在窗棂上，他推开了门。',
+      { isUser: false, name: '角色' },
+    );
+    assert.equal(
+      extractedOrphan.title,
+      '雨点敲在窗棂上，他推开了门。',
+      '仅有闭合 </think> 与 <status> 块时应剥离思考与状态栏，直接提取正文首句',
+    );
+
+    const extractedCot = extractFloorCatalogTitle(
+      '<cot>内部规划</cot>\n<analysis>剧情核对</analysis>\n风从走廊尽头吹过来。',
+      { isUser: false, name: '角色' },
+    );
+    assert.equal(extractedCot.title, '风从走廊尽头吹过来。');
+
+    // 模拟 TT ChatSurface 虚拟容器包裹 .mes，验证跳楼能找到嵌套 .mes 并扣除 66px 顶栏高度
+    const wrap = doc.createElement('div');
+    wrap.className = 'tt-virtual-wrap';
+    const mesEl = doc.createElement('div');
+    mesEl.className = 'mes';
+    mesEl.setAttribute('mesid', '42');
+    mesEl.getBoundingClientRect = () => ({ top: 520, height: 180 });
+    chat.getBoundingClientRect = () => ({ top: 0, height: 800 });
+    chat.scrollTop = 300;
+    let jumpedToTop = -1;
+    chat.scrollTo = opts => {
+      jumpedToTop = opts.top;
+      chat.scrollTop = opts.top;
+    };
+    wrap.append(mesEl);
+    chat.append(wrap);
+
+    const tools = createReadingTools({
+      getContext: () => ({ chat: [] }),
+      root: fakeWin,
+    });
+    const okJump = await tools.jumpToFloor(42);
+    assert.equal(okJump, true, '即使 .mes 被 TT 虚拟容器包裹也能成功定位跳楼');
+    assert.equal(jumpedToTop, 300 + 520 - 66, '跳楼位置应精准扣掉顶栏留白使楼层顶紧贴顶栏下方');
+    tools.destroy();
   } finally {
     globalThis.document = prevDoc;
     globalThis.window = prevWin;

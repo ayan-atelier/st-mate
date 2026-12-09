@@ -5,8 +5,8 @@
  * 2. 自动滚动从顶栏「Aa → 其它」一键触发，仅在运行时于屏幕右下角浮出单颗极简半透明药丸（暂停/调速/关闭），触屏/滚轮/切后台/到底自动暂停，绝不抢手。
  */
 
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.83';
-import { closeAllNativeDrawers, toastMessage } from './host-actions.js?v=0.9.83';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.84';
+import { closeAllNativeDrawers, toastMessage } from './host-actions.js?v=0.9.84';
 
 export const AUTOSCROLL_SPEEDS = Object.freeze([
   { id: 'slow', label: '慢', pxPerSec: 28 },
@@ -32,12 +32,32 @@ function stripNonNarrativeBlocks(rawText) {
   let s = String(rawText ?? '');
   if (!s) return '';
   s = s
+    .replace(/<!--[\s\S]*?-->/g, '\n')
     .replace(/<think\b[^>]*>[\s\S]*?<\/think>/gi, '\n')
     .replace(/<thinking\b[^>]*>[\s\S]*?<\/thinking>/gi, '\n')
     .replace(/<thought\b[^>]*>[\s\S]*?<\/thought>/gi, '\n')
+    .replace(/<reasoning\b[^>]*>[\s\S]*?<\/reasoning>/gi, '\n')
+    .replace(/<cot\b[^>]*>[\s\S]*?<\/cot>/gi, '\n')
+    .replace(/<analysis\b[^>]*>[\s\S]*?<\/analysis>/gi, '\n')
+    .replace(/<reflection\b[^>]*>[\s\S]*?<\/reflection>/gi, '\n')
+    .replace(/<scratchpad\b[^>]*>[\s\S]*?<\/scratchpad>/gi, '\n')
+    .replace(/<status(?:bar)?\b[^>]*>[\s\S]*?<\/status(?:bar)?>/gi, '\n')
+    .replace(/<meta\b[^>]*>[\s\S]*?<\/meta>/gi, '\n')
     .replace(/<details\b[^>]*>[\s\S]*?<\/details>/gi, '\n')
+    .replace(/<summary\b[^>]*>[\s\S]*?<\/summary>/gi, '\n')
     .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '\n')
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '\n')
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '\n');
+
+  // 兼容预填 <think> 导致原始文本开头缺少起始标签、仅有闭合 </think> 的预设输出
+  const orphanCloseMatch = s.match(/<\/(?:think|thinking|thought|reasoning|cot)\s*>/i);
+  if (orphanCloseMatch && typeof orphanCloseMatch.index === 'number') {
+    const afterClose = s.slice(orphanCloseMatch.index + orphanCloseMatch[0].length);
+    if (afterClose.trim().length > 0) {
+      s = afterClose;
+    }
+  }
+
+  s = s
     .replace(/```[\s\S]*?```/g, '\n')
     .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
@@ -297,16 +317,79 @@ export function createReadingTools({
     persistBookmarks(ctx, map);
   }
 
+  function computeFloorScrollTop(chatEl, targetEl) {
+    const win = root?.window || root || globalThis;
+    let padTop = 12;
+    if (typeof win?.getComputedStyle === 'function') {
+      try {
+        const cs = win.getComputedStyle(chatEl);
+        const spt = parseFloat(cs?.scrollPaddingTop || '0');
+        const pt = parseFloat(cs?.paddingTop || '0');
+        if (Number.isFinite(spt) && spt > 0) padTop = spt;
+        else if (Number.isFinite(pt) && pt > 0) padTop = pt;
+      } catch {
+        // 忽略计算样式异常，沿用默认 12px 留白
+      }
+    }
+    const rawTop = Number(targetEl.offsetTop);
+    if (
+      typeof targetEl.getBoundingClientRect === 'function' &&
+      typeof chatEl.getBoundingClientRect === 'function'
+    ) {
+      const tRect = targetEl.getBoundingClientRect();
+      const cRect = chatEl.getBoundingClientRect();
+      const curScrollTop = Number(chatEl.scrollTop || 0);
+      const hasValidRect =
+        Number.isFinite(tRect?.top) &&
+        Number.isFinite(cRect?.top) &&
+        (tRect.top !== cRect.top || curScrollTop > 0 || !(Number.isFinite(rawTop) && rawTop > 0));
+      if (hasValidRect) {
+        return Math.max(0, Math.round(curScrollTop + (tRect.top - cRect.top) - padTop));
+      }
+    }
+    return Number.isFinite(rawTop) ? Math.max(0, Math.round(rawTop - padTop)) : 0;
+  }
+
+  let settleJumpTimer = 0;
+
+  function clearJumpSettleTimer() {
+    if (settleJumpTimer) {
+      clearTimeout(settleJumpTimer);
+      settleJumpTimer = 0;
+    }
+  }
+
   function scrollChatToFloorNode(doc, targetEl) {
     const chatEl = doc?.getElementById?.('chat');
     if (!chatEl || !targetEl) return;
-    const rawTop = Number(targetEl.offsetTop);
-    const top = Number.isFinite(rawTop) ? Math.max(0, rawTop - 12) : 0;
+    clearJumpSettleTimer();
+
+    const top = computeFloorScrollTop(chatEl, targetEl);
     if (typeof chatEl.scrollTo === 'function') {
       chatEl.scrollTo({ top, behavior: 'smooth' });
     } else {
       chatEl.scrollTop = top;
       targetEl.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+    }
+
+    // 兜底重排二次校准：展开远古楼层或图片/content-visibility 解冻后若楼层顶偏离 >24px，自动轻柔落回楼顶
+    if (
+      typeof targetEl.getBoundingClientRect === 'function' &&
+      typeof chatEl.getBoundingClientRect === 'function'
+    ) {
+      settleJumpTimer = setTimeout(() => {
+        settleJumpTimer = 0;
+        if (!targetEl.isConnected || !chatEl.isConnected) return;
+        const correctedTop = computeFloorScrollTop(chatEl, targetEl);
+        const currentScrollTop = Number(chatEl.scrollTop || 0);
+        if (Math.abs(correctedTop - currentScrollTop) > 24) {
+          if (typeof chatEl.scrollTo === 'function') {
+            chatEl.scrollTo({ top: correctedTop, behavior: 'auto' });
+          } else {
+            chatEl.scrollTop = correctedTop;
+          }
+        }
+      }, 280);
     }
 
     if (flashTimer) {
@@ -330,9 +413,18 @@ export function createReadingTools({
     }
     if (!targetEl) {
       const chatEl = doc.getElementById?.('chat');
-      const kids = chatEl?.children ? [...chatEl.children] : [];
+      const numId = Number(mesId);
+      const mesList =
+        typeof chatEl?.querySelectorAll === 'function'
+          ? [...chatEl.querySelectorAll('.mes')]
+          : chatEl?.children
+            ? [...chatEl.children]
+            : [];
       targetEl =
-        kids.find(n => n?.classList?.contains?.('mes') && Number(n?.getAttribute?.('mesid')) === Number(mesId)) ||
+        chatEl?.querySelector?.(`.mes[mesid="${numId}"]`) ||
+        mesList.find(
+          n => n?.classList?.contains?.('mes') && Number(n?.getAttribute?.('mesid')) === numId,
+        ) ||
         null;
     }
     if (!targetEl) {
@@ -1034,6 +1126,7 @@ export function createReadingTools({
   }
 
   function handleChatChanged() {
+    clearJumpSettleTimer();
     catalogQuery = '';
     editingBookmarkMesId = -1;
     editingBookmarkDraft = '';
@@ -1044,6 +1137,7 @@ export function createReadingTools({
   }
 
   function destroy() {
+    clearJumpSettleTimer();
     if (flashTimer) {
       clearTimeout(flashTimer);
       flashTimer = 0;

@@ -323,6 +323,16 @@ export function sanitizeHexColor(rawColor) {
   return '';
 }
 
+/**
+ * 宽松解析用户手动输入/粘贴的十六进制色号（支持 #RRGGBB、RRGGBB、#RGB、RGB）。
+ */
+export function parseHexColorInput(rawColor) {
+  if (typeof rawColor !== 'string') return '';
+  const clean = rawColor.trim().replace(/^#+/, '');
+  if (!clean) return '';
+  return sanitizeHexColor(`#${clean}`);
+}
+
 export function hexLuminance(rawColor) {
   const safe = sanitizeHexColor(rawColor);
   if (!safe) return -1;
