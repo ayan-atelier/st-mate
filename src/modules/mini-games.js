@@ -1531,7 +1531,7 @@ function createSheepGame({ doc, container }) {
 }
 
 /* ============================================================================
- * 4. 五子棋（11×11 紧凑人机对弈 · 轻松/进阶双难度启发式 AI）
+ * 4. 五子棋（无限可拖拽棋盘 · 自选执黑先手/执白后手 · 轻松/进阶双难度启发式 AI）
  * ============================================================================ */
 
 export const GOMOKU_SIZE = 11;
@@ -1542,7 +1542,44 @@ const GOMOKU_DIRS = [
   [1, -1],
 ];
 
+export function gomokuKey(r, c) {
+  return `${r},${c}`;
+}
+
+export function parseGomokuKey(key) {
+  const [r, c] = String(key || '').split(',').map(Number);
+  return [Number.isFinite(r) ? r : 0, Number.isFinite(c) ? c : 0];
+}
+
+export function checkInfiniteGomokuWinner(stones, lastR, lastC) {
+  const stone = stones?.get?.(gomokuKey(lastR, lastC));
+  if (!stone) return null;
+
+  for (const [dr, dc] of GOMOKU_DIRS) {
+    const line = [[lastR, lastC]];
+    for (let step = 1; step < 5; step += 1) {
+      const r = lastR + dr * step;
+      const c = lastC + dc * step;
+      if (stones.get(gomokuKey(r, c)) !== stone) break;
+      line.push([r, c]);
+    }
+    for (let step = 1; step < 5; step += 1) {
+      const r = lastR - dr * step;
+      const c = lastC - dc * step;
+      if (stones.get(gomokuKey(r, c)) !== stone) break;
+      line.unshift([r, c]);
+    }
+    if (line.length >= 5) {
+      return { winner: stone, line };
+    }
+  }
+  return null;
+}
+
 export function checkGomokuWinner(board, lastR, lastC) {
+  if (board instanceof Map) {
+    return checkInfiniteGomokuWinner(board, lastR, lastC);
+  }
   const stone = board[lastR]?.[lastC];
   if (!stone) return null;
   const n = board.length;
@@ -1608,6 +1645,41 @@ function scoreAxisForStone(board, r, c, dr, dc, stone) {
   return openEnds === 2 ? 35 : 8;
 }
 
+function scoreInfiniteAxisForStone(stones, r, c, dr, dc, stone) {
+  let count = 1;
+  let openEnds = 0;
+
+  let i = 1;
+  while (i <= 5) {
+    const val = stones.get(gomokuKey(r + dr * i, c + dc * i)) || 0;
+    if (val === stone) {
+      count += 1;
+      i += 1;
+    } else {
+      if (val === 0) openEnds += 1;
+      break;
+    }
+  }
+
+  let j = 1;
+  while (j <= 5) {
+    const val = stones.get(gomokuKey(r - dr * j, c - dc * j)) || 0;
+    if (val === stone) {
+      count += 1;
+      j += 1;
+    } else {
+      if (val === 0) openEnds += 1;
+      break;
+    }
+  }
+
+  if (count >= 5) return 1000000;
+  if (count === 4) return openEnds === 2 ? 120000 : openEnds === 1 ? 15000 : 0;
+  if (count === 3) return openEnds === 2 ? 11000 : openEnds === 1 ? 1200 : 0;
+  if (count === 2) return openEnds === 2 ? 750 : openEnds === 1 ? 140 : 0;
+  return openEnds === 2 ? 35 : 8;
+}
+
 function evaluateGomokuCell(board, r, c, aiStone = 2, playerStone = 1) {
   let atk = 0;
   let def = 0;
@@ -1630,6 +1702,28 @@ function evaluateGomokuCell(board, r, c, aiStone = 2, playerStone = 1) {
   const center = (board.length - 1) / 2;
   const centerBonus = Math.max(0, 12 - (Math.abs(r - center) + Math.abs(c - center)) * 1.5);
   return atk * 1.08 + def * 0.96 + centerBonus;
+}
+
+function evaluateInfiniteGomokuCell(stones, r, c, aiStone, playerStone, centroidR, centroidC) {
+  let atk = 0;
+  let def = 0;
+  let atkThreats = 0;
+  let defThreats = 0;
+
+  for (const [dr, dc] of GOMOKU_DIRS) {
+    const a = scoreInfiniteAxisForStone(stones, r, c, dr, dc, aiStone);
+    const d = scoreInfiniteAxisForStone(stones, r, c, dr, dc, playerStone);
+    atk += a;
+    def += d;
+    if (a >= 11000) atkThreats += 1;
+    if (d >= 11000) defThreats += 1;
+  }
+
+  if (atkThreats >= 2) atk += 45000;
+  if (defThreats >= 2) def += 38000;
+
+  const clusterBonus = Math.max(0, 12 - (Math.abs(r - centroidR) + Math.abs(c - centroidC)) * 1.2);
+  return atk * 1.08 + def * 0.96 + clusterBonus;
 }
 
 function listGomokuCandidates(board) {
@@ -1663,13 +1757,120 @@ function listGomokuCandidates(board) {
   return cands;
 }
 
-export function pickGomokuAiMove(board, difficulty = 'normal', rng = Math.random) {
+function listInfiniteGomokuCandidates(stones) {
+  if (!stones || stones.size === 0) {
+    return { cands: [[0, 0]], centroidR: 0, centroidC: 0 };
+  }
+  const seen = new Set();
+  const cands = [];
+  let sumR = 0;
+  let sumC = 0;
+  for (const key of stones.keys()) {
+    const [r, c] = parseGomokuKey(key);
+    sumR += r;
+    sumC += c;
+    for (let dr = -2; dr <= 2; dr += 1) {
+      for (let dc = -2; dc <= 2; dc += 1) {
+        if (dr === 0 && dc === 0) continue;
+        const nr = r + dr;
+        const nc = c + dc;
+        const nk = gomokuKey(nr, nc);
+        if (stones.has(nk) || seen.has(nk)) continue;
+        seen.add(nk);
+        cands.push([nr, nc]);
+      }
+    }
+  }
+  return {
+    cands,
+    centroidR: sumR / stones.size,
+    centroidC: sumC / stones.size,
+  };
+}
+
+export function pickInfiniteGomokuAiMove(
+  stones,
+  aiStone = 2,
+  difficulty = 'normal',
+  rng = Math.random,
+) {
+  const playerStone = aiStone === 1 ? 2 : 1;
+  const { cands, centroidR, centroidC } = listInfiniteGomokuCandidates(stones);
+  if (!cands.length) return [0, 0];
+  if (stones.size === 0) return [0, 0];
+
+  // 1. 绝杀优先（己方成五）
+  for (const [r, c] of cands) {
+    const k = gomokuKey(r, c);
+    stones.set(k, aiStone);
+    const win = checkInfiniteGomokuWinner(stones, r, c);
+    stones.delete(k);
+    if (win) return [r, c];
+  }
+
+  // 2. 必防对手成五
+  for (const [r, c] of cands) {
+    const k = gomokuKey(r, c);
+    stones.set(k, playerStone);
+    const oppWin = checkInfiniteGomokuWinner(stones, r, c);
+    stones.delete(k);
+    if (oppWin) return [r, c];
+  }
+
+  const scored = cands.map(([r, c]) => ({
+    r,
+    c,
+    score: evaluateInfiniteGomokuCell(stones, r, c, aiStone, playerStone, centroidR, centroidC),
+  }));
+  scored.sort((a, b) => b.score - a.score);
+
+  if (difficulty === 'easy') {
+    const pool = scored.slice(0, Math.min(4, scored.length));
+    if (pool[0].score >= 80000) return [pool[0].r, pool[0].c];
+    const pick = pool[Math.floor(rng() * pool.length)];
+    return [pick.r, pick.c];
+  }
+
+  // 进阶模式：对前 8 个候选做一步对手反击预判
+  const top = scored.slice(0, Math.min(8, scored.length));
+  let bestMove = top[0];
+  let bestVal = -Infinity;
+
+  for (const cand of top) {
+    const ck = gomokuKey(cand.r, cand.c);
+    stones.set(ck, aiStone);
+    let maxOppReply = 0;
+    const { cands: replyCands } = listInfiniteGomokuCandidates(stones);
+    for (const [rr, cc] of replyCands) {
+      let oppAtk = 0;
+      for (const [dr, dc] of GOMOKU_DIRS) {
+        oppAtk += scoreInfiniteAxisForStone(stones, rr, cc, dr, dc, playerStone);
+      }
+      if (oppAtk > maxOppReply) maxOppReply = oppAtk;
+    }
+    stones.delete(ck);
+
+    const total = cand.score - maxOppReply * 0.42 + (rng() - 0.5) * 6;
+    if (total > bestVal) {
+      bestVal = total;
+      bestMove = cand;
+    }
+  }
+
+  return [bestMove.r, bestMove.c];
+}
+
+export function pickGomokuAiMove(board, difficulty = 'normal', rng = Math.random, aiStone = 2) {
+  if (board instanceof Map) {
+    return pickInfiniteGomokuAiMove(board, aiStone, difficulty, rng);
+  }
+  const playerStone = aiStone === 1 ? 2 : 1;
   const cands = listGomokuCandidates(board);
   if (!cands.length) return null;
 
-  // 1. 绝杀优先（白棋成五）
+  // 1. 绝杀优先
   for (const [r, c] of cands) {
-    board[r][c] = 2;
+    board[r][c] = aiStone;
     const win = checkGomokuWinner(board, r, c);
     board[r][c] = 0;
     if (win) return [r, c];
@@ -1677,7 +1878,7 @@ export function pickGomokuAiMove(board, difficulty = 'normal', rng = Math.random
 
   // 2. 必防对手成五
   for (const [r, c] of cands) {
-    board[r][c] = 1;
+    board[r][c] = playerStone;
     const oppWin = checkGomokuWinner(board, r, c);
     board[r][c] = 0;
     if (oppWin) return [r, c];
@@ -1686,7 +1887,7 @@ export function pickGomokuAiMove(board, difficulty = 'normal', rng = Math.random
   const scored = cands.map(([r, c]) => ({
     r,
     c,
-    score: evaluateGomokuCell(board, r, c, 2, 1),
+    score: evaluateGomokuCell(board, r, c, aiStone, playerStone),
   }));
   scored.sort((a, b) => b.score - a.score);
 
@@ -1704,13 +1905,13 @@ export function pickGomokuAiMove(board, difficulty = 'normal', rng = Math.random
   let bestVal = -Infinity;
 
   for (const cand of top) {
-    board[cand.r][cand.c] = 2;
+    board[cand.r][cand.c] = aiStone;
     let maxOppReply = 0;
     const replyCands = listGomokuCandidates(board);
     for (const [rr, cc] of replyCands) {
       let oppAtk = 0;
       for (const [dr, dc] of GOMOKU_DIRS) {
-        oppAtk += scoreAxisForStone(board, rr, cc, dr, dc, 1);
+        oppAtk += scoreAxisForStone(board, rr, cc, dr, dc, playerStone);
       }
       if (oppAtk > maxOppReply) maxOppReply = oppAtk;
     }
@@ -1726,8 +1927,41 @@ export function pickGomokuAiMove(board, difficulty = 'normal', rng = Math.random
   return [bestMove.r, bestMove.c];
 }
 
-function createEmptyGomokuBoard() {
-  return Array.from({ length: GOMOKU_SIZE }, () => new Array(GOMOKU_SIZE).fill(0));
+function hydrateGomokuMoves(saved) {
+  if (!saved || typeof saved !== 'object') return [];
+  const rawMoves = Array.isArray(saved.moves) ? saved.moves : [];
+  if (saved.version === 2) {
+    const clean = [];
+    const seen = new Set();
+    for (const m of rawMoves) {
+      if (!Array.isArray(m) || m.length < 3) continue;
+      const r = Math.round(Number(m[0]));
+      const c = Math.round(Number(m[1]));
+      const s = m[2] === 1 || m[2] === 2 ? m[2] : 0;
+      if (!Number.isFinite(r) || !Number.isFinite(c) || !s) continue;
+      const k = gomokuKey(r, c);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      clean.push([r, c, s]);
+    }
+    return clean;
+  }
+  // 兼容旧版 11×11 存档：将旧中心 (5, 5) 平移到新无限棋盘天元 (0, 0)
+  const offset = Math.floor(GOMOKU_SIZE / 2);
+  const migrated = [];
+  const seen = new Set();
+  for (const m of rawMoves) {
+    if (!Array.isArray(m) || m.length < 3) continue;
+    const r = Math.round(Number(m[0])) - offset;
+    const c = Math.round(Number(m[1])) - offset;
+    const s = m[2] === 1 || m[2] === 2 ? m[2] : 0;
+    if (!Number.isFinite(r) || !Number.isFinite(c) || !s) continue;
+    const k = gomokuKey(r, c);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    migrated.push([r, c, s]);
+  }
+  return migrated;
 }
 
 function createGomokuGame({ doc, container }) {
@@ -1735,27 +1969,51 @@ function createGomokuGame({ doc, container }) {
   let wins = Math.max(0, Number(saved?.wins) || 0);
   let losses = Math.max(0, Number(saved?.losses) || 0);
   let difficulty = saved?.difficulty === 'easy' ? 'easy' : 'normal';
-  let board =
-    Array.isArray(saved?.board) &&
-    saved.board.length === GOMOKU_SIZE &&
-    saved.board.every(row => Array.isArray(row) && row.length === GOMOKU_SIZE)
-      ? saved.board.map(row => row.map(v => (v === 1 || v === 2 ? v : 0)))
-      : createEmptyGomokuBoard();
-  let moves = Array.isArray(saved?.moves) ? saved.moves.slice(-121) : [];
-  let winLine = Array.isArray(saved?.winLine) ? saved.winLine : null;
-  let winner = saved?.winner === 1 || saved?.winner === 2 || saved?.winner === 'draw' ? saved.winner : 0;
+  let playerStone = saved?.playerStone === 2 ? 2 : 1; // 1 = 黑棋先手，2 = 白棋后手
+  const getAiStone = () => (playerStone === 1 ? 2 : 1);
+
+  let moves = hydrateGomokuMoves(saved);
+  const stones = new Map();
+  for (const [r, c, s] of moves) {
+    stones.set(gomokuKey(r, c), s);
+  }
+  let winLine =
+    saved?.version === 2 && Array.isArray(saved?.winLine)
+      ? saved.winLine
+      : null;
+  let winner = saved?.winner === 1 || saved?.winner === 2 ? saved.winner : 0;
+  if (winner && !winLine && moves.length > 0) {
+    const last = moves[moves.length - 1];
+    const check = checkInfiniteGomokuWinner(stones, last[0], last[1]);
+    winLine = check?.line || null;
+  }
+  // 若玩家上次执白但旧档为空局，自动补上电脑黑棋首手天元 (0, 0)
+  if (playerStone === 2 && moves.length === 0 && !winner) {
+    stones.set(gomokuKey(0, 0), 1);
+    moves.push([0, 0, 1]);
+  }
+
+  let viewX = Number.isFinite(Number(saved?.viewX)) ? Number(saved.viewX) : 0;
+  let viewY = Number.isFinite(Number(saved?.viewY)) ? Number(saved.viewY) : 0;
+  let cellPx = Math.max(18, Math.min(32, Math.round(Number(saved?.cellPx) || 24)));
   let aiThinking = false;
   let aiTimer = 0;
+  let panState = null;
+  let panRaf = 0;
 
   function persist() {
     writeStore(STORAGE_GOMOKU, {
+      version: 2,
       wins,
       losses,
       difficulty,
-      board,
+      playerStone,
       moves,
       winLine,
       winner,
+      viewX: Number(viewX.toFixed(3)),
+      viewY: Number(viewY.toFixed(3)),
+      cellPx,
     });
   }
 
@@ -1763,7 +2021,7 @@ function createGomokuGame({ doc, container }) {
   wrap.className = 'stm-g-pane stm-ggomoku-pane';
 
   const bar = doc.createElement('div');
-  bar.className = 'stm-g-bar';
+  bar.className = 'stm-g-bar stm-gg-bar';
   const stats = doc.createElement('div');
   stats.className = 'stm-g-stats';
   const statusEl = doc.createElement('span');
@@ -1773,10 +2031,18 @@ function createGomokuGame({ doc, container }) {
   stats.append(statusEl, recordEl);
 
   const actions = doc.createElement('div');
-  actions.className = 'stm-g-actions';
+  actions.className = 'stm-g-actions stm-gg-actions';
+  const sideBtn = doc.createElement('button');
+  sideBtn.type = 'button';
+  sideBtn.className = 'stm-g-btn stm-gg-side-btn';
   const diffBtn = doc.createElement('button');
   diffBtn.type = 'button';
   diffBtn.className = 'stm-g-btn';
+  const centerBtn = doc.createElement('button');
+  centerBtn.type = 'button';
+  centerBtn.className = 'stm-g-btn stm-gg-center-btn';
+  centerBtn.textContent = '回中';
+  centerBtn.title = '镜头回到最新一子或天元';
   const undoBtn = doc.createElement('button');
   undoBtn.type = 'button';
   undoBtn.className = 'stm-g-btn';
@@ -1785,16 +2051,15 @@ function createGomokuGame({ doc, container }) {
   resetBtn.type = 'button';
   resetBtn.className = 'stm-g-btn';
   resetBtn.textContent = '新局';
-  actions.append(diffBtn, undoBtn, resetBtn);
+  actions.append(sideBtn, diffBtn, centerBtn, undoBtn, resetBtn);
   bar.append(stats, actions);
 
   const stage = doc.createElement('div');
   stage.className = 'stm-ggomoku-stage';
 
   const svgNS = 'http://www.w3.org/2000/svg';
-  const BOARD_PX = 264;
-  const PAD = 14;
-  const STEP = (BOARD_PX - PAD * 2) / (GOMOKU_SIZE - 1);
+  const BOARD_PX = 272;
+  const HALF_PX = BOARD_PX / 2;
 
   const svg = doc.createElementNS
     ? doc.createElementNS(svgNS, 'svg')
@@ -1807,7 +2072,6 @@ function createGomokuGame({ doc, container }) {
 
   const hint = doc.createElement('div');
   hint.className = 'stm-g-hint';
-  hint.textContent = '你执黑先手 · 11×11 轻快棋盘，点交叉点落子';
 
   wrap.append(bar, stage, hint);
   container.append(wrap);
@@ -1820,98 +2084,142 @@ function createGomokuGame({ doc, container }) {
     aiThinking = false;
   }
 
-  function render() {
-    if (winner === 1) statusEl.textContent = '黑棋胜！';
-    else if (winner === 2) statusEl.textContent = '白棋胜';
-    else if (winner === 'draw') statusEl.textContent = '平局';
-    else if (aiThinking) statusEl.textContent = '电脑落子中…';
-    else statusEl.textContent = '轮到你落黑子';
+  function gridToPx(col, row) {
+    return [HALF_PX + (col - viewX) * cellPx, HALF_PX + (row - viewY) * cellPx];
+  }
 
-    recordEl.textContent = `${wins}胜 ${losses}负`;
-    diffBtn.textContent = difficulty === 'easy' ? '轻松' : '进阶';
-    diffBtn.title = '切换电脑棋力（轻松 / 进阶）';
-    undoBtn.disabled = aiThinking || moves.length === 0;
+  function ensureMoveInView(r, c) {
+    const safeSpan = (BOARD_PX * 0.4) / cellPx;
+    if (Math.abs(c - viewX) > safeSpan || Math.abs(r - viewY) > safeSpan) {
+      viewX = c;
+      viewY = r;
+    }
+  }
 
-    // Rebuild crisp SVG board
+  function renderBoardSvg() {
+    const halfCells = HALF_PX / cellPx + 1.2;
+    const minC = Math.floor(viewX - halfCells);
+    const maxC = Math.ceil(viewX + halfCells);
+    const minR = Math.floor(viewY - halfCells);
+    const maxR = Math.ceil(viewY + halfCells);
+
     const parts = [];
-    // Grid lines
-    for (let i = 0; i < GOMOKU_SIZE; i += 1) {
-      const pos = (PAD + i * STEP).toFixed(1);
+    // Infinite grid lines inside current viewport
+    for (let c = minC; c <= maxC; c += 1) {
+      const x = (HALF_PX + (c - viewX) * cellPx).toFixed(1);
       parts.push(
-        `<line x1="${PAD}" y1="${pos}" x2="${BOARD_PX - PAD}" y2="${pos}" class="stm-gg-line"/>`,
-        `<line x1="${pos}" y1="${PAD}" x2="${pos}" y2="${BOARD_PX - PAD}" class="stm-gg-line"/>`,
+        `<line x1="${x}" y1="0" x2="${x}" y2="${BOARD_PX}" class="stm-gg-line${c === 0 ? ' is-axis' : ''}"/>`,
       );
     }
-    // Star points
-    for (const [sr, sc] of [
-      [2, 2],
-      [2, 8],
-      [5, 5],
-      [8, 2],
-      [8, 8],
-    ]) {
+    for (let r = minR; r <= maxR; r += 1) {
+      const y = (HALF_PX + (r - viewY) * cellPx).toFixed(1);
       parts.push(
-        `<circle cx="${(PAD + sc * STEP).toFixed(1)}" cy="${(PAD + sr * STEP).toFixed(1)}" r="2.3" class="stm-gg-star"/>`,
+        `<line x1="0" y1="${y}" x2="${BOARD_PX}" y2="${y}" class="stm-gg-line${r === 0 ? ' is-axis' : ''}"/>`,
       );
+    }
+
+    // Periodic reference stars every 4 intersections + TianYuan (0, 0) double ring
+    const startStarR = Math.floor(minR / 4) * 4;
+    const startStarC = Math.floor(minC / 4) * 4;
+    for (let sr = startStarR; sr <= maxR; sr += 4) {
+      for (let sc = startStarC; sc <= maxC; sc += 4) {
+        const [sx, sy] = gridToPx(sc, sr);
+        if (sx < -6 || sx > BOARD_PX + 6 || sy < -6 || sy > BOARD_PX + 6) continue;
+        if (sr === 0 && sc === 0) {
+          parts.push(
+            `<circle cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="4.6" class="stm-gg-origin-ring"/>`,
+            `<circle cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="2.2" class="stm-gg-star"/>`,
+          );
+        } else {
+          parts.push(
+            `<circle cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="2" class="stm-gg-star"/>`,
+          );
+        }
+      }
     }
 
     // Winning highlight line
     if (Array.isArray(winLine) && winLine.length >= 2) {
       const first = winLine[0];
       const last = winLine[winLine.length - 1];
+      const [x1, y1] = gridToPx(first[1], first[0]);
+      const [x2, y2] = gridToPx(last[1], last[0]);
       parts.push(
-        `<line x1="${(PAD + first[1] * STEP).toFixed(1)}" y1="${(PAD + first[0] * STEP).toFixed(1)}" ` +
-          `x2="${(PAD + last[1] * STEP).toFixed(1)}" y2="${(PAD + last[0] * STEP).toFixed(1)}" class="stm-gg-winline"/>`,
+        `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" class="stm-gg-winline"/>`,
       );
     }
 
-    // Stones
+    // Visible stones
+    const stoneR = Math.max(6.5, cellPx * 0.43);
     const lastMove = moves.length > 0 ? moves[moves.length - 1] : null;
-    for (let r = 0; r < GOMOKU_SIZE; r += 1) {
-      for (let c = 0; c < GOMOKU_SIZE; c += 1) {
-        const stone = board[r][c];
-        if (!stone) continue;
-        const cx = (PAD + c * STEP).toFixed(1);
-        const cy = (PAD + r * STEP).toFixed(1);
-        parts.push(
-          `<circle cx="${cx}" cy="${cy}" r="${(STEP * 0.43).toFixed(1)}" class="stm-gg-stone is-${stone === 1 ? 'black' : 'white'}"/>`,
-        );
-        if (lastMove && lastMove[0] === r && lastMove[1] === c) {
-          parts.push(`<circle cx="${cx}" cy="${cy}" r="2.8" class="stm-gg-last"/>`);
-        }
+    for (const [key, stone] of stones.entries()) {
+      const [r, c] = parseGomokuKey(key);
+      if (r < minR - 1 || r > maxR + 1 || c < minC - 1 || c > maxC + 1) continue;
+      const [cx, cy] = gridToPx(c, r);
+      parts.push(
+        `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${stoneR.toFixed(1)}" class="stm-gg-stone is-${stone === 1 ? 'black' : 'white'}"/>`,
+      );
+      if (lastMove && lastMove[0] === r && lastMove[1] === c) {
+        parts.push(`<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="2.8" class="stm-gg-last"/>`);
       }
     }
 
     svg.innerHTML = parts.join('');
   }
 
-  function isBoardFull() {
-    for (let r = 0; r < GOMOKU_SIZE; r += 1) {
-      for (let c = 0; c < GOMOKU_SIZE; c += 1) {
-        if (board[r][c] === 0) return false;
-      }
+  function render() {
+    const aiStone = getAiStone();
+    const colorText = s => (s === 1 ? '黑棋' : '白棋');
+    if (winner === playerStone) statusEl.textContent = `你赢了(${colorText(winner)})`;
+    else if (winner === aiStone) statusEl.textContent = `电脑胜(${colorText(winner)})`;
+    else if (aiThinking) statusEl.textContent = '电脑落子中…';
+    else statusEl.textContent = playerStone === 1 ? '轮到你落黑子' : '轮到你落白子';
+
+    recordEl.textContent = `${wins}胜 ${losses}负`;
+    sideBtn.innerHTML = `<span class="stm-gg-side-dot is-${playerStone === 1 ? 'black' : 'white'}" aria-hidden="true"></span><span>${playerStone === 1 ? '执黑' : '执白'}</span>`;
+    sideBtn.title = playerStone === 1 ? '当前执黑先手，点击切换为执白后手并开新局' : '当前执白后手，点击切换为执黑先手并开新局';
+    diffBtn.textContent = difficulty === 'easy' ? '轻松' : '进阶';
+    diffBtn.title = '切换电脑棋力（轻松 / 进阶）';
+    const minKeepMoves = playerStone === 2 ? 1 : 0;
+    undoBtn.disabled = aiThinking || moves.length <= minKeepMoves;
+    hint.textContent =
+      playerStone === 1
+        ? '无限棋盘 · 轻点落子、按住拖拽平移，滚轮可缩放'
+        : '你执白后手（电脑先落天元）· 轻点落子、拖拽平移';
+
+    renderBoardSvg();
+  }
+
+  function startNewMatch({ nextPlayerStone = playerStone } = {}) {
+    cancelAiTimer();
+    playerStone = nextPlayerStone === 2 ? 2 : 1;
+    stones.clear();
+    moves = [];
+    winLine = null;
+    winner = 0;
+    viewX = 0;
+    viewY = 0;
+    if (playerStone === 2) {
+      // 玩家选白棋后手时，电脑自动执黑先落天元 (0, 0)
+      stones.set(gomokuKey(0, 0), 1);
+      moves.push([0, 0, 1]);
     }
-    return true;
+    persist();
+    render();
   }
 
   function playAt(r, c) {
     if (winner || aiThinking) return;
-    if (r < 0 || r >= GOMOKU_SIZE || c < 0 || c >= GOMOKU_SIZE) return;
-    if (board[r][c] !== 0) return;
+    const key = gomokuKey(r, c);
+    if (stones.has(key)) return;
 
-    board[r][c] = 1;
-    moves.push([r, c, 1]);
-    const res = checkGomokuWinner(board, r, c);
+    stones.set(key, playerStone);
+    moves.push([r, c, playerStone]);
+    const res = checkInfiniteGomokuWinner(stones, r, c);
     if (res) {
-      winner = 1;
+      winner = playerStone;
       winLine = res.line;
       wins += 1;
-      persist();
-      render();
-      return;
-    }
-    if (isBoardFull()) {
-      winner = 'draw';
       persist();
       render();
       return;
@@ -1924,23 +2232,32 @@ function createGomokuGame({ doc, container }) {
     aiTimer = setTimeout(() => {
       aiTimer = 0;
       aiThinking = false;
-      const move = pickGomokuAiMove(board, difficulty);
+      const aiStone = getAiStone();
+      const move = pickInfiniteGomokuAiMove(stones, aiStone, difficulty);
       if (move) {
         const [ar, ac] = move;
-        board[ar][ac] = 2;
-        moves.push([ar, ac, 2]);
-        const aiRes = checkGomokuWinner(board, ar, ac);
+        stones.set(gomokuKey(ar, ac), aiStone);
+        moves.push([ar, ac, aiStone]);
+        ensureMoveInView(ar, ac);
+        const aiRes = checkInfiniteGomokuWinner(stones, ar, ac);
         if (aiRes) {
-          winner = 2;
+          winner = aiStone;
           winLine = aiRes.line;
           losses += 1;
-        } else if (isBoardFull()) {
-          winner = 'draw';
         }
       }
       persist();
       render();
-    }, 200);
+    }, 180);
+  }
+
+  function schedulePanRender() {
+    if (panRaf) return;
+    const req = globalThis.requestAnimationFrame || (fn => setTimeout(fn, 16));
+    panRaf = req(() => {
+      panRaf = 0;
+      renderBoardSvg();
+    });
   }
 
   svg.addEventListener('pointerdown', evt => {
@@ -1948,11 +2265,89 @@ function createGomokuGame({ doc, container }) {
     if (typeof svg.getBoundingClientRect !== 'function') return;
     const rect = svg.getBoundingClientRect();
     if (!rect || rect.width <= 0 || rect.height <= 0) return;
-    const x = ((evt.clientX - rect.left) / rect.width) * BOARD_PX;
-    const y = ((evt.clientY - rect.top) / rect.height) * BOARD_PX;
-    const c = Math.max(0, Math.min(GOMOKU_SIZE - 1, Math.round((x - PAD) / STEP)));
-    const r = Math.max(0, Math.min(GOMOKU_SIZE - 1, Math.round((y - PAD) / STEP)));
-    playAt(r, c);
+    evt.preventDefault?.();
+    panState = {
+      pointerId: evt.pointerId,
+      startX: evt.clientX,
+      startY: evt.clientY,
+      originViewX: viewX,
+      originViewY: viewY,
+      rectW: rect.width,
+      rectH: rect.height,
+      moved: false,
+    };
+    svg.setPointerCapture?.(evt.pointerId);
+  });
+
+  svg.addEventListener('pointermove', evt => {
+    if (!panState) return;
+    if (evt.pointerId !== undefined && panState.pointerId !== undefined && evt.pointerId !== panState.pointerId) {
+      return;
+    }
+    const dx = evt.clientX - panState.startX;
+    const dy = evt.clientY - panState.startY;
+    if (!panState.moved && Math.hypot(dx, dy) < 6) return;
+    if (!panState.moved) {
+      panState.moved = true;
+      svg.classList.add('is-panning');
+    }
+    const scaleX = BOARD_PX / Math.max(1, panState.rectW);
+    const scaleY = BOARD_PX / Math.max(1, panState.rectH);
+    viewX = panState.originViewX - (dx * scaleX) / cellPx;
+    viewY = panState.originViewY - (dy * scaleY) / cellPx;
+    schedulePanRender();
+  });
+
+  const finishPointer = (evt, cancelled = false) => {
+    if (!panState) return;
+    const state = panState;
+    panState = null;
+    svg.classList.remove('is-panning');
+    if (state.pointerId !== undefined) {
+      try {
+        svg.releasePointerCapture?.(state.pointerId);
+      } catch {}
+    }
+    if (cancelled) return;
+    if (state.moved) {
+      persist();
+      renderBoardSvg();
+      return;
+    }
+    if (typeof svg.getBoundingClientRect !== 'function') return;
+    const rect = svg.getBoundingClientRect();
+    if (!rect || rect.width <= 0 || rect.height <= 0) return;
+    const px = ((evt.clientX - rect.left) / rect.width) * BOARD_PX;
+    const py = ((evt.clientY - rect.top) / rect.height) * BOARD_PX;
+    const exactC = viewX + (px - HALF_PX) / cellPx;
+    const exactR = viewY + (py - HALF_PX) / cellPx;
+    const c = Math.round(exactC);
+    const r = Math.round(exactR);
+    if (Math.hypot(exactC - c, exactR - r) <= 0.48) {
+      playAt(r, c);
+    }
+  };
+
+  svg.addEventListener('pointerup', evt => finishPointer(evt, false));
+  svg.addEventListener('pointercancel', evt => finishPointer(evt, true));
+
+  svg.addEventListener(
+    'wheel',
+    evt => {
+      evt.preventDefault?.();
+      const delta = evt.deltaY > 0 ? -2 : 2;
+      const nextPx = Math.max(18, Math.min(32, cellPx + delta));
+      if (nextPx !== cellPx) {
+        cellPx = nextPx;
+        persist();
+        renderBoardSvg();
+      }
+    },
+    { passive: false },
+  );
+
+  sideBtn.addEventListener('click', () => {
+    startNewMatch({ nextPlayerStone: playerStone === 1 ? 2 : 1 });
   });
 
   diffBtn.addEventListener('click', () => {
@@ -1961,28 +2356,35 @@ function createGomokuGame({ doc, container }) {
     render();
   });
 
+  centerBtn.addEventListener('click', () => {
+    const last = moves.length > 0 ? moves[moves.length - 1] : null;
+    viewX = last ? last[1] : 0;
+    viewY = last ? last[0] : 0;
+    persist();
+    renderBoardSvg();
+  });
+
   undoBtn.addEventListener('click', () => {
-    if (aiThinking || moves.length === 0) return;
-    // 撤销至上一手玩家落子前（若最后是白棋则退两步，若最后是黑棋则退一步）
-    const steps = moves[moves.length - 1][2] === 2 && moves.length >= 2 ? 2 : 1;
+    const minKeepMoves = playerStone === 2 ? 1 : 0;
+    if (aiThinking || moves.length <= minKeepMoves) return;
+    const aiStone = getAiStone();
+    const lastStone = moves[moves.length - 1][2];
+    const desiredSteps = lastStone === aiStone ? 2 : 1;
+    const steps = Math.min(desiredSteps, moves.length - minKeepMoves);
     for (let i = 0; i < steps; i += 1) {
       const m = moves.pop();
-      if (m) board[m[0]][m[1]] = 0;
+      if (m) stones.delete(gomokuKey(m[0], m[1]));
     }
     winner = 0;
     winLine = null;
+    const prevLast = moves.length > 0 ? moves[moves.length - 1] : null;
+    if (prevLast) ensureMoveInView(prevLast[0], prevLast[1]);
     persist();
     render();
   });
 
   resetBtn.addEventListener('click', () => {
-    cancelAiTimer();
-    board = createEmptyGomokuBoard();
-    moves = [];
-    winLine = null;
-    winner = 0;
-    persist();
-    render();
+    startNewMatch({ nextPlayerStone: playerStone });
   });
 
   render();
@@ -1993,6 +2395,14 @@ function createGomokuGame({ doc, container }) {
     onDeactivate: () => {},
     destroy: () => {
       cancelAiTimer();
+      if (panRaf) {
+        if (typeof globalThis.cancelAnimationFrame === 'function') {
+          globalThis.cancelAnimationFrame(panRaf);
+        } else {
+          clearTimeout(panRaf);
+        }
+        panRaf = 0;
+      }
       wrap.remove();
     },
   };

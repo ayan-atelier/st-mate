@@ -8,8 +8,8 @@
  * 4. 点击卡片原地只读预览（简介 / 开场白 / 备选开场白 / 备注 / 随手归类），想换人再点「切换到此角色」。
  */
 
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.79';
-import { ensureCharacterUnshallowed } from './char-world-backend.js?v=0.9.79';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.80';
+import { ensureCharacterUnshallowed } from './char-world-backend.js?v=0.9.80';
 import {
   CHAR_LIBRARY_NO_TAGS,
   CHAR_LIBRARY_SORT_OPTIONS,
@@ -34,7 +34,7 @@ import {
   renameSharedFolder,
   toggleEntityFavorite,
   toggleEntityPinned,
-} from './char-library-backend.js?v=0.9.79';
+} from './char-library-backend.js?v=0.9.80';
 
 function toastMessage(text, tone = 'info') {
   const toastr = globalThis.toastr;

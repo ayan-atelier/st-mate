@@ -10519,6 +10519,39 @@ body.stm-shell-active.stm-pure-reading .stm-char-world-dock {
   font-size: 12px;
   cursor: pointer;
   white-space: nowrap;
+  user-select: none;
+}
+
+.stm-cw-book-chip.is-global {
+  padding-right: 5px;
+}
+
+.stm-cw-book-chip-close {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  margin: 0 0 0 1px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--stm-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.stm-cw-book-chip-close svg {
+  width: 11px;
+  height: 11px;
+}
+
+.stm-cw-book-chip-close:hover {
+  background: color-mix(in srgb, var(--stm-danger) 18%, transparent);
+  color: var(--stm-danger);
 }
 
 .stm-cw-book-chip:hover {
@@ -17160,11 +17193,45 @@ html[data-stm-ui-tone="light"] .stm-gsheep-slot.is-filled {
   text-align: center;
 }
 
-/* --- Game 4: 五子棋 --- */
+/* --- Game 4: 五子棋（无限可拖拽棋盘 + 自选执黑/执白） --- */
+.stm-gg-bar {
+  flex-wrap: wrap;
+  gap: 5px 6px;
+}
+
+.stm-gg-actions {
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.stm-gg-side-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.stm-gg-side-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.stm-gg-side-dot.is-black {
+  background: #1b1e24;
+  border: 1px solid rgba(255, 255, 255, 0.38);
+}
+
+.stm-gg-side-dot.is-white {
+  background: #f3efe6;
+  border: 1px solid rgba(28, 30, 36, 0.45);
+}
+
 .stm-ggomoku-stage {
   display: flex;
   justify-content: center;
-  width: 264px;
+  width: 272px;
   max-width: 100%;
   margin: 0 auto;
   border-radius: 8px;
@@ -17175,15 +17242,30 @@ html[data-stm-ui-tone="light"] .stm-gsheep-slot.is-filled {
 
 .stm-ggomoku-svg {
   display: block;
-  width: 264px;
+  width: 272px;
   max-width: 100%;
   height: auto;
-  cursor: pointer;
-  touch-action: manipulation;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.stm-ggomoku-svg.is-panning {
+  cursor: grabbing;
 }
 
 .stm-gg-line {
-  stroke: color-mix(in srgb, var(--stm-ink) 28%, transparent);
+  stroke: color-mix(in srgb, var(--stm-ink) 26%, transparent);
+  stroke-width: 1;
+}
+
+.stm-gg-line.is-axis {
+  stroke: color-mix(in srgb, var(--stm-ink) 38%, transparent);
+}
+
+.stm-gg-origin-ring {
+  fill: none;
+  stroke: color-mix(in srgb, var(--stm-accent) 55%, transparent);
   stroke-width: 1;
 }
 

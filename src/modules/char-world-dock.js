@@ -7,9 +7,9 @@
  * 4. Tab 2「清爽世界书」：四源生效聚合、未启用世界书强预警一键绑定、预设世界书槽位双关自检修复、人话蓝绿灯切换、绿灯空词预警、中英文逗号关键词解析与 300ms 防串书自动落盘。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.79';
-import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.79';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.79';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.80';
+import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.80';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.80';
 import {
   closeAllNativeDrawers,
   isExternalFloatingOverlayTarget,
@@ -17,7 +17,7 @@ import {
   resolveAssetHref,
   returnToHomeScreen,
   toastMessage,
-} from '../shell/host-actions.js?v=0.9.79';
+} from '../shell/host-actions.js?v=0.9.80';
 import {
   formatSubtleImportTime,
   getBoundPresetForEntity,
@@ -27,14 +27,14 @@ import {
   readTtPresetGroupsState,
   selectHostPresetByName,
   setBoundPresetForEntity,
-} from './preset-backend.js?v=0.9.79';
+} from './preset-backend.js?v=0.9.80';
 import {
   getAppearanceBindingForEntity,
   getHostThemeState,
   reapplyBoundAppearanceForEntity,
   setBoundThemeForEntity,
-} from './theme-binding.js?v=0.9.79';
-import { importWorldBookFileToHost } from './smart-importer.js?v=0.9.79';
+} from './theme-binding.js?v=0.9.80';
+import { importWorldBookFileToHost } from './smart-importer.js?v=0.9.80';
 import {
   CHAR_PROFILE_AUTO_SAVE_MS,
   REGEX_PLACEMENT_OPTIONS,
@@ -115,7 +115,7 @@ import {
   updateWorldInfoBookEntry,
   uploadCharacterGalleryFiles,
   writeCharacterCoverGallery,
-} from './char-world-backend.js?v=0.9.79';
+} from './char-world-backend.js?v=0.9.80';
 
 function appendGroupedBindOptions(doc, select, names, groupsState, { formatLabel, isSelected }) {
   const list = Array.isArray(names) ? names : [];
@@ -257,9 +257,15 @@ export function createCharWorldDock({
   const charDraftMap = new Map(); // avatar -> unsaved patch overlay
 
   // 世界书与角色/群聊名录快切局部交互状态
+  const HOME_DIR_CHUNK_STEP = 60;
   let charSwitcherOpen = false;
   let homeDirQuery = '';
   let homeDirScrollTop = 0;
+  let homeDirVisibleLimit = HOME_DIR_CHUNK_STEP;
+  let lastBodyScrollAt = 0;
+  let deferredRefreshTimer = 0;
+  let lastRenderedRefreshSig = '';
+  let worldInfoExternalRev = 0;
   let openingEntityBusy = false;
   let selectedWorldBook = '';
   let loadedBookName = '';
@@ -694,11 +700,13 @@ export function createCharWorldDock({
       loadedBookName = selectedWorldBook;
       loadedBookData = structuredClone(updatedData);
       loadingBookName = '';
+      worldInfoExternalRev += 1;
       renderHeader();
       renderBodyPreservingScroll();
       return;
     }
 
+    worldInfoExternalRev += 1;
     renderHeader();
     if (selectedWorldBook) {
       void ensureWorldBookLoaded(selectedWorldBook, {
@@ -3454,8 +3462,7 @@ export function createCharWorldDock({
     searchRow.append(searchInput);
     sec.append(searchRow);
 
-    const CHUNK_STEP = 60;
-    let visibleLimit = CHUNK_STEP;
+    const CHUNK_STEP = HOME_DIR_CHUNK_STEP;
     let currentFiltered = [];
     let renderedCount = 0;
 
@@ -3536,6 +3543,12 @@ export function createCharWorldDock({
         rowBtn.disabled = true;
         try {
           await flushAllPendingSaves();
+          charSwitcherOpen = false;
+          homeDirQuery = '';
+          homeDirScrollTop = 0;
+          homeDirVisibleLimit = HOME_DIR_CHUNK_STEP;
+          // 先收起抽屉再切卡，防止「内置正则 / 导入卡内世界书」等酒馆原生确认弹窗被抽屉遮挡
+          close();
           if (item.kind === 'group') {
             const base = doc?.baseURI || globalThis.location?.href;
             const grpMod = base ? await import(new URL('scripts/group-chats.js', base).href) : null;
@@ -3549,10 +3562,6 @@ export function createCharWorldDock({
           } else {
             throw new Error('当前酒馆未提供角色选择接口');
           }
-          charSwitcherOpen = false;
-          homeDirQuery = '';
-          homeDirScrollTop = 0;
-          close();
         } catch (err) {
           toastMessage(err?.message || '打开角色失败，请稍后重试', 'warning');
           rowBtn.disabled = false;
@@ -3575,7 +3584,7 @@ export function createCharWorldDock({
       }
       moreBtnEl?.remove();
       moreBtnEl = null;
-      const targetEnd = Math.min(currentFiltered.length, visibleLimit);
+      const targetEnd = Math.min(currentFiltered.length, homeDirVisibleLimit);
       for (let i = renderedCount; i < targetEnd; i += 1) {
         listWrap.append(createDirRowNode(currentFiltered[i]));
       }
@@ -3589,7 +3598,7 @@ export function createCharWorldDock({
         );
         moreBtn.type = 'button';
         moreBtn.addEventListener('click', () => {
-          visibleLimit += CHUNK_STEP;
+          homeDirVisibleLimit += CHUNK_STEP;
           appendNextChunk();
         });
         moreBtnEl = moreBtn;
@@ -3600,24 +3609,27 @@ export function createCharWorldDock({
     listWrap.addEventListener(
       'scroll',
       () => {
+        lastBodyScrollAt = Date.now();
         homeDirScrollTop = listWrap.scrollTop || 0;
         if (
           renderedCount < currentFiltered.length &&
           listWrap.scrollHeight > 0 &&
           listWrap.scrollTop + listWrap.clientHeight >= listWrap.scrollHeight - 240
         ) {
-          visibleLimit += CHUNK_STEP;
+          homeDirVisibleLimit += CHUNK_STEP;
           appendNextChunk();
         }
       },
       { passive: true },
     );
 
-    const renderDirRows = () => {
+    const renderDirRows = ({ resetLimit = false } = {}) => {
       listWrap.replaceChildren();
       moreBtnEl = null;
       renderedCount = 0;
-      visibleLimit = CHUNK_STEP;
+      if (resetLimit || homeDirVisibleLimit < CHUNK_STEP) {
+        homeDirVisibleLimit = CHUNK_STEP;
+      }
       const q = homeDirQuery.trim().toLowerCase();
       currentFiltered = q
         ? allItems.filter(
@@ -3636,15 +3648,22 @@ export function createCharWorldDock({
       }
 
       appendNextChunk();
+      if (homeDirScrollTop > 0) {
+        queueMicrotask(() => {
+          if (listWrap.isConnected) {
+            listWrap.scrollTop = homeDirScrollTop;
+          }
+        });
+      }
     };
 
     searchInput.addEventListener('input', () => {
       homeDirQuery = searchInput.value;
       homeDirScrollTop = 0;
-      renderDirRows();
+      renderDirRows({ resetLimit: true });
     });
 
-    renderDirRows();
+    renderDirRows({ resetLimit: false });
     sec.append(listWrap);
     container.append(sec);
 
@@ -5536,24 +5555,51 @@ export function createCharWorldDock({
     barHead.append(titleRow, headRight);
     topCard.append(barHead);
 
-    // 生效世界书胶囊栏（单行丝滑横滑展示完整长书名） + 快速跳选任意书下拉框
+    // 生效世界书胶囊栏（自动换行展示完整长书名；全局开启书自带快捷 × 关闭按钮） + 快速跳选任意书下拉框
     const capsuleRow = el('div', 'stm-cw-active-books-row');
     if (activation.activeBooks.length > 0) {
       const chipStrip = el('div', 'stm-cw-active-books-strip');
       for (const b of activation.activeBooks) {
         const isCurrent = b.name === selectedWorldBook;
-        const chip = el('button', `stm-cw-book-chip${isCurrent ? ' is-selected' : ''}`);
-        chip.type = 'button';
+        const isGlobalBook = Array.isArray(b.sources) && b.sources.includes('global');
+        const chip = el(
+          'div',
+          `stm-cw-book-chip${isCurrent ? ' is-selected' : ''}${isGlobalBook ? ' is-global' : ''}`,
+        );
+        chip.setAttribute('role', 'button');
+        chip.tabIndex = 0;
         chip.title = b.name;
         chip.append(
           el('span', 'stm-wi-dot is-keyword'),
           el('span', 'stm-cw-book-chip-name', b.name),
           el('span', 'stm-cw-book-chip-badge', b.sourceLabels.join(' · ')),
         );
-        chip.addEventListener('click', () => {
+        const activateChip = () => {
           if (selectedWorldBook === b.name) return;
           void selectWorldBookAndLoad(b.name);
+        };
+        chip.addEventListener('click', activateChip);
+        chip.addEventListener('keydown', evt => {
+          if (evt.key === 'Enter' || evt.key === ' ') {
+            evt.preventDefault();
+            activateChip();
+          }
         });
+        if (isGlobalBook) {
+          const closeGlobalBtn = el('button', 'stm-cw-book-chip-close');
+          closeGlobalBtn.type = 'button';
+          closeGlobalBtn.title = `关闭全局世界书「${b.name}」`;
+          closeGlobalBtn.setAttribute('aria-label', `关闭全局世界书「${b.name}」`);
+          closeGlobalBtn.append(createIconNode(doc, 'close', 'stm-inline-svg'));
+          closeGlobalBtn.addEventListener('click', evt => {
+            evt.stopPropagation();
+            setGlobalWorldBookEnabled(b.name, false, { getContext });
+            toastMessage(`已关闭全局世界书「${b.name}」`, 'info');
+            renderHeader();
+            renderBodyPreservingScroll();
+          });
+          chip.append(closeGlobalBtn);
+        }
         chipStrip.append(chip);
       }
       capsuleRow.append(chipStrip);
@@ -6609,22 +6655,83 @@ export function createCharWorldDock({
     } else {
       renderCharTab(bodyEl);
     }
+    lastRenderedRefreshSig = buildDockRefreshSignature(getContext?.());
+  }
+
+  function buildDockRefreshSignature(ctx) {
+    const doc = globalThis.document;
+    const curSessionKey = computeChatSessionKey(ctx);
+    const act = resolveWorldInfoActivationState({ getContext });
+    const embedded = inspectEmbeddedCharacterBook(ctx);
+    const ws = getWorldStudioState();
+    const parts = [
+      activeTab,
+      curSessionKey,
+      charSwitcherOpen ? '1' : '0',
+      selectedWorldBook,
+      loadedBookName,
+      String(worldInfoExternalRev),
+      act.primaryCharBook || '',
+      act.chatBook || '',
+      (act.globalBooks || []).join(','),
+      (act.extraCharBooks || []).join(','),
+      (act.activeBookNames || []).join(','),
+      act.missingPrimaryCharBook || '',
+      String((act.worldNames || []).length),
+      `${embedded.hasEmbedded ? 1 : 0}:${embedded.bookName || ''}:${embedded.matchesExisting ? 1 : 0}:${embedded.entryCount || 0}`,
+      `${ws.entrySort || ''}:${(ws.favoriteBooks || []).join(',')}`,
+    ];
+    if (activeTab === 'char') {
+      const profile = readMergedCharProfile(ctx);
+      if (!profile.active || charSwitcherOpen) {
+        const chars = Array.isArray(ctx?.characters) ? ctx.characters : [];
+        const groups = Array.isArray(ctx?.groups) ? ctx.groups : [];
+        parts.push(
+          `dir:${chars.length}:${groups.length}:${chars.map(c => `${c?.avatar || ''}|${c?.name || ''}`).join(';')}:${groups.map(g => `${g?.id || ''}|${g?.name || ''}`).join(';')}`,
+        );
+      } else {
+        const s = store?.get?.() || {};
+        const curTheme = getHostThemeState({ getContext, doc })?.activeTheme || '';
+        const boundTheme = getAppearanceBindingForEntity(s.appearanceStudio, ctx)?.theme || '';
+        const curPreset = getHostPresetState({ getContext, doc })?.activePreset || '';
+        const boundPreset = getBoundPresetForEntity(s.presetStudio, ctx) || '';
+        parts.push(
+          `char:${profile.kind}:${profile.avatar || profile.groupId || ''}:${profile.name || ''}:${profile.primaryWorld || ''}:${profile.fav ? 1 : 0}:${(profile.tags || []).join(',')}:${String(profile.description || '').length}:${String(profile.first_mes || '').length}:${(profile.alternate_greetings || []).length}:${curTheme}:${boundTheme}:${curPreset}:${boundPreset}`,
+        );
+      }
+    }
+    return parts.join('\u001f');
   }
 
   function renderBodyPreservingScroll() {
     if (!bodyEl) return;
     const prevTop = bodyEl.scrollTop;
+    const prevDirTop = bodyEl.querySelector?.('.stm-cw-dir-list')?.scrollTop || 0;
+    const prevTextareas = Array.from(bodyEl.querySelectorAll?.('textarea') || []).map(ta => ({
+      cls: ta.className || '',
+      scrollTop: ta.scrollTop || 0,
+    }));
     renderBody();
-    if (prevTop > 0) {
-      bodyEl.scrollTop = prevTop;
-      const req = globalThis.requestAnimationFrame;
-      if (typeof req === 'function') {
-        req(() => {
-          if (isOpen && bodyEl && !pointerInsideDown) {
-            bodyEl.scrollTop = prevTop;
-          }
-        });
+    const restore = () => {
+      if (!isOpen || !bodyEl || pointerInsideDown) return;
+      if (prevTop > 0) bodyEl.scrollTop = prevTop;
+      if (prevDirTop > 0) {
+        const nextDir = bodyEl.querySelector?.('.stm-cw-dir-list');
+        if (nextDir) nextDir.scrollTop = prevDirTop;
       }
+      if (prevTextareas.length > 0) {
+        const nextTas = Array.from(bodyEl.querySelectorAll?.('textarea') || []);
+        for (let i = 0; i < Math.min(prevTextareas.length, nextTas.length); i += 1) {
+          if (prevTextareas[i].scrollTop > 0 && nextTas[i].className === prevTextareas[i].cls) {
+            nextTas[i].scrollTop = prevTextareas[i].scrollTop;
+          }
+        }
+      }
+    };
+    restore();
+    const req = globalThis.requestAnimationFrame;
+    if (typeof req === 'function') {
+      req(restore);
     }
   }
 
@@ -6647,6 +6754,13 @@ export function createCharWorldDock({
 
     headerEl = el('div', 'stm-cw-header');
     bodyEl = el('div', 'stm-dock-body stm-cw-dock-body');
+    bodyEl.addEventListener(
+      'scroll',
+      () => {
+        lastBodyScrollAt = Date.now();
+      },
+      { capture: true, passive: true },
+    );
     dockEl.append(headerEl, bodyEl);
     doc.body.append(dockEl);
 
@@ -6877,6 +6991,12 @@ export function createCharWorldDock({
     confirmDeleteEntryUid = null;
     pointerInsideDown = false;
     pendingRefreshAfterPointerUp = false;
+    homeDirVisibleLimit = HOME_DIR_CHUNK_STEP;
+    lastRenderedRefreshSig = '';
+    if (deferredRefreshTimer) {
+      globalThis.clearTimeout(deferredRefreshTimer);
+      deferredRefreshTimer = 0;
+    }
     if (dockEl) {
       dockEl.hidden = true;
     }
@@ -6983,7 +7103,7 @@ export function createCharWorldDock({
     }
   }
 
-  function refresh() {
+  function refresh({ force = false } = {}) {
     if (!isTakeoverEnabled() || (isOpen && !isTabTakeoverEnabled(activeTab))) {
       close();
       return;
@@ -7016,8 +7136,25 @@ export function createCharWorldDock({
       return;
     }
 
+    // 状态签名未变时零 DOM 重建：彻底杜绝「活跃时长统计 / 聊天统计」等后台定时触发 SETTINGS_UPDATED 导致主页角色名录回弹与世界书正文阅读突然回顶！
+    const nextSig = buildDockRefreshSignature(ctx);
+    if (!force && nextSig === lastRenderedRefreshSig) {
+      return;
+    }
+
     if (pointerInsideDown) {
       pendingRefreshAfterPointerUp = true;
+      return;
+    }
+
+    // 手指正在滚动面板列表或长文本正文时延后重绘，避免打断滑动手势
+    if (!force && Date.now() - lastBodyScrollAt < 480) {
+      if (!deferredRefreshTimer) {
+        deferredRefreshTimer = globalThis.setTimeout(() => {
+          deferredRefreshTimer = 0;
+          refresh();
+        }, 500);
+      }
       return;
     }
 
@@ -7027,6 +7164,10 @@ export function createCharWorldDock({
 
   function destroy() {
     clearSwipeSyncTimers();
+    if (deferredRefreshTimer) {
+      globalThis.clearTimeout(deferredRefreshTimer);
+      deferredRefreshTimer = 0;
+    }
     closePortraitLightbox();
     if (charAutoSaver.hasPending() || worldAutoSaver.hasPending()) {
       void flushAllPendingSaves();

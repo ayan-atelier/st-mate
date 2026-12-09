@@ -7,7 +7,7 @@
  * 5. 移动端窄屏智能卸除酒馆 20+ 处高耗电多层高斯毛玻璃 + 软键盘弹出视口稳定锁。
  */
 
-import { detectPlatform } from '../core/env.js?v=0.9.79';
+import { detectPlatform } from '../core/env.js?v=0.9.80';
 
 const AWAKE_TAIL_COUNT = 8;
 const HIBERNATE_MIN_TOTAL = 12;
@@ -24,6 +24,58 @@ export function resolveEffectiveKeepFloors(rawKeepFloors, isMobile = false) {
     return Math.min(200, num);
   }
   return isMobile ? AUTO_KEEP_FLOORS_MOBILE : AUTO_KEEP_FLOORS_DESKTOP;
+}
+
+/**
+ * 探测宿主（如 TauriTavern 内置 ChatSurface 聊天 DOM 虚拟化）是否自行接管了 `#chat` 子节点投影。
+ * 若宿主虚拟化开启，第三方扩展严禁增删 `#chat > .mes` / `#show_more_messages` 或改写楼层 `content-visibility`，
+ * 否则会触发 `ChatSurface committed DOM projection is inconsistent` 导致虚拟化异常中止。
+ */
+export function detectHostChatVirtualization(root = globalThis, doc = root?.document, ctx = null) {
+  try {
+    if (ctx?.powerUserSettings?.chat_virtualization_enabled === true) return true;
+    const rawFlag = root?.localStorage?.getItem?.('chat_virtualization_enabled');
+    if (rawFlag === 'true' || rawFlag === '1') return true;
+  } catch {
+    // ignore storage access errors
+  }
+
+  if (root?.__TAURI_TAVERN__?.chatSurface || root?.__TT_CHAT_SURFACE__) {
+    return true;
+  }
+
+  const chatEl = doc?.getElementById?.('chat');
+  if (!chatEl) return false;
+
+  if (
+    chatEl.dataset?.chatSurface ||
+    chatEl.dataset?.virtualized === 'true' ||
+    chatEl.dataset?.virtualized === '1' ||
+    chatEl.hasAttribute?.('data-tt-virtual') ||
+    chatEl.classList?.contains?.('tt-chat-surface')
+  ) {
+    return true;
+  }
+
+  if (chatEl.children && typeof chatEl.children.length === 'number') {
+    for (let i = 0; i < chatEl.children.length; i += 1) {
+      const child = chatEl.children[i];
+      if (!child || child.classList?.contains?.('mes')) continue;
+      const cls = String(child.className || '');
+      if (
+        child.dataset?.chatSurface ||
+        child.dataset?.ttVirtual ||
+        /chat[-_]?surface|virtual[-_]?spacer/i.test(cls)
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+export function shouldYieldChatDomToHost(root = globalThis, doc = root?.document, ctx = null) {
+  return Boolean(detectPlatform(root).isTauri || detectHostChatVirtualization(root, doc, ctx));
 }
 
 export function partitionChatMessages(messages, awakeTail = AWAKE_TAIL_COUNT) {
@@ -201,11 +253,25 @@ export function createPerfEngine({
   function getTurboWindowSettings() {
     const s = store.get();
     const tc = s?.turboConfig || {};
-    const enabled = Boolean(active && s?.shellEnabled && s?.modules?.turbo && tc.floorWindowEnabled !== false);
+    const yieldedToHost = shouldYieldChatDomToHost(root, root?.document, resolveCtx());
+    const enabled = Boolean(
+      active &&
+        !yieldedToHost &&
+        s?.shellEnabled &&
+        s?.modules?.turbo &&
+        tc.floorWindowEnabled !== false,
+    );
     const isMobile = Boolean(detectPlatform(root).isMobile);
     const keepFloors = resolveEffectiveKeepFloors(tc.keepFloors, isMobile);
     const loadStepFloors = Math.max(5, Math.min(100, Math.round(Number(tc.loadStepFloors) || 20)));
-    return { enabled, keepFloors, loadStepFloors, isMobile, isAutoKeep: !(Number(tc.keepFloors) >= 8) };
+    return {
+      enabled,
+      yieldedToHost,
+      keepFloors,
+      loadStepFloors,
+      isMobile,
+      isAutoKeep: !(Number(tc.keepFloors) >= 8),
+    };
   }
 
   function syncHostPerfSettings() {
@@ -319,7 +385,8 @@ export function createPerfEngine({
 
   function syncShowMoreBanner(chatEl) {
     if (!chatEl) return;
-    const { enabled, loadStepFloors } = getTurboWindowSettings();
+    const { enabled, yieldedToHost, loadStepFloors } = getTurboWindowSettings();
+    if (yieldedToHost) return;
     const mesNodes = getDirectMesNodes(chatEl);
     const showMoreEl = findDirectShowMoreEl(chatEl);
 
@@ -376,7 +443,12 @@ export function createPerfEngine({
     const chatEl = doc?.getElementById?.('chat');
     if (!chatEl || !active) return 0;
 
-    const { enabled, keepFloors } = getTurboWindowSettings();
+    const { enabled, yieldedToHost, keepFloors } = getTurboWindowSettings();
+    if (yieldedToHost) {
+      // TauriTavern / 宿主自带聊天 DOM 虚拟化（ChatSurface）时绝不增删 #chat 子节点，仅只读守护第 0 楼美化 <style>
+      syncFloorZeroStyleAnchor(chatEl);
+      return 0;
+    }
     if (!enabled) {
       syncShowMoreBanner(chatEl);
       syncFloorZeroStyleAnchor(chatEl);
@@ -563,6 +635,17 @@ export function createPerfEngine({
     const doc = root?.document;
     const chatEl = doc?.getElementById?.('chat');
     if (!chatEl || !active) return;
+
+    const { yieldedToHost } = getTurboWindowSettings();
+    if (yieldedToHost) {
+      // 宿主（如 TauriTavern ChatSurface）接管聊天 DOM 虚拟化时，不注入 content-visibility / --stm-floor-h，
+      // 仅保留零侵入的第 0 楼 <style> 守护与离屏图片异步解码，彻底杜绝 DOM projection 冲突
+      syncFloorZeroStyleAnchor(chatEl);
+      for (const mes of getDirectMesNodes(chatEl)) {
+        optimizeOffscreenImages(mes);
+      }
+      return;
+    }
 
     pruneOverflowFloorsNow();
 

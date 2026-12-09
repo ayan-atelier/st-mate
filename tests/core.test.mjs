@@ -23656,3 +23656,248 @@ test('openLibraryEntityChat 跨角色直达目标分支存档并在 TT/MVU 大�
   assert.equal(charsD[1].chat, 'chat1', '切卡静默失败时必须恢复预置前的 char.chat');
   assert.equal(wrongOpenCalls, 0, '切卡失败时绝不能在旧角色上误调 openCharacterChat');
 });
+
+test('v0.9.80: TT 聊天 DOM 虚拟化让位 + 全局世界书快捷 × 关闭 + char-world-dock 防定时回顶 + 无限拖拽五子棋与黑白先手切换', async () => {
+  const {
+    createPerfEngine,
+    detectHostChatVirtualization,
+    shouldYieldChatDomToHost,
+  } = await import('../src/shell/perf-engine.js');
+  const { createCharWorldDock } = await import('../src/modules/char-world-dock.js');
+  const { createSettingsStore } = await import('../src/core/schema.js');
+  const miniMod = await import('../src/modules/mini-games.js');
+
+  // 1) TauriTavern / ChatSurface 聊天 DOM 虚拟化自动让位：绝不删 .mes、绝不插 #show_more_messages、绝不挂 stm-mes-hibernate
+  {
+    const harness = createMiniDomHarness();
+    const doc = harness.doc;
+    const chatEl = doc.createElement('div');
+    chatEl.id = 'chat';
+    for (let i = 5; i < 40; i += 1) {
+      const m = doc.createElement('div');
+      m.className = 'mes';
+      m.setAttribute('mesid', String(i));
+      chatEl.append(m);
+    }
+    doc.body.append(chatEl);
+
+    const fakeTtRoot = {
+      document: doc,
+      __TAURI_INTERNALS__: {},
+      navigator: { userAgent: 'Mozilla/5.0 (Linux; Android 14) Tauri' },
+      innerWidth: 390,
+      innerHeight: 800,
+    };
+    assert.equal(shouldYieldChatDomToHost(fakeTtRoot, doc, null), true, 'TT 环境应自动让位宿主聊天 DOM 虚拟化');
+
+    const ctxTt = { powerUserSettings: { chat_truncation: 50, streaming_fps: 30 }, chat: [] };
+    const store = createSettingsStore({ getContext: () => ({ extensionSettings: {} }) });
+    store.update({ shellEnabled: true, modules: { ...store.get().modules, turbo: true } });
+
+    const perf = createPerfEngine({ store, getContext: () => ctxTt, root: fakeTtRoot });
+    perf.refresh({ forcePrune: true });
+
+    const mesCountAfter = [...chatEl.children].filter(n => n.classList?.contains('mes')).length;
+    assert.equal(mesCountAfter, 35, 'TT 下流畅引擎绝不能删除任何 .mes 节点');
+    assert.equal(doc.getElementById('show_more_messages'), null, 'TT 下绝不能向 #chat 头部插入 #show_more_messages');
+    assert.equal(ctxTt.powerUserSettings.chat_truncation, 50, 'TT 下不应篡改原生 chat_truncation');
+    assert.equal(
+      [...chatEl.children].some(n => n.classList?.contains('stm-mes-hibernate')),
+      false,
+      'TT 下绝不能给 .mes 挂 stm-mes-hibernate 破坏虚拟化投影高度',
+    );
+    perf.destroy();
+
+    // 非 TT 浏览器但显式带有 data-chat-surface 标记同样触发让位探测
+    chatEl.dataset.chatSurface = 'bounded';
+    assert.equal(
+      detectHostChatVirtualization({ document: doc, navigator: { userAgent: 'Chrome' } }, doc, null),
+      true,
+    );
+  }
+
+  // 2) 全局世界书胶囊快捷 × 关闭 + char-world-dock 后台 SETTINGS_UPDATED 零重绘防回顶（主页名录 & 世界书正文）
+  {
+    const prevDoc = globalThis.document;
+    const prevWin = globalThis.window;
+    const harness = createMiniDomHarness();
+    const doc = harness.doc;
+    globalThis.document = doc;
+    globalThis.window = { document: doc, innerWidth: 400, innerHeight: 800 };
+
+    try {
+      const { primeHostWorldInfoModule } = await import('../src/modules/char-world-backend.js?v=0.9.80');
+      const mockWiMod80 = {
+        world_names: ['全球通用书', '角色主书A'],
+        selected_world_info: ['全球通用书'],
+        world_info: { charLore: [] },
+      };
+      await primeHostWorldInfoModule({ worldInfoModule: mockWiMod80 });
+      const worldSelect = doc.createElement('select');
+      worldSelect.id = 'world_info';
+      worldSelect.multiple = true;
+      for (const name of ['全球通用书', '角色主书A']) {
+        const opt = doc.createElement('option');
+        opt.value = name;
+        opt.textContent = name;
+        opt.selected = name === '全球通用书';
+        worldSelect.append(opt);
+      }
+      doc.body.append(worldSelect);
+
+      const chars = Array.from({ length: 80 }, (_, idx) => ({
+        name: `角色_${idx}`,
+        avatar: `char_${idx}.png`,
+        chat: `chat_${idx}`,
+        data: { name: `角色_${idx}`, extensions: { world: idx === 0 ? '角色主书A' : '' } },
+      }));
+      const ctx = {
+        characterId: 0,
+        groupId: null,
+        chatId: 'chat_0',
+        characters: chars,
+        groups: [],
+        extensionSettings: {},
+        worldInfo: { globalSelect: ['全球通用书'] },
+        worldNames: ['全球通用书', '角色主书A'],
+        async loadWorldInfo(name) {
+          return {
+            entries: {
+              0: {
+                uid: 0,
+                comment: `${name} 条目一`,
+                content: '很长很长的正文内容\n'.repeat(40),
+                constant: true,
+                disable: false,
+                key: [],
+              },
+            },
+          };
+        },
+        saveSettingsDebounced() {},
+      };
+      const store = createSettingsStore({ getContext: () => ctx });
+      store.update({
+        shellEnabled: true,
+        modules: { ...store.get().modules, charCard: true, worldBook: true, charWorld: true },
+      });
+
+      const dock = createCharWorldDock({ getContext: () => ctx, store });
+      dock.open('world');
+      await new Promise(r => setTimeout(r, 30));
+
+      const chips = [...doc.querySelectorAll('.stm-cw-book-chip')];
+      const chipName = c => c.querySelector?.('.stm-cw-book-chip-name')?.textContent || c.title || '';
+      const globalChip = chips.find(c => chipName(c) === '全球通用书');
+      const primaryChip = chips.find(c => chipName(c) === '角色主书A');
+      assert.ok(globalChip, '应渲染已挂载的全局世界书胶囊');
+      assert.ok(globalChip.querySelector('.stm-cw-book-chip-close'), '全局世界书胶囊应自带快捷 × 关闭按钮');
+      assert.equal(
+        primaryChip?.querySelector('.stm-cw-book-chip-close') || null,
+        null,
+        '非全局的角色主书胶囊不应误显全局关闭 ×',
+      );
+
+      // 后台无关 SETTINGS_UPDATED 触发 refresh()：状态签名未变，正文 DOM 节点与滚动位必须零重建保留
+      const bodyBefore = doc.querySelector('.stm-cw-dock-body');
+      const cardBefore = bodyBefore?.firstElementChild;
+      bodyBefore.scrollTop = 320;
+      dock.refresh();
+      assert.equal(
+        doc.querySelector('.stm-cw-dock-body')?.firstElementChild,
+        cardBefore,
+        '状态未变时 refresh() 应零重建 DOM，绝不让世界书阅读或正文回顶',
+      );
+      assert.equal(bodyBefore.scrollTop, 320, '滚动条位置应纹丝不动');
+
+      // 点击全局世界书胶囊上的 × 按钮应一键关闭该全局世界书
+      globalChip.querySelector('.stm-cw-book-chip-close').click();
+      await new Promise(r => setTimeout(r, 20));
+      const chipsAfterClose = [...doc.querySelectorAll('.stm-cw-book-chip')];
+      assert.equal(
+        chipsAfterClose.some(c => chipName(c) === '全球通用书'),
+        false,
+        '点 × 后应立即关闭并移除该全局世界书',
+      );
+
+      // 主页未选角色打开角色名录：后台 refresh() 同样零重建防回弹
+      dock.close();
+      ctx.characterId = undefined;
+      ctx.chatId = '';
+      dock.open('char');
+      await new Promise(r => setTimeout(r, 20));
+      const dirListBefore = doc.querySelector('.stm-cw-dir-list');
+      assert.ok(dirListBefore, '主页打开角色档案应显示角色与群聊名录');
+      dirListBefore.scrollTop = 480;
+      dock.refresh();
+      assert.equal(
+        doc.querySelector('.stm-cw-dir-list'),
+        dirListBefore,
+        '主页角色名录在无关 SETTINGS_UPDATED 时应零重建绝不回弹',
+      );
+      assert.equal(dirListBefore.scrollTop, 480);
+
+      dock.destroy();
+    } finally {
+      globalThis.document = prevDoc;
+      globalThis.window = prevWin;
+    }
+  }
+
+  // 3) 无限可拖拽五子棋核心逻辑（负坐标成五 + 执黑/执白 AI 博弈 + UI 切换执白后手自动天元落子）
+  {
+    const stones = new Map();
+    for (let i = 0; i < 5; i += 1) {
+      stones.set(miniMod.gomokuKey(-12 + i, 8 + i), 2);
+    }
+    const infWin = miniMod.checkInfiniteGomokuWinner(stones, -10, 10);
+    assert.equal(infWin?.winner, 2, '无限棋盘应支持负坐标斜向五连判胜');
+    assert.equal(infWin?.line?.length, 5);
+
+    // 玩家执白(2)形成四连，电脑执黑(1)必须精准拦截
+    const defMap = new Map([
+      [miniMod.gomokuKey(-5, -5), 2],
+      [miniMod.gomokuKey(-5, -4), 2],
+      [miniMod.gomokuKey(-5, -3), 2],
+      [miniMod.gomokuKey(-5, -2), 2],
+    ]);
+    const aiBlock = miniMod.pickInfiniteGomokuAiMove(defMap, 1, 'normal', () => 0.5);
+    assert.ok(
+      aiBlock && aiBlock[0] === -5 && (aiBlock[1] === -6 || aiBlock[1] === -1),
+      '无限棋盘电脑执黑应精准拦截玩家白棋负坐标四连',
+    );
+
+    const prevDoc = globalThis.document;
+    const prevLS = globalThis.localStorage;
+    const harness = createMiniDomHarness();
+    const doc = harness.doc;
+    const memStore = new Map();
+    globalThis.document = doc;
+    globalThis.localStorage = {
+      getItem: k => (memStore.has(k) ? memStore.get(k) : null),
+      setItem: (k, v) => memStore.set(k, String(v)),
+      removeItem: k => memStore.delete(k),
+    };
+    try {
+      const mount = doc.createElement('div');
+      doc.body.append(mount);
+      const inst = miniMod.createMiniGameInstance('gomoku', { doc, container: mount });
+      const sideBtn = mount.querySelector('.stm-gg-side-btn');
+      const centerBtn = mount.querySelector('.stm-gg-center-btn');
+      assert.ok(sideBtn && centerBtn, '五子棋工具栏应提供「执黑/执白」切换与「回中」按钮');
+      assert.ok((sideBtn.innerHTML || '').includes('执黑'));
+
+      // 切换为执白后手：电脑应自动落黑子于天元 (0, 0)
+      sideBtn.click();
+      assert.ok((sideBtn.innerHTML || '').includes('执白'), '点击后应切换为执白后手');
+      assert.ok(
+        (mount.querySelector('.stm-ggomoku-svg')?.innerHTML || '').includes('is-black'),
+        '切换执白后电脑应自动执黑先落天元一子',
+      );
+      inst.destroy();
+    } finally {
+      globalThis.document = prevDoc;
+      globalThis.localStorage = prevLS;
+    }
+  }
+});
