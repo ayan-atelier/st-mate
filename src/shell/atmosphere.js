@@ -6,8 +6,8 @@
  * 3. 动态高优先级覆盖表 (#stm-page-overrides) 驻留于 document.head 末尾，未调项零覆盖，已调项破除主题锁定即刻生效。
  */
 
-import { clarityToBlurPx, createBackdropCache } from '../core/backdrop-cache.js?v=0.9.98';
-import { loadLocalFontFile } from '../core/local-font-store.js?v=0.9.98';
+import { clarityToBlurPx, createBackdropCache } from '../core/backdrop-cache.js?v=0.9.99';
+import { loadLocalFontFile } from '../core/local-font-store.js?v=0.9.99';
 import {
   EM_ITALIC_MODES,
   LOCAL_FONT_SENTINEL,
@@ -16,8 +16,8 @@ import {
   hexLuminance,
   sanitizeHexColor,
   sanitizeSystemFontName,
-} from '../core/schema.js?v=0.9.98';
-import { getCurrentEntityMeta, resolveAssetHref } from './host-actions.js?v=0.9.98';
+} from '../core/schema.js?v=0.9.99';
+import { getCurrentEntityMeta, resolveAssetHref } from './host-actions.js?v=0.9.99';
 
 export const LOW_FREQ_OPTION_IDS = Object.freeze([
   'option_toggle_AN',
@@ -611,22 +611,22 @@ ${mesVarLines.join('\n')}
     rules.push(`
 ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text,
 ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text > :is(p, ul, ol):not([style*="color"]),
-${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text > :is(p, ul, ol) :is(strong, b):not([class]):not([style*="color"]):not([style*="color"] *):not(q *):not(em *):not(i *):not(font[color] *) {
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text > :is(p, ul, ol) :is(strong, b):not([class]):not([style*="color"]):not(.mes_text [style*="color"] *):not(q *):not(em *):not(i *):not(font[color] *) {
   color: ${bodyColor} !important;
 }`);
   }
 
   if (quoteColor) {
     rules.push(`
-${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text q:not([style*="color"]):not([style*="color"] *):not(font[color] *),
-${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text q:not([style*="color"]):not([style*="color"] *):not(font[color] *) :is(em, i, strong, b):not([style*="color"]) {
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text q:not([style*="color"]):not(.mes_text [style*="color"] *):not(font[color] *),
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text q:not([style*="color"]):not(.mes_text [style*="color"] *):not(font[color] *) :is(em, i, strong, b):not([style*="color"]) {
   color: ${quoteColor} !important;
 }`);
   }
 
   if (emColor) {
     rules.push(`
-${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text :is(em, i):not(q *):not([class*="fa-"]):not(.fa):not(.fas):not(.far):not(.fab):not([style*="color"]):not([style*="color"] *):not(font[color] *) {
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text :is(em, i):not(q *):not([class*="fa-"]):not(.fa):not(.fas):not(.far):not(.fab):not([style*="color"]):not(.mes_text [style*="color"] *):not(font[color] *) {
   color: ${emColor} !important;
 }`);
   }
@@ -639,7 +639,7 @@ ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text :is(em, i):not(q *):not(
   });
   if (quoteDecoDecls) {
     rules.push(`
-${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text q:not([style*="color"]):not([style*="background"]):not([style*="color"] *):not(font[color] *) {
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text q:not([style*="color"]):not([style*="background"]):not(.mes_text [style*="color"] *):not(font[color] *) {
 ${quoteDecoDecls}
 }`);
   }
@@ -673,7 +673,7 @@ ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text q:not([style*="text-shad
   });
   if (emDecoDecls) {
     rules.push(`
-${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text :is(em, i):not(q *):not([class*="fa-"]):not(.fa):not(.fas):not(.far):not(.fab):not([style*="color"]):not([style*="background"]):not([style*="color"] *):not(font[color] *) {
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text :is(em, i):not(q *):not([class*="fa-"]):not(.fa):not(.fas):not(.far):not(.fab):not([style*="color"]):not([style*="background"]):not(.mes_text [style*="color"] *):not(font[color] *) {
 ${emDecoDecls}
 }`);
   }
@@ -681,7 +681,7 @@ ${emDecoDecls}
   const emItalic = EM_ITALIC_MODES.includes(vibe.emItalic) ? vibe.emItalic : 'default';
   if (emItalic !== 'default') {
     rules.push(`
-${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text :is(em, i):not(q *):not([class*="fa-"]):not(.fa):not(.fas):not(.far):not(.fab):not([style*="font-style"]):not([style*="color"]):not([style*="color"] *):not(font[color] *) {
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text :is(em, i):not(q *):not([class*="fa-"]):not(.fa):not(.fas):not(.far):not(.fab):not([style*="font-style"]):not([style*="color"]):not(.mes_text [style*="color"] *):not(font[color] *) {
   font-style: ${emItalic} !important;
 }`);
   }

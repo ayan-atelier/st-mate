@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "0.9.98",
+  "latest": "0.9.99",
   "releases": [
     {
-      "version": "0.9.98",
+      "version": "0.9.99",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "修复「排版与背景」里的内心话（em/i）、对白（q）与正文加粗配色/荧光笔/虚线/正斜体在 Claude Web 等会在 html 或 body 根元素行内 style 写入颜色变量的主题下全部失效的问题：将内联颜色避让选择器从全局 `:not([style*=\"color\"] *)` 收窄为正文内部 `:not(.mes_text [style*=\"color\"] *)`，既兼容全局主题变量又继续尊重正文内的状态栏/彩色卡片。"
+    },
+    {
+      "version": "0.9.98",
+      "branch": "release-0.9.98",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "1）修复手机端点击「背景音乐」悬浮音符钮或设置「打开」按钮打不开/秒关的问题：为背景音乐浮窗补齐 280ms 尾随触控防误关宽限、异步挂载外部关闭监听、visualViewport 手机像素级自校准定位与 z-index/可见性护盾，并放宽悬浮球触屏防抖阈值（8px → 14px）避免指肚微晃被误判成拖动吞掉点击，同时适配 iOS AudioContext interrupted 解锁；2）修复在 API 面板删除由已卸载扩展（如兔子镜）遗留在酒馆 connectionManager.profiles 里的旧站子后，刷新页面重开 API 面板时被自动重新拉回复活的问题（已有站子时仅在手动点「导入已有」时才增量导入）。"

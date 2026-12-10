@@ -7,9 +7,9 @@
  * 3. 点击浮窗外部或按 ESC 立即收起，音乐继续在后台丝滑播放，悬浮球「♪」保持柔和呼吸微光。
  */
 
-import { createIconNode } from '../core/icons.js?v=0.9.98';
-import { createMusicTrackId, saveLocalAudioBlob } from '../core/music-engine.js?v=0.9.98';
-import { toastMessage } from './host-actions.js?v=0.9.98';
+import { createIconNode } from '../core/icons.js?v=0.9.99';
+import { createMusicTrackId, saveLocalAudioBlob } from '../core/music-engine.js?v=0.9.99';
+import { toastMessage } from './host-actions.js?v=0.9.99';
 
 const LOOP_MODE_LABELS = Object.freeze({
   list: '列表循环',

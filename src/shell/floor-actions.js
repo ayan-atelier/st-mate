@@ -7,9 +7,9 @@
  * 4. 100% 代理触发酒馆原生按钮事件与官方 `deleteMessage`，零 DOM 破坏、关闭开关即瞬间无损退回原版布局。
  */
 
-import { createIconNode } from '../core/icons.js?v=0.9.98';
-import { primeHostCoreModule } from '../modules/char-world-backend.js?v=0.9.98';
-import { toastMessage } from './host-actions.js?v=0.9.98';
+import { createIconNode } from '../core/icons.js?v=0.9.99';
+import { primeHostCoreModule } from '../modules/char-world-backend.js?v=0.9.99';
+import { toastMessage } from './host-actions.js?v=0.9.99';
 
 const BODY_ACTIVE_CLASS = 'stm-floor-actions-bottom';
 

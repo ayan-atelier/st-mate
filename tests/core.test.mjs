@@ -26317,3 +26317,27 @@ test('v0.9.98: 手机端背景音乐点开防误关(280ms宽限+visualViewport�
     globalThis.document = prevDoc;
   }
 });
+
+test('v0.9.99: atmosphere.js 颜色避让严格限定在 .mes_text 内部，彻底修复 Claude Web 等在 html/body 写 --*-color 变量导致内心话/对白美化失效', async () => {
+  const { buildPageOverrideCss } = await import('../src/shell/atmosphere.js');
+  const css = buildPageOverrideCss(
+    {
+      bodyColor: '#eaeaea',
+      quoteColor: '#ffd480',
+      emColor: '#a8c7ff',
+      quoteStyle: 'underline',
+      emStyle: 'highlight',
+      emItalic: 'normal',
+    },
+    { readerActive: true, isLightSurface: false },
+  );
+  assert.equal(
+    css.includes(':not([style*="color"] *)'),
+    false,
+    '不得生成全局作用域的 :not([style*="color"] *)，防止 html/body 带颜色变量时误杀全页 em/q',
+  );
+  assert.ok(
+    css.includes(':not(.mes_text [style*="color"] *)'),
+    '应将内联颜色避让范围严格限定在 .mes_text 内部',
+  );
+});
