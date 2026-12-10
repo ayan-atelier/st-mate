@@ -25238,6 +25238,35 @@ test('v0.9.89: 主题分组整理、收藏与美化联动配套酒馆助手脚�
     assert.equal(noThRes.ok, false);
     assert.equal(noThRes.reason, 'tavern_helper_unavailable');
 
+    // v0.9.90: 验证多主题防压扁 CSS (flex: 0 0 auto) 与新建分组后自动进入批量选主题模式
+    const { readFileSync } = await import('node:fs');
+    const cssText = readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+    assert.match(cssText, /\.stm-theme-row\s*\{[\s\S]*?flex:\s*0 0 auto;/);
+    assert.match(cssText, /\.stm-theme-check-row\s*\{[\s\S]*?flex:\s*0 0 auto;/);
+
+    const manageBtn = harness.doc.querySelector('.stm-theme-manage-btn');
+    assert.ok(manageBtn);
+    manageBtn.click();
+    const grpMgrEl = harness.doc.querySelector('.stm-theme-group-mgr');
+    const newGrpInput = grpMgrEl?.querySelector('.stm-theme-mini-input');
+    const createGrpBtn = grpMgrEl?.querySelector('.stm-theme-mini-btn');
+    assert.ok(newGrpInput && createGrpBtn);
+    newGrpInput.value = '批量测试组';
+    newGrpInput.dispatchEvent({ type: 'input' });
+    createGrpBtn.click();
+    const batchBanner = harness.doc.querySelector('.stm-theme-batch-banner');
+    assert.ok(batchBanner, '新建分组后应自动进入批量选主题模式并展示引导条');
+
+    const prevTheme = ctx.powerUserSettings.theme;
+    const pickPureBtn = [...harness.doc.querySelectorAll('.stm-theme-row-select')].find(
+      b => b.querySelector('.stm-theme-row-name')?.textContent === '纯白极简',
+    );
+    assert.ok(pickPureBtn);
+    pickPureBtn.click();
+    assert.equal(ctx.powerUserSettings.theme, prevTheme, '批量选主题态下点击主题行只归组不切换当前主题');
+    const createdGrp = store.get().appearanceStudio.themeGroups.find(g => g.name === '批量测试组');
+    assert.ok(createdGrp?.themes.includes('纯白极简'), '点击主题行应已将主题归入该分组');
+
     readerDock.destroy();
   } finally {
     globalThis.document = prevDoc;

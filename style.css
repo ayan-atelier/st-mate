@@ -17452,7 +17452,12 @@ html[data-stm-ui-tone="light"] .stm-gsheep-slot.is-filled {
 /* ============================================================================
    Aa 抽屉顶部双页签 &「主题管理」（分组整理 + 配套脚本/全局正则联动）(.stm-reader-nav-* / .stm-theme-*)
    ============================================================================ */
+.stm-reader-dock.is-themes-tab {
+  max-height: min(74dvh, 660px, calc(100dvh - var(--stm-drawer-top) - 16px));
+}
+
 .stm-reader-nav-tabs {
+  flex: 0 0 auto;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 5px;
@@ -17529,6 +17534,7 @@ html[data-stm-ui-tone="light"] .stm-gsheep-slot.is-filled {
 }
 
 .stm-theme-manager-sec {
+  flex: 0 0 auto;
   display: flex;
   flex-direction: column;
   gap: 9px;
@@ -17538,6 +17544,7 @@ html[data-stm-ui-tone="light"] .stm-gsheep-slot.is-filled {
 }
 
 .stm-theme-status-bar {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -17766,6 +17773,7 @@ html[data-stm-ui-tone="light"] .stm-gsheep-slot.is-filled {
 }
 
 .stm-theme-group-mgr-item {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -17835,17 +17843,64 @@ html[data-stm-ui-tone="light"] .stm-gsheep-slot.is-filled {
   font-weight: 600;
 }
 
+.stm-theme-batch-banner {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--stm-accent) 46%, var(--stm-border));
+  background: color-mix(in srgb, var(--stm-accent) 12%, var(--stm-sub-bg));
+}
+
+.stm-theme-batch-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.stm-theme-batch-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--stm-ink);
+}
+
+.stm-theme-batch-box {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 5px;
+  border: 1.5px solid var(--stm-border);
+  background: var(--stm-sub-bg);
+  color: transparent;
+  font-size: 11px;
+  font-weight: 700;
+  flex-shrink: 0;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.stm-theme-batch-box.is-checked {
+  border-color: var(--stm-accent);
+  background: var(--stm-accent);
+  color: #ffffff;
+}
+
 .stm-theme-list {
+  flex: 0 0 auto;
   display: flex;
   flex-direction: column;
   gap: 6px;
-  max-height: 46vh;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding-right: 2px;
+  padding-bottom: 4px;
 }
 
 .stm-theme-empty {
+  flex: 0 0 auto;
   padding: 18px 12px;
   text-align: center;
   font-size: 12px;
@@ -17856,6 +17911,7 @@ html[data-stm-ui-tone="light"] .stm-gsheep-slot.is-filled {
 }
 
 .stm-theme-row {
+  flex: 0 0 auto;
   display: flex;
   flex-direction: column;
   border-radius: 10px;
@@ -17863,6 +17919,11 @@ html[data-stm-ui-tone="light"] .stm-gsheep-slot.is-filled {
   background: var(--stm-card-bg);
   overflow: hidden;
   transition: border-color 0.14s ease;
+}
+
+.stm-theme-row.is-batch-picked {
+  border-color: color-mix(in srgb, var(--stm-accent) 55%, var(--stm-border));
+  background: color-mix(in srgb, var(--stm-accent) 10%, var(--stm-card-bg));
 }
 
 .stm-theme-row.is-active {
@@ -18119,6 +18180,7 @@ html[data-stm-ui-tone="light"] .stm-gsheep-slot.is-filled {
 }
 
 .stm-theme-check-row {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   gap: 7px;
@@ -18197,8 +18259,8 @@ html[data-stm-ui-tone="light"] .stm-gsheep-slot.is-filled {
 }
 
 @media screen and (max-width: 480px) {
-  .stm-theme-list {
-    max-height: 52vh;
+  .stm-reader-dock.is-themes-tab {
+    max-height: min(78dvh, calc(100dvh - var(--stm-drawer-top) - 12px));
   }
 
   .stm-theme-status-bar {
