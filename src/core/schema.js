@@ -176,7 +176,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
     charWorld: true, // 兼容聚合态：charCard || worldBook
     echoes: false, // 默认关闭，玩家需要查看楼上重Roll或平行分支时按需开启
     memory: false, // 默认关闭，完全不注册拦截器，避免与其他记忆插件冲突
-    ghostpen: false, // 可选配套插件：砚台 · 替笔（点开按需安装，已装用户以替笔自身配置为准）
+    ghostpen: false, // 可选配套插件：替笔（点开按需安装，已装用户以替笔自身配置为准）
+    charLibrary: true, // 默认开启：伴侣内置角色卡库浮窗（在魔法棒与角色档案页挂载入口，可随时关闭让位给其他卡库插件）
   }),
   turboConfig: Object.freeze({
     floorWindowEnabled: true, // 默认开启：智能分端维护轻量 DOM 窗口（自动驻留 0 楼美化样式，不改存档），回顶按步长分段展开
@@ -263,6 +264,10 @@ export const DEFAULT_SETTINGS = Object.freeze({
   charLibrary: Object.freeze({
     sortMode: 'recent', // recent | added_desc | added_asc | name_asc | fav_first
     viewMode: 'grid', // grid | list
+  }),
+  gamesConfig: Object.freeze({
+    hiddenBuiltins: Object.freeze([]),
+    customGames: Object.freeze([]),
   }),
   suiteProvisioned: Object.freeze([]),
   suiteSync: Object.freeze({
@@ -711,6 +716,46 @@ export function normalizeCharLibrary(raw = {}) {
   };
 }
 
+const VALID_BUILTIN_GAME_IDS = Object.freeze(['2048', 'flappy', 'sheep', 'gomoku']);
+
+/**
+ * 归一化「候场小游戏」内置显隐与自定义 DIY 小游戏元数据列表（HTML 正文存于 IndexedDB，绝不膨胀 settings.json）。
+ */
+export function normalizeGamesConfig(raw = {}) {
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const hiddenBuiltins = Array.isArray(src.hiddenBuiltins)
+    ? [
+        ...new Set(
+          src.hiddenBuiltins
+            .map(id => String(id || '').trim())
+            .filter(id => VALID_BUILTIN_GAME_IDS.includes(id)),
+        ),
+      ]
+    : [];
+  const customGames = [];
+  const seenIds = new Set();
+  if (Array.isArray(src.customGames)) {
+    for (const item of src.customGames) {
+      if (!item || typeof item !== 'object') continue;
+      const id = String(item.id || '').trim().slice(0, 64);
+      const name = String(item.name || '').trim().slice(0, 32);
+      if (!id || !name || seenIds.has(id)) continue;
+      seenIds.add(id);
+      const createdAt = Number(item.createdAt);
+      customGames.push({
+        id,
+        name,
+        createdAt: Number.isFinite(createdAt) && createdAt > 0 ? Math.round(createdAt) : 0,
+      });
+      if (customGames.length >= 30) break;
+    }
+  }
+  return {
+    hiddenBuiltins,
+    customGames,
+  };
+}
+
 /**
  * 归一化「世界书收藏与条目排序」工作台配置。
  */
@@ -1014,6 +1059,7 @@ export function normalizeSettings(raw = {}) {
       echoes: pickBool(rawModules.echoes, DEFAULT_SETTINGS.modules.echoes),
       memory: pickBool(rawModules.memory, DEFAULT_SETTINGS.modules.memory),
       ghostpen: pickBool(rawModules.ghostpen, DEFAULT_SETTINGS.modules.ghostpen),
+      charLibrary: pickBool(rawModules.charLibrary, DEFAULT_SETTINGS.modules.charLibrary),
     },
     turboConfig: {
       floorWindowEnabled: pickBool(
@@ -1063,6 +1109,7 @@ export function normalizeSettings(raw = {}) {
     appearanceStudio: normalizeAppearanceStudio(rawAppearanceStudio),
     worldStudio: normalizeWorldStudio(src.worldStudio),
     charLibrary: normalizeCharLibrary(src.charLibrary),
+    gamesConfig: normalizeGamesConfig(src.gamesConfig),
     suiteProvisioned: Array.isArray(src.suiteProvisioned)
       ? [
           ...new Set(
@@ -1128,6 +1175,8 @@ export function createSettingsStore({ getContext }) {
         ? { ...cache.appearanceStudio, ...patch.appearanceStudio }
         : cache.appearanceStudio,
       worldStudio: patch?.worldStudio ? { ...cache.worldStudio, ...patch.worldStudio } : cache.worldStudio,
+      charLibrary: patch?.charLibrary ? { ...cache.charLibrary, ...patch.charLibrary } : cache.charLibrary,
+      gamesConfig: patch?.gamesConfig ? { ...cache.gamesConfig, ...patch.gamesConfig } : cache.gamesConfig,
       suiteSync: patch?.suiteSync ? { ...cache.suiteSync, ...patch.suiteSync } : cache.suiteSync,
     };
     cache = normalizeSettings(nextRaw);

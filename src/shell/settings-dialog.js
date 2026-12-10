@@ -1,10 +1,11 @@
 /**
- * SillyTavern 伴侣 (st-mate) · 「设置中心」三页签总控面板
+ * SillyTavern 伴侣 (st-mate) · 「设置中心」四页签总控面板
  * 遵循《砚台全系插件 UI 与交互设计规范》：
- * 1. 「伴侣优化」页签：双卡可视化「对话顶栏样式」（含伴侣顶栏新手寻路 `?` 指南）+ 发图/打字展宽/楼层底部操作/悬浮快捷栏/轻触全屏/流畅渲染引擎 + 内置无损「界面整理与低频收纳」二级页；
- * 2. 「砚台插件」页签：集中收纳砚台系扩展与工具（角色书架首页、角色卡库浮窗、砚台 · 替笔按需安装与直达、人设馆、记忆增强、重Roll回看加强）；
- * 3. 「原生与设置」页签：首屏直达「用户设置与导入美化主题」「扩展程序、正则、酒馆助手」「背景图」「高级格式化」+ 预设/API/角色卡/世界书「左点进入原版 · 右控伴侣接管」四合一 + 系统设置（配色、字号、扩展批量管理、版本与更新、环境体检与总开关）；
- * 4. 全套 1.5px 纯色细线 SVG 图标（零彩色 Emoji），100% 跟随当前酒馆 SmartTheme 主题配色。
+ * 1. 「体验优化」页签：对话顶栏样式、底栏快捷发图、楼层底部操作与右上角铅笔、首页隐藏输入栏、悬浮快捷栏、轻触全屏与流畅渲染引擎；
+ * 2. 「配套组件」页签：按统一「小按钮 + 开关」排版收纳界面整理、角色卡展示首页、人设系统、角色卡库、记忆插件、替笔（AI 扮演 User）、重Roll回看加强与候场小游戏（含内置显隐与 DIY HTML 沙箱口子）；
+ * 3. 「原生面板」页签：酒馆原生快捷入口（含《观月札记》与批量管理）+ 预设/API/角色卡/世界书「左点进入原版 · 右控伴侣接管」；
+ * 4. 「设置」页签：面板配色、面板字号、扩展批量管理、版本与更新、排障与环境体检、SillyTavern 伴侣总开关；
+ * 5. 全套 1.5px 纯色细线 SVG 图标（零彩色 Emoji），100% 跟随当前酒馆 SmartTheme 主题配色。
  */
 
 import {
@@ -17,33 +18,44 @@ import {
   isMoonNoteThemeName,
   listSavedMoonNoteThemes,
   removeSavedMoonNoteThemes,
-} from '../core/companion-kit.js?v=0.9.94';
-import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.94';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.94';
+} from '../core/companion-kit.js?v=0.9.95';
+import {
+  BUILTIN_MINI_GAMES,
+  CUSTOM_GAME_AI_PROMPT,
+  createCustomGameId,
+  deleteCustomGameHtml,
+  loadCustomGameHtml,
+  saveCustomGameHtml,
+} from '../core/custom-games-store.js?v=0.9.95';
+import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.95';
+import { saveExportBlob } from '../core/file-saver.js?v=0.9.95';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.95';
 import {
   DEFAULT_RP_TOPBAR_RIGHT_ICONS,
   NATIVE_TOPBAR_DRAWER_ITEMS,
   RP_TOPBAR_ICON_ITEMS,
   parseHexColorInput,
-} from '../core/schema.js?v=0.9.94';
+} from '../core/schema.js?v=0.9.95';
 import {
   batchCheckExtensionUpdates,
   batchDeleteExtensions,
   batchSetExtensionsEnabled,
   batchUpdateExtensions,
   discoverThirdPartyExtensions,
-} from '../core/extension-batch-manager.js?v=0.9.94';
-import { createVersionManager } from '../core/version-manager.js?v=0.9.94';
-import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.94';
-import { discoverOptionsMenuEntries } from './atmosphere.js?v=0.9.94';
-import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.94';
-import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.94';
-import { discoverExternalTopbarDrawers } from './topbar.js?v=0.9.94';
+} from '../core/extension-batch-manager.js?v=0.9.95';
+import { copyTextSafely } from '../core/suite-guard.js?v=0.9.95';
+import { createVersionManager } from '../core/version-manager.js?v=0.9.95';
+import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.95';
+import { discoverOptionsMenuEntries } from './atmosphere.js?v=0.9.95';
+import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.95';
+import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.95';
+import { discoverExternalTopbarDrawers } from './topbar.js?v=0.9.95';
 
 const TABS = Object.freeze([
-  { id: 'experience', icon: 'spark', label: '伴侣优化' },
-  { id: 'plugins', icon: 'grid', label: '砚台插件' },
-  { id: 'native', icon: 'layers', label: '原生与设置' },
+  { id: 'experience', icon: 'spark', label: '体验优化' },
+  { id: 'components', icon: 'grid', label: '配套组件' },
+  { id: 'native', icon: 'layers', label: '原生面板' },
+  { id: 'settings', icon: 'settings', label: '设置' },
 ]);
 
 const TOPBAR_GUIDE_ITEMS = Object.freeze([
@@ -201,6 +213,8 @@ export function createSettingsDialog({
   onOpenPersonaStudio,
   onOpenReaderDock = null,
   onOpenCharLibrary = null,
+  onOpenGamesFloat = null,
+  onCloseGamesFloat = null,
   onOpenStateChange,
   onAfterOpenNativeDrawer,
 }) {
@@ -209,7 +223,10 @@ export function createSettingsDialog({
   let bodyEl = null;
   let statusBadgeEl = null;
   let activeTab = 'experience';
-  let activeSubView = ''; // '' | 'tidy' | 'bookshelf' | 'echoes' | 'version' | 'extensions'
+  let activeSubView = ''; // '' | 'tidy' | 'bookshelf' | 'echoes' | 'games' | 'version' | 'extensions'
+  let gamesAddFormOpen = false;
+  let gamesDraftName = '';
+  let gamesDraftHtml = '';
   let tidyListTab = ''; // '' -> 自动优先 'options'（检测到三横菜单时），否则回退 'wand'
   let lastRenderViewKey = '';
   let expandedHelpKey = '';
@@ -334,7 +351,7 @@ export function createSettingsDialog({
     headerRight.append(closeBtn);
     header.append(titleWrap, headerRight);
 
-    tabBarEl = el('nav', 'stm-tabs is-three-tabs');
+    tabBarEl = el('nav', 'stm-tabs is-four-tabs');
     tabBarEl.setAttribute('role', 'tablist');
     dialogEl._tabButtons = new Map();
 
@@ -1343,7 +1360,43 @@ export function createSettingsDialog({
       gp.open({ autoGenerate: false });
       return;
     }
-    toastMessage('请先打开右侧开关以启用「砚台 · 替笔」（新安装后刷新页面即可生效）', 'info');
+    toastMessage('请先打开右侧开关以启用「替笔」（新安装后刷新页面即可生效）', 'info');
+  }
+
+  function isMiniGamesEnabled(current) {
+    if (current.topbarMode === 'rp') {
+      const rpIcons = Array.isArray(current.rpTopbarRightIcons)
+        ? current.rpTopbarRightIcons
+        : DEFAULT_RP_TOPBAR_RIGHT_ICONS;
+      return rpIcons.includes('games');
+    }
+    const extraIcons = Array.isArray(current.nativeTopbarExtraIcons)
+      ? current.nativeTopbarExtraIcons
+      : [];
+    return extraIcons.includes('games');
+  }
+
+  function toggleMiniGamesEnabled(current, val) {
+    const nextNative = new Set(
+      Array.isArray(current.nativeTopbarExtraIcons) ? current.nativeTopbarExtraIcons : [],
+    );
+    const nextRp = new Set(
+      Array.isArray(current.rpTopbarRightIcons)
+        ? current.rpTopbarRightIcons
+        : DEFAULT_RP_TOPBAR_RIGHT_ICONS,
+    );
+    if (val) {
+      nextNative.add('games');
+      nextRp.add('games');
+    } else {
+      nextNative.delete('games');
+      nextRp.delete('games');
+      onCloseGamesFloat?.();
+    }
+    updateStoreFromDialog({
+      nativeTopbarExtraIcons: [...nextNative],
+      rpTopbarRightIcons: [...nextRp],
+    });
   }
 
   function handleOpenPersonaFromSettings() {
@@ -2310,16 +2363,6 @@ export function createSettingsDialog({
           updateStoreFromDialog({ chatImageButton: val });
         },
       }),
-      makeSwitchRow({
-        helpKey: 'composer_auto_expand',
-        icon: 'edit',
-        title: '有替笔时打字满宽展开',
-        desc: '检测到已启用「砚台 · 替笔」时，平时保持单行瘦身底栏，点进打字或填入草稿后自动展开为「上排满宽打字区 ＋ 下排图标行（发图图标排在替笔左侧）」；未装替笔时保持原版经典单行排法（若遇第三方绝对定位悬浮发送键主题也会自动避让）。',
-        checked: current.composerAutoExpand !== false,
-        onChange: val => {
-          updateStoreFromDialog({ composerAutoExpand: val });
-        },
-      }),
     );
     const floorBottomOn = current.floorActionsBottom !== false;
     const floorActionsRow = makeSwitchRow({
@@ -2488,11 +2531,30 @@ export function createSettingsDialog({
         },
       }),
       makeTurboEngineCard(current),
+    );
+    container.append(expGroup);
+  }
+
+  function renderComponentsTab(container, current) {
+    const doc = globalThis.document;
+    const suiteBusy = Boolean(suiteCoordinator?.isBusy?.());
+    const auxGroup = el('div', 'stm-settings-group');
+
+    const charLibOn = current.modules.charLibrary !== false;
+    const ghostpenOn = isGhostpenEnabled();
+    const ghostpenReady = Boolean(
+      globalThis.__yantaiGhostpen?.open ||
+        ['ready', 'outdated'].includes(suiteCoordinator?.getCompanionStatus?.('ghostpen')?.status),
+    );
+    const gamesOn = isMiniGamesEnabled(current);
+
+    auxGroup.append(
+      // 1. 界面整理与低频收纳
       makeSwitchRow({
         helpKey: 'aux_tidy',
         icon: 'fold',
         title: '界面整理与低频收纳',
-        desc: '自动净化扩展面板与三横菜单低频项，点「设置」可按需勾选隐藏底栏魔法棒里的冗余插件入口。',
+        desc: '自动净化扩展面板与三横菜单低频项，点「设置」可按需勾选隐藏底栏魔法棒里的冗余插件入口（仅隐藏入口、绝不关停插件）。',
         actionLabel: '设置',
         onAction: () => {
           activeSubView = 'tidy';
@@ -2504,22 +2566,11 @@ export function createSettingsDialog({
           updateStoreFromDialog({ tidy: { enabled: val } });
         },
       }),
-    );
-    container.append(expGroup);
-  }
-
-  function renderPluginsTab(container, current) {
-    const doc = globalThis.document;
-    const suiteBusy = Boolean(suiteCoordinator?.isBusy?.());
-
-    const auxGroup = el('div', 'stm-settings-group');
-
-    // 1. 角色书架首页
-    auxGroup.append(
+      // 2. 角色卡展示首页
       makeSwitchRow({
         helpKey: 'mod_bookshelf',
         icon: 'shelf',
-        title: '角色书架首页',
+        title: '角色卡展示首页',
         desc: '首页展示 3:4 竖版角色卡画册、分类文件夹与多存档管理；点「设置」可自定义每行卡片数量、圆角、右上角裁剪/多封面按钮与卡片精简显示；关闭后保留酒馆原版主页。',
         actionLabel: current.modules.bookshelf !== false ? '设置' : '',
         onAction: () => {
@@ -2533,69 +2584,11 @@ export function createSettingsDialog({
           void toggleCompanionModule('bookshelf', val);
         },
       }),
-    );
-
-    // 2. 角色卡库（伴侣内置多级文件夹浮窗，与角色书架数据 100% 互通）
-    const charLibHelpKey = 'mod_char_library';
-    const isCharLibHelpOpen = expandedHelpKey === charLibHelpKey;
-    const charLibWrap = el(
-      'div',
-      `stm-shortcut-item is-compact stm-charlib-plugin-row${isCharLibHelpOpen ? ' is-help-open' : ''}`,
-    );
-    const charLibBar = el('div', 'stm-shortcut-bar');
-    const charLibHead = el('div', 'stm-switch-head');
-    charLibHead.append(
-      createIconNode(doc, 'archive', 'stm-row-icon'),
-      el('strong', 'stm-switch-title', '角色卡库'),
-      makeHelpTriggerButton(charLibHelpKey, '角色卡库'),
-    );
-    charLibBar.append(
-      charLibHead,
-      el('span', 'stm-shortcut-arrow is-text-action', '打开'),
-    );
-    charLibBar.addEventListener('click', evt => {
-      const target = evt.target;
-      if (target && typeof target.closest === 'function' && target.closest('.stm-help-btn')) {
-        return;
-      }
-      handleOpenCharLibraryFromSettings();
-    });
-    charLibWrap.append(charLibBar);
-    if (isCharLibHelpOpen) {
-      charLibWrap.append(
-        el(
-          'div',
-          'stm-switch-help-pop',
-          '伴侣内置多级目录角色卡库浮窗（与角色书架数据 100% 共享）：支持多层嵌套文件夹、只逛不切预览、单卡多存档直达与批量归类；平时也可从底栏「魔法棒 → 角色卡库」或角色档案页随时打开。',
-        ),
-      );
-    }
-    auxGroup.append(charLibWrap);
-
-    // 3. 砚台 · 替笔（可选按需安装，已装自动接管实时启停与一键呼出）
-    const ghostpenOn = isGhostpenEnabled();
-    const ghostpenReady = Boolean(
-      globalThis.__yantaiGhostpen?.open ||
-        ['ready', 'outdated'].includes(suiteCoordinator?.getCompanionStatus?.('ghostpen')?.status),
-    );
-    auxGroup.append(
-      makeSwitchRow({
-        helpKey: 'mod_ghostpen',
-        icon: 'edit',
-        title: '砚台 · 替笔',
-        desc: '根据当前上下文与你的历史输入语感，模仿玩家口吻一键拟写下一段 RP 回复（支持可拖动浮窗选稿与伴侣副 API 通道；未安装时拨开开关即可按需一键安装）。',
-        actionLabel: ghostpenOn && ghostpenReady ? '打开' : '',
-        onAction: ghostpenOn && ghostpenReady ? handleOpenGhostpenFromSettings : null,
-        badgeText: resolveCompanionBadge('ghostpen', current, suiteBusy),
-        checked: ghostpenOn,
-        onChange: val => {
-          void toggleCompanionModule('ghostpen', val);
-        },
-      }),
+      // 3. 人设系统
       makeSwitchRow({
         helpKey: 'mod_persona',
         icon: 'user',
-        title: '人设馆系统',
+        title: '人设系统',
         desc: '高清人设画册、角色专属人设绑定、同步全楼用户名称与 AI 人设搭档；关闭后点顶栏人设键直接打开酒馆原版人设抽屉。',
         actionLabel: current.shellEnabled && current.modules.persona ? '进入' : '',
         onAction: handleOpenPersonaFromSettings,
@@ -2605,10 +2598,25 @@ export function createSettingsDialog({
           void toggleCompanionModule('persona', val);
         },
       }),
+      // 4. 角色卡库
+      makeSwitchRow({
+        helpKey: 'mod_char_library',
+        icon: 'archive',
+        title: '角色卡库',
+        desc: '伴侣内置多级目录角色卡库浮窗（与角色卡展示首页数据 100% 互通）：支持多层嵌套文件夹、只逛不切预览、单卡多存档直达与批量归类；关闭后收起底栏魔法棒与角色档案页内的卡库入口。',
+        actionLabel: charLibOn && current.shellEnabled ? '打开' : '',
+        onAction: charLibOn && current.shellEnabled ? handleOpenCharLibraryFromSettings : null,
+        checked: charLibOn,
+        onChange: val => {
+          updateStoreFromDialog({ modules: { charLibrary: val } });
+          installFallbackEntries();
+        },
+      }),
+      // 5. 记忆插件
       makeSwitchRow({
         helpKey: 'mod_memory',
         icon: 'memory',
-        title: '记忆增强系统',
+        title: '记忆插件',
         desc: '平时无感、默认关闭且零拦截；开启后每 3 轮自动总结剧情生成独立世界书，长对话不忘设定且随时可查。',
         actionLabel: '设置',
         onAction: () => {
@@ -2620,6 +2628,21 @@ export function createSettingsDialog({
           void toggleCompanionModule('memory', val);
         },
       }),
+      // 6. 替笔（AI 扮演 User）
+      makeSwitchRow({
+        helpKey: 'mod_ghostpen',
+        icon: 'edit',
+        title: '替笔（AI 扮演 User）',
+        desc: '根据当前上下文与你的历史输入语感，模仿玩家口吻一键拟写下一段 RP 回复（支持可拖动浮窗选稿、打字满宽展开开关与伴侣副 API 通道；未安装时拨开开关即可按需一键安装）。',
+        actionLabel: ghostpenOn && ghostpenReady ? '打开' : '',
+        onAction: ghostpenOn && ghostpenReady ? handleOpenGhostpenFromSettings : null,
+        badgeText: resolveCompanionBadge('ghostpen', current, suiteBusy),
+        checked: ghostpenOn,
+        onChange: val => {
+          void toggleCompanionModule('ghostpen', val);
+        },
+      }),
+      // 7. 重Roll回看加强
       makeSwitchRow({
         helpKey: 'mod_echoes',
         icon: 'branch',
@@ -2635,6 +2658,24 @@ export function createSettingsDialog({
         checked: Boolean(current.modules.echoes),
         onChange: val => {
           void toggleCompanionModule('echoes', val);
+        },
+      }),
+      // 8. 候场小游戏
+      makeSwitchRow({
+        helpKey: 'mod_mini_games',
+        icon: 'gamepad',
+        title: '候场小游戏',
+        desc: '默认关闭零打扰；开启后在顶栏挂载轻量可拖拽小游戏浮窗（内置 2048、飞鸟、羊了个羊、无限五子棋），点「设置」可勾选隐藏任意内置游戏，或通过开放 HTML 沙箱口子导入自己用 AI 写的 DIY 小游戏。',
+        actionLabel: '设置',
+        onAction: () => {
+          activeSubView = 'games';
+          gamesAddFormOpen = false;
+          expandedHelpKey = '';
+          render();
+        },
+        checked: gamesOn,
+        onChange: val => {
+          toggleMiniGamesEnabled(current, val);
         },
       }),
     );
@@ -3068,8 +3109,10 @@ export function createSettingsDialog({
       );
     }
     container.append(takeoverGroup);
+  }
 
-    container.append(el('div', 'stm-settings-subhead', '系统设置'));
+  function renderSettingsTab(container, current) {
+    const doc = globalThis.document;
     const footerGroup = el('div', 'stm-settings-group');
 
     const extBatchHelpKey = 'native_ext_batch_mgr';
@@ -4037,6 +4080,291 @@ export function createSettingsDialog({
     renderExtDynamicParts();
   }
 
+  function renderGamesSubView(container, current) {
+    const doc = globalThis.document;
+    const cfg = current.gamesConfig || { hiddenBuiltins: [], customGames: [] };
+    const hiddenSet = new Set(Array.isArray(cfg.hiddenBuiltins) ? cfg.hiddenBuiltins : []);
+    const customList = Array.isArray(cfg.customGames) ? cfg.customGames : [];
+
+    const navBar = el('div', 'stm-subview-bar');
+    const backBtn = el('button', 'stm-subview-back-btn');
+    backBtn.type = 'button';
+    backBtn.append(createIconNode(doc, 'back', 'stm-subview-back-svg'), el('span', '', '返回'));
+    backBtn.addEventListener('click', () => {
+      activeSubView = '';
+      gamesAddFormOpen = false;
+      expandedHelpKey = '';
+      render();
+    });
+
+    const subTitle = el('strong', 'stm-subview-title', '候场小游戏设置');
+    const rightSlot = el('div', 'stm-subview-right');
+    if (typeof onOpenGamesFloat === 'function') {
+      const openBtn = el('button', 'stm-pill-btn stm-games-open-float-btn', '打开浮窗');
+      openBtn.type = 'button';
+      openBtn.addEventListener('click', () => {
+        if (!isMiniGamesEnabled(store.get())) {
+          toggleMiniGamesEnabled(store.get(), true);
+        }
+        close();
+        onOpenGamesFloat();
+      });
+      rightSlot.append(openBtn);
+    }
+    navBar.append(backBtn, subTitle, rightSlot);
+    container.append(navBar);
+
+    // 1. 内置 4 款小游戏显隐开关
+    container.append(el('div', 'stm-settings-subhead', '内置小游戏（按需显示或隐藏）'));
+    const builtinGroup = el('div', 'stm-settings-group');
+    for (const game of BUILTIN_MINI_GAMES) {
+      const visible = !hiddenSet.has(game.id);
+      builtinGroup.append(
+        makeSwitchRow({
+          helpKey: `games_builtin_${game.id}`,
+          icon: 'gamepad',
+          title: game.label,
+          desc: game.desc,
+          checked: visible,
+          onChange: val => {
+            const nextHidden = new Set(store.get().gamesConfig?.hiddenBuiltins || []);
+            if (val) nextHidden.delete(game.id);
+            else nextHidden.add(game.id);
+            updateStoreFromDialog({
+              gamesConfig: {
+                ...store.get().gamesConfig,
+                hiddenBuiltins: [...nextHidden],
+              },
+            });
+          },
+        }),
+      );
+    }
+    container.append(builtinGroup);
+
+    // 2. DIY 自定义小游戏（开放单文件 HTML 沙箱口子）
+    container.append(el('div', 'stm-settings-subhead', 'DIY 自定义小游戏（开放 HTML 沙箱）'));
+    const diyCard = el('div', 'stm-games-diy-card');
+    diyCard.append(
+      el(
+        'div',
+        'stm-games-diy-lead',
+        '想玩扫雷、俄罗斯方块、贪吃蛇、合成小水果或电子木鱼？点下方复制编写规范发给任意 AI，拿到单文件 HTML 代码后直接导入或粘贴即可在浮窗里玩（自动跟随当前酒馆深浅配色、沙箱隔离不干扰酒馆、离线存本机不占设置体积）。',
+      ),
+    );
+
+    const diyActions = el('div', 'stm-games-diy-actions');
+
+    const copySpecBtn = el('button', 'stm-pill-btn stm-games-copy-spec-btn', '复制 AI 编写规范');
+    copySpecBtn.type = 'button';
+    copySpecBtn.addEventListener('click', async () => {
+      const ok = await copyTextSafely(CUSTOM_GAME_AI_PROMPT, globalThis);
+      toastMessage(
+        ok
+          ? '已复制小游戏编写规范，直接贴给任意 AI 并写上你想玩的游戏名即可'
+          : '复制失败，请检查浏览器剪贴板权限',
+        ok ? 'success' : 'warning',
+      );
+    });
+
+    const importFileInput = el('input', 'stm-games-file-input');
+    importFileInput.type = 'file';
+    importFileInput.accept = '.html,.htm,text/html';
+    importFileInput.hidden = true;
+    importFileInput.addEventListener('change', async () => {
+      const file = importFileInput.files?.[0];
+      importFileInput.value = '';
+      if (!file) return;
+      try {
+        const htmlText = await file.text();
+        const baseName = String(file.name || '自定义小游戏')
+          .replace(/\.html?$/i, '')
+          .trim()
+          .slice(0, 24) || '自定义小游戏';
+        const newId = createCustomGameId();
+        const saveRes = await saveCustomGameHtml(newId, htmlText);
+        if (!saveRes.ok) {
+          toastMessage(
+            saveRes.reason === 'too_large'
+              ? '文件超过 512KB 上限，建议让 AI 精简为纯代码单文件 HTML'
+              : '读取 HTML 内容为空，请确认文件完整',
+            'warning',
+          );
+          return;
+        }
+        const curCfg = store.get().gamesConfig || { hiddenBuiltins: [], customGames: [] };
+        updateStoreFromDialog({
+          gamesConfig: {
+            ...curCfg,
+            customGames: [
+              ...(curCfg.customGames || []),
+              { id: newId, name: baseName, createdAt: Date.now() },
+            ],
+          },
+        });
+        toastMessage(`已导入自定义小游戏「${baseName}」`, 'success');
+      } catch (err) {
+        toastMessage(`导入失败：${err?.message || '无法读取文件'}`, 'error');
+      }
+    });
+
+    const importFileBtn = el('button', 'stm-pill-btn stm-games-import-btn', '导入 .html');
+    importFileBtn.type = 'button';
+    importFileBtn.addEventListener('click', () => {
+      importFileInput.click();
+    });
+
+    const pasteToggleBtn = el(
+      'button',
+      `stm-pill-btn stm-games-paste-toggle-btn${gamesAddFormOpen ? ' is-active' : ''}`,
+      gamesAddFormOpen ? '收起输入框' : '粘贴代码添加',
+    );
+    pasteToggleBtn.type = 'button';
+    pasteToggleBtn.addEventListener('click', () => {
+      gamesAddFormOpen = !gamesAddFormOpen;
+      render();
+    });
+
+    diyActions.append(copySpecBtn, importFileBtn, pasteToggleBtn, importFileInput);
+    diyCard.append(diyActions);
+
+    if (gamesAddFormOpen) {
+      const form = el('div', 'stm-games-add-form');
+      const nameInput = el('input', 'stm-games-name-input');
+      nameInput.type = 'text';
+      nameInput.maxLength = 24;
+      nameInput.placeholder = '给小游戏起个短名（如：扫雷、俄罗斯方块）';
+      nameInput.value = gamesDraftName;
+      nameInput.addEventListener('input', () => {
+        gamesDraftName = nameInput.value;
+      });
+
+      const codeArea = el('textarea', 'stm-games-code-textarea');
+      codeArea.rows = 6;
+      codeArea.placeholder = '把 AI 生成的完整单文件 HTML 代码粘贴到这里…';
+      codeArea.value = gamesDraftHtml;
+      codeArea.addEventListener('input', () => {
+        gamesDraftHtml = codeArea.value;
+      });
+
+      const formFoot = el('div', 'stm-games-form-foot');
+      const saveBtn = el('button', 'stm-pill-btn is-primary stm-games-save-btn', '保存小游戏');
+      saveBtn.type = 'button';
+      saveBtn.addEventListener('click', async () => {
+        const cleanName = String(gamesDraftName || '').trim().slice(0, 24);
+        const cleanHtml = String(gamesDraftHtml || '').trim();
+        if (!cleanName) {
+          toastMessage('请先给小游戏起个短名字', 'info');
+          return;
+        }
+        if (!cleanHtml) {
+          toastMessage('请粘贴完整的单文件 HTML 代码', 'info');
+          return;
+        }
+        const newId = createCustomGameId();
+        const saveRes = await saveCustomGameHtml(newId, cleanHtml);
+        if (!saveRes.ok) {
+          toastMessage(
+            saveRes.reason === 'too_large'
+              ? '代码超过 512KB 上限，建议让 AI 精简后重试'
+              : '保存失败，请检查 HTML 内容',
+            'warning',
+          );
+          return;
+        }
+        gamesDraftName = '';
+        gamesDraftHtml = '';
+        gamesAddFormOpen = false;
+        const curCfg = store.get().gamesConfig || { hiddenBuiltins: [], customGames: [] };
+        updateStoreFromDialog({
+          gamesConfig: {
+            ...curCfg,
+            customGames: [
+              ...(curCfg.customGames || []),
+              { id: newId, name: cleanName, createdAt: Date.now() },
+            ],
+          },
+        });
+        toastMessage(`已添加自定义小游戏「${cleanName}」`, 'success');
+      });
+
+      const cancelBtn = el('button', 'stm-pill-btn', '取消');
+      cancelBtn.type = 'button';
+      cancelBtn.addEventListener('click', () => {
+        gamesAddFormOpen = false;
+        render();
+      });
+
+      formFoot.append(cancelBtn, saveBtn);
+      form.append(nameInput, codeArea, formFoot);
+      diyCard.append(form);
+    }
+
+    if (customList.length > 0) {
+      const listEl = el('div', 'stm-games-custom-list');
+      for (const cg of customList) {
+        const row = el('div', 'stm-games-custom-row');
+        row.dataset.customGameId = cg.id;
+        row.append(el('strong', 'stm-games-custom-title', cg.name));
+        const rowBtns = el('div', 'stm-games-custom-row-btns');
+
+        if (typeof onOpenGamesFloat === 'function') {
+          const playBtn = el('button', 'stm-row-inline-btn stm-games-play-custom-btn', '游玩');
+          playBtn.type = 'button';
+          playBtn.addEventListener('click', () => {
+            if (!isMiniGamesEnabled(store.get())) {
+              toggleMiniGamesEnabled(store.get(), true);
+            }
+            close();
+            onOpenGamesFloat(`custom:${cg.id}`);
+          });
+          rowBtns.append(playBtn);
+        }
+
+        const exportBtn = el('button', 'stm-row-inline-btn stm-games-export-custom-btn', '导出');
+        exportBtn.type = 'button';
+        exportBtn.addEventListener('click', async () => {
+          const html = await loadCustomGameHtml(cg.id);
+          if (!html) {
+            toastMessage('未找到该小游戏源码', 'warning');
+            return;
+          }
+          const safeFile = `${cg.name.replace(/[\\/:*?"<>|]/g, '_') || 'custom-game'}.html`;
+          await saveExportBlob(new Blob([html], { type: 'text/html;charset=utf-8' }), safeFile);
+        });
+
+        const delBtn = el('button', 'stm-row-inline-btn is-danger stm-games-del-custom-btn', '删除');
+        delBtn.type = 'button';
+        delBtn.addEventListener('click', async () => {
+          await deleteCustomGameHtml(cg.id);
+          const curCfg = store.get().gamesConfig || { hiddenBuiltins: [], customGames: [] };
+          updateStoreFromDialog({
+            gamesConfig: {
+              ...curCfg,
+              customGames: (curCfg.customGames || []).filter(item => item.id !== cg.id),
+            },
+          });
+          toastMessage(`已删除「${cg.name}」`, 'info');
+        });
+
+        rowBtns.append(exportBtn, delBtn);
+        row.append(rowBtns);
+        listEl.append(row);
+      }
+      diyCard.append(listEl);
+    } else {
+      diyCard.append(
+        el(
+          'div',
+          'stm-games-custom-empty',
+          '尚未添加自定义小游戏，点击上方「复制 AI 编写规范」即可快速做一个导入～',
+        ),
+      );
+    }
+
+    container.append(diyCard);
+  }
+
   function render() {
     const dlg = ensureDialog();
     if (!dlg || !bodyEl) return;
@@ -4078,14 +4406,18 @@ export function createSettingsDialog({
       renderBookshelfSubView(targetContainer, current);
     } else if (activeSubView === 'echoes') {
       renderEchoesSubView(targetContainer, current);
+    } else if (activeSubView === 'games') {
+      renderGamesSubView(targetContainer, current);
     } else if (activeSubView === 'version') {
       renderVersionSubView(targetContainer);
     } else if (activeSubView === 'extensions') {
       renderExtensionsSubView(targetContainer);
     } else if (activeTab === 'experience') {
       renderExperienceTab(targetContainer, current);
-    } else if (activeTab === 'plugins') {
-      renderPluginsTab(targetContainer, current);
+    } else if (activeTab === 'components') {
+      renderComponentsTab(targetContainer, current);
+    } else if (activeTab === 'settings') {
+      renderSettingsTab(targetContainer, current);
     } else {
       renderNativeTab(targetContainer, current);
     }
@@ -4103,28 +4435,34 @@ export function createSettingsDialog({
 
   function open(tabId = null) {
     activeSubView = '';
+    gamesAddFormOpen = false;
     if (tabId === 'tidy') {
-      activeTab = 'experience';
+      activeTab = 'components';
       activeSubView = 'tidy';
     } else if (tabId === 'bookshelf') {
-      activeTab = 'plugins';
+      activeTab = 'components';
       activeSubView = 'bookshelf';
     } else if (tabId === 'echoes') {
-      activeTab = 'plugins';
+      activeTab = 'components';
       activeSubView = 'echoes';
+    } else if (tabId === 'games') {
+      activeTab = 'components';
+      activeSubView = 'games';
     } else if (tabId === 'version') {
-      activeTab = 'native';
+      activeTab = 'settings';
       activeSubView = 'version';
     } else if (tabId === 'extensions') {
-      activeTab = 'native';
+      activeTab = 'settings';
       activeSubView = 'extensions';
       void ensureExtMgrLoaded();
     } else if (tabId === 'reading' || tabId === 'modules') {
       activeTab = 'experience';
-    } else if (tabId === 'companions' || tabId === 'plugins') {
-      activeTab = 'plugins';
+    } else if (tabId === 'companions' || tabId === 'plugins' || tabId === 'components') {
+      activeTab = 'components';
     } else if (tabId === 'api') {
       activeTab = 'native';
+    } else if (tabId === 'settings') {
+      activeTab = 'settings';
     } else if (tabId && TABS.some(t => t.id === tabId)) {
       activeTab = tabId;
     }
@@ -4215,7 +4553,9 @@ export function createSettingsDialog({
       }
 
       const shouldMountCharLibWand = Boolean(
-        currentState.shellEnabled && typeof onOpenCharLibrary === 'function',
+        currentState.shellEnabled &&
+          currentState.modules?.charLibrary !== false &&
+          typeof onOpenCharLibrary === 'function',
       );
       doc.body?.classList?.toggle?.('stm-charlib-wand-active', shouldMountCharLibWand);
       if (shouldMountCharLibWand) {

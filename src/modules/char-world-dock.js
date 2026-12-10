@@ -7,9 +7,9 @@
  * 4. Tab 2「清爽世界书」：四源生效聚合、未启用世界书强预警一键绑定、预设世界书槽位双关自检修复、人话蓝绿灯切换、绿灯空词预警、中英文逗号关键词解析与 300ms 防串书自动落盘。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.94';
-import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.94';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.94';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.95';
+import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.95';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.95';
 import {
   closeAllNativeDrawers,
   isExternalFloatingOverlayTarget,
@@ -17,7 +17,7 @@ import {
   resolveAssetHref,
   returnToHomeScreen,
   toastMessage,
-} from '../shell/host-actions.js?v=0.9.94';
+} from '../shell/host-actions.js?v=0.9.95';
 import {
   formatSubtleImportTime,
   getBoundPresetForEntity,
@@ -27,7 +27,7 @@ import {
   readTtPresetGroupsState,
   selectHostPresetByName,
   setBoundPresetForEntity,
-} from './preset-backend.js?v=0.9.94';
+} from './preset-backend.js?v=0.9.95';
 import {
   formatCompanionSyncToastNote,
   getAppearanceBindingForEntity,
@@ -35,8 +35,8 @@ import {
   reapplyBoundAppearanceForEntity,
   resolveEffectiveThemeGroups,
   setBoundThemeForEntity,
-} from './theme-binding.js?v=0.9.94';
-import { importWorldBookFileToHost } from './smart-importer.js?v=0.9.94';
+} from './theme-binding.js?v=0.9.95';
+import { importWorldBookFileToHost } from './smart-importer.js?v=0.9.95';
 import {
   CHAR_PROFILE_AUTO_SAVE_MS,
   REGEX_PLACEMENT_OPTIONS,
@@ -118,7 +118,7 @@ import {
   updateWorldInfoBookEntry,
   uploadCharacterGalleryFiles,
   writeCharacterCoverGallery,
-} from './char-world-backend.js?v=0.9.94';
+} from './char-world-backend.js?v=0.9.95';
 
 function appendGroupedBindOptions(doc, select, names, groupsState, { formatLabel, isSelected }) {
   const list = Array.isArray(names) ? names : [];
@@ -3461,7 +3461,8 @@ export function createCharWorldDock({
     );
 
     const headActions = el('div', 'stm-cw-dir-actions');
-    if (typeof onOpenCharLibrary === 'function' && !inChatSwitcher) {
+    const charLibOn = store?.get?.()?.modules?.charLibrary !== false;
+    if (typeof onOpenCharLibrary === 'function' && charLibOn && !inChatSwitcher) {
       const openLibBtn = el('button', 'stm-pill-btn');
       openLibBtn.type = 'button';
       openLibBtn.title = '以浮窗方式打开完整角色卡库（支持多层文件夹、排序与批量整理）';
@@ -3737,7 +3738,8 @@ export function createCharWorldDock({
       (Array.isArray(ctx?.groups) ? ctx.groups.length : 0);
     if (totalEntities <= 0) return null;
 
-    const hasModalLib = typeof onOpenCharLibrary === 'function';
+    const hasModalLib =
+      typeof onOpenCharLibrary === 'function' && store?.get?.()?.modules?.charLibrary !== false;
     const btn = el('button', 'stm-cw-switcher-bar');
     btn.type = 'button';
     btn.setAttribute('aria-expanded', 'false');

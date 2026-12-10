@@ -7,12 +7,18 @@
  * 4. 任何时候都可在「伴侣设置中心」右上角点击「上手导览」或输入 /stmate guide 重新打开。
  */
 
-import { createIconNode } from '../core/icons.js?v=0.9.94';
+import { createIconNode } from '../core/icons.js?v=0.9.95';
+import { copyTextSafely } from '../core/suite-guard.js?v=0.9.95';
+import { toastMessage } from './host-actions.js?v=0.9.95';
 
 const GUIDE_TABS = Object.freeze([
   { id: 'quick', label: '快速上手', icon: 'zap' },
   { id: 'advanced', label: '进阶玩法', icon: 'spark' },
+  { id: 'docs', label: '说明文档', icon: 'book' },
 ]);
+
+const HANDBOOK_URL = 'https://ayan-atelier.github.io/st-mate/';
+const THEME_COMPAT_URL = 'https://ayan-atelier.github.io/st-mate/theme-compat.html';
 
 const GUIDE_SECTIONS = Object.freeze({
   quick: {
@@ -58,17 +64,17 @@ const GUIDE_SECTIONS = Object.freeze({
       {
         icon: 'fold',
         title: '顶栏、三横与魔法棒低频按钮隐藏（隐藏但不关停）',
-        desc: '打开「伴侣设置 → 界面整理与低频收纳」，把低频插件入口折叠藏起，需要时点击展开查看；仅隐藏入口，绝不关停插件后台功能。',
+        desc: '打开「伴侣设置 → 配套组件 → 界面整理与低频收纳」，把低频插件入口折叠藏起，需要时点击展开查看；仅隐藏入口，绝不关停插件后台功能。',
       },
       {
         icon: 'plug',
         title: '独立「副 API」一处配好、全套共用',
-        desc: '在 API 工作台可单独指定轻量高速副 API（绝不碰主线模型与聊天）；改预设、写人设、整理剧情记忆都能共用这一条副通道，省钱又省心。',
+        desc: '在 API 工作台可单独指定轻量高速副 API（绝不碰主线模型与聊天）；改预设、写人设、替笔与记忆插件都能共用这一条副通道，省钱又省心。',
       },
       {
         icon: 'memory',
-        title: '记忆增强系统（平时无感 · 每 3 轮自动归档）',
-        desc: '默认关闭零打扰，在伴侣设置开启后平时后台无感运行；每 3 轮自动总结剧情并生成独立世界书，长对话不忘设定，随时可点开查看与微调。',
+        title: '记忆插件（平时无感 · 每 3 轮自动归档）',
+        desc: '默认关闭零打扰，在「伴侣设置 → 配套组件」开启后平时后台无感运行；每 3 轮自动总结剧情并生成独立世界书，长对话不忘设定，随时可点开查看与微调。',
       },
       {
         icon: 'idcard',
@@ -79,6 +85,33 @@ const GUIDE_SECTIONS = Object.freeze({
         icon: 'search',
         title: '查看每轮发给 AI 的完整内容（魔法棒 → 提示词查看器）',
         desc: '点输入框左侧魔法棒打开「提示词查看器」（也可在扩展「酒馆助手」或单条消息菜单里打开），每轮发给 AI 的预设、世界书触发与 Token 占用一目了然。',
+      },
+    ],
+  },
+  docs: {
+    leadIcon: 'book',
+    leadText:
+      '有任何功能找不到入口、拿不准怎么配置，直接复制下方文档链接发给任意联网 AI（如 ChatGPT / Gemini / DeepSeek / Claude）提问，让 AI 结合文档解释会比自己翻说明更清晰！',
+    pair: null,
+    docLinks: [
+      {
+        icon: 'book',
+        title: 'SillyTavern 伴侣 · 在线使用手册',
+        desc: '涵盖装前建议、全功能入口速查、主题分组与脚本/背景图联动、配套组件说明与高频问题排查。遇到不会用的地方，直接把链接发给联网 AI 问它就行。',
+        url: HANDBOOK_URL,
+      },
+      {
+        icon: 'palette',
+        title: '美化主题适配指南（给美化作者与 AI）',
+        desc: '写美化或改美化前直接把这份链接喂给 AI，内含安全选择器、顶栏/底栏避让规范与防打架清单，一键写出和伴侣丝滑兼容的主题。',
+        url: THEME_COMPAT_URL,
+      },
+    ],
+    items: [
+      {
+        icon: 'copy',
+        title: '排查冲突小窍门：一键复制「环境体检单」',
+        desc: '在「伴侣设置 → 设置 → 排障与环境体检」里可以一键复制当前设备容器、主题与已装扩展/脚本清单（不含任何 API 密钥与聊天隐私），发给社区或联网 AI 一起看最省心。',
       },
     ],
   },
@@ -198,6 +231,43 @@ export function createWelcomeGuide({
       bodyEl.append(pairGrid);
     }
 
+    if (Array.isArray(section.docLinks) && section.docLinks.length > 0) {
+      const docsList = el('div', 'stm-guide-list stm-guide-docs-list');
+      for (const linkItem of section.docLinks) {
+        const card = el('div', 'stm-guide-item stm-guide-doc-card');
+        const iconBox = el('div', 'stm-guide-item-icon');
+        iconBox.append(createIconNode(doc, linkItem.icon, 'stm-guide-svg'));
+        const copy = el('div', 'stm-guide-item-copy');
+        copy.append(
+          el('strong', 'stm-guide-item-title', linkItem.title),
+          el('p', 'stm-guide-item-desc', linkItem.desc),
+          el('div', 'stm-guide-doc-url', linkItem.url),
+        );
+        const actions = el('div', 'stm-guide-doc-actions');
+        const openLink = el('a', 'stm-guide-doc-btn is-primary', '打开网页');
+        openLink.href = linkItem.url;
+        openLink.target = '_blank';
+        openLink.rel = 'noopener noreferrer';
+        const copyBtn = el('button', 'stm-guide-doc-btn stm-guide-copy-doc-btn', '复制链接喂 AI');
+        copyBtn.type = 'button';
+        copyBtn.dataset.docUrl = linkItem.url;
+        copyBtn.addEventListener('click', async () => {
+          const ok = await copyTextSafely(linkItem.url, globalThis);
+          toastMessage(
+            ok
+              ? '已复制文档链接，直接发给联网 AI 提问即可'
+              : `请长按复制链接：${linkItem.url}`,
+            ok ? 'success' : 'info',
+          );
+        });
+        actions.append(openLink, copyBtn);
+        copy.append(actions);
+        card.append(iconBox, copy);
+        docsList.append(card);
+      }
+      bodyEl.append(docsList);
+    }
+
     const list = el('div', 'stm-guide-list');
     for (const item of section.items) {
       list.append(buildItemCard(doc, item));
@@ -259,7 +329,7 @@ export function createWelcomeGuide({
   }
 
   function open(initialTab = 'quick') {
-    activeTab = initialTab === 'advanced' ? 'advanced' : 'quick';
+    activeTab = GUIDE_TABS.some(t => t.id === initialTab) ? initialTab : 'quick';
     const dlg = ensureDialog();
     if (!dlg) return;
     renderTabsAndBody();

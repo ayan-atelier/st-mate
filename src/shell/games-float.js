@@ -7,17 +7,18 @@
  * 4. 联动酒馆生成状态：AI 生成中显示温和计时，生成完毕轻柔亮起「回好啦」提示（点击即收起看剧情）。
  */
 
-import { createIconNode } from '../core/icons.js?v=0.9.94';
+import {
+  BUILTIN_MINI_GAMES,
+  buildCustomGameSrcdoc,
+  loadCustomGameHtml,
+  readCompanionThemeVars,
+} from '../core/custom-games-store.js?v=0.9.95';
+import { createIconNode } from '../core/icons.js?v=0.9.95';
 
 const STORE_TAB_KEY = 'stm_games_tab_v1';
 const STORE_POS_KEY = 'stm_games_pos_v1';
 
-const FALLBACK_TABS = Object.freeze([
-  { id: '2048', label: '2048' },
-  { id: 'flappy', label: '飞鸟' },
-  { id: 'sheep', label: '羊了个羊' },
-  { id: 'gomoku', label: '五子棋' },
-]);
+const FALLBACK_TABS = BUILTIN_MINI_GAMES;
 
 function readPref(key, fallback) {
   try {
@@ -54,6 +55,7 @@ export function createGamesFloat({
   root = globalThis,
   store,
   onOpenStateChange = null,
+  onOpenGamesSettings = null,
   loadGamesModule = null,
 } = {}) {
   let rootEl = null;
@@ -65,13 +67,36 @@ export function createGamesFloat({
   let tabBarEl = null;
   let bodyEl = null;
   let tabButtons = new Map();
+  let lastTabSignature = '';
 
   let opened = false;
   let minimized = false;
   let activeTab = '2048';
   const savedTab = readPref(STORE_TAB_KEY, '2048');
-  if (typeof savedTab === 'string' && FALLBACK_TABS.some(t => t.id === savedTab)) {
-    activeTab = savedTab;
+  if (typeof savedTab === 'string' && savedTab.trim()) {
+    activeTab = savedTab.trim();
+  }
+
+  function getVisibleTabs() {
+    const cfg = store?.get?.()?.gamesConfig || {};
+    const hiddenSet = new Set(Array.isArray(cfg.hiddenBuiltins) ? cfg.hiddenBuiltins : []);
+    const list = [];
+    for (const item of FALLBACK_TABS) {
+      if (!hiddenSet.has(item.id)) {
+        list.push({ id: item.id, label: item.label, custom: false });
+      }
+    }
+    const customList = Array.isArray(cfg.customGames) ? cfg.customGames : [];
+    for (const cg of customList) {
+      if (!cg?.id || !cg?.name) continue;
+      list.push({
+        id: `custom:${cg.id}`,
+        customId: cg.id,
+        label: cg.name,
+        custom: true,
+      });
+    }
+    return list;
   }
 
   let gamesModPromise = null;
@@ -126,7 +151,7 @@ export function createGamesFloat({
 
   function syncStatusBadge() {
     if (!statusDotEl || !statusTextEl || !statusBtnEl) return;
-    const activeLabel = FALLBACK_TABS.find(t => t.id === activeTab)?.label || '小游戏';
+    const activeLabel = getVisibleTabs().find(t => t.id === activeTab)?.label || '小游戏';
     if (isGenerating) {
       const secs = genStartedAt > 0 ? Math.max(0, Math.floor((Date.now() - genStartedAt) / 1000)) : 0;
       statusDotEl.className = 'stm-gf-dot is-busy';
@@ -338,20 +363,7 @@ export function createGamesFloat({
     tabBarEl = doc.createElement('nav');
     tabBarEl.className = 'stm-gf-tabs';
     tabBarEl.setAttribute('role', 'tablist');
-    tabButtons.clear();
-    for (const tab of FALLBACK_TABS) {
-      const btn = doc.createElement('button');
-      btn.type = 'button';
-      btn.className = 'stm-gf-tab';
-      btn.dataset.gameId = tab.id;
-      btn.setAttribute('role', 'tab');
-      btn.textContent = tab.label;
-      btn.addEventListener('click', () => {
-        void activateTab(tab.id);
-      });
-      tabButtons.set(tab.id, btn);
-      tabBarEl.append(btn);
-    }
+    rebuildTabBar();
 
     bodyEl = doc.createElement('div');
     bodyEl.className = 'stm-gf-body';
@@ -361,13 +373,52 @@ export function createGamesFloat({
     return rootEl;
   }
 
+  function rebuildTabBar() {
+    const doc = getDoc();
+    if (!doc || !tabBarEl) return;
+    const tabs = getVisibleTabs();
+    const sig = tabs.map(t => `${t.id}:${t.label}`).join('|');
+    if (sig === lastTabSignature && tabButtons.size === tabs.length) return;
+    lastTabSignature = sig;
+
+    const validIds = new Set(tabs.map(t => t.id));
+    for (const [id, inst] of [...mountedGames.entries()]) {
+      if (!validIds.has(id)) {
+        try {
+          inst?.destroy?.();
+        } catch {
+          // ignore
+        }
+        mountedGames.delete(id);
+      }
+    }
+
+    tabBarEl.replaceChildren();
+    tabButtons.clear();
+    for (const tab of tabs) {
+      const btn = doc.createElement('button');
+      btn.type = 'button';
+      btn.className = `stm-gf-tab${tab.custom ? ' is-custom' : ''}`;
+      btn.dataset.gameId = tab.id;
+      btn.setAttribute('role', 'tab');
+      btn.textContent = tab.label;
+      btn.title = tab.label;
+      btn.addEventListener('click', () => {
+        void activateTab(tab.id);
+      });
+      tabButtons.set(tab.id, btn);
+      tabBarEl.append(btn);
+    }
+    tabBarEl.classList.toggle('is-scrollable', tabs.length > 4);
+  }
+
   async function ensureGamesModule() {
     if (gamesMod) return gamesMod;
     if (!gamesModPromise) {
       const loader =
         typeof loadGamesModule === 'function'
           ? loadGamesModule
-          : () => import('../modules/mini-games.js?v=0.9.94');
+          : () => import('../modules/mini-games.js?v=0.9.95');
       gamesModPromise = Promise.resolve()
         .then(() => loader())
         .then(mod => {
@@ -396,8 +447,113 @@ export function createGamesFloat({
     }
   }
 
+  function createCustomGameInstance(tabSpec) {
+    const doc = getDoc();
+    const wrap = doc.createElement('div');
+    wrap.className = 'stm-gf-custom-wrap';
+    wrap.dataset.customGameId = tabSpec.customId;
+
+    const toolbar = doc.createElement('div');
+    toolbar.className = 'stm-gf-custom-bar';
+    const nameEl = doc.createElement('span');
+    nameEl.className = 'stm-gf-custom-name';
+    nameEl.textContent = tabSpec.label;
+    const reloadBtn = doc.createElement('button');
+    reloadBtn.type = 'button';
+    reloadBtn.className = 'stm-gf-custom-reload';
+    reloadBtn.textContent = '重开';
+    toolbar.append(nameEl, reloadBtn);
+
+    const frame = doc.createElement('iframe');
+    frame.className = 'stm-gf-custom-frame';
+    frame.setAttribute('sandbox', 'allow-scripts');
+    frame.setAttribute('referrerpolicy', 'no-referrer');
+    frame.setAttribute('title', tabSpec.label);
+
+    const statusEl = doc.createElement('div');
+    statusEl.className = 'stm-gf-custom-status';
+    statusEl.textContent = '正在加载小游戏…';
+
+    wrap.append(toolbar, statusEl, frame);
+    bodyEl.append(wrap);
+
+    let destroyed = false;
+    const loadAndMount = async () => {
+      const rawHtml = await loadCustomGameHtml(tabSpec.customId);
+      if (destroyed) return;
+      if (!rawHtml) {
+        statusEl.hidden = false;
+        statusEl.textContent = '该自定义小游戏内容缺失，可在「设置 → 配套组件 → 候场小游戏」中重新导入。';
+        frame.hidden = true;
+        return;
+      }
+      statusEl.hidden = true;
+      frame.hidden = false;
+      const win = root?.window || root || globalThis;
+      const themeVars = readCompanionThemeVars(doc, win);
+      frame.srcdoc = buildCustomGameSrcdoc(rawHtml, themeVars);
+    };
+
+    reloadBtn.addEventListener('click', () => {
+      void loadAndMount();
+    });
+    void loadAndMount();
+
+    return {
+      el: wrap,
+      onActivate() {},
+      onDeactivate() {},
+      destroy() {
+        destroyed = true;
+        wrap.remove();
+      },
+    };
+  }
+
+  function renderEmptyGamesNotice() {
+    const doc = getDoc();
+    if (!doc || !bodyEl) return;
+    let emptyEl = bodyEl.querySelector('.stm-gf-empty');
+    if (!emptyEl) {
+      emptyEl = doc.createElement('div');
+      emptyEl.className = 'stm-gf-empty';
+      const title = doc.createElement('strong');
+      title.textContent = '当前没有可显示的小游戏';
+      const desc = doc.createElement('p');
+      desc.textContent = '你可以在设置里重新勾选内置小游戏，或导入自己用 AI 写的自定义 HTML 小游戏。';
+      emptyEl.append(title, desc);
+      if (typeof onOpenGamesSettings === 'function') {
+        const goBtn = doc.createElement('button');
+        goBtn.type = 'button';
+        goBtn.className = 'stm-pill-btn';
+        goBtn.textContent = '打开小游戏设置';
+        goBtn.addEventListener('click', () => {
+          onOpenGamesSettings();
+        });
+        emptyEl.append(goBtn);
+      }
+      bodyEl.append(emptyEl);
+    }
+    emptyEl.hidden = false;
+  }
+
   async function activateTab(nextId) {
-    const validId = FALLBACK_TABS.some(t => t.id === nextId) ? nextId : '2048';
+    rebuildTabBar();
+    const visibleTabs = getVisibleTabs();
+    const emptyEl = bodyEl?.querySelector?.('.stm-gf-empty');
+    if (visibleTabs.length === 0) {
+      const prevInst = mountedGames.get(activeTab);
+      prevInst?.onDeactivate?.();
+      activeTab = '';
+      syncTabsUi();
+      syncStatusBadge();
+      if (opened && bodyEl) renderEmptyGamesNotice();
+      return;
+    }
+    if (emptyEl) emptyEl.hidden = true;
+
+    const matchedTab = visibleTabs.find(t => t.id === nextId) || visibleTabs[0];
+    const validId = matchedTab.id;
     const prevInst = mountedGames.get(activeTab);
     if (prevInst && activeTab !== validId) {
       prevInst.onDeactivate?.();
@@ -408,6 +564,17 @@ export function createGamesFloat({
     syncStatusBadge();
 
     if (!opened || !bodyEl) return;
+
+    if (matchedTab.custom) {
+      let inst = mountedGames.get(activeTab);
+      if (!inst) {
+        inst = createCustomGameInstance(matchedTab);
+        mountedGames.set(activeTab, inst);
+      }
+      syncTabsUi();
+      applyClampedPosition();
+      return;
+    }
 
     const mod = await ensureGamesModule();
     if (!mod || !opened || !bodyEl) return;
@@ -542,6 +709,14 @@ export function createGamesFloat({
       close();
       return;
     }
+    if (rootEl) {
+      rebuildTabBar();
+      const visibleTabs = getVisibleTabs();
+      if (opened && (!activeTab || !visibleTabs.some(t => t.id === activeTab))) {
+        void activateTab(visibleTabs[0]?.id || '');
+        return;
+      }
+    }
     if (opened) {
       syncStatusBadge();
       applyClampedPosition();
@@ -561,6 +736,7 @@ export function createGamesFloat({
     }
     mountedGames.clear();
     tabButtons.clear();
+    lastTabSignature = '';
     rootEl?.remove();
     rootEl = null;
     headEl = null;

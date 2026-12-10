@@ -12,7 +12,7 @@
  * 4. 失焦收起自带 220ms 缓冲窗，防止展开状态下点击替笔/发图/发送键时因 blur 提前塌缩导致点偏。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.94';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.95';
 
 export const COLLAPSE_GRACE_MS = 220;
 
@@ -70,6 +70,7 @@ export function createComposerExpand({
 } = {}) {
   let boundTextarea = null;
   let boundSendForm = null;
+  let boundGhostpenEvt = false;
   let expanded = false;
   let collapseTimer = 0;
 
@@ -82,8 +83,18 @@ export function createComposerExpand({
 
   function isFeatureEnabled() {
     const s = store?.get?.();
-    return Boolean(s?.shellEnabled && s?.composerAutoExpand !== false);
+    if (!s?.shellEnabled) return false;
+    const gpCfg = getContext?.()?.extensionSettings?.yantai_ghostpen;
+    if (gpCfg && typeof gpCfg === 'object' && typeof gpCfg.composerAutoExpand === 'boolean') {
+      return gpCfg.composerAutoExpand;
+    }
+    return s?.composerAutoExpand !== false;
   }
+
+  const onGhostpenSettingsChanged = () => {
+    const doc = root?.document;
+    if (doc) evaluateNow(doc, { allowGrace: false });
+  };
 
   function applyExpanded(next, doc = root?.document) {
     const nonQR = doc?.getElementById?.('nonQRFormItems') || null;
@@ -205,6 +216,11 @@ export function createComposerExpand({
       }
       boundSendForm = sendForm;
     }
+
+    if (!boundGhostpenEvt && typeof root?.addEventListener === 'function') {
+      root.addEventListener('yantai-ghostpen:settings-changed', onGhostpenSettingsChanged);
+      boundGhostpenEvt = true;
+    }
   }
 
   function refresh() {
@@ -242,6 +258,10 @@ export function createComposerExpand({
     if (boundSendForm) {
       boundSendForm.removeEventListener?.('focusout', onSendFormFocusOut);
       boundSendForm = null;
+    }
+    if (boundGhostpenEvt && typeof root?.removeEventListener === 'function') {
+      root.removeEventListener('yantai-ghostpen:settings-changed', onGhostpenSettingsChanged);
+      boundGhostpenEvt = false;
     }
     applyExpanded(false, doc);
     doc?.body?.classList?.remove?.('stm-composer-auto-expand');
