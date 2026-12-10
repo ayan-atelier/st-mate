@@ -7181,7 +7181,7 @@ test('v0.8.0 settings overhaul: SillyTavern 伴侣权威命名 + 双卡顶栏选
   }
 });
 
-test('v0.8.1 suite polish: ☰ 三横菜单人话重排 + 角色档案多封面图库与随机轮换 + Apple 轻薄卡片流双主题启用 + 内置砚台预设一键导入', async () => {
+test('v0.8.1 suite polish: ☰ 三横菜单人话重排 + 角色档案多封面图库与随机轮换 + Apple 轻薄卡片流双主题启用', async () => {
   const prevDoc = globalThis.document;
   const prevWin = globalThis.window;
   const { doc, win } = createMiniDomHarness();
@@ -7194,7 +7194,6 @@ test('v0.8.1 suite polish: ☰ 三横菜单人话重排 + 角色档案多封面�
       COMPANION_THEME_DAY_NAME,
       COMPANION_THEME_NIGHT_NAME,
       applyCompanionTheme,
-      importOrActivateYantaiPreset,
       syncActiveCompanionThemeOnBoot,
     } = await import('../src/core/companion-kit.js');
     const {
@@ -7442,32 +7441,6 @@ test('v0.8.1 suite polish: ☰ 三横菜单人话重排 + 角色档案多封面�
     assert.equal(dayRes.name, COMPANION_THEME_DAY_NAME);
     assert.equal(savedThemes.length, 2);
     assert.equal(savedThemes[1].blur_strength, 0, '伴侣主题强制 0 毛玻璃确保手机 60 帧丝滑');
-
-    // 4. 验证内置《砚台预设 V2.1》一键导入与二次点击直接切换防重复副本
-    const fsMod = await import('node:fs');
-    const pathMod = await import('node:path');
-    const bundledPresetRaw = fsMod.readFileSync(
-      pathMod.resolve('integrated-suite/st-mate/assets/presets/砚台预设_V2.1.json'),
-      'utf8',
-    );
-    const firstImport = await importOrActivateYantaiPreset({
-      getContext: () => ctx,
-      fetchImpl: mockFetch,
-      doc,
-      rawPresetContent: bundledPresetRaw,
-    });
-    assert.equal(firstImport.action, 'imported');
-    assert.equal(firstImport.name, '砚台预设 V2.1');
-    assert.equal(savedPresets.length, 1);
-
-    const secondImport = await importOrActivateYantaiPreset({
-      getContext: () => ctx,
-      fetchImpl: mockFetch,
-      doc,
-      rawPresetContent: bundledPresetRaw,
-    });
-    assert.equal(secondImport.action, 'activated', '已存在砚台预设 V2.1 时直接切换，不重复新建副本');
-    assert.equal(savedPresets.length, 1);
 
     charWorldDock.destroy();
     atmosphere.destroy();
@@ -26235,7 +26208,7 @@ test('v0.9.98: 手机端背景音乐点开防误关(280ms宽限+visualViewport�
       },
     });
 
-    // 1) 手机端打开背景音乐：即使打开瞬间/280ms内出现合成 pointerdown，也不得误关，并正确按 390px 视口定位
+    // 1) 手机端打开背景音乐：改用与小游戏同源的纯 left/top 像素定位（顶部居中偏上、绝不掉出屏幕底缘）、无外部点击误关陷阱，且支持顶栏自由拖拽
     const mobileRoot = {
       document: harness.doc,
       innerWidth: 390,
@@ -26257,13 +26230,20 @@ test('v0.9.98: 手机端背景音乐点开防误关(280ms宽限+visualViewport�
     musicFloat.open();
     assert.equal(musicFloat.isOpen(), true);
     const panel = harness.doc.getElementById('stm-music-float');
-    assert.equal(panel.style.left, '12px', '窄屏手机应贴 12px 边距居中展开');
-    assert.equal(panel.style.width, '366px', '窄屏手机宽度按 visualViewport 精准计算');
+    assert.equal(panel.style.bottom, 'auto', '不再依赖 bottom 定位避免移动端错位/不可见');
+    assert.equal(panel.style.top, '62px', '手机端默认居中偏上展开确保一眼可见');
+    assert.equal(panel.style.left, '37px', '390px 手机端水平居中展示 316px 浮窗');
 
-    // 立即触发一次外部 pointerdown（模拟手机点击尾随合成事件），280ms 宽限期内必须保持打开
-    await new Promise(r => setTimeout(r, 10));
+    // 外部点击不会误关可拖拽浮窗（与候场小游戏浮窗一致），且拖动顶栏可自由改变坐标
     harness.doc.dispatchEvent({ type: 'pointerdown', target: harness.doc.body });
-    assert.equal(musicFloat.isOpen(), true, '打开后 280ms 内尾随合成 pointerdown 不得误关背景音乐浮窗');
+    assert.equal(musicFloat.isOpen(), true, '外部点击不得误关背景音乐浮窗');
+    const head = panel.querySelector('.stm-mf-head');
+    assert.ok(head?.querySelector('.stm-mf-grip'), '音乐浮窗顶栏带拖拽把手图标');
+    head.dispatchEvent({ type: 'pointerdown', pointerId: 2, clientX: 100, clientY: 80, target: head });
+    head.dispatchEvent({ type: 'pointermove', pointerId: 2, clientX: 80, clientY: 160 });
+    head.dispatchEvent({ type: 'pointerup', pointerId: 2 });
+    assert.equal(panel.style.left, '17px', '拖动顶栏后水平坐标应随手更新');
+    assert.equal(panel.style.top, '142px', '拖动顶栏后垂直坐标应随手更新');
 
     // 2) 悬浮球在手机 touch 上允许 10px 正常指肚抖动不误判为拖拽
     let toggleCalls = 0;
@@ -26340,4 +26320,32 @@ test('v0.9.99: atmosphere.js 颜色避让严格限定在 .mes_text 内部，彻�
     css.includes(':not(.mes_text [style*="color"] *)'),
     '应将内联颜色避让范围严格限定在 .mes_text 内部',
   );
+});
+
+test('v0.9.100: 移除内置旧版砚台预设文件与原生面板快捷按钮，设置面板更清爽中立', async () => {
+  const fsMod = await import('node:fs');
+  const pathMod = await import('node:path');
+  const { createSettingsStore } = await import('../src/core/schema.js');
+  const { createSettingsDialog } = await import('../src/shell/settings-dialog.js');
+
+  assert.equal(
+    fsMod.existsSync(pathMod.resolve('integrated-suite/st-mate/assets/presets/砚台预设_V2.1.json')),
+    false,
+    '不再内置旧版砚台预设文件',
+  );
+
+  const harness = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  globalThis.document = harness.doc;
+  try {
+    const ctx = { extensionSettings: {}, saveSettingsDebounced() {} };
+    const store = createSettingsStore({ getContext: () => ctx });
+    const dlg = createSettingsDialog({ getContext: () => ctx, store, onToggleShell() {} });
+    dlg.open('native');
+    const dlgEl = harness.doc.getElementById('stm-settings-dialog');
+    assert.equal(dlgEl.querySelector('.stm-preset-kit-btn'), null, '原生面板不再挂「导入砚台预设」按钮');
+    dlg.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+  }
 });

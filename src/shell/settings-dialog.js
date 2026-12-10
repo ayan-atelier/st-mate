@@ -12,13 +12,11 @@ import {
   MOON_NOTE_THEME_META,
   MOON_NOTE_THEME_MODES,
   applyMoonNoteTheme,
-  findInstalledYantaiPresetName,
   getActiveHostThemeName,
-  importOrActivateYantaiPreset,
   isMoonNoteThemeName,
   listSavedMoonNoteThemes,
   removeSavedMoonNoteThemes,
-} from '../core/companion-kit.js?v=0.9.99';
+} from '../core/companion-kit.js?v=0.9.100';
 import {
   BUILTIN_MINI_GAMES,
   CUSTOM_GAME_AI_PROMPT,
@@ -26,30 +24,29 @@ import {
   deleteCustomGameHtml,
   loadCustomGameHtml,
   saveCustomGameHtml,
-} from '../core/custom-games-store.js?v=0.9.99';
-import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.99';
-import { saveExportBlob } from '../core/file-saver.js?v=0.9.99';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.99';
+} from '../core/custom-games-store.js?v=0.9.100';
+import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.100';
+import { saveExportBlob } from '../core/file-saver.js?v=0.9.100';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.100';
 import {
   DEFAULT_RP_TOPBAR_RIGHT_ICONS,
   NATIVE_TOPBAR_DRAWER_ITEMS,
   RP_TOPBAR_ICON_ITEMS,
   parseHexColorInput,
-} from '../core/schema.js?v=0.9.99';
+} from '../core/schema.js?v=0.9.100';
 import {
   batchCheckExtensionUpdates,
   batchDeleteExtensions,
   batchSetExtensionsEnabled,
   batchUpdateExtensions,
   discoverThirdPartyExtensions,
-} from '../core/extension-batch-manager.js?v=0.9.99';
-import { copyTextSafely, openDiagnosticCopyFallback } from '../core/suite-guard.js?v=0.9.99';
-import { createVersionManager } from '../core/version-manager.js?v=0.9.99';
-import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.99';
-import { discoverOptionsMenuEntries } from './atmosphere.js?v=0.9.99';
-import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.99';
-import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.99';
-import { discoverExternalTopbarDrawers } from './topbar.js?v=0.9.99';
+} from '../core/extension-batch-manager.js?v=0.9.100';
+import { copyTextSafely, openDiagnosticCopyFallback } from '../core/suite-guard.js?v=0.9.100';
+import { createVersionManager } from '../core/version-manager.js?v=0.9.100';
+import { discoverOptionsMenuEntries } from './atmosphere.js?v=0.9.100';
+import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.100';
+import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.100';
+import { discoverExternalTopbarDrawers } from './topbar.js?v=0.9.100';
 
 const TABS = Object.freeze([
   { id: 'experience', icon: 'spark', label: '体验优化' },
@@ -241,7 +238,6 @@ export function createSettingsDialog({
   let themePickerOpen = false;
   let applyingThemeBusy = false;
   let confirmRemoveMoonNote = false;
-  let importingPresetBusy = false;
   let internalUpdating = false;
   let ownedVersionManager = null;
   const versionUi = {
@@ -2899,7 +2895,7 @@ export function createSettingsDialog({
       if (
         target &&
         typeof target.closest === 'function' &&
-        target.closest('.stm-help-btn, .stm-preset-kit-btn')
+        target.closest('.stm-help-btn')
       ) {
         return;
       }
@@ -3169,57 +3165,10 @@ export function createSettingsDialog({
     }
     container.append(topShortcutGroup);
 
-    // 2. 预设行内置《砚台预设 V2.1》导入/启用按钮
-    const installedYantaiPreset = findInstalledYantaiPresetName({ getContext, doc });
-    const currentActivePreset = getHostPresetState({ getContext, doc }).activePreset || '';
-    const isYantaiPresetActive =
-      Boolean(installedYantaiPreset) && currentActivePreset === installedYantaiPreset;
-
-    let presetKitBtn = null;
-    if (!isYantaiPresetActive) {
-      presetKitBtn = el(
-        'button',
-        'stm-row-inline-btn stm-preset-kit-btn',
-        importingPresetBusy
-          ? '导入中…'
-          : installedYantaiPreset
-            ? '启用砚台预设'
-            : '导入砚台预设',
-      );
-      presetKitBtn.type = 'button';
-      presetKitBtn.disabled = importingPresetBusy;
-      presetKitBtn.title = '一键导入并启用官方内置《砚台预设 V2.1》';
-      presetKitBtn.addEventListener('click', async evt => {
-        evt.preventDefault();
-        evt.stopPropagation();
-        if (importingPresetBusy) return;
-        importingPresetBusy = true;
-        render();
-        try {
-          const res = await importOrActivateYantaiPreset({ getContext, doc });
-          toastMessage(
-            res.action === 'activated'
-              ? `已切换至「${res.name}」`
-              : `已导入并启用「${res.name}」`,
-            'success',
-          );
-        } catch (err) {
-          toastMessage(err?.message || '导入砚台预设失败', 'error');
-        } finally {
-          importingPresetBusy = false;
-          render();
-        }
-      });
-    }
-
     container.append(el('div', 'stm-settings-subhead', '核心面板（点左进原版 · 右侧开关伴侣版）'));
     const takeoverGroup = el('div', 'stm-settings-group');
     for (const item of CORE_TAKEOVER_ROWS) {
-      takeoverGroup.append(
-        makeTakeoverNativeRow(doc, current, item, {
-          extraActionBtn: item.key === 'presets' ? presetKitBtn : null,
-        }),
-      );
+      takeoverGroup.append(makeTakeoverNativeRow(doc, current, item));
     }
     container.append(takeoverGroup);
   }

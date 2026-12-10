@@ -1,21 +1,55 @@
 /**
- * SillyTavern 伴侣 (st-mate) · 沉浸背景音乐迷你控制浮窗 (#stm-music-float)
+ * SillyTavern 伴侣 (st-mate) · 沉浸背景音乐可拖拽悬浮窗 (#stm-music-float)
  *
- * 交互准则：
- * 1. 点击侧边悬浮球上的「♪」细线音符钮（或伴侣设置/魔法棒入口）呼出轻盈悬浮卡片，绝不遮挡正文阅读；
- * 2. 内置「白噪音」与「我的歌单」两栏切换，支持导入本地音频（IndexedDB）、添加直链 URL、音量滑杆、循环模式与当前角色专属 BGM 绑定；
- * 3. 点击浮窗外部或按 ESC 立即收起，音乐继续在后台丝滑播放，悬浮球「♪」保持柔和呼吸微光。
+ * 设计准则（与候场小游戏浮窗同源的移动端/桌面端双稳态架构）：
+ * 1. 纯 `left` + `top` 视口像素级定位 + `getBoundingClientRect()` 自校准，彻底规避移动端 `bottom` 偏移错位或被输入栏遮挡；
+ * 2. 顶部持久可拖拽标题栏（按住任意空白区自由拖移，自动记忆上次停靠位置 `stm_music_pos_v1`），无外部点击误关陷阱，点 `×`、再点侧边 `♪` 或按 ESC 收起（音乐继续后台播放）；
+ * 3. 内置「白噪音」与「我的歌单」两栏切换，支持导入本地音频（IndexedDB）、添加直链 URL、音量滑杆、循环模式与当前角色专属 BGM 绑定；
+ * 4. 全部 1.5px 单色细线图标（零彩色 Emoji），100% 跟随伴侣/酒馆 SmartTheme 配色。
  */
 
-import { createIconNode } from '../core/icons.js?v=0.9.99';
-import { createMusicTrackId, saveLocalAudioBlob } from '../core/music-engine.js?v=0.9.99';
-import { toastMessage } from './host-actions.js?v=0.9.99';
+import { createIconNode } from '../core/icons.js?v=0.9.100';
+import { createMusicTrackId, saveLocalAudioBlob } from '../core/music-engine.js?v=0.9.100';
+import { toastMessage } from './host-actions.js?v=0.9.100';
+
+const STORE_POS_KEY = 'stm_music_pos_v1';
 
 const LOOP_MODE_LABELS = Object.freeze({
   list: '列表循环',
   one: '单曲循环',
   shuffle: '随机播放',
 });
+
+function readPref(key, fallback) {
+  try {
+    const raw = globalThis.localStorage?.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw);
+  } catch {
+    return fallback;
+  }
+}
+
+function writePref(key, val) {
+  try {
+    globalThis.localStorage?.setItem(key, JSON.stringify(val));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function clampMusicFloatPosition(left, top, width, height, viewport) {
+  const vw = Math.max(280, Number(viewport?.width) || 390);
+  const vh = Math.max(380, Number(viewport?.height) || 780);
+  const minX = 8;
+  const maxX = Math.max(minX, vw - width - 8);
+  const minY = Math.max(8, Number(viewport?.topPad) || 52);
+  const maxY = Math.max(minY, vh - height - 8);
+  return {
+    left: Math.round(Math.min(maxX, Math.max(minX, left))),
+    top: Math.round(Math.min(maxY, Math.max(minY, top))),
+  };
+}
 
 export function createMusicFloat({
   root = globalThis,
@@ -24,61 +58,36 @@ export function createMusicFloat({
   onOpenStateChange = null,
 } = {}) {
   let panelEl = null;
+  let headEl = null;
+  let headIconWrap = null;
+  let headTitleEl = null;
+  let bodyEl = null;
+
   let opened = false;
   let activeListTab = 'ambient'; // 'ambient' | 'tracks'
   let addUrlOpen = false;
   let urlNameDraft = '';
   let urlLinkDraft = '';
   let unsubEngine = null;
-  let outsideBound = false;
-  let outsideBindTimer = 0;
-  let lastOpenedAt = 0;
   let viewportBound = false;
+  let keyBound = false;
+
+  // 拖拽定位状态（与 games-float 同源，记住上次位置，手机/电脑均可自由拖移）
+  let posLeft = null;
+  let posTop = null;
+  let dragState = null;
 
   function getDoc() {
     return root?.document || globalThis.document || null;
   }
 
-  function applyViewportBounds() {
-    if (!panelEl || panelEl.hidden) return;
+  function getViewport() {
     const vv = root?.visualViewport;
-    const vpW = Math.max(260, Number(vv?.width || root?.innerWidth || 390));
-    const vpH = Math.max(360, Number(vv?.height || root?.innerHeight || 780));
-    const ox = Number(vv?.offsetLeft) || 0;
-    const oy = Number(vv?.offsetTop) || 0;
-    if (!panelEl.style) return;
-
-    if (vpW <= 480) {
-      const margin = 12;
-      const maxH = Math.max(220, Math.min(440, Math.round(vpH - 132)));
-      panelEl.style.left = `${Math.round(ox + margin)}px`;
-      panelEl.style.right = 'auto';
-      panelEl.style.width = `${Math.max(236, Math.round(vpW - margin * 2))}px`;
-      panelEl.style.maxHeight = `${maxH}px`;
-      panelEl.style.top = 'auto';
-      panelEl.style.bottom = `${Math.round(Math.max(72, vpH * 0.1))}px`;
-    } else {
-      panelEl.style.left = 'auto';
-      panelEl.style.right = '54px';
-      panelEl.style.width = `${Math.min(312, Math.round(vpW - 24))}px`;
-      panelEl.style.maxHeight = `${Math.max(240, Math.min(470, Math.round(vpH - 120)))}px`;
-      panelEl.style.top = 'auto';
-      panelEl.style.bottom = `${Math.round(Math.max(84, oy + 84))}px`;
-    }
-  }
-
-  function bindViewport() {
-    if (viewportBound) return;
-    viewportBound = true;
-    root?.addEventListener?.('resize', applyViewportBounds, { passive: true });
-    root?.visualViewport?.addEventListener?.('resize', applyViewportBounds, { passive: true });
-  }
-
-  function unbindViewport() {
-    if (!viewportBound) return;
-    viewportBound = false;
-    root?.removeEventListener?.('resize', applyViewportBounds);
-    root?.visualViewport?.removeEventListener?.('resize', applyViewportBounds);
+    const width = Math.max(280, Number(vv?.width || root?.innerWidth || 390));
+    const height = Math.max(380, Number(vv?.height || root?.innerHeight || 780));
+    const offsetLeft = Number(vv?.offsetLeft) || 0;
+    const offsetTop = Number(vv?.offsetTop) || 0;
+    return { width, height, offsetLeft, offsetTop, topPad: 52 };
   }
 
   function el(tag, className = '', text = '') {
@@ -92,70 +101,211 @@ export function createMusicFloat({
     return Boolean(opened && panelEl && !panelEl.hidden);
   }
 
-  const onDocPointerDown = evt => {
-    if (!isOpen() || !panelEl) return;
-    // 移动端点击打开后 280ms 宽限期，防止同一次点击尾随的合成 pointerdown 立刻把刚弹出的播放条关掉
-    if (Date.now() - lastOpenedAt < 280) return;
-    const composedPath = typeof evt?.composedPath === 'function' ? evt.composedPath() : null;
-    if (Array.isArray(composedPath) && composedPath.includes(panelEl)) return;
-    const target = (Array.isArray(composedPath) && composedPath[0]) || evt?.target;
-    if (target && panelEl.contains?.(target)) return;
-    if (
-      target &&
-      typeof target.closest === 'function' &&
-      (target.closest('.stm-float-music') || target.closest('#stm-wand-music-entry'))
-    ) {
-      return;
+  function applyClampedPosition({ useInitialIfUnset = false } = {}) {
+    if (!panelEl || panelEl.hidden || !panelEl.style) return;
+    const vp = getViewport();
+    const rect =
+      typeof panelEl.getBoundingClientRect === 'function' ? panelEl.getBoundingClientRect() : null;
+    const isDummyRect = rect && rect.width === 680 && rect.height === 800 && rect.top === 0 && rect.left === 0;
+    const defaultW = vp.width <= 480 ? Math.min(316, vp.width - 20) : Math.min(312, vp.width - 24);
+    const w = Math.max(230, Math.round(defaultW));
+    const maxH = Math.max(240, Math.min(460, Math.round(vp.height - 116)));
+    const h = Math.max(120, Math.min(maxH, Math.round((!isDummyRect && rect?.height) || 340)));
+
+    if (posLeft === null || posTop === null) {
+      const savedPos = readPref(STORE_POS_KEY, null);
+      if (
+        savedPos &&
+        typeof savedPos.rx === 'number' &&
+        typeof savedPos.ry === 'number' &&
+        Number.isFinite(savedPos.rx) &&
+        Number.isFinite(savedPos.ry)
+      ) {
+        posLeft = Math.round(savedPos.rx * Math.max(1, vp.width - w));
+        posTop = Math.round(vp.topPad + savedPos.ry * Math.max(1, vp.height - vp.topPad - h));
+      } else if (useInitialIfUnset) {
+        if (vp.width > 640) {
+          posLeft = vp.width - w - 58;
+          posTop = 66;
+        } else {
+          // 手机端默认居中偏上，绝不被底栏或键盘挡住，按住标题栏可随手拖到任意位置
+          posLeft = Math.round((vp.width - w) / 2);
+          posTop = 62;
+        }
+      } else {
+        posLeft = 12;
+        posTop = 62;
+      }
     }
-    close();
+
+    const clamped = clampMusicFloatPosition(posLeft, posTop, w, h, vp);
+    posLeft = clamped.left;
+    posTop = clamped.top;
+    panelEl.style.right = 'auto';
+    panelEl.style.bottom = 'auto';
+    panelEl.style.width = `${Math.round(defaultW)}px`;
+    panelEl.style.maxHeight = `${maxH}px`;
+    panelEl.style.left = `${posLeft}px`;
+    panelEl.style.top = `${posTop}px`;
+  }
+
+  function readPanelBox(vp) {
+    const fallbackW = vp.width <= 480 ? Math.min(316, vp.width - 20) : Math.min(312, vp.width - 24);
+    const styledW = Number.parseFloat(panelEl?.style?.width || '');
+    const w = Math.max(230, Math.round(Number.isFinite(styledW) && styledW > 0 ? styledW : fallbackW));
+    const rect =
+      typeof panelEl?.getBoundingClientRect === 'function' ? panelEl.getBoundingClientRect() : null;
+    const dummy = rect && rect.width === 680 && rect.height === 800 && rect.top === 0 && rect.left === 0;
+    const maxH = Math.max(240, Math.min(460, Math.round(vp.height - 116)));
+    const h = Math.max(120, Math.min(maxH, Math.round((!dummy && rect?.height) || 340)));
+    return { w, h, maxH };
+  }
+
+  function persistCurrentPosition() {
+    if (!panelEl || posLeft === null || posTop === null) return;
+    const vp = getViewport();
+    const { w, h } = readPanelBox(vp);
+    const rx = Math.max(0, Math.min(1, posLeft / Math.max(1, vp.width - w)));
+    const ry = Math.max(0, Math.min(1, (posTop - vp.topPad) / Math.max(1, vp.height - vp.topPad - h)));
+    writePref(STORE_POS_KEY, { rx: Number(rx.toFixed(4)), ry: Number(ry.toFixed(4)) });
+  }
+
+  function bindHeaderDrag(handleEl) {
+    handleEl.addEventListener('pointerdown', evt => {
+      if (evt.button !== undefined && evt.button !== 0) return;
+      const target = evt.target;
+      if (target && typeof target.closest === 'function' && target.closest('.stm-mf-close-btn')) {
+        return;
+      }
+      if (!panelEl) return;
+      const rect =
+        typeof panelEl.getBoundingClientRect === 'function' ? panelEl.getBoundingClientRect() : null;
+      const startLeft = posLeft !== null ? posLeft : Math.round(rect?.left || 12);
+      const startTop = posTop !== null ? posTop : Math.round(rect?.top || 62);
+      dragState = {
+        pointerId: evt.pointerId,
+        startX: Number(evt.clientX) || 0,
+        startY: Number(evt.clientY) || 0,
+        originLeft: startLeft,
+        originTop: startTop,
+        moved: false,
+      };
+      panelEl.classList.add('is-dragging');
+      try {
+        handleEl.setPointerCapture?.(evt.pointerId);
+      } catch {
+        // ignore mock DOM
+      }
+    });
+
+    handleEl.addEventListener('pointermove', evt => {
+      if (!dragState || !panelEl) return;
+      if (
+        evt.pointerId !== undefined &&
+        dragState.pointerId !== undefined &&
+        evt.pointerId !== dragState.pointerId
+      ) {
+        return;
+      }
+      const dx = (Number(evt.clientX) || 0) - dragState.startX;
+      const dy = (Number(evt.clientY) || 0) - dragState.startY;
+      if (!dragState.moved && Math.hypot(dx, dy) < 5) return;
+      dragState.moved = true;
+
+      const vp = getViewport();
+      const { w, h } = readPanelBox(vp);
+      const clamped = clampMusicFloatPosition(
+        dragState.originLeft + dx,
+        dragState.originTop + dy,
+        w,
+        h,
+        vp,
+      );
+      posLeft = clamped.left;
+      posTop = clamped.top;
+      panelEl.style.left = `${posLeft}px`;
+      panelEl.style.top = `${posTop}px`;
+    });
+
+    const endDrag = () => {
+      if (!dragState) return;
+      const wasMoved = dragState.moved;
+      dragState = null;
+      panelEl?.classList.remove('is-dragging');
+      if (wasMoved) {
+        persistCurrentPosition();
+      }
+    };
+
+    handleEl.addEventListener('pointerup', endDrag);
+    handleEl.addEventListener('pointercancel', endDrag);
+  }
+
+  const onViewportResize = () => {
+    if (isOpen()) {
+      applyClampedPosition();
+    }
   };
 
-  function bindOutside() {
-    if (outsideBound) return;
+  function bindViewport() {
+    if (viewportBound) return;
+    viewportBound = true;
+    root?.addEventListener?.('resize', onViewportResize, { passive: true });
+    root?.visualViewport?.addEventListener?.('resize', onViewportResize, { passive: true });
+  }
+
+  function unbindViewport() {
+    if (!viewportBound) return;
+    viewportBound = false;
+    root?.removeEventListener?.('resize', onViewportResize);
+    root?.visualViewport?.removeEventListener?.('resize', onViewportResize);
+  }
+
+  const onDocKeyDown = evt => {
+    if (evt?.key === 'Escape' && isOpen()) {
+      evt.stopPropagation?.();
+      close();
+    }
+  };
+
+  function bindKey() {
+    if (keyBound) return;
     const doc = getDoc();
     if (!doc) return;
-    outsideBound = true;
-    doc.addEventListener?.('pointerdown', onDocPointerDown, true);
+    keyBound = true;
+    doc.addEventListener?.('keydown', onDocKeyDown, true);
   }
 
-  function unbindOutside() {
-    if (outsideBindTimer) {
-      clearTimeout(outsideBindTimer);
-      outsideBindTimer = 0;
+  function unbindKey() {
+    if (!keyBound) return;
+    const doc = getDoc();
+    keyBound = false;
+    doc?.removeEventListener?.('keydown', onDocKeyDown, true);
+  }
+
+  function syncHead(st) {
+    if (headIconWrap) {
+      headIconWrap.classList.toggle('is-playing', Boolean(st?.playing));
     }
-    if (!outsideBound) return;
-    const doc = getDoc();
-    outsideBound = false;
-    doc?.removeEventListener?.('pointerdown', onDocPointerDown, true);
+    if (headTitleEl) {
+      headTitleEl.textContent = st?.activeTrack?.name || '背景音乐';
+    }
   }
 
-  function render() {
+  function renderBody() {
     const doc = getDoc();
-    if (!doc || !panelEl || !musicEngine) return;
+    if (!doc || !bodyEl || !musicEngine) return;
     const st = musicEngine.getState();
     const curTrack = st.activeTrack;
 
-    panelEl.replaceChildren();
-
-    // 1. 顶部当前曲目与关闭键
-    const head = el('div', 'stm-mf-head');
-    const titleBox = el('div', 'stm-mf-title-box');
-    titleBox.append(
-      createIconNode(doc, 'music', `stm-mf-head-icon${st.playing ? ' is-playing' : ''}`),
-      el('strong', 'stm-mf-track-name', curTrack?.name || '背景音乐'),
-    );
-    const closeBtn = el('button', 'stm-mf-close-btn', '×');
-    closeBtn.type = 'button';
-    closeBtn.title = '收起播放条（音乐保持播放）';
-    closeBtn.addEventListener('click', close);
-    head.append(titleBox, closeBtn);
-    panelEl.append(head);
+    syncHead(st);
+    bodyEl.replaceChildren();
 
     if (st.lastError) {
-      panelEl.append(el('div', 'stm-mf-error', st.lastError));
+      bodyEl.append(el('div', 'stm-mf-error', st.lastError));
     }
 
-    // 2. 播控行（上一首 / 播放暂停 / 下一首 / 循环）
+    // 1. 播控行（上一首 / 播放暂停 / 下一首 / 循环）
     const ctrlBar = el('div', 'stm-mf-controls');
     const prevBtn = el('button', 'stm-mf-ctrl-btn stm-mf-prev-btn');
     prevBtn.type = 'button';
@@ -191,9 +341,9 @@ export function createMusicFloat({
     });
 
     ctrlBar.append(prevBtn, playBtn, nextBtn, loopBtn);
-    panelEl.append(ctrlBar);
+    bodyEl.append(ctrlBar);
 
-    // 3. 音量条 + 当前角色专属 BGM 绑定条
+    // 2. 音量条 + 当前角色专属 BGM 绑定条
     const volRow = el('div', 'stm-mf-vol-row');
     volRow.append(createIconNode(doc, 'volume', 'stm-mf-vol-icon'));
     const volInput = el('input', 'stm-mf-vol-slider');
@@ -207,7 +357,7 @@ export function createMusicFloat({
       musicEngine.setVolume(Number(volInput.value) / 100);
     });
     volRow.append(volInput, el('span', 'stm-mf-vol-pct', `${Math.round((st.volume ?? 0.45) * 100)}%`));
-    panelEl.append(volRow);
+    bodyEl.append(volRow);
 
     if (st.activeEntity && curTrack) {
       const isBoundCur = st.boundTrackId === curTrack.id;
@@ -237,10 +387,10 @@ export function createMusicFloat({
         }
       });
       bindBar.append(bindBtn);
-      panelEl.append(bindBar);
+      bodyEl.append(bindBar);
     }
 
-    // 4. 双栏歌单切换：白噪音 ｜ 我的歌单
+    // 3. 双栏歌单切换：白噪音 ｜ 我的歌单
     const tabRow = el('div', 'stm-mf-tabs');
     for (const tb of [
       { id: 'ambient', label: '内置白噪音' },
@@ -251,13 +401,13 @@ export function createMusicFloat({
       b.dataset.musicTab = tb.id;
       b.addEventListener('click', () => {
         activeListTab = tb.id;
-        render();
+        renderBody();
       });
       tabRow.append(b);
     }
-    panelEl.append(tabRow);
+    bodyEl.append(tabRow);
 
-    // 5. 曲目列表区
+    // 4. 曲目列表区
     const listBox = el('div', 'stm-mf-list');
     if (activeListTab === 'ambient') {
       for (const item of st.ambientTracks) {
@@ -284,7 +434,6 @@ export function createMusicFloat({
         listBox.append(row);
       }
     } else {
-      // 我的歌单操作条：导入本地音频 + 添加直链
       const toolRow = el('div', 'stm-mf-user-tools');
       const fileInput = el('input', 'stm-mf-file-input');
       fileInput.type = 'file';
@@ -322,7 +471,7 @@ export function createMusicFloat({
           if (firstNewId) {
             void musicEngine.play(firstNewId);
           } else {
-            render();
+            renderBody();
           }
         }
       });
@@ -339,7 +488,7 @@ export function createMusicFloat({
       urlToggleBtn.type = 'button';
       urlToggleBtn.addEventListener('click', () => {
         addUrlOpen = !addUrlOpen;
-        render();
+        renderBody();
       });
       toolRow.append(importBtn, urlToggleBtn, fileInput);
       listBox.append(toolRow);
@@ -434,7 +583,7 @@ export function createMusicFloat({
       }
     }
 
-    panelEl.append(listBox);
+    bodyEl.append(listBox);
   }
 
   function ensureDom() {
@@ -442,19 +591,46 @@ export function createMusicFloat({
     if (!doc?.body) return null;
     if (panelEl?.isConnected) return panelEl;
 
-    panelEl = doc.getElementById('stm-music-float') || el('section', 'stm-music-float');
+    const stale = doc.getElementById('stm-music-float');
+    if (stale) stale.remove();
+
+    panelEl = el('section', 'stm-music-float');
     panelEl.id = 'stm-music-float';
     panelEl.setAttribute('aria-label', '背景音乐播放器');
     panelEl.hidden = true;
+
     const stopProp = evt => evt.stopPropagation?.();
     panelEl.addEventListener('pointerdown', stopProp);
     panelEl.addEventListener('mousedown', stopProp);
     panelEl.addEventListener('touchstart', stopProp, { passive: true });
+
+    // 持久可拖拽顶栏（按住任意空白区自由移动，重绘曲目不中断拖拽）
+    headEl = el('header', 'stm-mf-head');
+    headEl.title = '按住顶栏可自由拖动浮窗';
+    const titleBox = el('div', 'stm-mf-title-box');
+    const grip = createIconNode(doc, 'grip', 'stm-mf-grip');
+    headIconWrap = createIconNode(doc, 'music', 'stm-mf-head-icon');
+    headTitleEl = el('strong', 'stm-mf-track-name', '背景音乐');
+    titleBox.append(grip, headIconWrap, headTitleEl);
+
+    const closeBtn = el('button', 'stm-mf-close-btn', '×');
+    closeBtn.type = 'button';
+    closeBtn.title = '收起播放条（音乐保持播放）';
+    closeBtn.setAttribute('aria-label', '收起背景音乐浮窗');
+    closeBtn.addEventListener('click', evt => {
+      evt.stopPropagation?.();
+      close();
+    });
+    headEl.append(titleBox, closeBtn);
+    bindHeaderDrag(headEl);
+
+    bodyEl = el('div', 'stm-mf-body');
+    panelEl.append(headEl, bodyEl);
     doc.body.append(panelEl);
 
     if (!unsubEngine && musicEngine?.subscribe) {
       unsubEngine = musicEngine.subscribe(() => {
-        if (isOpen()) render();
+        if (isOpen()) renderBody();
       });
     }
     return panelEl;
@@ -466,19 +642,11 @@ export function createMusicFloat({
     if (!panelEl) return;
     const wasOpen = isOpen();
     opened = true;
-    lastOpenedAt = Date.now();
     panelEl.hidden = false;
-    applyViewportBounds();
-    render();
+    renderBody();
+    applyClampedPosition({ useInitialIfUnset: true });
     bindViewport();
-    if (outsideBindTimer) {
-      clearTimeout(outsideBindTimer);
-      outsideBindTimer = 0;
-    }
-    outsideBindTimer = setTimeout(() => {
-      outsideBindTimer = 0;
-      if (isOpen()) bindOutside();
-    }, 0);
+    bindKey();
     if (!wasOpen) {
       onOpenStateChange?.(true);
     }
@@ -488,8 +656,10 @@ export function createMusicFloat({
     if (!opened && panelEl?.hidden !== false) return;
     opened = false;
     addUrlOpen = false;
-    unbindOutside();
+    dragState = null;
+    panelEl?.classList.remove('is-dragging');
     unbindViewport();
+    unbindKey();
     if (panelEl) panelEl.hidden = true;
     onOpenStateChange?.(false);
   }
@@ -501,11 +671,13 @@ export function createMusicFloat({
 
   function refresh() {
     const s = store?.get?.();
-    if ((!s?.shellEnabled || !s?.modules?.musicPlayer) && isOpen()) {
+    if (!s?.shellEnabled && isOpen()) {
       close();
       return;
     }
-    if (isOpen()) render();
+    if (isOpen()) {
+      renderBody();
+    }
   }
 
   function destroy() {
@@ -514,6 +686,10 @@ export function createMusicFloat({
     unsubEngine = null;
     panelEl?.remove();
     panelEl = null;
+    headEl = null;
+    headIconWrap = null;
+    headTitleEl = null;
+    bodyEl = null;
   }
 
   return {

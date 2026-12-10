@@ -1,17 +1,11 @@
 /**
- * SillyTavern 伴侣 (st-mate) · 官方配套「零算力光学微透玻璃 · 对称居中卡片流」双生主题 & 砚台预设直通模块
+ * SillyTavern 伴侣 (st-mate) · 官方配套「零算力光学微透玻璃 · 对称居中卡片流」双生主题与《观月札记》模块
  * 设计准则：
  * 1. 版心 100% 居中对称：采用「顶栏单行头像名称 + 下方全宽正文」结构，彻底消除左侧头像列挤占导致的手机偏右与电脑偏左；电脑端自动收束至黄金阅读版心居中对齐；
  * 2. 零烧性能光学玻璃感：不用耗电掉帧的 backdrop-filter 高斯模糊，采用微透渐变层 + 1px 玻璃顶缘内高光 (inset highlight) + 细描边，千元机与电脑均稳跑 60 帧；
  * 3. 克制高级银灰调：告别刺眼亮金，统一采用高级中性钛银灰点睛，百搭冷调/古风/现代任何角色卡；
  * 4. 全屏图标语言统一：将底栏「三横 / 魔法棒 / 发送」、原版顶栏九宫格与楼层「更多 / 编辑」全部重绘为与伴侣顶栏同款的 1.5px 纤细线性图标，并内置「故事还在继续…」输入提示。
  */
-
-import {
-  getHostPresetState,
-  importPresetItems,
-  selectHostPresetByName,
-} from '../modules/preset-backend.js?v=0.9.99';
 
 export const COMPANION_THEME_NIGHT_NAME = '伴侣主题 · 静夜';
 export const COMPANION_THEME_DAY_NAME = '伴侣主题 · 浅昼';
@@ -1693,63 +1687,4 @@ export function syncActiveCompanionThemeOnBoot({ getContext, doc = globalThis.do
     }
   }
   return false;
-}
-
-/**
- * 检查用户是否已拥有《砚台预设》（匹配“砚台预设”或“砚台V2”等）。
- */
-export function findInstalledYantaiPresetName({ getContext, doc = globalThis.document } = {}) {
-  const hostState = getHostPresetState({ getContext, doc });
-  const names = hostState.presetNames || [];
-  const exactV21 = names.find(n => /^砚台(?:预设)?[\s_·-]*v?2\.1$/i.test(String(n).trim()));
-  if (exactV21) return exactV21;
-  return names.find(n => /^砚台预设/i.test(String(n).trim())) || '';
-}
-
-/**
- * 导入或一键切换至内置《砚台预设 V2.1》（若已安装 v2.1 则直接切换不重复建副本）。
- */
-export async function importOrActivateYantaiPreset({
-  getContext,
-  fetchImpl = globalThis.fetch,
-  doc = globalThis.document,
-  openAiModule = null,
-  rawPresetContent = null,
-} = {}) {
-  const hostState = getHostPresetState({ getContext, doc });
-  const existingV21 = (hostState.presetNames || []).find(n =>
-    /^砚台(?:预设)?[\s_·-]*v?2\.1$/i.test(String(n).trim()),
-  );
-  if (existingV21) {
-    await selectHostPresetByName(existingV21, { getContext, doc });
-    return { ok: true, action: 'activated', name: existingV21 };
-  }
-
-  let content = rawPresetContent;
-  if (!content) {
-    const presetUrl = new URL('../../assets/presets/砚台预设_V2.1.json', import.meta.url).href;
-    const res = await fetchImpl(presetUrl, { method: 'GET', cache: 'no-store' });
-    if (!res?.ok) {
-      throw new Error(`读取内置《砚台预设 V2.1》资源失败 (HTTP ${res?.status || 0})`);
-    }
-    content = await res.text();
-  }
-
-  const importedRes = await importPresetItems(
-    [{ name: '砚台预设 V2.1.json', content }],
-    {
-      getContext,
-      openAiModule,
-      fetchImpl,
-      doc,
-      selectFirstImported: true,
-    },
-  );
-
-  if (importedRes.imported.length === 0) {
-    const reason = importedRes.failed[0]?.error || '预设写入未成功';
-    throw new Error(reason);
-  }
-
-  return { ok: true, action: 'imported', name: importedRes.imported[0] };
 }
