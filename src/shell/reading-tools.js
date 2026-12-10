@@ -5,8 +5,8 @@
  * 2. 自动滚动从顶栏「Aa → 其它」一键触发，仅在运行时于屏幕右下角浮出单颗极简半透明药丸（暂停/调速/关闭），触屏/滚轮/切后台/到底自动暂停，绝不抢手。
  */
 
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.85';
-import { closeAllNativeDrawers, toastMessage } from './host-actions.js?v=0.9.85';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.86';
+import { closeAllNativeDrawers, toastMessage } from './host-actions.js?v=0.9.86';
 
 export const AUTOSCROLL_SPEEDS = Object.freeze([
   { id: 'slow', label: '慢', pxPerSec: 28 },
@@ -36,20 +36,30 @@ function stripNonNarrativeBlocks(rawText) {
     .replace(/<think\b[^>]*>[\s\S]*?<\/think>/gi, '\n')
     .replace(/<thinking\b[^>]*>[\s\S]*?<\/thinking>/gi, '\n')
     .replace(/<thought\b[^>]*>[\s\S]*?<\/thought>/gi, '\n')
+    .replace(/<inner_thoughts?\b[^>]*>[\s\S]*?<\/inner_thoughts?>/gi, '\n')
     .replace(/<reasoning\b[^>]*>[\s\S]*?<\/reasoning>/gi, '\n')
-    .replace(/<cot\b[^>]*>[\s\S]*?<\/cot>/gi, '\n')
+    .replace(/<cot(?:_[a-z0-9_-]+)?\b[^>]*>[\s\S]*?<\/cot(?:_[a-z0-9_-]+)?>/gi, '\n')
     .replace(/<analysis\b[^>]*>[\s\S]*?<\/analysis>/gi, '\n')
     .replace(/<reflection\b[^>]*>[\s\S]*?<\/reflection>/gi, '\n')
     .replace(/<scratchpad\b[^>]*>[\s\S]*?<\/scratchpad>/gi, '\n')
+    .replace(/<review\b[^>]*>[\s\S]*?<\/review>/gi, '\n')
+    .replace(/<audit\b[^>]*>[\s\S]*?<\/audit>/gi, '\n')
+    .replace(/<check(?:list)?\b[^>]*>[\s\S]*?<\/check(?:list)?>/gi, '\n')
+    .replace(/<verify\b[^>]*>[\s\S]*?<\/verify>/gi, '\n')
+    .replace(/<planning?\b[^>]*>[\s\S]*?<\/planning?>/gi, '\n')
     .replace(/<status(?:bar)?\b[^>]*>[\s\S]*?<\/status(?:bar)?>/gi, '\n')
     .replace(/<meta\b[^>]*>[\s\S]*?<\/meta>/gi, '\n')
+    .replace(/<ooc\b[^>]*>[\s\S]*?<\/ooc>/gi, '\n')
     .replace(/<details\b[^>]*>[\s\S]*?<\/details>/gi, '\n')
     .replace(/<summary\b[^>]*>[\s\S]*?<\/summary>/gi, '\n')
     .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '\n')
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '\n');
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '\n')
+    .replace(/<(?:多重审核|自我审核|审核|审校|自检|核查|思考|思考过程|推理|推理过程|思维链|内心独白|状态栏|属性栏|人物状态|系统提示|系统日志|系统记录|旁白注释)\b[^>]*>[\s\S]*?<\/(?:多重审核|自我审核|审核|审校|自检|核查|思考|思考过程|推理|推理过程|思维链|内心独白|状态栏|属性栏|人物状态|系统提示|系统日志|系统记录|旁白注释)>/gi, '\n');
 
-  // 兼容预填 <think> 导致原始文本开头缺少起始标签、仅有闭合 </think> 的预设输出
-  const orphanCloseMatch = s.match(/<\/(?:think|thinking|thought|reasoning|cot)\s*>/i);
+  // 兼容预填 <think> 或中文审核/思考标签导致原始文本开头缺少起始标签、仅有闭合标签的预设输出
+  const orphanCloseMatch = s.match(
+    /<\/(?:think|thinking|thought|reasoning|cot|review|audit|多重审核|自我审核|审核|审校|思考|推理|思维链)\s*>/i,
+  );
   if (orphanCloseMatch && typeof orphanCloseMatch.index === 'number') {
     const afterClose = s.slice(orphanCloseMatch.index + orphanCloseMatch[0].length);
     if (afterClose.trim().length > 0) {
@@ -69,6 +79,46 @@ function stripNonNarrativeBlocks(rawText) {
     .replace(/&gt;/gi, '>')
     .replace(/&amp;/gi, '&');
   return s;
+}
+
+/**
+ * 从当前已渲染的 `.mes` DOM 节点提取可见正文文本：
+ * - 自动跳过被预设/正则隐藏的元素（details/style/script/display:none/hidden/mes_reasoning），
+ *   彻底杜绝正则隐藏的「多重审核」「状态栏」「内部思考」等文本透进楼层目录。
+ */
+export function extractVisibleDomMesText(mesNode) {
+  if (!mesNode || typeof mesNode.querySelector !== 'function') return '';
+  const textBox = mesNode.querySelector('.mes_text');
+  if (!textBox) return '';
+  if (typeof textBox.cloneNode === 'function') {
+    const clone = textBox.cloneNode(true);
+    if (typeof clone.querySelectorAll === 'function') {
+      const hiddenNodes = clone.querySelectorAll(
+        'details, summary, style, script, noscript, template, iframe, .mes_reasoning, .reasoning_details, [hidden], [aria-hidden="true"]',
+      );
+      for (const node of hiddenNodes) {
+        node?.remove?.();
+      }
+      const styledNodes = clone.querySelectorAll('[style]');
+      for (const node of styledNodes) {
+        const inlineStyle = String(node?.getAttribute?.('style') || '').toLowerCase();
+        if (/(?:^|;)\s*display\s*:\s*none\b/.test(inlineStyle) || /(?:^|;)\s*visibility\s*:\s*hidden\b/.test(inlineStyle)) {
+          node?.remove?.();
+        }
+      }
+    }
+    if (typeof clone.innerHTML === 'string' && clone.innerHTML.trim()) {
+      return stripNonNarrativeBlocks(clone.innerHTML).trim();
+    }
+    return String(clone.textContent || '').trim();
+  }
+  if (typeof textBox.innerText === 'string' && textBox.innerText.trim()) {
+    return stripNonNarrativeBlocks(textBox.innerText).trim();
+  }
+  if (typeof textBox.innerHTML === 'string' && textBox.innerHTML.trim()) {
+    return stripNonNarrativeBlocks(textBox.innerHTML).trim();
+  }
+  return String(textBox.textContent || '').trim();
 }
 
 function cleanInlineMarkdown(line) {
@@ -156,7 +206,7 @@ export function readChatBookmarks(ctx) {
  */
 export function buildFloorCatalogEntries(
   chat = [],
-  { bookmarks = {}, filter = 'ai', query = '' } = {},
+  { bookmarks = {}, filter = 'ai', query = '', domTextByMesId = null } = {},
 ) {
   const list = Array.isArray(chat) ? chat : [];
   const cleanBookmarks = bookmarks && typeof bookmarks === 'object' ? bookmarks : {};
@@ -169,7 +219,14 @@ export function buildFloorCatalogEntries(
     if (msg.is_system && !rawMes.trim()) continue;
     const isUser = Boolean(msg.is_user);
     const name = String(msg.name || (isUser ? '我' : '角色')).trim();
-    const { title: autoTitle, hasHeading, plainText } = extractFloorCatalogTitle(rawMes, {
+    const domVisible =
+      domTextByMesId instanceof Map
+        ? domTextByMesId.get(idx) || ''
+        : domTextByMesId && typeof domTextByMesId === 'object'
+          ? domTextByMesId[idx] || domTextByMesId[String(idx)] || ''
+          : '';
+    const sourceMes = typeof domVisible === 'string' && domVisible.trim() ? domVisible : rawMes;
+    const { title: autoTitle, hasHeading, plainText } = extractFloorCatalogTitle(sourceMes, {
       isUser,
       name,
     });
@@ -350,13 +407,15 @@ export function createReadingTools({
     return Number.isFinite(rawTop) ? Math.max(0, Math.round(rawTop - padTop)) : 0;
   }
 
-  let settleJumpTimer = 0;
+  let settleJumpTimers = [];
+  let settleJumpAbortCleanup = null;
 
   function clearJumpSettleTimer() {
-    if (settleJumpTimer) {
-      clearTimeout(settleJumpTimer);
-      settleJumpTimer = 0;
+    while (settleJumpTimers.length) {
+      clearTimeout(settleJumpTimers.pop());
     }
+    settleJumpAbortCleanup?.();
+    settleJumpAbortCleanup = null;
   }
 
   function scrollChatToFloorNode(doc, targetEl) {
@@ -364,32 +423,57 @@ export function createReadingTools({
     if (!chatEl || !targetEl) return;
     clearJumpSettleTimer();
 
+    const curScrollTop = Number(chatEl.scrollTop || 0);
     const top = computeFloorScrollTop(chatEl, targetEl);
+    const longJump = Math.abs(top - curScrollTop) > 1200;
     if (typeof chatEl.scrollTo === 'function') {
-      chatEl.scrollTo({ top, behavior: 'smooth' });
+      chatEl.scrollTo({ top, behavior: longJump ? 'auto' : 'smooth' });
     } else {
       chatEl.scrollTop = top;
-      targetEl.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+      targetEl.scrollIntoView?.({ behavior: longJump ? 'auto' : 'smooth', block: 'start' });
     }
 
-    // 兜底重排二次校准：展开远古楼层或图片/content-visibility 解冻后若楼层顶偏离 >24px，自动轻柔落回楼顶
+    // 多段温和重排校准：展开远古楼层或图片/content-visibility 解冻后，在平滑滚动落定后精确对齐楼层顶部；
+    // 用户一旦触屏/滚轮立刻释放，绝不抢手
     if (
       typeof targetEl.getBoundingClientRect === 'function' &&
       typeof chatEl.getBoundingClientRect === 'function'
     ) {
-      settleJumpTimer = setTimeout(() => {
-        settleJumpTimer = 0;
-        if (!targetEl.isConnected || !chatEl.isConnected) return;
-        const correctedTop = computeFloorScrollTop(chatEl, targetEl);
-        const currentScrollTop = Number(chatEl.scrollTop || 0);
-        if (Math.abs(correctedTop - currentScrollTop) > 24) {
-          if (typeof chatEl.scrollTo === 'function') {
-            chatEl.scrollTo({ top: correctedTop, behavior: 'auto' });
-          } else {
-            chatEl.scrollTop = correctedTop;
-          }
+      const cancelOnUser = () => clearJumpSettleTimer();
+      const abortEvents = ['wheel', 'touchstart', 'pointerdown'];
+      for (const evt of abortEvents) {
+        chatEl.addEventListener?.(evt, cancelOnUser, { passive: true, once: true });
+      }
+      settleJumpAbortCleanup = () => {
+        for (const evt of abortEvents) {
+          chatEl.removeEventListener?.(evt, cancelOnUser);
         }
-      }, 280);
+      };
+
+      const checkDelays = longJump ? [90, 260, 520] : [280, 580];
+      for (const delay of checkDelays) {
+        const id = setTimeout(() => {
+          settleJumpTimers = settleJumpTimers.filter(t => t !== id);
+          if (!targetEl.isConnected || !chatEl.isConnected) {
+            clearJumpSettleTimer();
+            return;
+          }
+          const correctedTop = computeFloorScrollTop(chatEl, targetEl);
+          const currentScrollTop = Number(chatEl.scrollTop || 0);
+          if (Math.abs(correctedTop - currentScrollTop) > 16) {
+            if (typeof chatEl.scrollTo === 'function') {
+              chatEl.scrollTo({ top: correctedTop, behavior: 'auto' });
+            } else {
+              chatEl.scrollTop = correctedTop;
+            }
+          }
+          if (settleJumpTimers.length === 0) {
+            settleJumpAbortCleanup?.();
+            settleJumpAbortCleanup = null;
+          }
+        }, delay);
+        settleJumpTimers.push(id);
+      }
     }
 
     if (flashTimer) {
@@ -443,10 +527,22 @@ export function createReadingTools({
     const ctx = getContext?.();
     const chat = Array.isArray(ctx?.chat) ? ctx.chat : [];
     const bookmarks = readChatBookmarks(ctx);
+    const domTextByMesId = new Map();
+    const chatEl = doc.getElementById?.('chat');
+    if (chatEl && typeof chatEl.querySelectorAll === 'function') {
+      const renderedNodes = chatEl.querySelectorAll('.mes[mesid]');
+      for (const node of renderedNodes) {
+        const mId = Number(node?.getAttribute?.('mesid'));
+        if (!Number.isInteger(mId) || mId < 0) continue;
+        const visible = extractVisibleDomMesText(node);
+        if (visible) domTextByMesId.set(mId, visible);
+      }
+    }
     const data = buildFloorCatalogEntries(chat, {
       bookmarks,
       filter: catalogFilter,
       query: catalogQuery,
+      domTextByMesId,
     });
 
     const countEl = catalogDockEl._countEl;

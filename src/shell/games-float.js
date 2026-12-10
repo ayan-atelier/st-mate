@@ -7,7 +7,7 @@
  * 4. 联动酒馆生成状态：AI 生成中显示温和计时，生成完毕轻柔亮起「回好啦」提示（点击即收起看剧情）。
  */
 
-import { createIconNode } from '../core/icons.js?v=0.9.85';
+import { createIconNode } from '../core/icons.js?v=0.9.86';
 
 const STORE_TAB_KEY = 'stm_games_tab_v1';
 const STORE_POS_KEY = 'stm_games_pos_v1';
@@ -367,7 +367,7 @@ export function createGamesFloat({
       const loader =
         typeof loadGamesModule === 'function'
           ? loadGamesModule
-          : () => import('../modules/mini-games.js?v=0.9.85');
+          : () => import('../modules/mini-games.js?v=0.9.86');
       gamesModPromise = Promise.resolve()
         .then(() => loader())
         .then(mod => {

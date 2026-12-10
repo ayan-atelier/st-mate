@@ -23729,7 +23729,7 @@ test('v0.9.80: TT 聊天 DOM 虚拟化让位 + 全局世界书快捷 × 关闭 +
     globalThis.window = { document: doc, innerWidth: 400, innerHeight: 800 };
 
     try {
-      const { primeHostWorldInfoModule } = await import('../src/modules/char-world-backend.js?v=0.9.85');
+      const { primeHostWorldInfoModule } = await import('../src/modules/char-world-backend.js?v=0.9.86');
       const mockWiMod80 = {
         world_names: ['全球通用书', '角色主书A'],
         selected_world_info: ['全球通用书'],
@@ -24711,4 +24711,150 @@ test('v0.9.85: 世界书防乱序 + 自定义拖拽重排 + ZeoSeven IP 来源 2
       globalThis.URL.revokeObjectURL = prevRevokeObjUrl;
     }
   }
+});
+
+test('v0.9.86: 角色卡库排序切换生效 + 副通道4A流式收尾抢救 + 楼层目录中文隐藏块与可见正文提取 + 全部世界书完整书名换行', async () => {
+  const { createSettingsStore } = await import('../src/core/schema.js');
+  const { createCharLibraryModal } = await import('../src/modules/char-library-modal.js');
+  const {
+    requestAssistantCompletion,
+    stripThinkingBlocks,
+  } = await import('../src/modules/assistant-core.js');
+  const {
+    extractFloorCatalogTitle,
+    buildFloorCatalogEntries,
+    extractVisibleDomMesText,
+  } = await import('../src/shell/reading-tools.js');
+
+  // 1) 角色卡库浮窗：切换排序（最近聊过 -> 最早添加）与切换视图（网格 -> 列表）必须通过 store.update 持久生效
+  const prevDoc = globalThis.document;
+  const harness = createMiniDomHarness();
+  globalThis.document = harness.doc;
+  try {
+    const ctx = {
+      extensionSettings: {},
+      characters: [
+        { name: '新角色', avatar: 'new.png', date_added: 2000, date_last_chat: 3000 },
+        { name: '老角色', avatar: 'old.png', date_added: 1000, date_last_chat: 1500 },
+      ],
+      groups: [],
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    const modal = createCharLibraryModal({ getContext: () => ctx, store });
+    modal.open();
+
+    const sortSel = harness.doc.querySelector('.stm-charlib-sort-select');
+    assert.ok(sortSel, '角色卡库应渲染排序下拉框');
+    assert.equal(sortSel.value, 'recent');
+    sortSel.value = 'added_asc';
+    sortSel.dispatchEvent({ type: 'change' });
+    assert.equal(store.get().charLibrary.sortMode, 'added_asc', '切换排序为最早添加应立即写入 store.charLibrary.sortMode');
+    const sortSelAfter = harness.doc.querySelector('.stm-charlib-sort-select');
+    assert.equal(sortSelAfter.value, 'added_asc', '重绘后排序下拉框应保持在最早添加而非回弹最近聊过');
+
+    modal.close();
+    modal.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+  }
+
+  // 2) 伴侣副 API 通道 4A/中转站流式收尾加固：
+  // 2a) stripThinkingBlocks 遇到未闭合 <think> 后紧跟 JSON 主体时应抢救 JSON，遇到已进入 JSON 内的 <think> 字面量不截断
+  const unclosedWithJson = stripThinkingBlocks(
+    '<think>先构思两版人设...\n{"mode":"propose","reply":"好的","candidates":[{"name":"林雾","persona":"档案正文"}]}',
+  );
+  assert.ok(
+    unclosedWithJson.cleanText.startsWith('{"mode":"propose"'),
+    '未闭合 <think> 后紧跟完整 JSON 时应抢救 JSON 正文而非清空',
+  );
+  const literalInsideJson = stripThinkingBlocks(
+    '{"mode":"propose","reply":"示例里写着<think>标签","candidates":[{"name":"沈听","persona":"完整正文"}]}',
+  );
+  assert.ok(
+    literalInsideJson.cleanText.includes('"完整正文"'),
+    'JSON 字符串内部出现 <think> 字面量时绝不可截断 JSON',
+  );
+
+  // 2b) Claude 4A SSE 收到 message_stop 后若下一帧发生连接异常，仍应完整保留已吐完的正文返回 ok: true
+  const encoder = new TextEncoder();
+  const makeMockSseResponse = chunks => ({
+    ok: true,
+    status: 200,
+    headers: { get: k => (k.toLowerCase() === 'content-type' ? 'text/event-stream; charset=utf-8' : '') },
+    body: {
+      getReader() {
+        let idx = 0;
+        return {
+          async read() {
+            if (idx >= chunks.length) return { done: true, value: undefined };
+            const cur = chunks[idx++];
+            if (cur instanceof Error) throw cur;
+            return { done: false, value: encoder.encode(cur) };
+          },
+          async cancel() {},
+          releaseLock() {},
+        };
+      },
+    },
+  });
+
+  const auxSettings = {
+    auxApi: { mode: 'station', stationId: 'st_aux_4a', model: 'claude-4a-test' },
+    apiStudio: {
+      stations: [{ id: 'st_aux_4a', name: '4A中转', source: 'custom', url: 'https://relay.example.com/v1', model: 'claude-4a-test' }],
+    },
+  };
+  const payloadJson = '{"mode":"propose","reply":"给你两版适配人设","candidates":[{"name":"宋迟","persona":"详细人设正文内容超过二十四个字"}]}';
+  const resStop = await requestAssistantCompletion({
+    messages: [{ role: 'user', content: '生成人设' }],
+    settings: auxSettings,
+    fetchImpl: async () =>
+      makeMockSseResponse([
+        `data: ${JSON.stringify({ type: 'content_block_delta', delta: { text: payloadJson } })}\n\n`,
+        'data: {"type":"message_stop"}\n\n',
+        new TypeError('network connection lost after message_stop'),
+      ]),
+  });
+  assert.equal(resStop.ok, true, '收到 message_stop 后立即结束读流，尾部断链不得丢弃正文');
+  assert.equal(resStop.cleanText, payloadJson);
+
+  // 2c) 未发 [DONE] 但中途/尾部断流且已收到完整长正文时，应保留已收正文并标记 streamInterrupted
+  const resDrop = await requestAssistantCompletion({
+    messages: [{ role: 'user', content: '生成人设' }],
+    settings: auxSettings,
+    fetchImpl: async () =>
+      makeMockSseResponse([
+        `data: ${JSON.stringify({ choices: [{ delta: { content: payloadJson } }] })}\n\n`,
+        new TypeError('ERR_INCOMPLETE_CHUNKED_ENCODING'),
+      ]),
+  });
+  assert.equal(resDrop.ok, true, '流式已收到有效长正文后遭遇尾部断流应保留已收正文');
+  assert.equal(resDrop.streamInterrupted, true);
+  assert.equal(resDrop.cleanText, payloadJson);
+
+  // 3) 楼层目录剔除中文隐藏块（多重审核/思考）并优先使用 DOM 可见文本
+  const auditExtracted = extractFloorCatalogTitle(
+    '<多重审核>\n一审：人设一致性核对\n二审：字数检查\n</多重审核>\n夜雨打在玻璃窗上，他轻轻放下了伞。',
+  );
+  assert.equal(auditExtracted.title, '夜雨打在玻璃窗上，他轻轻放下了伞。');
+
+  const catalogData = buildFloorCatalogEntries(
+    [{ is_user: false, name: '角色', mes: '多重审核：正则已隐藏但原文存在\n真正展示的正文第一句。' }],
+    { domTextByMesId: new Map([[0, '真正展示的正文第一句。']]) },
+  );
+  assert.equal(catalogData.items[0].displayTitle, '真正展示的正文第一句。');
+
+  const domWrap = harness.doc.createElement('div');
+  const mesText = harness.doc.createElement('div');
+  mesText.className = 'mes_text';
+  mesText.innerHTML = '<details><summary>多重审核</summary>隐藏内容</details><p>走廊尽头亮起了一盏昏黄的灯。</p>';
+  domWrap.append(mesText);
+  assert.equal(extractVisibleDomMesText(domWrap).includes('多重审核'), false);
+  assert.ok(extractVisibleDomMesText(domWrap).includes('走廊尽头亮起了一盏昏黄的灯'));
+
+  // 4) 世界书「全部」列表 CSS 允许换行展示完整书名
+  const { readFileSync } = await import('node:fs');
+  const cssText = readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  assert.match(cssText, /\.stm-cw-lib-row\s*\{[\s\S]*?flex-wrap:\s*wrap;/);
+  assert.match(cssText, /\.stm-cw-lib-name\s*\{[\s\S]*?white-space:\s*normal;/);
 });

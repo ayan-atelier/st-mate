@@ -16,28 +16,28 @@ import {
   isMoonNoteThemeName,
   listSavedMoonNoteThemes,
   removeSavedMoonNoteThemes,
-} from '../core/companion-kit.js?v=0.9.85';
-import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.85';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.85';
+} from '../core/companion-kit.js?v=0.9.86';
+import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.86';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.86';
 import {
   DEFAULT_RP_TOPBAR_RIGHT_ICONS,
   NATIVE_TOPBAR_DRAWER_ITEMS,
   RP_TOPBAR_ICON_ITEMS,
   parseHexColorInput,
-} from '../core/schema.js?v=0.9.85';
+} from '../core/schema.js?v=0.9.86';
 import {
   batchCheckExtensionUpdates,
   batchDeleteExtensions,
   batchSetExtensionsEnabled,
   batchUpdateExtensions,
   discoverThirdPartyExtensions,
-} from '../core/extension-batch-manager.js?v=0.9.85';
-import { createVersionManager } from '../core/version-manager.js?v=0.9.85';
-import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.85';
-import { discoverOptionsMenuEntries } from './atmosphere.js?v=0.9.85';
-import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.85';
-import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.85';
-import { discoverExternalTopbarDrawers } from './topbar.js?v=0.9.85';
+} from '../core/extension-batch-manager.js?v=0.9.86';
+import { createVersionManager } from '../core/version-manager.js?v=0.9.86';
+import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.86';
+import { discoverOptionsMenuEntries } from './atmosphere.js?v=0.9.86';
+import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.86';
+import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.86';
+import { discoverExternalTopbarDrawers } from './topbar.js?v=0.9.86';
 
 const TABS = Object.freeze([
   { id: 'modules', icon: 'spark', label: '扩展功能' },

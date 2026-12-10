@@ -7,7 +7,7 @@
  * 5. 移动端窄屏智能卸除酒馆 20+ 处高耗电多层高斯毛玻璃 + 软键盘弹出视口稳定锁。
  */
 
-import { detectPlatform } from '../core/env.js?v=0.9.85';
+import { detectPlatform } from '../core/env.js?v=0.9.86';
 
 const AWAKE_TAIL_COUNT = 8;
 const HIBERNATE_MIN_TOTAL = 12;
@@ -610,6 +610,8 @@ export function createPerfEngine({
           if (!node?.dataset) continue;
           if (entry.isIntersecting) {
             delete node.dataset.stmOffscreen;
+            // 进入 1200px 预热缓冲区即提前唤醒楼层，杜绝向上翻看旧消息时进入视口瞬间因 content-visibility 解冻闪白
+            node.classList?.remove?.('stm-mes-hibernate');
             setMesIframesPaused(node, false);
             const rectH = Math.round(Number(entry.boundingClientRect?.height) || 0);
             if (rectH >= 40) {
@@ -618,12 +620,19 @@ export function createPerfEngine({
           } else {
             node.dataset.stmOffscreen = '1';
             setMesIframesPaused(node, true);
+            const rectH = Math.round(Number(entry.boundingClientRect?.height) || 0);
+            if (rectH >= 40) {
+              cacheMesIntrinsicHeight(node, rectH);
+            }
+            if (!node.classList?.contains?.('last_mes') && !node.classList?.contains?.('selected')) {
+              node.classList?.add?.('stm-mes-hibernate');
+            }
           }
         }
       },
       {
         root: chatEl,
-        rootMargin: '960px 0px 960px 0px',
+        rootMargin: '1200px 0px 1200px 0px',
         threshold: 0,
       },
     );
@@ -945,9 +954,24 @@ export function createPerfEngine({
     const findRendered = () =>
       getDirectMesNodes(chatEl).find(n => Number(n?.getAttribute?.('mesid')) === id) || null;
 
+    const wakeAroundHit = targetNode => {
+      if (!targetNode) return;
+      const nodes = getDirectMesNodes(chatEl);
+      const pos = nodes.indexOf(targetNode);
+      if (pos < 0) {
+        targetNode.classList?.remove?.('stm-mes-hibernate');
+        return;
+      }
+      const start = Math.max(0, pos - 3);
+      const end = Math.min(nodes.length - 1, pos + 2);
+      for (let i = start; i <= end; i += 1) {
+        nodes[i]?.classList?.remove?.('stm-mes-hibernate');
+      }
+    };
+
     let hit = findRendered();
     if (hit) {
-      hit.classList?.remove?.('stm-mes-hibernate');
+      wakeAroundHit(hit);
       return hit;
     }
 
@@ -980,7 +1004,7 @@ export function createPerfEngine({
 
     scheduleChatHibernation();
     if (hit) {
-      hit.classList?.remove?.('stm-mes-hibernate');
+      wakeAroundHit(hit);
     }
     return hit;
   }

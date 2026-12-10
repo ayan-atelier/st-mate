@@ -9,7 +9,7 @@
  * 4. 多轮精简会话控制器：维护最近 8 轮精简问答摘要（剥离历史巨型 JSON 防 Token 膨胀），支持一键清空与流中取消。
  */
 
-import { normalizeApiStation, sanitizeEndpointUrl } from '../core/schema.js?v=0.9.85';
+import { normalizeApiStation, sanitizeEndpointUrl } from '../core/schema.js?v=0.9.86';
 import {
   buildHostProxyPresetName,
   buildProbeGenerateBody,
@@ -22,7 +22,7 @@ import {
   needsV1Suffix,
   resolveAuxApiChannel,
   resolveSecretKeyForStation,
-} from './api-backend.js?v=0.9.85';
+} from './api-backend.js?v=0.9.86';
 
 export const DEFAULT_ASSISTANT_TIMEOUT_MS = 90000;
 export const DEFAULT_MAX_HISTORY_TURNS = 8;
@@ -341,14 +341,27 @@ export function stripThinkingBlocks(rawText = '') {
     },
   );
 
-  // 若输出因 max_tokens 截断导致存在未闭合的前置 <think> 标签，安全剥离未闭合推理段
+  // 若输出因 max_tokens 截断导致存在未闭合的前置 <think> 标签，安全剥离未闭合推理段；
+  // 1) 若已进入 JSON 主体（例如回答正文字符串里顺带提及 "<think>"），切勿截断后续 JSON；
+  // 2) 若模型/中转站漏写 </think> 直接在 <think> 后吐出完整 JSON 对象，优先从其内部抢救 JSON 主体而非整段清空。
   const unclosedMatch = cleaned.match(/<(?:think|thinking)\b[^>]*>([\s\S]*)$/i);
   if (unclosedMatch) {
     const beforeTag = cleaned.slice(0, unclosedMatch.index).trim();
-    if (unclosedMatch[1]?.trim()) {
-      capturedThoughts.push(unclosedMatch[1].trim());
+    const afterTag = String(unclosedMatch[1] || '');
+    const looksLikeStartedJson = /^\s*(?:```[a-z]*\s*)?[\[{]/.test(beforeTag);
+    if (!looksLikeStartedJson) {
+      const embeddedJsonIdx = !beforeTag ? afterTag.search(/\{\s*"(?:mode|reply|candidates|summary|ops|patches|title)"\s*:/) : -1;
+      if (embeddedJsonIdx >= 0) {
+        const thoughtHead = afterTag.slice(0, embeddedJsonIdx).trim();
+        if (thoughtHead) capturedThoughts.push(thoughtHead);
+        cleaned = afterTag.slice(embeddedJsonIdx).trim();
+      } else {
+        if (afterTag.trim()) {
+          capturedThoughts.push(afterTag.trim());
+        }
+        cleaned = beforeTag;
+      }
     }
-    cleaned = beforeTag;
   }
 
   return {
@@ -496,7 +509,7 @@ export function parseAssistantSseText(rawText = '') {
   return { sawSseData, text, reasoning, errorMessage };
 }
 
-async function readAssistantResponseBody(res, { onProgress = null } = {}) {
+async function readAssistantResponseBody(res, { onProgress = null, signal = null } = {}) {
   const contentType = String(
     typeof res?.headers?.get === 'function' ? res.headers.get('content-type') || '' : '',
   ).toLowerCase();
@@ -510,6 +523,8 @@ async function readAssistantResponseBody(res, { onProgress = null } = {}) {
     let reasoning = '';
     let errorMessage = '';
     let sawSseData = false;
+    let sawDone = false;
+    let streamInterrupted = false;
 
     const processLine = rawLine => {
       const line = rawLine.trim();
@@ -517,9 +532,16 @@ async function readAssistantResponseBody(res, { onProgress = null } = {}) {
       if (!line.startsWith('data:')) return;
       sawSseData = true;
       const dataStr = line.slice(5).trim();
-      if (!dataStr || dataStr === '[DONE]') return;
+      if (!dataStr) return;
+      if (dataStr === '[DONE]') {
+        sawDone = true;
+        return;
+      }
       try {
         const parsed = JSON.parse(dataStr);
+        if (parsed?.type === 'message_stop' || parsed?.type === 'response.completed') {
+          sawDone = true;
+        }
         const delta = extractAssistantStreamDelta(parsed);
         if (delta.errorMessage) errorMessage = delta.errorMessage;
         if (delta.text) text += delta.text;
@@ -557,6 +579,16 @@ async function readAssistantResponseBody(res, { onProgress = null } = {}) {
             text,
           });
         }
+
+        // 收到 [DONE] / Claude message_stop 后立即结束读流，防止反代/中转站延迟断链或尾部重置连接把已收全的文本抛错冲掉
+        if (sawDone) {
+          try {
+            await reader.cancel?.();
+          } catch {
+            // ignore cancel error
+          }
+          break;
+        }
       }
 
       if (decoder) {
@@ -575,6 +607,16 @@ async function readAssistantResponseBody(res, { onProgress = null } = {}) {
           text,
         });
       }
+    } catch (readErr) {
+      if (signal?.aborted) {
+        throw readErr;
+      }
+      // 流式已收到完整或有效正文时，若中转站/网关在尾部异常断开连接，保留已收内容而不是整段吞空
+      if (sawDone || text.trim().length > 24) {
+        streamInterrupted = !sawDone;
+      } else {
+        throw readErr;
+      }
     } finally {
       try {
         reader.releaseLock?.();
@@ -589,6 +631,7 @@ async function readAssistantResponseBody(res, { onProgress = null } = {}) {
       streamText: text,
       streamReasoning: reasoning,
       streamError: errorMessage,
+      streamInterrupted,
       payload: null,
       rawBodyText: '',
     };
@@ -760,7 +803,7 @@ export async function requestAssistantCompletion({
         ...(effectiveSignal ? { signal: effectiveSignal } : {}),
       });
 
-      const parsed = await readAssistantResponseBody(res, { onProgress });
+      const parsed = await readAssistantResponseBody(res, { onProgress, signal: effectiveSignal });
       return { res, parsed };
     };
 
@@ -789,8 +832,13 @@ export async function requestAssistantCompletion({
     const latencyMs = Math.max(1, Date.now() - startedAt);
     const payload = parsed.payload;
     const rawBodyText = parsed.rawBodyText;
+    const salvagedSse =
+      Boolean(res?.ok) && parsed.mode === 'sse' && parsed.streamText
+        ? stripThinkingBlocks(parsed.streamText)
+        : null;
+    const hasSalvageableSse = Boolean(salvagedSse && salvagedSse.cleanText.length > 24);
 
-    if (!res?.ok || payload?.error || parsed.streamError) {
+    if ((!res?.ok || payload?.error || parsed.streamError) && !hasSalvageableSse) {
       const status = Number(res?.status || 0);
       const detail = parsed.streamError || extractErrorDetail(payload, rawBodyText);
       const tail = detail ? `（${detail}）` : '';
@@ -874,6 +922,7 @@ export async function requestAssistantCompletion({
     return {
       ok: true,
       aborted: false,
+      streamInterrupted: Boolean(parsed.streamInterrupted || parsed.streamError),
       latencyMs,
       channel,
       rawText,

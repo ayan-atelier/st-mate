@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "0.9.85",
+  "latest": "0.9.86",
   "releases": [
     {
-      "version": "0.9.85",
+      "version": "0.9.86",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "1）修复内置「角色卡库」浮窗顶部「最近聊过」排序下拉框（及网格/列表视图切换）点击后无响应自动弹回的问题（修正 store.update 持久化调用）；2）优化世界书「全部」列表在手机窄屏及长书名下的排版：支持完整书名自然换行展示（不再被右侧按钮挤成只显示前两个字），手机端自动排布为首行完整书名、次行操作按钮；3）加固「副 API 通道」流式收尾（全面惠及人设馆 Milo / 预设助手及 Claude 4A 等中转站节点）：收到 [DONE] 或 Claude message_stop 后立即结束读流防尾部断链误吞已吐完内容，若中转站尾部断流/报错或模型漏写闭合 </think> 标签仍优先抢救保留完整正文；4）优化「楼层目录」摘要与跳楼定位：目录优先读取已渲染可见正文并补充剥离「多重审核/思考/审校」等中文隐藏标签块，跳楼改为自动唤醒目标邻近楼层并增加多段温和校准（触屏即停不抢手）；5）顺手强化流畅渲染引擎 1200px 提前预热唤醒以缓解上翻旧消息闪烁，并给首页书架「置顶」图标增加暖金实心激活高亮。"
+    },
+    {
+      "version": "0.9.85",
+      "branch": "release-0.9.85",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "1）彻底根治本地 127.0.0.1 / 局域网 IP（Termux、云端 IP 等）访问 ZeoSeven 等云端字体（含自定义字体与内置汇文/宋体/楷体）静默失效的问题：ZeoSeven 对 IP 地址 Referer 会直接返回 HTTP 204 空响应导致内联字体全军覆没；现全链路补齐 referrerPolicy: no-referrer，并将远程字体 CSS 改为外链 <link referrerpolicy=\"no-referrer\"> 挂载（分片 .woff2 自动携带字体站自身 Referer、0KB 内联膨胀且享受浏览器原生缓存），同时自动支持粘贴 @import / <link> 片段与 ZeoSeven 字体详情页网址自动转直链，加载失败时诚实提示具体原因；2）自定义字体新增「本地字体」双方式加载：① 新增「导入本地字体（.ttf / .otf / .woff2 / .woff）」按钮，直接导入电脑或手机本地字体文件并持久缓存在本机 IndexedDB（离线秒载、零跨域、不膨胀酒馆 settings.json）；② 输入框亦支持直接填写电脑/手机本机已装系统字体名称（如猫啃什锦圆体、PingFang SC 等）；3）世界书新增「条目自定义拖拽排序」并修复导入乱序问题：修复 displayIndex 为 null 被误判为 0 顶到顶部及未读取 extensions.display_index 导致的导入条目乱序；在「排序：自定义」模式下每条世界书均配备触屏/键鼠拖拽把手（支持拖入伴侣分组），松手自动同步写回酒馆原生 displayIndex 与 extensions.display_index，与原生自定义排序 100% 互通。"

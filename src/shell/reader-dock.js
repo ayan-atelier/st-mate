@@ -7,9 +7,9 @@
  * 4. 其它：字体切换 · 隐去头像 · 无框书页 · 右滑重Roll开关（直连酒馆底层 power_user.gestures）
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.85';
-import { svgMarkup } from '../core/icons.js?v=0.9.85';
-import { clearLocalFontFile, saveLocalFontFile } from '../core/local-font-store.js?v=0.9.85';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.86';
+import { svgMarkup } from '../core/icons.js?v=0.9.86';
+import { clearLocalFontFile, saveLocalFontFile } from '../core/local-font-store.js?v=0.9.86';
 import {
   LOCAL_FONT_SENTINEL,
   SYSTEM_FONT_PREFIX,
@@ -18,8 +18,8 @@ import {
   parseHexColorInput,
   sanitizeAssetUrl,
   sanitizeHexColor,
-} from '../core/schema.js?v=0.9.85';
-import { warmBuiltinFontPreconnect } from './atmosphere.js?v=0.9.85';
+} from '../core/schema.js?v=0.9.86';
+import { warmBuiltinFontPreconnect } from './atmosphere.js?v=0.9.86';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,
@@ -28,8 +28,8 @@ import {
   setSwipeGesturesEnabled,
   toastMessage,
   uploadBackgroundAsset,
-} from './host-actions.js?v=0.9.85';
-import { openImageCropDialog } from './image-cropper.js?v=0.9.85';
+} from './host-actions.js?v=0.9.86';
+import { openImageCropDialog } from './image-cropper.js?v=0.9.86';
 import {
   bindCurrentAppearanceToEntity,
   getAppearanceBindingForEntity,
@@ -37,7 +37,7 @@ import {
   reapplyBoundAppearanceForEntity,
   syncBoundVibeEditIfActive,
   unbindAppearanceForEntity,
-} from '../modules/theme-binding.js?v=0.9.85';
+} from '../modules/theme-binding.js?v=0.9.86';
 
 const FONT_OPTIONS = Object.freeze([
   { id: 'default', shortLabel: '默认', label: '跟随原美化' },
