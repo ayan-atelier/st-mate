@@ -7,9 +7,9 @@
  * 4. 任何时候都可在「伴侣设置中心」右上角点击「上手导览」或输入 /stmate guide 重新打开。
  */
 
-import { createIconNode } from '../core/icons.js?v=0.9.95';
-import { copyTextSafely } from '../core/suite-guard.js?v=0.9.95';
-import { toastMessage } from './host-actions.js?v=0.9.95';
+import { createIconNode } from '../core/icons.js?v=0.9.96';
+import { copyTextSafely, openDiagnosticCopyFallback } from '../core/suite-guard.js?v=0.9.96';
+import { toastMessage } from './host-actions.js?v=0.9.96';
 
 const GUIDE_TABS = Object.freeze([
   { id: 'quick', label: '快速上手', icon: 'zap' },
@@ -253,12 +253,17 @@ export function createWelcomeGuide({
         copyBtn.dataset.docUrl = linkItem.url;
         copyBtn.addEventListener('click', async () => {
           const ok = await copyTextSafely(linkItem.url, globalThis);
-          toastMessage(
-            ok
-              ? '已复制文档链接，直接发给联网 AI 提问即可'
-              : `请长按复制链接：${linkItem.url}`,
-            ok ? 'success' : 'info',
-          );
+          if (ok) {
+            toastMessage('已复制文档链接，直接发给联网 AI 提问即可', 'success');
+          } else {
+            openDiagnosticCopyFallback(linkItem.url, {
+              root: globalThis,
+              notify: toastMessage,
+              title: '文档链接（可全选复制）',
+              hint: '当前容器限制了自动剪贴板，点下方「再次复制」或长按全选拷贝后发给联网 AI 即可：',
+              successMsg: '已复制文档链接，直接发给联网 AI 提问即可',
+            });
+          }
         });
         actions.append(openLink, copyBtn);
         copy.append(actions);

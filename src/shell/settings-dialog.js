@@ -18,7 +18,7 @@ import {
   isMoonNoteThemeName,
   listSavedMoonNoteThemes,
   removeSavedMoonNoteThemes,
-} from '../core/companion-kit.js?v=0.9.95';
+} from '../core/companion-kit.js?v=0.9.96';
 import {
   BUILTIN_MINI_GAMES,
   CUSTOM_GAME_AI_PROMPT,
@@ -26,30 +26,30 @@ import {
   deleteCustomGameHtml,
   loadCustomGameHtml,
   saveCustomGameHtml,
-} from '../core/custom-games-store.js?v=0.9.95';
-import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.95';
-import { saveExportBlob } from '../core/file-saver.js?v=0.9.95';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.95';
+} from '../core/custom-games-store.js?v=0.9.96';
+import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.96';
+import { saveExportBlob } from '../core/file-saver.js?v=0.9.96';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.96';
 import {
   DEFAULT_RP_TOPBAR_RIGHT_ICONS,
   NATIVE_TOPBAR_DRAWER_ITEMS,
   RP_TOPBAR_ICON_ITEMS,
   parseHexColorInput,
-} from '../core/schema.js?v=0.9.95';
+} from '../core/schema.js?v=0.9.96';
 import {
   batchCheckExtensionUpdates,
   batchDeleteExtensions,
   batchSetExtensionsEnabled,
   batchUpdateExtensions,
   discoverThirdPartyExtensions,
-} from '../core/extension-batch-manager.js?v=0.9.95';
-import { copyTextSafely } from '../core/suite-guard.js?v=0.9.95';
-import { createVersionManager } from '../core/version-manager.js?v=0.9.95';
-import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.95';
-import { discoverOptionsMenuEntries } from './atmosphere.js?v=0.9.95';
-import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.95';
-import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.95';
-import { discoverExternalTopbarDrawers } from './topbar.js?v=0.9.95';
+} from '../core/extension-batch-manager.js?v=0.9.96';
+import { copyTextSafely, openDiagnosticCopyFallback } from '../core/suite-guard.js?v=0.9.96';
+import { createVersionManager } from '../core/version-manager.js?v=0.9.96';
+import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.96';
+import { discoverOptionsMenuEntries } from './atmosphere.js?v=0.9.96';
+import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.96';
+import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.96';
+import { discoverExternalTopbarDrawers } from './topbar.js?v=0.9.96';
 
 const TABS = Object.freeze([
   { id: 'experience', icon: 'spark', label: '体验优化' },
@@ -4159,12 +4159,17 @@ export function createSettingsDialog({
     copySpecBtn.type = 'button';
     copySpecBtn.addEventListener('click', async () => {
       const ok = await copyTextSafely(CUSTOM_GAME_AI_PROMPT, globalThis);
-      toastMessage(
-        ok
-          ? '已复制小游戏编写规范，直接贴给任意 AI 并写上你想玩的游戏名即可'
-          : '复制失败，请检查浏览器剪贴板权限',
-        ok ? 'success' : 'warning',
-      );
+      if (ok) {
+        toastMessage('已复制小游戏编写规范，直接贴给任意 AI 并写上你想玩的游戏名即可', 'success');
+      } else {
+        openDiagnosticCopyFallback(CUSTOM_GAME_AI_PROMPT, {
+          root: globalThis,
+          notify: toastMessage,
+          title: 'AI 写小游戏规范提示词（可全选复制）',
+          hint: '当前手机容器限制了自动剪贴板，点下方「再次复制」或长按文本框全选拷贝后发给任意 AI 即可：',
+          successMsg: '已复制小游戏编写规范，直接贴给任意 AI 即可',
+        });
+      }
     });
 
     const importFileInput = el('input', 'stm-games-file-input');

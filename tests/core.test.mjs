@@ -25811,3 +25811,101 @@ test('v0.9.93-0.9.94: 主题联动绑定酒馆原生背景图与自动还原 + �
     globalThis.document = prevDoc;
   }
 });
+
+test('v0.9.96: 手机端 <dialog> (overflow:clip) 内一键复制修复 + 异步 Clipboard 拒绝同帧保手势兜底 + 小游戏规范弹窗兜底', async () => {
+  const { copyTextSafely } = await import('../src/core/suite-guard.js');
+  const { createSettingsStore } = await import('../src/core/schema.js');
+  const { createSettingsDialog } = await import('../src/shell/settings-dialog.js');
+  const { CUSTOM_GAME_AI_PROMPT } = await import('../src/core/custom-games-store.js');
+
+  const { doc } = createMiniDomHarness();
+  const dlg = doc.createElement('dialog');
+  dlg.setAttribute('open', '');
+  doc.body.append(dlg);
+
+  let inspectedArea = null;
+  const origQuery = doc.querySelector.bind(doc);
+  doc.querySelector = sel => (sel === 'dialog[open]:last-of-type' ? dlg : origQuery(sel));
+  const origAppend = dlg.appendChild.bind(dlg);
+  dlg.appendChild = node => {
+    if (node.tagName === 'TEXTAREA') {
+      inspectedArea = {
+        left: node.style?.left,
+        readOnly: node.readOnly,
+        readonlyAttr: node.getAttribute?.('readonly'),
+        inputmode: node.getAttribute?.('inputmode'),
+      };
+    }
+    return origAppend(node);
+  };
+
+  let execCount = 0;
+  doc.execCommand = cmd => {
+    if (cmd === 'copy') {
+      execCount += 1;
+      return true;
+    }
+    return false;
+  };
+
+  // 1) 模拟安卓手机/TT 安全上下文下 navigator.clipboard.writeText 异步拒绝：
+  //    必须在 await 前同一点击帧已同步完成 execCommand 兜底，且临时 textarea 不再放 -9999px 或 readonly
+  const mobileRoot = {
+    document: doc,
+    isSecureContext: true,
+    navigator: {
+      userAgent: 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 Mobile Safari/537.36',
+      clipboard: {
+        writeText: () => Promise.reject(new Error('NotAllowedError')),
+      },
+    },
+  };
+  const okMobile = await copyTextSafely('手机端复制测试内容', mobileRoot);
+  assert.equal(okMobile, true, '移动端异步 Clipboard 被拒时应由同帧预执行的同步 execCommand 兜底成功');
+  assert.equal(execCount, 1, '同帧一次 execCommand 即可命中，无需二次重复');
+  assert.equal(inspectedArea?.left, '0', '临时 textarea 位于可见视口 (0,0)，避免被 <dialog overflow:clip> 裁切');
+  assert.notEqual(inspectedArea?.readOnly, true, '不设 readonly 避免 iOS/Android WebView 拒绝选区');
+  assert.equal(inspectedArea?.inputmode, 'none', '使用 inputmode=none 抑制手机弹软键盘');
+
+  // 2) Tauri 原生剪贴板插件通道优先命中
+  let tauriCopied = '';
+  const tauriRoot = {
+    document: doc,
+    __TAURI__: {
+      clipboardManager: {
+        async writeText(val) {
+          tauriCopied = val;
+        },
+      },
+    },
+  };
+  const okTauri = await copyTextSafely('tauri 原生复制', tauriRoot);
+  assert.equal(okTauri, true);
+  assert.equal(tauriCopied, 'tauri 原生复制');
+
+  // 3) 当自动剪贴板彻底被容器禁掉时，点击「复制 AI 编写规范」必须自动弹出手动复制框
+  const prevDoc = globalThis.document;
+  const prevNav = globalThis.navigator;
+  globalThis.document = doc;
+  doc.execCommand = () => false;
+  try {
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: { userAgent: mobileRoot.navigator.userAgent, clipboard: { writeText: () => Promise.reject(new Error('denied')) } },
+    });
+    const ctx = { extensionSettings: {}, saveSettingsDebounced() {} };
+    const store = createSettingsStore({ getContext: () => ctx });
+    const sDlg = createSettingsDialog({ getContext: () => ctx, store, onToggleShell() {} });
+    sDlg.open('games');
+    const sDlgEl = doc.getElementById('stm-settings-dialog');
+    sDlgEl.querySelector('.stm-games-copy-spec-btn')?.click();
+    await new Promise(r => setTimeout(r, 25));
+    const fb = doc.getElementById('stm-diag-copy-fallback');
+    assert.ok(fb, '剪贴板受限时小游戏复制规范应弹出手动拷贝兜底框');
+    assert.equal(fb.querySelector('.stm-diag-fallback-textarea')?.value, CUSTOM_GAME_AI_PROMPT);
+    sDlg.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: prevNav });
+  }
+});

@@ -7,7 +7,7 @@
  * 4. 养蛊排障逃生舱：支持 ?stm_safe=1 URL 安全模式挂起启动，以及零隐私泄漏的「一键复制环境排障体检单」。
  */
 
-import { detectPlatform } from './env.js?v=0.9.95';
+import { detectPlatform } from './env.js?v=0.9.96';
 
 export const TAVERN_HELPER_SPEC = Object.freeze({
   folderName: 'JS-Slash-Runner',
@@ -597,18 +597,27 @@ function copyTextViaExecCommand(content, root = globalThis) {
   const doc = root?.document;
   if (!doc?.createElement || !doc?.body) return false;
   const hostParent = doc.querySelector?.('dialog[open]:last-of-type') || doc.body;
+  const prevActive = doc.activeElement;
   const area = doc.createElement('textarea');
   area.value = content;
-  area.readOnly = true;
-  area.setAttribute?.('readonly', '');
-  area.setAttribute?.('aria-hidden', 'true');
+  area.setAttribute?.('autocomplete', 'off');
+  area.setAttribute?.('autocorrect', 'off');
+  area.setAttribute?.('autocapitalize', 'off');
+  area.setAttribute?.('spellcheck', 'false');
+  // 使用 inputmode="none" 抑制手机弹出软键盘，同时避免 readonly/aria-hidden/-9999px 在 iOS/Android <dialog> (overflow:clip) 下导致选区为空或复制失败
+  area.setAttribute?.('inputmode', 'none');
   if (area.style) {
     area.style.position = 'fixed';
-    area.style.left = '-9999px';
+    area.style.left = '0';
     area.style.top = '0';
-    area.style.opacity = '0';
+    area.style.width = '2px';
+    area.style.height = '2px';
+    area.style.padding = '0';
+    area.style.margin = '0';
+    area.style.border = '0';
+    area.style.opacity = '0.01';
     area.style.fontSize = '16px';
-    area.style.pointerEvents = 'none';
+    area.style.zIndex = '2147483647';
   }
   hostParent.appendChild(area);
   try {
@@ -620,12 +629,33 @@ function copyTextViaExecCommand(content, root = globalThis) {
       }
     }
     area.select?.();
-    area.setSelectionRange?.(0, content.length);
+    if (typeof area.setSelectionRange === 'function') {
+      area.setSelectionRange(0, content.length);
+    }
+    try {
+      const sel = root?.getSelection?.() || doc.getSelection?.();
+      if (sel && typeof doc.createRange === 'function' && (!sel.toString || !sel.toString())) {
+        const range = doc.createRange();
+        range.selectNodeContents(area);
+        sel.removeAllRanges();
+        sel.addRange(range);
+        area.setSelectionRange?.(0, content.length);
+      }
+    } catch {
+      // ignore range fallback errors
+    }
     return Boolean(doc.execCommand?.('copy'));
   } catch {
     return false;
   } finally {
     area.remove?.();
+    try {
+      if (prevActive && prevActive !== area && typeof prevActive.focus === 'function') {
+        prevActive.focus({ preventScroll: true });
+      }
+    } catch {
+      // ignore focus restore
+    }
   }
 }
 
@@ -633,26 +663,67 @@ export async function copyTextSafely(text, root = globalThis) {
   const content = String(text || '');
   if (!content) return false;
 
-  // 非安全上下文（如局域网/本机 http://127.0.0.1 下的 iOS Safari/WKWebView）优先走同步 execCommand，
-  // 避免先 await 异步 clipboard API 报错把 iOS 点击手势权限耗过期
+  // 1) Tauri 原生剪贴板插件（若容器暴露了 Tauri clipboard API，直接走原生通道最稳）
+  const tauriWrite =
+    root?.__TAURI__?.clipboardManager?.writeText || root?.__TAURI__?.clipboard?.writeText;
+  if (typeof tauriWrite === 'function') {
+    try {
+      await tauriWrite(content);
+      return true;
+    } catch {
+      // fallback below
+    }
+  }
+
+  // 2) 非安全上下文（如局域网 http://192.168.x.x 访问）优先走同步 execCommand，避免先 await 报错耗掉手机手势权限
   const preferSyncExec = root?.isSecureContext === false;
   if (preferSyncExec && copyTextViaExecCommand(content, root)) {
     return true;
   }
 
-  try {
-    if (root?.navigator?.clipboard?.writeText) {
-      await root.navigator.clipboard.writeText(content);
-      return true;
+  // 3) 移动端 / Tauri WebView 在安全上下文下也经常在 <dialog> 内异步拒绝 Clipboard API；
+  //    在同一个同步点击帧内同时发起 writeText 并预先执行一次同步 execCommand 兜底，彻底防止 await 后手势过期！
+  const platform = detectPlatform(root);
+  const isMobileOrTauri = Boolean(platform.isIOS || platform.isAndroid || platform.isTauri);
+
+  let clipPromise = null;
+  if (typeof root?.navigator?.clipboard?.writeText === 'function') {
+    try {
+      clipPromise = Promise.resolve(root.navigator.clipboard.writeText(content));
+    } catch {
+      clipPromise = null;
     }
-  } catch {
-    // fallback below
+  }
+
+  let preSyncCopied = false;
+  if (isMobileOrTauri && !preferSyncExec) {
+    preSyncCopied = copyTextViaExecCommand(content, root);
+  }
+
+  if (clipPromise) {
+    try {
+      await clipPromise;
+      return true;
+    } catch {
+      if (preSyncCopied) return true;
+    }
+  } else if (preSyncCopied) {
+    return true;
   }
 
   return copyTextViaExecCommand(content, root);
 }
 
-export function openDiagnosticCopyFallback(report, { root = globalThis, notify = null } = {}) {
+export function openDiagnosticCopyFallback(
+  report,
+  {
+    root = globalThis,
+    notify = null,
+    title: customTitle = '环境体检单（可全选复制）',
+    hint: customHint = '当前容器限制了自动写入剪贴板，点下方「再次复制」或长按文本框全选复制即可：',
+    successMsg = '已复制内容，可直接粘贴使用',
+  } = {},
+) {
   const doc = root?.document;
   if (!doc?.createElement || !doc?.body) return false;
 
@@ -663,25 +734,25 @@ export function openDiagnosticCopyFallback(report, { root = globalThis, notify =
   const overlay = doc.createElement('div');
   overlay.id = 'stm-diag-copy-fallback';
   overlay.setAttribute?.('role', 'dialog');
-  overlay.setAttribute?.('aria-label', '手动复制环境体检单');
+  overlay.setAttribute?.('aria-label', customTitle);
   if (overlay.style) {
     overlay.style.cssText =
-      'position:fixed;inset:0;z-index:2147483646;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(0,0,0,0.52);box-sizing:border-box;';
+      'position:fixed;inset:0;z-index:2147483646;display:flex;align-items:center;justify-content:center;padding:12px;background:rgba(0,0,0,0.56);box-sizing:border-box;';
   }
 
   const card = doc.createElement('div');
   if (card.style) {
     card.style.cssText =
-      'width:min(460px,100%);max-height:82dvh;display:flex;flex-direction:column;gap:10px;padding:14px;border-radius:12px;border:1px solid var(--stm-border,rgba(128,128,128,0.28));background:var(--stm-surface,#1c1b1a);color:var(--stm-ink,#f0ede8);box-sizing:border-box;box-shadow:0 16px 40px rgba(0,0,0,0.36);';
+      'width:min(460px,100%);max-height:calc(100% - 8px);overflow:hidden;display:flex;flex-direction:column;gap:10px;padding:14px;border-radius:12px;border:1px solid var(--stm-border,rgba(128,128,128,0.28));background:var(--stm-surface,#1c1b1a);color:var(--stm-ink,#f0ede8);box-sizing:border-box;box-shadow:0 16px 40px rgba(0,0,0,0.36);';
   }
 
   const title = doc.createElement('strong');
-  title.textContent = '环境体检单（可全选复制）';
-  if (title.style) title.style.cssText = 'font-size:14px;line-height:1.4;';
+  title.textContent = customTitle;
+  if (title.style) title.style.cssText = 'font-size:14px;line-height:1.4;flex-shrink:0;';
 
   const hint = doc.createElement('div');
-  hint.textContent = '当前容器限制了自动写入剪贴板，点下方「再次复制」或长按文本框全选复制即可：';
-  if (hint.style) hint.style.cssText = 'font-size:12px;opacity:0.78;line-height:1.45;';
+  hint.textContent = customHint;
+  if (hint.style) hint.style.cssText = 'font-size:12px;opacity:0.78;line-height:1.45;flex-shrink:0;';
 
   const ta = doc.createElement('textarea');
   ta.className = 'stm-diag-fallback-textarea';
@@ -690,12 +761,12 @@ export function openDiagnosticCopyFallback(report, { root = globalThis, notify =
   ta.setAttribute?.('readonly', '');
   if (ta.style) {
     ta.style.cssText =
-      'width:100%;min-height:190px;max-height:46dvh;padding:10px;border-radius:8px;border:1px solid var(--stm-border,rgba(128,128,128,0.28));background:var(--stm-surface-soft,rgba(128,128,128,0.1));color:inherit;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;resize:none;box-sizing:border-box;user-select:text;-webkit-user-select:text;';
+      'width:100%;flex:1 1 auto;min-height:140px;max-height:46dvh;padding:10px;border-radius:8px;border:1px solid var(--stm-border,rgba(128,128,128,0.28));background:var(--stm-surface-soft,rgba(128,128,128,0.1));color:inherit;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;resize:none;box-sizing:border-box;user-select:text;-webkit-user-select:text;';
   }
 
   const actions = doc.createElement('div');
   if (actions.style) {
-    actions.style.cssText = 'display:flex;justify-content:flex-end;gap:8px;';
+    actions.style.cssText = 'display:flex;justify-content:flex-end;gap:8px;flex-shrink:0;';
   }
 
   const copyBtn = doc.createElement('button');
@@ -708,12 +779,23 @@ export function openDiagnosticCopyFallback(report, { root = globalThis, notify =
   }
   copyBtn.addEventListener?.('click', async evt => {
     evt?.stopPropagation?.();
-    ta.focus?.();
-    ta.select?.();
-    ta.setSelectionRange?.(0, ta.value.length);
-    const synced = Boolean(doc.execCommand?.('copy')) || (await copyTextSafely(ta.value, root));
+    let synced = false;
+    try {
+      ta.readOnly = false;
+      ta.focus?.({ preventScroll: true });
+      ta.select?.();
+      ta.setSelectionRange?.(0, ta.value.length);
+      synced = Boolean(doc.execCommand?.('copy'));
+    } catch {
+      synced = false;
+    } finally {
+      ta.readOnly = true;
+    }
+    if (!synced) {
+      synced = await copyTextSafely(ta.value, root);
+    }
     if (synced) {
-      notify?.('已复制环境体检单（不含任何密钥与聊天隐私），可直接粘贴反馈', 'success');
+      notify?.(successMsg, 'success');
       overlay.remove?.();
     } else {
       notify?.('已为你全选正文，长按文本框点「拷贝」即可', 'info');
