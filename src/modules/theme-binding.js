@@ -12,11 +12,11 @@
  * 5. 切卡调度器采用微延迟防重入 + 最新序号优先，极速连切多卡绝不乱闪。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.92';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.93';
 import {
   normalizeAppearanceStudio,
   normalizeVibeSnapshot,
-} from '../core/schema.js?v=0.9.92';
+} from '../core/schema.js?v=0.9.93';
 
 /**
  * 为当前打开的角色卡或群聊生成稳定唯一键（与 preset-backend 保持同源格式）。
@@ -947,10 +947,12 @@ export function getThemeCompanionBinding(appearanceStudio, themeName) {
   const entry = theme ? studio.themeCompanions[theme] : null;
   const scripts = Array.isArray(entry?.scripts) ? [...entry.scripts] : [];
   const regexIds = Array.isArray(entry?.regexIds) ? [...entry.regexIds] : [];
+  const background = typeof entry?.background === 'string' ? entry.background.trim() : '';
   return {
     scripts,
     regexIds,
-    totalCount: scripts.length + regexIds.length,
+    background,
+    totalCount: scripts.length + regexIds.length + (background ? 1 : 0),
   };
 }
 
@@ -961,14 +963,18 @@ export function toggleThemeCompanionScript(appearanceStudio, themeName, scriptId
   if (!theme || !id) {
     return { ok: false, bound: false, appearanceStudio: studio };
   }
-  const cur = studio.themeCompanions[theme] || { scripts: [], regexIds: [] };
+  const cur = studio.themeCompanions[theme] || { scripts: [], regexIds: [], background: '' };
   const exists = cur.scripts.includes(id);
   const nextScripts = exists ? cur.scripts.filter(x => x !== id) : [...cur.scripts, id];
   const nextCompanions = { ...studio.themeCompanions };
-  if (nextScripts.length === 0 && cur.regexIds.length === 0) {
+  if (nextScripts.length === 0 && cur.regexIds.length === 0 && !cur.background) {
     delete nextCompanions[theme];
   } else {
-    nextCompanions[theme] = { scripts: nextScripts, regexIds: [...cur.regexIds] };
+    nextCompanions[theme] = {
+      scripts: nextScripts,
+      regexIds: [...cur.regexIds],
+      background: cur.background || '',
+    };
   }
   return {
     ok: true,
@@ -987,18 +993,50 @@ export function toggleThemeCompanionRegex(appearanceStudio, themeName, regexId) 
   if (!theme || !id) {
     return { ok: false, bound: false, appearanceStudio: studio };
   }
-  const cur = studio.themeCompanions[theme] || { scripts: [], regexIds: [] };
+  const cur = studio.themeCompanions[theme] || { scripts: [], regexIds: [], background: '' };
   const exists = cur.regexIds.includes(id);
   const nextRegexIds = exists ? cur.regexIds.filter(x => x !== id) : [...cur.regexIds, id];
   const nextCompanions = { ...studio.themeCompanions };
-  if (cur.scripts.length === 0 && nextRegexIds.length === 0) {
+  if (cur.scripts.length === 0 && nextRegexIds.length === 0 && !cur.background) {
     delete nextCompanions[theme];
   } else {
-    nextCompanions[theme] = { scripts: [...cur.scripts], regexIds: nextRegexIds };
+    nextCompanions[theme] = {
+      scripts: [...cur.scripts],
+      regexIds: nextRegexIds,
+      background: cur.background || '',
+    };
   }
   return {
     ok: true,
     bound: !exists,
+    appearanceStudio: normalizeAppearanceStudio({
+      ...studio,
+      themeCompanions: nextCompanions,
+    }),
+  };
+}
+
+export function setThemeCompanionBackground(appearanceStudio, themeName, bgFile = '') {
+  const studio = normalizeAppearanceStudio(appearanceStudio);
+  const theme = String(themeName || '').trim().slice(0, 160);
+  const cleanBg = String(bgFile || '').trim().slice(0, 240);
+  if (!theme) {
+    return { ok: false, appearanceStudio: studio };
+  }
+  const cur = studio.themeCompanions[theme] || { scripts: [], regexIds: [], background: '' };
+  const nextCompanions = { ...studio.themeCompanions };
+  if (cur.scripts.length === 0 && cur.regexIds.length === 0 && !cleanBg) {
+    delete nextCompanions[theme];
+  } else {
+    nextCompanions[theme] = {
+      scripts: [...cur.scripts],
+      regexIds: [...cur.regexIds],
+      background: cleanBg,
+    };
+  }
+  return {
+    ok: true,
+    background: cleanBg,
     appearanceStudio: normalizeAppearanceStudio({
       ...studio,
       themeCompanions: nextCompanions,
@@ -1385,8 +1423,177 @@ export function applyGlobalRegexStates(
   };
 }
 
+function extractBgFileFromCssUrl(cssBgImage) {
+  const raw = String(cssBgImage || '').trim();
+  if (!raw || raw === 'none') return '';
+  const match = raw.match(/backgrounds\/([^"')?#\s]+)/i);
+  if (!match) return '';
+  try {
+    return decodeURIComponent(match[1]).trim();
+  } catch {
+    return match[1].trim();
+  }
+}
+
 /**
- * 为当前生效主题执行配套《酒馆助手》全局脚本与酒馆原生全局正则的联动同步（完全幂等，无变化时零副作用）。
+ * 读取当前酒馆生效的原生全局背景图文件名（优先读取酒馆选中缩略图 / #bg1 / backgroundSettings）。
+ */
+export function readCurrentHostBackground({ getContext, doc = globalThis.document } = {}) {
+  const ctx = typeof getContext === 'function' ? getContext() : null;
+  try {
+    const bgMenu = doc?.getElementById?.('bg_menu_content');
+    const nodes = bgMenu?.querySelectorAll?.('.bg_example') || [];
+    const selectedEl = Array.from(nodes).find(n => n?.classList?.contains?.('selected-background'));
+    const selectedFile = String(selectedEl?.getAttribute?.('bgfile') || '').trim();
+    if (selectedFile) return selectedFile;
+  } catch {
+    // ignore DOM query error
+  }
+  const bg1 = doc?.getElementById?.('bg1');
+  const fromBg1 = extractBgFileFromCssUrl(bg1?.style?.backgroundImage);
+  if (fromBg1) return fromBg1;
+  const fromSettings = String(ctx?.backgroundSettings?.name || ctx?.background_settings?.name || '').trim();
+  return fromSettings;
+}
+
+/**
+ * 从原生 `#bg_menu_content` DOM 同步读取已渲染的酒馆图库背景文件名列表。
+ */
+export function readHostBackgroundLibraryFromDom({ doc = globalThis.document } = {}) {
+  const out = [];
+  const seen = new Set();
+  try {
+    const bgMenu = doc?.getElementById?.('bg_menu_content');
+    const nodes = bgMenu?.querySelectorAll?.('.bg_example') || [];
+    for (const node of nodes) {
+      const file = String(node?.getAttribute?.('bgfile') || '').trim();
+      if (!file || seen.has(file)) continue;
+      seen.add(file);
+      out.push(file);
+    }
+  } catch {
+    // ignore DOM query error
+  }
+  return out;
+}
+
+/**
+ * 拉取酒馆完整图库背景列表（先读 DOM，再调用官方 `/api/backgrounds/all` 补全未展开/文件夹内背景）。
+ */
+export async function fetchHostBackgroundLibrary({
+  getContext,
+  doc = globalThis.document,
+  fetchImpl = globalThis.fetch,
+} = {}) {
+  const seen = new Set();
+  const list = [];
+  const pushFile = raw => {
+    const clean = String(raw || '').trim();
+    if (!clean || seen.has(clean)) return;
+    seen.add(clean);
+    list.push(clean);
+  };
+
+  for (const f of readHostBackgroundLibraryFromDom({ doc })) {
+    pushFile(f);
+  }
+  const curBg = readCurrentHostBackground({ getContext, doc });
+  if (curBg) pushFile(curBg);
+
+  if (typeof fetchImpl === 'function') {
+    try {
+      const ctx = typeof getContext === 'function' ? getContext() : null;
+      const headers =
+        typeof ctx?.getRequestHeaders === 'function'
+          ? { ...ctx.getRequestHeaders(), 'Content-Type': 'application/json' }
+          : { 'Content-Type': 'application/json' };
+      const base =
+        typeof doc?.baseURI === 'string' && /^https?:|^tauri:|^capacitor:/i.test(doc.baseURI)
+          ? doc.baseURI
+          : globalThis.location?.href || 'http://localhost/';
+      const url = new URL('api/backgrounds/all', base).href;
+      const resp = await fetchImpl(url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({}),
+      });
+      if (resp?.ok) {
+        const data = await resp.json();
+        const rawArr = Array.isArray(data)
+          ? data
+          : Array.isArray(data?.images)
+            ? data.images
+            : [];
+        for (const item of rawArr) {
+          if (typeof item === 'string') pushFile(item);
+          else if (item && typeof item === 'object') pushFile(item.filename || item.name || '');
+        }
+      }
+    } catch {
+      // ignore fetch failure, return DOM/current fallback
+    }
+  }
+
+  return list;
+}
+
+/**
+ * 幂等切换酒馆原生全局背景图：优先复用原生 `.bg_example[bgfile]` 点击流程，兜底直接更新 `#bg1` 与设置。
+ */
+export function selectHostBackgroundByFile(
+  bgFile,
+  { getContext, doc = globalThis.document, force = false } = {},
+) {
+  const target = String(bgFile || '').trim();
+  if (!target) {
+    return { ok: false, changed: false, skipped: true, reason: 'empty_target', background: '' };
+  }
+
+  const currentBg = readCurrentHostBackground({ getContext, doc });
+  if (!force && currentBg && currentBg === target) {
+    return { ok: true, changed: false, skipped: true, background: target };
+  }
+
+  const ctx = typeof getContext === 'function' ? getContext() : null;
+
+  // 1) 优先匹配酒馆原生图库缩略图触发官方选图逻辑（同步 background_settings、#bg1、高亮与落盘）
+  try {
+    const bgMenu = doc?.getElementById?.('bg_menu_content');
+    const nodes = bgMenu?.querySelectorAll?.('.bg_example') || [];
+    const matched = Array.from(nodes).find(
+      node => String(node?.getAttribute?.('bgfile') || '').trim() === target,
+    );
+    if (matched) {
+      const jq = globalThis.jQuery || globalThis.$ || null;
+      if (typeof jq === 'function') {
+        jq(matched).trigger('click');
+      } else if (typeof matched.click === 'function') {
+        matched.click();
+      }
+      return { ok: true, changed: true, skipped: false, background: target, method: 'native_tile' };
+    }
+  } catch {
+    // fallback below
+  }
+
+  // 2) 兜底：若目标背景在文件夹内或背景抽屉尚未加载，直接同步 #bg1（尊重单聊锁定背景）与设置
+  const cssUrl = `url("backgrounds/${encodeURIComponent(target)}")`;
+  const chatLocked = Boolean(ctx?.chatMetadata?.custom_background);
+  const bg1 = doc?.getElementById?.('bg1');
+  if (bg1?.style && !chatLocked) {
+    bg1.style.backgroundImage = cssUrl;
+  }
+  const bgSettings = ctx?.backgroundSettings || ctx?.background_settings || null;
+  if (bgSettings && typeof bgSettings === 'object') {
+    bgSettings.name = target;
+    bgSettings.url = cssUrl;
+  }
+  ctx?.saveSettingsDebounced?.();
+  return { ok: true, changed: true, skipped: false, background: target, method: 'fallback_bg1' };
+}
+
+/**
+ * 为当前生效主题执行配套《酒馆助手》全局脚本、酒馆原生全局正则与酒馆原生背景图的联动同步（完全幂等，无变化时零副作用）。
  */
 export function syncThemeCompanionsForActiveTheme({
   getContext,
@@ -1397,6 +1604,7 @@ export function syncThemeCompanionsForActiveTheme({
   force = false,
   explicitDisableScriptIds = [],
   explicitDisableRegexIds = [],
+  explicitRestoreBackground = false,
   reloadChatOnRegexChange = true,
 } = {}) {
   const current = store?.get?.();
@@ -1412,6 +1620,8 @@ export function syncThemeCompanionsForActiveTheme({
       regexesChanged: false,
       enabledRegexNames: [],
       disabledRegexNames: [],
+      backgroundChanged: false,
+      backgroundName: '',
     };
   }
 
@@ -1428,6 +1638,8 @@ export function syncThemeCompanionsForActiveTheme({
       regexesChanged: false,
       enabledRegexNames: [],
       disabledRegexNames: [],
+      backgroundChanged: false,
+      backgroundName: '',
     };
   }
 
@@ -1437,8 +1649,15 @@ export function syncThemeCompanionsForActiveTheme({
     explicitDisableScriptIds,
     explicitDisableRegexIds,
   });
+  const activeCompanion = activeTheme ? studio.themeCompanions[activeTheme] || null : null;
+  const desiredBg = String(activeCompanion?.background || '').trim();
+  const anyThemeHasBg = Object.values(studio.themeCompanions).some(e => Boolean(e?.background));
+  const shouldHandleBg = Boolean(
+    desiredBg ||
+      (studio.defaultBackground && (anyThemeHasBg || explicitRestoreBackground)),
+  );
 
-  if (plan.desiredScripts.size === 0 && plan.desiredRegexIds.size === 0) {
+  if (plan.desiredScripts.size === 0 && plan.desiredRegexIds.size === 0 && !shouldHandleBg) {
     return {
       ok: true,
       skipped: true,
@@ -1450,6 +1669,8 @@ export function syncThemeCompanionsForActiveTheme({
       regexesChanged: false,
       enabledRegexNames: [],
       disabledRegexNames: [],
+      backgroundChanged: false,
+      backgroundName: '',
     };
   }
 
@@ -1460,8 +1681,36 @@ export function syncThemeCompanionsForActiveTheme({
     reloadChat: reloadChatOnRegexChange,
   });
 
+  let backgroundChanged = false;
+  let backgroundName = '';
+  if (desiredBg) {
+    const curBg = readCurrentHostBackground({ getContext, doc });
+    if (!studio.defaultBackground && curBg && curBg !== desiredBg) {
+      store.update(
+        { appearanceStudio: normalizeAppearanceStudio({ ...studio, defaultBackground: curBg }) },
+        { silent: true },
+      );
+    }
+    const bgRes = selectHostBackgroundByFile(desiredBg, { getContext, doc });
+    if (bgRes.ok && bgRes.changed) {
+      backgroundChanged = true;
+      backgroundName = desiredBg;
+    }
+  } else if (studio.defaultBackground && (anyThemeHasBg || explicitRestoreBackground)) {
+    const restoreBg = studio.defaultBackground;
+    const bgRes = selectHostBackgroundByFile(restoreBg, { getContext, doc });
+    store.update(
+      { appearanceStudio: normalizeAppearanceStudio({ ...studio, defaultBackground: '' }) },
+      { silent: true },
+    );
+    if (bgRes.ok && bgRes.changed) {
+      backgroundChanged = true;
+      backgroundName = restoreBg;
+    }
+  }
+
   return {
-    ok: Boolean(scriptRes.ok || regexRes.ok),
+    ok: Boolean(scriptRes.ok || regexRes.ok || backgroundChanged),
     skipped: false,
     activeTheme,
     scriptsChanged: Boolean(scriptRes.changed),
@@ -1471,11 +1720,13 @@ export function syncThemeCompanionsForActiveTheme({
     regexesChanged: Boolean(regexRes.changed),
     enabledRegexNames: regexRes.enabledNames || [],
     disabledRegexNames: regexRes.disabledNames || [],
+    backgroundChanged,
+    backgroundName,
   };
 }
 
 /**
- * 格式化联动提示短句（仅在实际发生脚本/正则启停变化时返回非空文本）。
+ * 格式化联动提示短句（仅在实际发生脚本/正则/背景图切换变化时返回非空文本）。
  */
 export function formatCompanionSyncToastNote(syncRes) {
   if (!syncRes || syncRes.skipped) return '';
@@ -1492,6 +1743,10 @@ export function formatCompanionSyncToastNote(syncRes) {
   if (rOn > 0 && rOff > 0) parts.push(`开启 ${rOn} / 关闭 ${rOff} 条正则`);
   else if (rOn > 0) parts.push(`开启 ${rOn} 条配套正则`);
   else if (rOff > 0) parts.push(`关闭 ${rOff} 条旧主题正则`);
+
+  if (syncRes.backgroundChanged) {
+    parts.push('同步切换配套背景图');
+  }
 
   return parts.join('，');
 }

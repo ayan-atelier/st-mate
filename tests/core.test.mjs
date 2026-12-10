@@ -25457,3 +25457,188 @@ test('v0.9.92: 首页打开 Aa 主题管理批量归组触发 refresh 不再自�
     '世界书条目拖拽重排落盘后应锚定到落点目标条目 finalTarget.targetUid，避免视口跳回原位置',
   );
 });
+
+test('v0.9.93: 主题联动绑定酒馆原生背景图与自动还原 + 伴侣设置中心跨页实时搜索', async () => {
+  const { createSettingsStore } = await import('../src/core/schema.js');
+  const {
+    getThemeCompanionBinding,
+    setThemeCompanionBackground,
+    syncThemeCompanionsForActiveTheme,
+  } = await import('../src/modules/theme-binding.js');
+  const { createReaderDock } = await import('../src/shell/reader-dock.js');
+  const { createSettingsDialog } = await import('../src/shell/settings-dialog.js');
+
+  const prevDoc = globalThis.document;
+  const harness = createMiniDomHarness();
+  globalThis.document = harness.doc;
+  try {
+    // 1) 构造酒馆主题选择器与原生背景图库 DOM (#bg_menu_content + #bg1)
+    const themesSel = harness.doc.createElement('select');
+    themesSel.id = 'themes';
+    for (const tName of ['浅昼纸笺', '星空暗夜']) {
+      const opt = harness.doc.createElement('option');
+      opt.value = tName;
+      opt.textContent = tName;
+      themesSel.append(opt);
+    }
+    themesSel.value = '浅昼纸笺';
+    harness.doc.body.append(themesSel);
+
+    const bg1 = harness.doc.createElement('div');
+    bg1.id = 'bg1';
+    bg1.style.backgroundImage = 'url("backgrounds/day_paper.jpg")';
+    harness.doc.body.append(bg1);
+
+    const bgMenu = harness.doc.createElement('div');
+    bgMenu.id = 'bg_menu_content';
+    const clickedBgs = [];
+    for (const file of ['day_paper.jpg', 'starry_night.png']) {
+      const tile = harness.doc.createElement('div');
+      tile.className = file === 'day_paper.jpg' ? 'bg_example selected-background' : 'bg_example';
+      tile.setAttribute('bgfile', file);
+      tile.addEventListener('click', () => {
+        clickedBgs.push(file);
+        for (const child of bgMenu.children) {
+          child.classList.toggle('selected-background', child === tile);
+        }
+        bg1.style.backgroundImage = `url("backgrounds/${file}")`;
+      });
+      bgMenu.append(tile);
+    }
+    harness.doc.body.append(bgMenu);
+
+    const ctx = {
+      characterId: 0,
+      groupId: null,
+      characters: [{ avatar: 'alice.png', name: '爱丽丝' }],
+      powerUserSettings: { theme: '浅昼纸笺' },
+      backgroundSettings: { name: 'day_paper.jpg', url: 'url("backgrounds/day_paper.jpg")' },
+      extensionSettings: {},
+      saveSettingsDebounced() {},
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.update({ shellEnabled: true, modules: { reader: true } });
+
+    // 给「星空暗夜」绑定背景图 starry_night.png
+    const bindRes = setThemeCompanionBackground(
+      store.get().appearanceStudio,
+      '星空暗夜',
+      'starry_night.png',
+    );
+    assert.equal(bindRes.ok, true);
+    store.update({ appearanceStudio: bindRes.appearanceStudio });
+    const compInfo = getThemeCompanionBinding(store.get().appearanceStudio, '星空暗夜');
+    assert.equal(compInfo.background, 'starry_night.png');
+    assert.equal(compInfo.totalCount, 1);
+
+    // 切换到「星空暗夜」：应先记住原壁纸 day_paper.jpg，再切换至 starry_night.png
+    ctx.powerUserSettings.theme = '星空暗夜';
+    themesSel.value = '星空暗夜';
+    const syncIn = syncThemeCompanionsForActiveTheme({
+      getContext: () => ctx,
+      store,
+      doc: harness.doc,
+      activeThemeOverride: '星空暗夜',
+    });
+    assert.equal(syncIn.backgroundChanged, true);
+    assert.equal(syncIn.backgroundName, 'starry_night.png');
+    assert.equal(store.get().appearanceStudio.defaultBackground, 'day_paper.jpg');
+    assert.deepEqual(clickedBgs, ['starry_night.png']);
+
+    // 切回未绑背景图的「浅昼纸笺」：应自动还原 day_paper.jpg 并清空 defaultBackground
+    ctx.powerUserSettings.theme = '浅昼纸笺';
+    themesSel.value = '浅昼纸笺';
+    const syncOut = syncThemeCompanionsForActiveTheme({
+      getContext: () => ctx,
+      store,
+      doc: harness.doc,
+      activeThemeOverride: '浅昼纸笺',
+    });
+    assert.equal(syncOut.backgroundChanged, true);
+    assert.equal(syncOut.backgroundName, 'day_paper.jpg');
+    assert.equal(store.get().appearanceStudio.defaultBackground, '');
+    assert.deepEqual(clickedBgs, ['starry_night.png', 'day_paper.jpg']);
+
+    // 2) 验证 Aa -> 主题管理抽屉内的配套背景图选择器与「绑当前壁纸」按钮
+    const dock = createReaderDock({
+      getContext: () => ctx,
+      store,
+      onPreviewAtmosphere() {},
+      onAppearanceChanged() {},
+      onOpenStateChange() {},
+    });
+    dock.open('themes');
+    const linkBtns = [...harness.doc.querySelectorAll('.stm-theme-icon-btn')].filter(b =>
+      String(b.title || '').includes('背景图'),
+    );
+    assert.ok(linkBtns.length >= 2, '每套主题行都应显示含背景图联动的链条按钮');
+    linkBtns[0].click(); // 展开当前「浅昼纸笺」的配套联动子面板
+    const bgSelect = harness.doc.querySelector('.stm-theme-bg-select');
+    assert.ok(bgSelect, '联动面板内应渲染配套背景图下拉框');
+    const bindCurBtn = [...harness.doc.querySelectorAll('.stm-theme-sub-close')].find(
+      b => b.textContent === '绑当前壁纸',
+    );
+    assert.ok(bindCurBtn, '当前酒馆已有壁纸且未绑定时应显示「绑当前壁纸」快捷按钮');
+    bindCurBtn.click();
+    assert.equal(
+      getThemeCompanionBinding(store.get().appearanceStudio, '浅昼纸笺').background,
+      'day_paper.jpg',
+    );
+    dock.destroy();
+
+    // 3) 验证伴侣设置中心跨页实时搜索框（行内开关 + 子页面一键直达 + 空态清空）
+    const dlgCtrl = createSettingsDialog({
+      getContext: () => ctx,
+      store,
+      moduleBridge: null,
+      stmVersion: '0.9.93',
+      onToggleShell: val => store.update({ shellEnabled: val }),
+      onOpenStateChange() {},
+    });
+    dlgCtrl.open('modules');
+    const dlgEl = harness.doc.getElementById('stm-settings-dialog');
+    const searchInput = dlgEl?.querySelector('.stm-settings-search-input');
+    assert.ok(searchInput, '设置中心顶部应挂载实时搜索输入框');
+
+    // 搜索「铅笔」并直接在搜索结果中开启「同时保留右上角原版编辑铅笔」
+    searchInput.value = '铅笔';
+    searchInput.dispatchEvent({ type: 'input' });
+    assert.equal(dlgEl.querySelector('.stm-tabs')?.hidden, true, '搜索态下隐藏页签条以专注展示结果');
+    const pencilCard = dlgEl.findAll(n => n.dataset?.searchItemId === 'floor_keep_top_edit')[0];
+    assert.ok(pencilCard, '搜索「铅笔」应精准命中右上角原版编辑铅笔开关');
+    const pencilToggle = pencilCard.querySelector('.stm-settings-search-toggle');
+    assert.ok(pencilToggle);
+    assert.equal(store.get().floorKeepTopEdit, false);
+    pencilToggle.checked = true;
+    pencilToggle.dispatchEvent({ type: 'change' });
+    assert.equal(store.get().floorKeepTopEdit, true, '在搜索结果内直接拨动开关应即时落盘生效');
+
+    // 搜索「批量」并点击「进入」直达扩展批量管理子页
+    searchInput.value = '批量';
+    searchInput.dispatchEvent({ type: 'input' });
+    const extBatchCard = dlgEl.findAll(n => n.dataset?.searchItemId === 'sub_extensions')[0];
+    assert.ok(extBatchCard, '搜索「批量」应命中扩展批量管理');
+    const jumpBtn = extBatchCard.querySelector('.stm-settings-search-jump-btn');
+    assert.ok(jumpBtn);
+    jumpBtn.click();
+    assert.equal(searchInput.value, '', '跳转子页面后自动清空搜索关键词');
+    assert.equal(
+      dlgEl.querySelector('.stm-settings-search-wrap')?.hidden,
+      true,
+      '进入二级子页面时隐藏顶部搜索条',
+    );
+
+    // 重新打开搜索不存在词，展示空态并点「返回全部设置」恢复双页签
+    dlgCtrl.open('modules');
+    const searchInput2 = dlgEl.querySelector('.stm-settings-search-input');
+    searchInput2.value = '绝对不存在的魔法词xyz';
+    searchInput2.dispatchEvent({ type: 'input' });
+    assert.ok(dlgEl.querySelector('.stm-settings-search-empty'), '无匹配项时应展示友好空态提示');
+    dlgEl.querySelector('.stm-settings-search-reset')?.click();
+    assert.equal(dlgEl.querySelector('.stm-tabs')?.hidden, false, '清空搜索后恢复顶部双页签');
+
+    dlgCtrl.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});

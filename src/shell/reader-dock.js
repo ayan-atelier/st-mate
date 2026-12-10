@@ -7,9 +7,9 @@
  * 4. 其它：字体切换 · 隐去头像 · 无框书页 · 右滑重Roll开关（直连酒馆底层 power_user.gestures）
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.92';
-import { svgMarkup } from '../core/icons.js?v=0.9.92';
-import { clearLocalFontFile, saveLocalFontFile } from '../core/local-font-store.js?v=0.9.92';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.93';
+import { svgMarkup } from '../core/icons.js?v=0.9.93';
+import { clearLocalFontFile, saveLocalFontFile } from '../core/local-font-store.js?v=0.9.93';
 import {
   LOCAL_FONT_SENTINEL,
   SYSTEM_FONT_PREFIX,
@@ -18,8 +18,8 @@ import {
   parseHexColorInput,
   sanitizeAssetUrl,
   sanitizeHexColor,
-} from '../core/schema.js?v=0.9.92';
-import { warmBuiltinFontPreconnect } from './atmosphere.js?v=0.9.92';
+} from '../core/schema.js?v=0.9.93';
+import { warmBuiltinFontPreconnect } from './atmosphere.js?v=0.9.93';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,
@@ -28,17 +28,20 @@ import {
   setSwipeGesturesEnabled,
   toastMessage,
   uploadBackgroundAsset,
-} from './host-actions.js?v=0.9.92';
-import { openImageCropDialog } from './image-cropper.js?v=0.9.92';
+} from './host-actions.js?v=0.9.93';
+import { openImageCropDialog } from './image-cropper.js?v=0.9.93';
 import {
   bindCurrentAppearanceToEntity,
   collectOtherThemesUsingCompanion,
   createThemeGroup,
   deleteThemeGroup,
+  fetchHostBackgroundLibrary,
   formatCompanionSyncToastNote,
   getAppearanceBindingForEntity,
   getHostThemeState,
   getThemeCompanionBinding,
+  readCurrentHostBackground,
+  readHostBackgroundLibraryFromDom,
   readHostGlobalRegexScripts,
   readHostTavernHelperGlobalScripts,
   reapplyBoundAppearanceForEntity,
@@ -47,6 +50,7 @@ import {
   selectHostThemeByName,
   setBoundThemeForEntity,
   setThemeCompanionAutoSync,
+  setThemeCompanionBackground,
   syncBoundVibeEditIfActive,
   syncThemeCompanionsForActiveTheme,
   toggleFavoriteTheme,
@@ -54,8 +58,8 @@ import {
   toggleThemeCompanionScript,
   toggleThemeInGroup,
   unbindAppearanceForEntity,
-} from '../modules/theme-binding.js?v=0.9.92';
-import { readSmartGroupsThemeGroups } from '../modules/preset-backend.js?v=0.9.92';
+} from '../modules/theme-binding.js?v=0.9.93';
+import { readSmartGroupsThemeGroups } from '../modules/preset-backend.js?v=0.9.93';
 
 const FONT_OPTIONS = Object.freeze([
   { id: 'default', shortLabel: '默认', label: '跟随原美化' },
@@ -389,6 +393,8 @@ export function createReaderDock({
   let expandedCompanionTheme = '';
   let companionScriptFilter = '';
   let companionRegexFilter = '';
+  let cachedHostBgFiles = [];
+  let hostBgFetchAttempted = false;
   let themeListWrapEl = null;
   let previewRaf = 0;
   let boundsRaf = 0;
@@ -797,6 +803,7 @@ export function createReaderDock({
         }
         if (companion.totalCount > 0) {
           const compParts = [];
+          if (companion.background) compParts.push('背景图');
           if (companion.scripts.length > 0) compParts.push(`${companion.scripts.length} 脚本`);
           if (companion.regexIds.length > 0) compParts.push(`${companion.regexIds.length} 正则`);
           metaLine.append(el('span', 'stm-theme-meta-tag is-companion', `联动 ${compParts.join(' · ')}`));
@@ -883,7 +890,7 @@ export function createReaderDock({
         renderBodyPreservingScroll();
       });
 
-      // 配套脚本与正则联动按钮
+      // 配套背景图、脚本与正则联动按钮
       const linkBtn = el(
         'button',
         `stm-theme-icon-btn${isCompOpen || companion.totalCount > 0 ? ' is-linked' : ''}`,
@@ -891,8 +898,8 @@ export function createReaderDock({
       linkBtn.type = 'button';
       linkBtn.title =
         companion.totalCount > 0
-          ? `已绑定 ${companion.totalCount} 项配套脚本/正则（点击管理）`
-          : '绑定此主题配套的酒馆助手脚本或全局正则';
+          ? `已绑定 ${companion.totalCount} 项配套联动（背景图/脚本/正则，点击管理）`
+          : '绑定此主题配套的背景图、酒馆助手脚本或全局正则';
       linkBtn.setAttribute('aria-expanded', String(isCompOpen));
       linkBtn.innerHTML = svgMarkup('link');
       linkBtn.addEventListener('click', evt => {
@@ -901,6 +908,18 @@ export function createReaderDock({
         if (expandedCompanionTheme) expandedGroupTheme = '';
         companionScriptFilter = '';
         companionRegexFilter = '';
+        if (expandedCompanionTheme && !hostBgFetchAttempted) {
+          hostBgFetchAttempted = true;
+          cachedHostBgFiles = readHostBackgroundLibraryFromDom({ doc });
+          void fetchHostBackgroundLibrary({ getContext, doc }).then(list => {
+            if (Array.isArray(list) && list.length > 0) {
+              cachedHostBgFiles = list;
+              if (isOpen && expandedCompanionTheme === themeName) {
+                renderBodyPreservingScroll();
+              }
+            }
+          });
+        }
         renderBodyPreservingScroll();
       });
 
@@ -986,11 +1005,11 @@ export function createReaderDock({
         card.append(sub);
       }
 
-      // 展开抽屉 2：配套酒馆助手脚本 & 全局正则联动
+      // 展开抽屉 2：配套背景图、酒馆助手脚本 & 全局正则联动
       if (isCompOpen) {
         const sub = el('div', 'stm-theme-subdrawer is-companion');
         const subHead = el('div', 'stm-theme-subdrawer-head');
-        subHead.append(el('span', 'stm-theme-subdrawer-title', '配套脚本与全局正则联动'));
+        subHead.append(el('span', 'stm-theme-subdrawer-title', '配套背景图、脚本与全局正则联动'));
         const closeSubBtn = el('button', 'stm-theme-sub-close', '收起');
         closeSubBtn.type = 'button';
         closeSubBtn.addEventListener('click', () => {
@@ -1004,9 +1023,128 @@ export function createReaderDock({
           el(
             'div',
             'stm-theme-sub-hint',
-            `切到「${themeName}」时自动开启已勾选项，切离时自动关闭；未绑定的其他日常脚本与正则绝不受影响。`,
+            `切到「${themeName}」时自动套用配套背景图并开启已勾选项，切离时自动还原与关闭；未绑定的日常脚本与正则绝不受影响。`,
           ),
         );
+
+        // --- 子区 0：酒馆原生配套背景图 ---
+        const bgBlock = el('div', 'stm-theme-comp-block');
+        const bgHead = el('div', 'stm-theme-comp-head');
+        bgHead.append(
+          el(
+            'span',
+            'stm-theme-comp-title',
+            `酒馆图库 · 配套背景图${companion.background ? '（已绑定）' : ''}`,
+          ),
+        );
+        const curHostBg = readCurrentHostBackground({ getContext, doc });
+        if (curHostBg && curHostBg !== companion.background) {
+          const bindCurBgBtn = el('button', 'stm-theme-sub-close', '绑当前壁纸');
+          bindCurBgBtn.type = 'button';
+          bindCurBgBtn.title = `一键绑定酒馆当前正在显示的壁纸：${curHostBg}`;
+          bindCurBgBtn.addEventListener('click', () => {
+            const next = setThemeCompanionBackground(
+              store.get().appearanceStudio,
+              themeName,
+              curHostBg,
+            );
+            if (!next.ok) return;
+            updateAppearanceStudio(next.appearanceStudio);
+            toastMessage(`已为「${themeName}」绑定配套背景图：${curHostBg}`, 'success');
+          });
+          bgHead.append(bindCurBgBtn);
+        }
+        bgBlock.append(bgHead);
+
+        const bgRow = el('div', 'stm-theme-bg-bind-row');
+        const bgSelect = el('select', 'stm-theme-mini-input stm-theme-bg-select');
+        bgSelect.setAttribute('aria-label', '选择配套酒馆背景图');
+        const noneOpt = el('option', '', '不绑定背景图（跟随酒馆当前壁纸）');
+        noneOpt.value = '';
+        noneOpt.selected = !companion.background;
+        bgSelect.append(noneOpt);
+
+        const bgChoices = [...new Set([
+          ...readHostBackgroundLibraryFromDom({ doc }),
+          ...cachedHostBgFiles,
+          ...(curHostBg ? [curHostBg] : []),
+          ...(companion.background ? [companion.background] : []),
+        ])].filter(Boolean);
+
+        for (const bgName of bgChoices) {
+          const opt = el(
+            'option',
+            '',
+            bgName === curHostBg ? `${bgName}（当前壁纸）` : bgName,
+          );
+          opt.value = bgName;
+          opt.selected = companion.background === bgName;
+          bgSelect.append(opt);
+        }
+
+        bgSelect.addEventListener('change', () => {
+          const chosen = bgSelect.value;
+          const next = setThemeCompanionBackground(
+            store.get().appearanceStudio,
+            themeName,
+            chosen,
+          );
+          if (!next.ok) return;
+          store.update({ appearanceStudio: next.appearanceStudio }, { silent: true });
+          if (isActive && next.appearanceStudio.companionAutoSync) {
+            syncThemeCompanionsForActiveTheme({
+              getContext,
+              store,
+              doc,
+              activeThemeOverride: themeName,
+              explicitRestoreBackground: !chosen,
+            });
+          }
+          onAppearanceChanged?.();
+          toastMessage(
+            chosen
+              ? `已为「${themeName}」绑定配套背景图：${chosen}`
+              : `已取消「${themeName}」的背景图绑定`,
+            chosen ? 'success' : 'info',
+          );
+          renderBodyPreservingScroll();
+        });
+        bgRow.append(bgSelect);
+
+        if (companion.background) {
+          const thumb = el('img', 'stm-theme-bg-thumb');
+          thumb.src = `backgrounds/${encodeURIComponent(companion.background)}`;
+          thumb.alt = companion.background;
+          thumb.loading = 'lazy';
+          thumb.addEventListener('error', () => {
+            thumb.hidden = true;
+          });
+          bgRow.prepend(thumb);
+
+          const clearBgBtn = el('button', 'stm-theme-sub-close', '解绑');
+          clearBgBtn.type = 'button';
+          clearBgBtn.addEventListener('click', () => {
+            const next = setThemeCompanionBackground(store.get().appearanceStudio, themeName, '');
+            if (!next.ok) return;
+            store.update({ appearanceStudio: next.appearanceStudio }, { silent: true });
+            if (isActive && next.appearanceStudio.companionAutoSync) {
+              syncThemeCompanionsForActiveTheme({
+                getContext,
+                store,
+                doc,
+                activeThemeOverride: themeName,
+                explicitRestoreBackground: true,
+              });
+            }
+            onAppearanceChanged?.();
+            toastMessage(`已取消「${themeName}」的背景图绑定`, 'info');
+            renderBodyPreservingScroll();
+          });
+          bgRow.append(clearBgBtn);
+        }
+
+        bgBlock.append(bgRow);
+        sub.append(bgBlock);
 
         // --- 子区 1：酒馆助手全局脚本 ---
         const scriptBlock = el('div', 'stm-theme-comp-block');

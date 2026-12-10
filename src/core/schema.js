@@ -246,6 +246,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   }),
   appearanceStudio: Object.freeze({
     defaultTheme: '',
+    defaultBackground: '',
     defaultVibe: null,
     activeBoundKey: '',
     charBindings: Object.freeze({}),
@@ -733,6 +734,8 @@ export function normalizeAppearanceStudio(raw = {}) {
   const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const defaultTheme =
     typeof src.defaultTheme === 'string' ? src.defaultTheme.trim().slice(0, 160) : '';
+  const defaultBackground =
+    typeof src.defaultBackground === 'string' ? src.defaultBackground.trim().slice(0, 240) : '';
   const defaultVibe =
     src.defaultVibe && typeof src.defaultVibe === 'object' && !Array.isArray(src.defaultVibe)
       ? normalizeVibeSnapshot(src.defaultVibe, { omitLargeDataUrl: true })
@@ -793,8 +796,10 @@ export function normalizeAppearanceStudio(raw = {}) {
       if (!themeName || !rawEntry || typeof rawEntry !== 'object' || Array.isArray(rawEntry)) continue;
       const scripts = cleanStringList(rawEntry.scripts, 48, 160);
       const regexIds = cleanStringList(rawEntry.regexIds, 48, 160);
-      if (scripts.length === 0 && regexIds.length === 0) continue;
-      themeCompanions[themeName] = { scripts, regexIds };
+      const background =
+        typeof rawEntry.background === 'string' ? rawEntry.background.trim().slice(0, 240) : '';
+      if (scripts.length === 0 && regexIds.length === 0 && !background) continue;
+      themeCompanions[themeName] = { scripts, regexIds, background };
       compCount += 1;
     }
   }
@@ -803,6 +808,7 @@ export function normalizeAppearanceStudio(raw = {}) {
 
   return {
     defaultTheme,
+    defaultBackground,
     defaultVibe,
     activeBoundKey,
     charBindings,
