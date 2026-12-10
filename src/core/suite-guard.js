@@ -7,7 +7,7 @@
  * 4. 养蛊排障逃生舱：支持 ?stm_safe=1 URL 安全模式挂起启动，以及零隐私泄漏的「一键复制环境排障体检单」。
  */
 
-import { detectPlatform } from './env.js?v=0.9.93';
+import { detectPlatform } from './env.js?v=0.9.94';
 
 export const TAVERN_HELPER_SPEC = Object.freeze({
   folderName: 'JS-Slash-Runner',
@@ -56,6 +56,17 @@ export const COMPANION_PLUGINS = Object.freeze([
     minVersion: '0.4.3',
     defaultEnabled: false,
     legacyDomSelector: '#yt-memory-dialog, #yt-memory-settings',
+  },
+  {
+    moduleKey: 'ghostpen',
+    registryId: 'yantai-ghostpen',
+    folderName: 'yantai-ghostpen',
+    displayName: '砚台 · 替笔',
+    repoUrl: 'https://github.com/ayan-atelier/yantai-ghostpen',
+    minVersion: '1.0.0',
+    defaultEnabled: false,
+    optional: true,
+    legacyDomSelector: '#yt-gp-trigger, #yt-gp-ext-drawer',
   },
 ]);
 
@@ -182,6 +193,9 @@ export function preSeedCompanionSettings({ getContext, store, forceSyncKeys = nu
   syncField('yantai-persona-studio', 'enabled', 'persona');
   syncField('yantai_echoes', 'enabled', 'echoes');
   syncField('yantai', 'controlEnabled', 'memory');
+  if (forceSet?.has('ghostpen')) {
+    syncField('yantai_ghostpen', 'enabled', 'ghostpen');
+  }
 
   if (dirty) {
     ctx?.saveSettingsDebounced?.();
@@ -538,11 +552,17 @@ export function buildEnvironmentDiagnosticReport({
     }
   }
 
-  const companions = auditState?.companions || [];
+  const companions = (auditState?.companions || []).filter(
+    item => !(item.optional && (item.status === 'missing' || item.status === 'unknown')),
+  );
   if (companions.length > 0) {
     lines.push('- 砚台配套组件:');
     for (const item of companions) {
-      const sw = s.modules?.[item.moduleKey] ? '开' : '关';
+      const isSwOn =
+        item.moduleKey === 'ghostpen'
+          ? ctx?.extensionSettings?.yantai_ghostpen?.enabled !== false
+          : Boolean(s.modules?.[item.moduleKey]);
+      const sw = isSwOn ? '开' : '关';
       const ver = item.version ? `v${item.version}` : '未知版本';
       const scope = item.scope || '未装';
       lines.push(`  · ${item.displayName}: 状态=${item.status} | 版本=${ver} (推荐>=${item.minVersion}) | 位置=${scope} | 开关=${sw}`);
@@ -1018,6 +1038,7 @@ export function createSuiteCoordinator({
       const touchedKeys = [];
       for (const item of state.companions) {
         if (wantedKeys && !wantedKeys.has(item.moduleKey)) continue;
+        if (!wantedKeys && item.optional) continue;
 
         if (item.status === 'host_disabled' && forceReinstall) {
           const extList = ctx?.extensionSettings?.disabledExtensions;

@@ -4,7 +4,7 @@
  * 杜绝双份 DOM 挂载、重复事件监听与顶栏控制权打架。
  */
 
-import { retireRedundantLegacyPlugins } from './suite-guard.js?v=0.9.93';
+import { retireRedundantLegacyPlugins } from './suite-guard.js?v=0.9.94';
 
 export const CONTROL_REGISTRY_KEY = Symbol.for('yantai.control.registry.v1');
 export const STM_RUNTIME_KEY = Symbol.for('yantai.st_mate.runtime.v1');
@@ -75,6 +75,14 @@ export const MODULE_DESCRIPTORS = Object.freeze([
     label: '记忆增强系统',
     icon: 'memory',
     summary: '平时无感、默认关闭且零拦截；开启后每 3 轮自动总结剧情生成独立世界书，长对话不忘细节且随时可查。',
+  },
+  {
+    key: 'ghostpen',
+    registryId: 'yantai-ghostpen',
+    settingsNamespace: 'yantai_ghostpen',
+    label: '砚台 · 替笔',
+    icon: 'edit',
+    summary: '按你的历史输入语感与上下文一键拟写下一段 RP 回复，支持浮窗选稿与伴侣副 API 通道。',
   },
 ]);
 
@@ -172,6 +180,33 @@ export function createModuleBridge({ root = globalThis, getContext, store }) {
           check.dispatchEvent(new root.Event('change', { bubbles: true }));
         } else if (!targetState) {
           doc.querySelectorAll('.yte-bar, .yte-panel').forEach(node => node.remove());
+        }
+      }
+      return true;
+    }
+    if (moduleKey === 'ghostpen' && extSettings && typeof extSettings === 'object') {
+      if (!extSettings.yantai_ghostpen || typeof extSettings.yantai_ghostpen !== 'object') {
+        extSettings.yantai_ghostpen = {};
+      }
+      extSettings.yantai_ghostpen.enabled = targetState;
+      ctx.saveSettingsDebounced?.();
+
+      const doc = root?.document;
+      if (doc) {
+        const check = doc.getElementById('yt-gp-ext-enabled');
+        if (check) {
+          if (check.checked !== targetState) {
+            check.checked = targetState;
+          }
+          const EvtCtor = root?.Event || globalThis.Event;
+          if (typeof EvtCtor === 'function') {
+            check.dispatchEvent(new EvtCtor('change', { bubbles: true }));
+          } else {
+            check.dispatchEvent?.({ type: 'change', bubbles: true });
+          }
+        } else if (!targetState) {
+          root?.__yantaiGhostpen?.close?.();
+          doc.getElementById('yt-gp-trigger')?.remove?.();
         }
       }
       return true;

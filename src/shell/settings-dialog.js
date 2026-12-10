@@ -1,9 +1,10 @@
 /**
- * SillyTavern 伴侣 (st-mate) · 「设置中心」双页签总控面板
+ * SillyTavern 伴侣 (st-mate) · 「设置中心」三页签总控面板
  * 遵循《砚台全系插件 UI 与交互设计规范》：
- * 1. 「扩展功能」页签：双卡可视化「对话顶栏样式」（含伴侣顶栏新手寻路 `?` 指南）+ 三大阅读发图体验开关 + 零版本号噪点的「配套增强」（内置无损「界面整理与低频收纳」二级页、人设馆直达、叙事记忆设置、重Roll回看加强）；
- * 2. 「原生与设置」页签：首屏直达「用户设置与导入美化主题」「扩展程序、正则、酒馆助手」（未装酒馆助手时支持行内一键代装正版）+ 预设/API/角色卡/世界书「左点进入原版 · 右控伴侣接管」四合一 + 沉底「排障与环境体检」与「SillyTavern 伴侣开关」；
- * 3. 全套 1.5px 纯色细线 SVG 图标（零彩色 Emoji），100% 跟随当前酒馆 SmartTheme 主题配色。
+ * 1. 「伴侣优化」页签：双卡可视化「对话顶栏样式」（含伴侣顶栏新手寻路 `?` 指南）+ 发图/打字展宽/楼层底部操作/悬浮快捷栏/轻触全屏/流畅渲染引擎 + 内置无损「界面整理与低频收纳」二级页；
+ * 2. 「砚台插件」页签：集中收纳砚台系扩展与工具（角色书架首页、角色卡库浮窗、砚台 · 替笔按需安装与直达、人设馆、记忆增强、重Roll回看加强）；
+ * 3. 「原生与设置」页签：首屏直达「用户设置与导入美化主题」「扩展程序、正则、酒馆助手」「背景图」「高级格式化」+ 预设/API/角色卡/世界书「左点进入原版 · 右控伴侣接管」四合一 + 系统设置（配色、字号、扩展批量管理、版本与更新、环境体检与总开关）；
+ * 4. 全套 1.5px 纯色细线 SVG 图标（零彩色 Emoji），100% 跟随当前酒馆 SmartTheme 主题配色。
  */
 
 import {
@@ -16,31 +17,32 @@ import {
   isMoonNoteThemeName,
   listSavedMoonNoteThemes,
   removeSavedMoonNoteThemes,
-} from '../core/companion-kit.js?v=0.9.93';
-import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.93';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.93';
+} from '../core/companion-kit.js?v=0.9.94';
+import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.94';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.94';
 import {
   DEFAULT_RP_TOPBAR_RIGHT_ICONS,
   NATIVE_TOPBAR_DRAWER_ITEMS,
   RP_TOPBAR_ICON_ITEMS,
   parseHexColorInput,
-} from '../core/schema.js?v=0.9.93';
+} from '../core/schema.js?v=0.9.94';
 import {
   batchCheckExtensionUpdates,
   batchDeleteExtensions,
   batchSetExtensionsEnabled,
   batchUpdateExtensions,
   discoverThirdPartyExtensions,
-} from '../core/extension-batch-manager.js?v=0.9.93';
-import { createVersionManager } from '../core/version-manager.js?v=0.9.93';
-import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.93';
-import { discoverOptionsMenuEntries } from './atmosphere.js?v=0.9.93';
-import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.93';
-import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.93';
-import { discoverExternalTopbarDrawers } from './topbar.js?v=0.9.93';
+} from '../core/extension-batch-manager.js?v=0.9.94';
+import { createVersionManager } from '../core/version-manager.js?v=0.9.94';
+import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.94';
+import { discoverOptionsMenuEntries } from './atmosphere.js?v=0.9.94';
+import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.94';
+import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.94';
+import { discoverExternalTopbarDrawers } from './topbar.js?v=0.9.94';
 
 const TABS = Object.freeze([
-  { id: 'modules', icon: 'spark', label: '扩展功能' },
+  { id: 'experience', icon: 'spark', label: '伴侣优化' },
+  { id: 'plugins', icon: 'grid', label: '砚台插件' },
   { id: 'native', icon: 'layers', label: '原生与设置' },
 ]);
 
@@ -203,15 +205,11 @@ export function createSettingsDialog({
   onAfterOpenNativeDrawer,
 }) {
   let dialogEl = null;
-  let searchWrapEl = null;
-  let searchInputEl = null;
-  let searchClearEl = null;
   let tabBarEl = null;
   let bodyEl = null;
   let statusBadgeEl = null;
-  let activeTab = 'modules';
+  let activeTab = 'experience';
   let activeSubView = ''; // '' | 'tidy' | 'bookshelf' | 'echoes' | 'version' | 'extensions'
-  let settingsSearchQuery = '';
   let tidyListTab = ''; // '' -> 自动优先 'options'（检测到三横菜单时），否则回退 'wand'
   let lastRenderViewKey = '';
   let expandedHelpKey = '';
@@ -286,23 +284,9 @@ export function createSettingsDialog({
     return Boolean(dialogEl && (dialogEl.open || dialogEl.hasAttribute?.('open')));
   }
 
-  function clearSettingsSearch({ reRender = false } = {}) {
-    settingsSearchQuery = '';
-    if (searchInputEl) {
-      searchInputEl.value = '';
-    }
-    if (searchClearEl) {
-      searchClearEl.hidden = true;
-    }
-    if (reRender) {
-      render();
-    }
-  }
-
   function close() {
     const wasOpen = isDialogOpen();
     activeSubView = '';
-    clearSettingsSearch();
     if (dialogEl?.open) {
       dialogEl.close();
     } else if (dialogEl) {
@@ -350,43 +334,7 @@ export function createSettingsDialog({
     headerRight.append(closeBtn);
     header.append(titleWrap, headerRight);
 
-    searchWrapEl = el('div', 'stm-settings-search-wrap');
-    const searchBox = el('div', 'stm-settings-search-box');
-    searchBox.append(createIconNode(doc, 'search', 'stm-settings-search-icon'));
-    searchInputEl = el('input', 'stm-settings-search-input');
-    searchInputEl.type = 'search';
-    searchInputEl.placeholder = '搜索设置项（如：铅笔、翻楼、批量更新、观月、背景、顶栏…）';
-    searchInputEl.setAttribute('aria-label', '搜索 SillyTavern 伴侣设置项');
-    searchInputEl.autocomplete = 'off';
-    searchInputEl.spellcheck = false;
-    searchInputEl.value = settingsSearchQuery;
-    searchInputEl.addEventListener('input', () => {
-      settingsSearchQuery = String(searchInputEl.value || '');
-      if (searchClearEl) {
-        searchClearEl.hidden = !settingsSearchQuery.trim();
-      }
-      render();
-    });
-    searchInputEl.addEventListener('keydown', evt => {
-      if (evt.key === 'Escape' && settingsSearchQuery) {
-        evt.preventDefault();
-        evt.stopPropagation();
-        clearSettingsSearch({ reRender: true });
-      }
-    });
-    searchClearEl = el('button', 'stm-settings-search-clear', '×');
-    searchClearEl.type = 'button';
-    searchClearEl.title = '清空搜索';
-    searchClearEl.setAttribute('aria-label', '清空搜索关键词');
-    searchClearEl.hidden = !settingsSearchQuery.trim();
-    searchClearEl.addEventListener('click', () => {
-      clearSettingsSearch({ reRender: true });
-      searchInputEl?.focus?.();
-    });
-    searchBox.append(searchInputEl, searchClearEl);
-    searchWrapEl.append(searchBox);
-
-    tabBarEl = el('nav', 'stm-tabs is-two-tabs');
+    tabBarEl = el('nav', 'stm-tabs is-three-tabs');
     tabBarEl.setAttribute('role', 'tablist');
     dialogEl._tabButtons = new Map();
 
@@ -396,11 +344,10 @@ export function createSettingsDialog({
       btn.setAttribute('role', 'tab');
       btn.append(createIconNode(doc, tab.icon, 'stm-tab-icon'), el('span', '', tab.label));
       btn.addEventListener('click', () => {
-        if (activeTab === tab.id && !activeSubView && !settingsSearchQuery.trim()) return;
+        if (activeTab === tab.id && !activeSubView) return;
         activeTab = tab.id;
         activeSubView = '';
         expandedHelpKey = '';
-        clearSettingsSearch();
         render();
       });
       dialogEl._tabButtons.set(tab.id, btn);
@@ -408,7 +355,7 @@ export function createSettingsDialog({
     }
 
     bodyEl = el('div', 'stm-dialog-body');
-    dialogEl.append(header, searchWrapEl, tabBarEl, bodyEl);
+    dialogEl.append(header, tabBarEl, bodyEl);
     dialogEl.addEventListener('click', event => {
       if (event.target === dialogEl) close();
     });
@@ -1322,9 +1269,29 @@ export function createSettingsDialog({
     return card;
   }
 
+  function isGhostpenEnabled() {
+    const compInfo = suiteCoordinator?.getCompanionStatus?.('ghostpen') || null;
+    if (compInfo && (compInfo.status === 'missing' || compInfo.status === 'host_disabled')) {
+      return false;
+    }
+    const liveApi = globalThis.__yantaiGhostpen;
+    if (liveApi && typeof liveApi.getSettings === 'function') {
+      try {
+        return liveApi.getSettings()?.enabled !== false;
+      } catch {
+        // fallback below
+      }
+    }
+    const gpCfg = getContext?.()?.extensionSettings?.yantai_ghostpen;
+    if (gpCfg && typeof gpCfg === 'object' && typeof gpCfg.enabled === 'boolean') {
+      return gpCfg.enabled;
+    }
+    return Boolean(compInfo?.status === 'ready' || compInfo?.status === 'outdated');
+  }
+
   function resolveCompanionBadge(moduleKey, current, suiteBusy) {
     const compInfo = suiteCoordinator?.getCompanionStatus?.(moduleKey) || null;
-    if (!current.shellEnabled && current.modules?.[moduleKey]) {
+    if (moduleKey !== 'ghostpen' && !current.shellEnabled && current.modules?.[moduleKey]) {
       return '随原生挂起';
     }
     if (compInfo?.status === 'missing') {
@@ -1351,13 +1318,32 @@ export function createSettingsDialog({
           moduleKeys: [moduleKey],
           forceReinstall: true,
         });
-      } else if (store.get().shellEnabled) {
-        await moduleBridge.syncModuleEnabled(moduleKey, val);
+      } else if (store.get().shellEnabled || moduleKey === 'ghostpen') {
+        await moduleBridge?.syncModuleEnabled?.(moduleKey, val);
       }
     } finally {
       internalUpdating = false;
     }
     render();
+  }
+
+  function handleOpenCharLibraryFromSettings() {
+    if (typeof onOpenCharLibrary === 'function') {
+      close();
+      onOpenCharLibrary();
+      return;
+    }
+    toastMessage('角色卡库浮窗仅在伴侣开启状态下可用', 'info');
+  }
+
+  function handleOpenGhostpenFromSettings() {
+    const gp = globalThis.__yantaiGhostpen;
+    if (gp && typeof gp.open === 'function') {
+      close();
+      gp.open({ autoGenerate: false });
+      return;
+    }
+    toastMessage('请先打开右侧开关以启用「砚台 · 替笔」（新安装后刷新页面即可生效）', 'info');
   }
 
   function handleOpenPersonaFromSettings() {
@@ -2310,10 +2296,7 @@ export function createSettingsDialog({
     );
   }
 
-  function renderModulesTab(container, current) {
-    const doc = globalThis.document;
-    const suiteBusy = Boolean(suiteCoordinator?.isBusy?.());
-
+  function renderExperienceTab(container, current) {
     const expGroup = el('div', 'stm-settings-group');
     expGroup.append(
       makeTopbarVisualSelector(current),
@@ -2505,13 +2488,6 @@ export function createSettingsDialog({
         },
       }),
       makeTurboEngineCard(current),
-    );
-    container.append(expGroup);
-
-    container.append(el('div', 'stm-settings-subhead', '配套增强'));
-
-    const auxGroup = el('div', 'stm-settings-group');
-    auxGroup.append(
       makeSwitchRow({
         helpKey: 'aux_tidy',
         icon: 'fold',
@@ -2528,6 +2504,18 @@ export function createSettingsDialog({
           updateStoreFromDialog({ tidy: { enabled: val } });
         },
       }),
+    );
+    container.append(expGroup);
+  }
+
+  function renderPluginsTab(container, current) {
+    const doc = globalThis.document;
+    const suiteBusy = Boolean(suiteCoordinator?.isBusy?.());
+
+    const auxGroup = el('div', 'stm-settings-group');
+
+    // 1. 角色书架首页
+    auxGroup.append(
       makeSwitchRow({
         helpKey: 'mod_bookshelf',
         icon: 'shelf',
@@ -2545,11 +2533,70 @@ export function createSettingsDialog({
           void toggleCompanionModule('bookshelf', val);
         },
       }),
+    );
+
+    // 2. 角色卡库（伴侣内置多级文件夹浮窗，与角色书架数据 100% 互通）
+    const charLibHelpKey = 'mod_char_library';
+    const isCharLibHelpOpen = expandedHelpKey === charLibHelpKey;
+    const charLibWrap = el(
+      'div',
+      `stm-shortcut-item is-compact stm-charlib-plugin-row${isCharLibHelpOpen ? ' is-help-open' : ''}`,
+    );
+    const charLibBar = el('div', 'stm-shortcut-bar');
+    const charLibHead = el('div', 'stm-switch-head');
+    charLibHead.append(
+      createIconNode(doc, 'archive', 'stm-row-icon'),
+      el('strong', 'stm-switch-title', '角色卡库'),
+      makeHelpTriggerButton(charLibHelpKey, '角色卡库'),
+    );
+    charLibBar.append(
+      charLibHead,
+      el('span', 'stm-shortcut-arrow is-text-action', '打开'),
+    );
+    charLibBar.addEventListener('click', evt => {
+      const target = evt.target;
+      if (target && typeof target.closest === 'function' && target.closest('.stm-help-btn')) {
+        return;
+      }
+      handleOpenCharLibraryFromSettings();
+    });
+    charLibWrap.append(charLibBar);
+    if (isCharLibHelpOpen) {
+      charLibWrap.append(
+        el(
+          'div',
+          'stm-switch-help-pop',
+          '伴侣内置多级目录角色卡库浮窗（与角色书架数据 100% 共享）：支持多层嵌套文件夹、只逛不切预览、单卡多存档直达与批量归类；平时也可从底栏「魔法棒 → 角色卡库」或角色档案页随时打开。',
+        ),
+      );
+    }
+    auxGroup.append(charLibWrap);
+
+    // 3. 砚台 · 替笔（可选按需安装，已装自动接管实时启停与一键呼出）
+    const ghostpenOn = isGhostpenEnabled();
+    const ghostpenReady = Boolean(
+      globalThis.__yantaiGhostpen?.open ||
+        ['ready', 'outdated'].includes(suiteCoordinator?.getCompanionStatus?.('ghostpen')?.status),
+    );
+    auxGroup.append(
+      makeSwitchRow({
+        helpKey: 'mod_ghostpen',
+        icon: 'edit',
+        title: '砚台 · 替笔',
+        desc: '根据当前上下文与你的历史输入语感，模仿玩家口吻一键拟写下一段 RP 回复（支持可拖动浮窗选稿与伴侣副 API 通道；未安装时拨开开关即可按需一键安装）。',
+        actionLabel: ghostpenOn && ghostpenReady ? '打开' : '',
+        onAction: ghostpenOn && ghostpenReady ? handleOpenGhostpenFromSettings : null,
+        badgeText: resolveCompanionBadge('ghostpen', current, suiteBusy),
+        checked: ghostpenOn,
+        onChange: val => {
+          void toggleCompanionModule('ghostpen', val);
+        },
+      }),
       makeSwitchRow({
         helpKey: 'mod_persona',
         icon: 'user',
         title: '人设馆系统',
-        desc: '高清人设画册、角色专属人设绑定与 AI 人设搭档；关闭后点顶栏人设键直接打开酒馆原版人设抽屉。',
+        desc: '高清人设画册、角色专属人设绑定、同步全楼用户名称与 AI 人设搭档；关闭后点顶栏人设键直接打开酒馆原版人设抽屉。',
         actionLabel: current.shellEnabled && current.modules.persona ? '进入' : '',
         onAction: handleOpenPersonaFromSettings,
         badgeText: resolveCompanionBadge('persona', current, suiteBusy),
@@ -2595,7 +2642,9 @@ export function createSettingsDialog({
 
     if (suiteCoordinator) {
       const auditState = suiteCoordinator.getAuditState?.();
-      const missingItems = (auditState?.companions || []).filter(c => c.status === 'missing');
+      const missingItems = (auditState?.companions || []).filter(
+        c => !c.optional && c.status === 'missing',
+      );
 
       if (suiteBusy) {
         const banner = el('div', 'stm-suite-banner');
@@ -3988,653 +4037,25 @@ export function createSettingsDialog({
     renderExtDynamicParts();
   }
 
-  function buildSettingsSearchCatalog(current) {
-    const doc = globalThis.document;
-    const jumpToTab = (tabId, beforeRender = null) => {
-      clearSettingsSearch();
-      activeSubView = '';
-      activeTab = tabId;
-      expandedHelpKey = '';
-      beforeRender?.();
-      render();
-    };
-    const jumpToSubView = (tabId, subViewId, beforeRender = null) => {
-      clearSettingsSearch();
-      activeTab = tabId;
-      activeSubView = subViewId;
-      expandedHelpKey = '';
-      beforeRender?.();
-      render();
-    };
-    const openNativeFromSearch = drawerId => {
-      close();
-      closeAllNativeDrawers(doc);
-      openNativeDrawer(drawerId, { getContext });
-      onAfterOpenNativeDrawer?.();
-    };
-
-    const items = [
-      {
-        id: 'topbar_mode',
-        type: 'jump',
-        group: '扩展功能',
-        icon: 'layers',
-        title: '对话顶栏样式与图标显示',
-        desc: '切换原版顶栏 / 伴侣极简顶栏，自定义顶栏图标显隐与小游戏开关',
-        keywords: '顶栏 原版顶栏 伴侣顶栏 图标 显示 隐藏 小游戏 五子棋 2048 扩展 抽屉',
-        actionLabel: '直达',
-        onAction: () => {
-          jumpToTab('modules', () => {
-            if (current.topbarMode === 'native') {
-              nativeBarFoldOpen = true;
-            } else {
-              rpBarFoldOpen = true;
-            }
-          });
-        },
-      },
-      {
-        id: 'floor_keep_top_edit',
-        type: 'toggle',
-        group: '扩展功能 · 楼层操作',
-        icon: 'edit',
-        title: '同时保留右上角原版编辑铅笔',
-        desc: '开启后每楼右上角与右下角都会显示小铅笔，跳楼落到楼顶时也能随手点编辑',
-        keywords: '铅笔 编辑 右上角 楼顶 顶部 按钮 原版 楼层',
-        checked: Boolean(current.floorKeepTopEdit),
-        onChange: val => {
-          updateStoreFromDialog({ floorKeepTopEdit: val });
-        },
-        actionLabel: '定位',
-        onAction: () => {
-          jumpToTab('modules', () => {
-            floorActionsFoldOpen = true;
-          });
-        },
-      },
-      {
-        id: 'floor_actions_bottom',
-        type: 'toggle',
-        group: '扩展功能',
-        icon: 'more',
-        title: '楼层底部操作与人话菜单',
-        desc: '将消息操作与编辑保存挪至楼层底部，中文菜单展示分支/保存/隐藏/删除',
-        keywords: '楼层 底部 操作 菜单 分支 隐藏 删除 编辑 保存 铅笔 复制',
-        checked: current.floorActionsBottom !== false,
-        onChange: val => {
-          if (!val) floorActionsFoldOpen = false;
-          updateStoreFromDialog({ floorActionsBottom: val });
-        },
-        actionLabel: '设置',
-        onAction: () => {
-          jumpToTab('modules', () => {
-            floorActionsFoldOpen = true;
-          });
-        },
-      },
-      {
-        id: 'float_capsule_enabled',
-        type: 'toggle',
-        group: '扩展功能',
-        icon: 'capsule',
-        title: '悬浮快捷栏与底栏收纳',
-        desc: '侧边悬浮翻楼球（自定义上/下翻步幅、双戳到顶/到底）与底栏外挂收纳',
-        keywords: '悬浮 球 翻楼 跳楼 上下翻 底栏 外挂 快捷栏 步幅 胶囊 到顶 到底',
-        checked: Boolean(current.floatCapsuleEnabled),
-        onChange: val => {
-          if (!val) floatStepFoldOpen = false;
-          updateStoreFromDialog({ floatCapsuleEnabled: val });
-        },
-        actionLabel: '设置',
-        onAction: () => {
-          jumpToTab('modules', () => {
-            floatStepFoldOpen = true;
-          });
-        },
-      },
-      {
-        id: 'float_capsule_absorb',
-        type: 'toggle',
-        group: '扩展功能 · 悬浮快捷栏',
-        icon: 'fold',
-        title: '自动收纳底栏外挂按钮',
-        desc: '关闭后仅保留侧边翻楼球，不碰底栏美化与第三方快捷按钮',
-        keywords: '底栏 收纳 外挂 按钮 悬浮球 快捷按钮 避让 遮挡',
-        checked: current.floatCapsuleAbsorbBottom !== false,
-        onChange: val => {
-          updateStoreFromDialog({ floatCapsuleAbsorbBottom: val });
-        },
-        actionLabel: '定位',
-        onAction: () => {
-          jumpToTab('modules', () => {
-            floatStepFoldOpen = true;
-          });
-        },
-      },
-      {
-        id: 'chat_image_button',
-        type: 'toggle',
-        group: '扩展功能',
-        icon: 'image',
-        title: '底栏快捷发图与表情包',
-        desc: '输入框右下角嵌入低调发图图标，支持大图自动压缩防 413 报错与底层识图',
-        keywords: '发图 图片 表情包 识图 413 压缩 底栏 上传',
-        checked: Boolean(current.chatImageButton),
-        onChange: val => {
-          updateStoreFromDialog({ chatImageButton: val });
-        },
-      },
-      {
-        id: 'composer_auto_expand',
-        type: 'toggle',
-        group: '扩展功能',
-        icon: 'edit',
-        title: '有替笔时打字满宽展开',
-        desc: '启用「砚台 · 替笔」时打字自动展开为满宽输入区与下排图标行',
-        keywords: '替笔 输入框 打字 满宽 展开 底栏 ghostpen',
-        checked: current.composerAutoExpand !== false,
-        onChange: val => {
-          updateStoreFromDialog({ composerAutoExpand: val });
-        },
-      },
-      {
-        id: 'hide_home_composer',
-        type: 'toggle',
-        group: '扩展功能',
-        icon: 'eyeoff',
-        title: '首页隐藏底部输入栏',
-        desc: '在角色书架首页隐藏酒馆原生底部输入栏，画面更清爽',
-        keywords: '首页 隐藏 输入栏 书架 魔法棒 底栏 底部',
-        checked: current.hideHomeComposer !== false,
-        onChange: val => {
-          updateStoreFromDialog({ hideHomeComposer: val });
-        },
-      },
-      {
-        id: 'tap_pure_reading',
-        type: 'toggle',
-        group: '扩展功能',
-        icon: 'spark',
-        title: '轻触正文全屏',
-        desc: '轻点正文进入纯享全屏（隐去顶栏与底栏），再点一下恢复',
-        keywords: '全屏 纯享 沉浸 点击 轻触 正文 隐藏顶栏 隐藏底栏 看文',
-        checked: Boolean(current.tapPureReading),
-        onChange: val => {
-          updateStoreFromDialog({ tapPureReading: val });
-        },
-      },
-      {
-        id: 'turbo_engine',
-        type: 'toggle',
-        group: '扩展功能',
-        icon: 'zap',
-        title: '流畅渲染引擎（隐形加速）',
-        desc: '长对话防卡顿发烫、离屏休眠、手机端守护 24 楼 / 电脑端守护 60 楼',
-        keywords: '流畅 加速 渲染 卡顿 发烫 帧率 楼层 窗口 性能 休眠 闪退',
-        checked: Boolean(current.modules?.turbo),
-        onChange: val => {
-          updateStoreFromDialog({ modules: { turbo: val } });
-          if (val) onForcePruneTurbo?.();
-        },
-        actionLabel: '设置',
-        onAction: () => {
-          jumpToTab('modules', () => {
-            turboFoldOpen = true;
-          });
-        },
-      },
-      {
-        id: 'turbo_floor_window',
-        type: 'toggle',
-        group: '扩展功能 · 流畅渲染',
-        icon: 'layers',
-        title: '动态收起更早旧楼层',
-        desc: '按设定楼层窗口物理减负，不改存档与 AI 记忆，可自定义保留楼层数',
-        keywords: '楼层 保留 窗口 折叠 收起 24楼 60楼 加速 卡顿 展开',
-        checked: current.turboConfig?.floorWindowEnabled !== false,
-        onChange: val => {
-          updateStoreFromDialog({ turboConfig: { floorWindowEnabled: val } });
-          if (val) onForcePruneTurbo?.();
-        },
-        actionLabel: '定位',
-        onAction: () => {
-          jumpToTab('modules', () => {
-            turboFoldOpen = true;
-          });
-        },
-      },
-      {
-        id: 'aux_tidy',
-        type: 'toggle',
-        group: '扩展功能 · 配套增强',
-        icon: 'fold',
-        title: '界面整理与低频收纳',
-        desc: '净化扩展面板与三横菜单低频项，按需隐藏魔法棒冗余入口与折叠自定义 CSS',
-        keywords: '界面整理 收纳 三横 魔法棒 扩展面板 自定义CSS 隐藏 折叠 净化',
-        checked: current.tidy?.enabled !== false,
-        onChange: val => {
-          updateStoreFromDialog({ tidy: { enabled: val } });
-        },
-        actionLabel: '设置',
-        onAction: () => {
-          jumpToSubView('modules', 'tidy');
-        },
-      },
-      {
-        id: 'mod_bookshelf',
-        type: 'toggle',
-        group: '扩展功能 · 配套增强',
-        icon: 'shelf',
-        title: '角色书架首页',
-        desc: '3:4 竖版角色卡画册、分类文件夹、多存档与卡片列数/圆角/按钮外观定制',
-        keywords: '书架 角色卡 首页 3:4 1:1 封面 置顶 收藏 存档 列数 圆角 裁剪 多封面 标签 直接进入',
-        checked: current.modules.bookshelf !== false,
-        onChange: val => {
-          void toggleCompanionModule('bookshelf', val);
-        },
-        actionLabel: '设置',
-        onAction: () => {
-          jumpToSubView('modules', 'bookshelf');
-        },
-      },
-      {
-        id: 'mod_persona',
-        type: 'toggle',
-        group: '扩展功能 · 配套增强',
-        icon: 'user',
-        title: '人设馆系统',
-        desc: '高清人设画册、角色专属人设绑定、同步更新全楼名称与 AI 人设搭档',
-        keywords: '人设 用户 头像 AI人设 绑定 同步 名称 画册',
-        checked: Boolean(current.modules.persona),
-        onChange: val => {
-          void toggleCompanionModule('persona', val);
-        },
-        actionLabel: current.shellEnabled && current.modules.persona ? '进入' : '',
-        onAction: current.shellEnabled && current.modules.persona ? handleOpenPersonaFromSettings : null,
-      },
-      {
-        id: 'mod_memory',
-        type: 'toggle',
-        group: '扩展功能 · 配套增强',
-        icon: 'memory',
-        title: '记忆增强系统',
-        desc: '每 3 轮自动总结剧情写入独立世界书，长对话不忘设定',
-        keywords: '记忆 总结 叙事 世界书 自动总结 剧情',
-        checked: Boolean(current.modules.memory),
-        onChange: val => {
-          void toggleCompanionModule('memory', val);
-        },
-        actionLabel: '设置',
-        onAction: () => {
-          void handleOpenMemorySettings();
-        },
-      },
-      {
-        id: 'mod_echoes',
-        type: 'toggle',
-        group: '扩展功能 · 配套增强',
-        icon: 'branch',
-        title: '重Roll回看加强',
-        desc: '历史重Roll回看、分支备注、跳过隐藏项，以及空回/截断自动重Roll规则',
-        keywords: '重Roll 回看 分支 历史 空回 截断 自动重Roll 重试 次数 字数 隐藏 跳过 废条 页码',
-        checked: Boolean(current.modules.echoes),
-        onChange: val => {
-          void toggleCompanionModule('echoes', val);
-        },
-        actionLabel: '设置',
-        onAction: () => {
-          jumpToSubView('modules', 'echoes');
-        },
-      },
-      {
-        id: 'sub_extensions',
-        type: 'jump',
-        group: '原生与设置 · 子页面',
-        icon: 'layers',
-        title: '扩展批量管理',
-        desc: '批量检查更新、批量更新、批量启停与批量卸载第三方扩展（合并刷新一次生效）',
-        keywords: '批量 更新 卸载 停用 启用 扩展 插件 合并刷新 第三方',
-        actionLabel: '进入',
-        onAction: () => {
-          jumpToSubView('native', 'extensions', () => {
-            extMgrUi.confirmDelete = false;
-            void ensureExtMgrLoaded();
-          });
-        },
-      },
-      {
-        id: 'sub_version',
-        type: 'jump',
-        group: '原生与设置 · 子页面',
-        icon: 'refresh',
-        title: '版本与更新',
-        desc: '手动检查 SillyTavern 伴侣最新版、一键更新或安全回退历史稳定版本',
-        keywords: '版本 更新 回退 降级 检查更新 备份 历史版本',
-        actionLabel: '进入',
-        onAction: () => {
-          jumpToSubView('native', 'version', () => {
-            versionUi.pendingTarget = null;
-          });
-        },
-      },
-      {
-        id: 'moon_note_theme',
-        type: 'jump',
-        group: '原生与设置',
-        icon: 'palette',
-        title: '内置美化《观月札记》',
-        desc: '一键启用或管理 WWW 老师授权的日/夜/跟随系统双模美化主题',
-        keywords: '观月 札记 WWW 浅昼 静夜 跟随系统 美化 主题 移除 内置',
-        actionLabel: '展开',
-        onAction: () => {
-          jumpToTab('native', () => {
-            themePickerOpen = true;
-            confirmRemoveMoonNote = false;
-          });
-        },
-      },
-      {
-        id: 'ui_theme_color',
-        type: 'jump',
-        group: '原生与设置 · 系统设置',
-        icon: 'palette',
-        title: '伴侣面板配色与自定义色号',
-        desc: '切换伴侣面板深色/浅色/跟随，或输入 HEX 色号自定义底色、文字色与强调色',
-        keywords: '配色 颜色 色号 HEX 自定义 墨砚 素纸 石青 暮茶 跟随 深色 浅色 面板 透明',
-        actionLabel: '直达',
-        onAction: () => {
-          jumpToTab('native');
-        },
-      },
-      {
-        id: 'ui_scale',
-        type: 'jump',
-        group: '原生与设置 · 系统设置',
-        icon: 'typography',
-        title: '伴侣面板字号缩放',
-        desc: '调节伴侣面板字号与界面密度（紧凑 / 偏小 / 标准 / 偏大）',
-        keywords: '字号 缩放 大小 紧凑 偏小 标准 偏大 密度 字体 面板',
-        actionLabel: '直达',
-        onAction: () => {
-          jumpToTab('native');
-        },
-      },
-      {
-        id: 'diag_report',
-        type: 'jump',
-        group: '原生与设置 · 系统设置',
-        icon: 'copy',
-        title: '排障与环境体检',
-        desc: '一键复制设备容器、主题、已装扩展与脚本清单（不含隐私与密钥）',
-        keywords: '体检 排障 诊断 报告 反馈 安全模式 safe 报错 复制 故障',
-        actionLabel: '复制',
-        onAction: () => {
-          if (suiteCoordinator?.copyDiagnosticReport) {
-            void suiteCoordinator.copyDiagnosticReport();
-          } else {
-            toastMessage('环境体检模块准备中，请稍后再试', 'info');
-          }
-        },
-      },
-      {
-        id: 'shell_master',
-        type: 'toggle',
-        group: '原生与设置 · 系统设置',
-        icon: 'home',
-        title: 'SillyTavern 伴侣开关（总开关）',
-        desc: '关闭后一键挂起全部伴侣接管退回纯原生酒馆，个人配置完整保留',
-        keywords: '总开关 原生模式 关闭 暂停 恢复 退回 卸载',
-        checked: Boolean(current.shellEnabled),
-        onChange: async val => {
-          internalUpdating = true;
-          try {
-            await onToggleShell?.(val);
-          } finally {
-            internalUpdating = false;
-          }
-          render();
-        },
-      },
-      ...CORE_TAKEOVER_ROWS.map(row => ({
-        id: `takeover_${row.key}`,
-        type: 'toggle',
-        group: '原生与设置 · 核心面板',
-        icon: row.icon,
-        title: `伴侣接管：${row.title}`,
-        desc: row.desc,
-        keywords:
-          row.key === 'presets'
-            ? '预设 缝合 对比 分组 AI预设助手 绑卡 砚台预设'
-            : row.key === 'api'
-              ? 'API 密钥 中转 副API 通道 模型 收藏 插头'
-              : row.key === 'charCard'
-                ? '角色卡 角色档案 开场白 封面 导出 绑定主题'
-                : '世界书 蓝绿灯 分组 拖拽 排序 生效 条目',
-        checked: current.modules?.[row.moduleKey] !== false,
-        onChange: val => {
-          updateStoreFromDialog({ modules: { [row.moduleKey]: val } });
-        },
-        actionLabel: '进原版',
-        onAction: () => {
-          openNativeFromSearch(row.drawerId);
-        },
-      })),
-      {
-        id: 'native_user_settings',
-        type: 'jump',
-        group: '原生快捷入口',
-        icon: 'palette',
-        title: '用户设置与导入美化主题',
-        desc: '打开酒馆原生用户设置（导入主题、自定义 CSS、气泡样式、流式速度）',
-        keywords: '原生 主题 导入 CSS 气泡 流式 用户设置 美化',
-        actionLabel: '打开',
-        onAction: () => openNativeFromSearch('user-settings-button'),
-      },
-      {
-        id: 'native_extensions',
-        type: 'jump',
-        group: '原生快捷入口',
-        icon: 'grid',
-        title: '扩展程序、正则、酒馆助手',
-        desc: '打开酒馆原生扩展抽屉（安装/管理扩展、正则、酒馆助手、快速回复）',
-        keywords: '原生 扩展 正则 酒馆助手 安装 卸载 快速回复',
-        actionLabel: '打开',
-        onAction: () => openNativeFromSearch('extensions-settings-button'),
-      },
-      {
-        id: 'native_backgrounds',
-        type: 'jump',
-        group: '原生快捷入口',
-        icon: 'image',
-        title: '背景图与原版背景库',
-        desc: '打开酒馆原生背景图抽屉（选用/上传背景、锁定当前聊天背景）',
-        keywords: '原生 背景 图库 壁纸 山景 锁定背景 背景图',
-        actionLabel: '打开',
-        onAction: () => openNativeFromSearch('backgrounds-button'),
-      },
-      {
-        id: 'native_format',
-        type: 'jump',
-        group: '原生快捷入口',
-        icon: 'code',
-        title: '高级格式化与推理自动解析',
-        desc: '打开酒馆原生高级格式化抽屉（Auto-Parse、思维链展开、前后缀、分词器）',
-        keywords: '格式化 推理 思维链 Auto-Parse 前缀 后缀 分词器 上下文',
-        actionLabel: '打开',
-        onAction: () => openNativeFromSearch('advanced-formatting-button'),
-      },
-    ];
-
-    if (typeof onOpenReaderDock === 'function') {
-      items.push({
-        id: 'reader_theme_dock',
-        type: 'jump',
-        group: '快捷入口',
-        icon: 'typography',
-        title: '排版与背景 / 主题管理',
-        desc: '调节字体、字号、对白高亮、主题分组整理、绑定配套脚本/正则与背景图',
-        keywords: 'Aa 排版 背景 字体 行距 边距 对白 引号 发光 主题管理 分组 联动 脚本 正则 壁纸 背景图 目录',
-        actionLabel: '打开',
-        onAction: () => {
-          close();
-          onOpenReaderDock();
-        },
-      });
-    }
-
-    if (typeof onOpenWelcomeGuide === 'function') {
-      items.push({
-        id: 'welcome_guide',
-        type: 'jump',
-        group: '快捷入口',
-        icon: 'spark',
-        title: '伴侣快速上手导览',
-        desc: '重新查看 SillyTavern 伴侣核心入口说明与常用快捷键',
-        keywords: '新手 导览 教程 指南 使用说明 帮助',
-        actionLabel: '查看',
-        onAction: () => {
-          close();
-          onOpenWelcomeGuide();
-        },
-      });
-    }
-
-    return items;
-  }
-
-  function renderSettingsSearchResults(container, current) {
-    const doc = globalThis.document;
-    const rawQuery = settingsSearchQuery.trim();
-    const tokens = rawQuery.toLowerCase().split(/\s+/).filter(Boolean);
-    const catalog = buildSettingsSearchCatalog(current);
-
-    const matched = [];
-    for (const item of catalog) {
-      const titleLower = String(item.title || '').toLowerCase();
-      const descLower = String(item.desc || '').toLowerCase();
-      const groupLower = String(item.group || '').toLowerCase();
-      const kwLower = String(item.keywords || '').toLowerCase();
-      const haystack = `${titleLower} ${descLower} ${groupLower} ${kwLower}`;
-      if (!tokens.every(tok => haystack.includes(tok))) continue;
-      let score = 0;
-      for (const tok of tokens) {
-        if (titleLower.includes(tok)) score += 6;
-        else if (kwLower.includes(tok)) score += 3;
-        else if (groupLower.includes(tok)) score += 2;
-        else score += 1;
-      }
-      matched.push({ item, score });
-    }
-    matched.sort((a, b) => b.score - a.score);
-
-    const metaBar = el('div', 'stm-settings-search-meta');
-    metaBar.append(
-      el(
-        'span',
-        'stm-settings-search-count',
-        matched.length > 0 ? `找到 ${matched.length} 项相关设置` : `未找到与「${rawQuery}」相关的设置`,
-      ),
-    );
-    const resetBtn = el('button', 'stm-reset-link stm-settings-search-reset', '返回全部设置');
-    resetBtn.type = 'button';
-    resetBtn.addEventListener('click', () => {
-      clearSettingsSearch({ reRender: true });
-    });
-    metaBar.append(resetBtn);
-    container.append(metaBar);
-
-    if (matched.length === 0) {
-      const emptyBox = el('div', 'stm-settings-search-empty');
-      emptyBox.append(
-        el('strong', '', '没有匹配到对应设置项'),
-        el('p', '', '试试换个关键词，例如「铅笔」「翻楼」「批量」「观月」「背景」「顶栏」「重Roll」「色号」'),
-      );
-      container.append(emptyBox);
-      return;
-    }
-
-    const listGroup = el('div', 'stm-settings-group stm-settings-search-list');
-    for (const { item } of matched) {
-      const card = el('div', 'stm-switch-card is-compact stm-settings-search-item');
-      card.dataset.searchItemId = item.id;
-      const bar = el('div', 'stm-switch-bar');
-      const mainCol = el('div', 'stm-settings-search-main');
-      const head = el('div', 'stm-switch-head');
-      if (item.icon) {
-        head.append(createIconNode(doc, item.icon, 'stm-row-icon'));
-      }
-      head.append(
-        el('strong', 'stm-switch-title', item.title),
-        el('span', 'stm-settings-search-badge', item.group),
-      );
-      mainCol.append(head);
-      if (item.desc) {
-        mainCol.append(el('div', 'stm-settings-search-desc', item.desc));
-      }
-
-      const rightCtrl = el('div', 'stm-settings-search-controls');
-      if (item.actionLabel && typeof item.onAction === 'function') {
-        rightCtrl.append(
-          makeInlineActionBtn(item.actionLabel, () => {
-            item.onAction();
-          }, 'stm-settings-search-jump-btn'),
-        );
-      }
-
-      if (item.type === 'toggle') {
-        const toggleLabel = el('label', 'stm-switch-toggle-wrap');
-        const input = el('input', 'stm-switch-input stm-settings-search-toggle');
-        input.type = 'checkbox';
-        input.checked = Boolean(item.checked);
-        input.setAttribute('aria-label', item.title);
-        input.addEventListener('change', () => {
-          void item.onChange?.(input.checked);
-        });
-        toggleLabel.append(input, el('span', 'stm-switch-track'));
-        rightCtrl.append(toggleLabel);
-        mainCol.addEventListener('click', () => {
-          input.checked = !input.checked;
-          void item.onChange?.(input.checked);
-        });
-      } else if (typeof item.onAction === 'function') {
-        mainCol.addEventListener('click', () => {
-          item.onAction();
-        });
-      }
-
-      bar.append(mainCol, rightCtrl);
-      card.append(bar);
-      listGroup.append(card);
-    }
-    container.append(listGroup);
-  }
-
   function render() {
     const dlg = ensureDialog();
     if (!dlg || !bodyEl) return;
 
     const current = store.get();
-    const isSearching = !activeSubView && Boolean(settingsSearchQuery.trim());
     if (statusBadgeEl) {
       statusBadgeEl.hidden = Boolean(current.shellEnabled);
     }
-    if (searchWrapEl) {
-      searchWrapEl.hidden = Boolean(activeSubView);
-    }
-    if (searchClearEl) {
-      searchClearEl.hidden = !settingsSearchQuery.trim();
-    }
     if (tabBarEl) {
-      tabBarEl.hidden = Boolean(activeSubView || isSearching);
+      tabBarEl.hidden = Boolean(activeSubView);
     }
 
     for (const [id, btn] of dlg._tabButtons.entries()) {
-      const selected = id === activeTab && !activeSubView && !isSearching;
+      const selected = id === activeTab && !activeSubView;
       btn.classList.toggle('is-active', selected);
       btn.setAttribute('aria-selected', String(selected));
     }
 
-    const nextViewKey = isSearching ? `search:${settingsSearchQuery.trim()}` : `${activeTab}:${activeSubView}`;
+    const nextViewKey = `${activeTab}:${activeSubView}`;
     const prevScroll = nextViewKey === lastRenderViewKey ? bodyEl.scrollTop || 0 : 0;
     lastRenderViewKey = nextViewKey;
 
@@ -4661,10 +4082,10 @@ export function createSettingsDialog({
       renderVersionSubView(targetContainer);
     } else if (activeSubView === 'extensions') {
       renderExtensionsSubView(targetContainer);
-    } else if (isSearching) {
-      renderSettingsSearchResults(targetContainer, current);
-    } else if (activeTab === 'modules') {
-      renderModulesTab(targetContainer, current);
+    } else if (activeTab === 'experience') {
+      renderExperienceTab(targetContainer, current);
+    } else if (activeTab === 'plugins') {
+      renderPluginsTab(targetContainer, current);
     } else {
       renderNativeTab(targetContainer, current);
     }
@@ -4682,15 +4103,14 @@ export function createSettingsDialog({
 
   function open(tabId = null) {
     activeSubView = '';
-    clearSettingsSearch();
     if (tabId === 'tidy') {
-      activeTab = 'modules';
+      activeTab = 'experience';
       activeSubView = 'tidy';
     } else if (tabId === 'bookshelf') {
-      activeTab = 'modules';
+      activeTab = 'plugins';
       activeSubView = 'bookshelf';
     } else if (tabId === 'echoes') {
-      activeTab = 'modules';
+      activeTab = 'plugins';
       activeSubView = 'echoes';
     } else if (tabId === 'version') {
       activeTab = 'native';
@@ -4699,8 +4119,10 @@ export function createSettingsDialog({
       activeTab = 'native';
       activeSubView = 'extensions';
       void ensureExtMgrLoaded();
-    } else if (tabId === 'reading') {
-      activeTab = 'modules';
+    } else if (tabId === 'reading' || tabId === 'modules') {
+      activeTab = 'experience';
+    } else if (tabId === 'companions' || tabId === 'plugins') {
+      activeTab = 'plugins';
     } else if (tabId === 'api') {
       activeTab = 'native';
     } else if (tabId && TABS.some(t => t.id === tabId)) {
@@ -4846,9 +4268,6 @@ export function createSettingsDialog({
     close();
     dialogEl?.remove();
     dialogEl = null;
-    searchWrapEl = null;
-    searchInputEl = null;
-    searchClearEl = null;
     tabBarEl = null;
     bodyEl = null;
     statusBadgeEl = null;

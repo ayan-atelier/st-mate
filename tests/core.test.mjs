@@ -5785,11 +5785,11 @@ test('suite UI declutter v0.7.4: 设置微透分组与常用置顶、预设馆�
     settingsDialog.open('modules');
     const dlg = doc.getElementById('stm-settings-dialog');
     const tabBtns = dlg.findAll(n => n.classList.contains('stm-tab-btn'));
-    assert.equal(tabBtns.length, 2, '设置中心已精简合并为「功能开关」与「扩展与原生」2 页签');
+    assert.equal(tabBtns.length, 3, '设置中心升级为「伴侣优化」「砚台插件」「原生与设置」3 页签');
     assert.equal(
       dlg.findAll(n => n.classList.contains('stm-settings-group')).length,
-      2,
-      '功能开关聚合成 2 张清爽分组列表卡片，告别 11 个生硬独立方框',
+      1,
+      '伴侣优化页聚合成 1 张清爽分组列表卡片',
     );
     assert.equal(
       dlg.findAll(n => n.classList.contains('stm-range-input')).length,
@@ -5816,7 +5816,7 @@ test('suite UI declutter v0.7.4: 设置微透分组与常用置顶、预设馆�
     assert.equal(dlg.findAll(n => n.classList.contains('stm-switch-help-pop')).length, 0);
 
     // 切到「原生与设置」页签：验证首两行为「用户设置与导入美化主题」与「扩展程序、正则、酒馆助手」
-    tabBtns[1].click();
+    tabBtns[2].click();
     const shortcutTitles = dlg
       .findAll(n => n.classList.contains('stm-shortcut-item'))
       .map(n => n.querySelector('.stm-switch-title')?.textContent);
@@ -6330,7 +6330,7 @@ test('v0.7.7 suite-guard: 新用户零基础一键配齐四件套（预写待命
       suiteCoordinator: coordinator,
       onToggleShell: () => {},
     });
-    settingsDialog.open('modules');
+    settingsDialog.open('plugins');
     const dialogRoot = doc.getElementById('stm-settings-dialog');
     const collectText = rootNode => rootNode.findAll(() => true).map(n => n.textContent || '').join(' ');
     const dialogText = collectText(dialogRoot);
@@ -7050,7 +7050,7 @@ test('v0.8.0 settings overhaul: SillyTavern 伴侣权威命名 + 双卡顶栏选
       '未传 onOpenGuide 时右上角仅保留关闭 × 钮，无劝退式切回原生按钮',
     );
     const tabLabels = dlg.findAll(n => n.classList.contains('stm-tab-btn')).map(b => collectText(b).trim());
-    assert.deepEqual(tabLabels, ['扩展功能', '原生与设置']);
+    assert.deepEqual(tabLabels, ['伴侣优化', '砚台插件', '原生与设置']);
 
     const choiceCards = dlg.findAll(n => n.classList.contains('stm-topbar-choice-card'));
     assert.equal(choiceCards.length, 2, '对话顶栏样式采用双卡可视化单选');
@@ -7062,14 +7062,18 @@ test('v0.8.0 settings overhaul: SillyTavern 伴侣权威命名 + 双卡顶栏选
     assert.equal(store.get().topbarMode, 'rp');
     assert.ok(dlg.querySelector('.stm-switch-help-pop.is-guide'), '展开伴侣顶栏新手寻路指南');
 
-    const tab1Text = collectText(dlg.querySelector('.stm-dialog-body'));
-    const tab1SwitchTitles = dlg
+    // 切至「砚台插件」页签验证配套插件列表与快捷操作
+    settingsDialog.open('plugins');
+    const pluginsText = collectText(dlg.querySelector('.stm-dialog-body'));
+    const pluginSwitchTitles = dlg
       .querySelector('.stm-dialog-body')
       .findAll(n => n.classList.contains('stm-switch-title'))
       .map(n => n.textContent);
-    assert.equal(/v1\.1\.6|v0\.4\.0|v1\.0\.4|v1\.4\.5/.test(tab1Text), false, '配套增强列表不再显示任何子插件版本号');
-    assert.ok(tab1SwitchTitles.includes('角色书架首页'), '配套增强提供角色书架首页独立开关（支持保留原版主页）');
-    assert.ok(tab1SwitchTitles.includes('重Roll回看加强'), '重Roll模块升级为直白易懂的重Roll回看加强');
+    assert.equal(/v1\.1\.6|v0\.4\.0|v1\.0\.4|v1\.4\.5/.test(pluginsText), false, '砚台插件列表不再显示任何子插件版本号');
+    assert.ok(pluginSwitchTitles.includes('角色书架首页'), '砚台插件页提供角色书架首页独立开关（支持保留原版主页）');
+    assert.ok(pluginSwitchTitles.includes('角色卡库'), '砚台插件页集成角色卡库直达入口');
+    assert.ok(pluginSwitchTitles.includes('砚台 · 替笔'), '砚台插件页集成替笔按需安装与控制');
+    assert.ok(pluginSwitchTitles.includes('重Roll回看加强'), '重Roll模块升级为直白易懂的重Roll回看加强');
 
     // 验证「人设馆系统 -> 进入」与「叙事记忆系统 -> 设置」内联按钮
     const inlineBtns = dlg.findAll(n => n.classList.contains('stm-row-inline-btn'));
@@ -7079,7 +7083,7 @@ test('v0.8.0 settings overhaul: SillyTavern 伴侣权威命名 + 双卡顶栏选
     assert.equal(personaEntered, 1, '点「进入」直达人设馆工作台');
     assert.equal(settingsDialog.isOpen(), false);
 
-    settingsDialog.open('modules');
+    settingsDialog.open('plugins');
     const memSetBtn = dlg
       .findAll(n => n.classList.contains('stm-switch-card'))
       .find(c => collectText(c).includes('记忆增强系统'))
@@ -7088,8 +7092,8 @@ test('v0.8.0 settings overhaul: SillyTavern 伴侣权威命名 + 双卡顶栏选
     memSetBtn.click();
     assert.equal(memoryPanelOpened, true, '点记忆增强「设置」直接打开记忆面板');
 
-    // 3. 进入「界面整理与低频收纳 -> 设置」二级页，验证魔法棒入口隐藏与恢复
-    settingsDialog.open('modules');
+    // 3. 回到「伴侣优化」进入「界面整理与低频收纳 -> 设置」二级页，验证魔法棒入口隐藏与恢复
+    settingsDialog.open('experience');
     const tidySetBtn = dlg
       .findAll(n => n.classList.contains('stm-switch-card'))
       .find(c => collectText(c).includes('界面整理与低频收纳'))
@@ -12493,12 +12497,12 @@ test('v0.9.19 input-helper protection inside #qr--bar & bookshelf independent to
       moduleBridge,
       onToggleShell() {},
     });
-    dialog.open('modules');
+    dialog.open('plugins');
     const dialogEl = doc.getElementById('stm-settings-dialog');
     const bookshelfCard = dialogEl
       .querySelectorAll('.stm-switch-card')
       .find(card => /角色书架首页/.test(card.querySelector('.stm-switch-title')?.textContent || ''));
-    assert.ok(bookshelfCard, '伴侣设置「扩展功能 → 配套增强」应展示「角色书架首页」独立开关');
+    assert.ok(bookshelfCard, '伴侣设置「砚台插件」应展示「角色书架首页」独立开关');
     const checkbox = bookshelfCard.querySelector('input');
     assert.equal(checkbox.checked, true);
     checkbox.checked = false;
@@ -13092,13 +13096,13 @@ test('bookshelf appearance customization: 书架外观归一化与伴侣「角�
   });
 
   try {
-    dlg.open('modules');
+    dlg.open('plugins');
     const dialogEl = doc.getElementById('stm-settings-dialog');
-    // 在扩展功能页找到「角色书架首页」行的「设置」按钮并进入二级页
+    // 在砚台插件页找到「角色书架首页」行的「设置」按钮并进入二级页
     const bsCard = dialogEl
       .querySelectorAll('.stm-switch-card')
       .find(c => c.querySelector('.stm-switch-title')?.textContent === '角色书架首页');
-    assert.ok(bsCard, '扩展功能页存在角色书架首页卡片');
+    assert.ok(bsCard, '砚台插件页存在角色书架首页卡片');
     const settingsBtn = bsCard.querySelector('.stm-row-inline-btn');
     assert.equal(settingsBtn?.textContent, '设置', '角色书架首页启用时展示「设置」按钮');
 
@@ -25458,7 +25462,7 @@ test('v0.9.92: 首页打开 Aa 主题管理批量归组触发 refresh 不再自�
   );
 });
 
-test('v0.9.93: 主题联动绑定酒馆原生背景图与自动还原 + 伴侣设置中心跨页实时搜索', async () => {
+test('v0.9.93-0.9.94: 主题联动绑定酒馆原生背景图与自动还原 + 伴侣设置中心清爽三页签（含角色卡库与替笔直达）', async () => {
   const { createSettingsStore } = await import('../src/core/schema.js');
   const {
     getThemeCompanionBinding,
@@ -25586,58 +25590,86 @@ test('v0.9.93: 主题联动绑定酒馆原生背景图与自动还原 + 伴侣�
     );
     dock.destroy();
 
-    // 3) 验证伴侣设置中心跨页实时搜索框（行内开关 + 子页面一键直达 + 空态清空）
+    // 3) 验证 v0.9.94：移除设置顶部搜索框，改回清爽三页签（伴侣优化 / 砚台插件 / 原生与设置），并接入角色卡库与替笔按需启停
+    let charLibOpened = 0;
+    let ghostpenOpened = 0;
+    const prevGhostpenGlobal = globalThis.__yantaiGhostpen;
+    const gpCheck = harness.doc.createElement('input');
+    gpCheck.id = 'yt-gp-ext-enabled';
+    gpCheck.type = 'checkbox';
+    gpCheck.checked = true;
+    let gpChangeEvents = 0;
+    gpCheck.addEventListener('change', () => {
+      gpChangeEvents += 1;
+    });
+    harness.doc.body.append(gpCheck);
+    ctx.extensionSettings.yantai_ghostpen = { enabled: true };
+    globalThis.__yantaiGhostpen = {
+      getSettings: () => ctx.extensionSettings.yantai_ghostpen,
+      open: () => {
+        ghostpenOpened += 1;
+      },
+      close() {},
+    };
+
+    const { createModuleBridge } = await import('../src/core/registry.js');
+    const modBridge = createModuleBridge({ root: { document: harness.doc, Event: globalThis.Event }, getContext: () => ctx, store });
+
     const dlgCtrl = createSettingsDialog({
       getContext: () => ctx,
       store,
-      moduleBridge: null,
-      stmVersion: '0.9.93',
+      moduleBridge: modBridge,
+      stmVersion: '0.9.94',
       onToggleShell: val => store.update({ shellEnabled: val }),
+      onOpenCharLibrary: () => {
+        charLibOpened += 1;
+      },
       onOpenStateChange() {},
     });
-    dlgCtrl.open('modules');
-    const dlgEl = harness.doc.getElementById('stm-settings-dialog');
-    const searchInput = dlgEl?.querySelector('.stm-settings-search-input');
-    assert.ok(searchInput, '设置中心顶部应挂载实时搜索输入框');
+    try {
+      dlgCtrl.open();
+      const dlgEl = harness.doc.getElementById('stm-settings-dialog');
+      assert.equal(dlgEl?.querySelector('.stm-settings-search-input'), null, '已彻底移除顶部搜索框，还原紧凑高度');
+      const tabLabels = dlgEl
+        .findAll(n => n.classList.contains('stm-tab-btn'))
+        .map(b => b.findAll(() => true).map(x => x.textContent || '').join('').trim());
+      assert.deepEqual(tabLabels, ['伴侣优化', '砚台插件', '原生与设置']);
 
-    // 搜索「铅笔」并直接在搜索结果中开启「同时保留右上角原版编辑铅笔」
-    searchInput.value = '铅笔';
-    searchInput.dispatchEvent({ type: 'input' });
-    assert.equal(dlgEl.querySelector('.stm-tabs')?.hidden, true, '搜索态下隐藏页签条以专注展示结果');
-    const pencilCard = dlgEl.findAll(n => n.dataset?.searchItemId === 'floor_keep_top_edit')[0];
-    assert.ok(pencilCard, '搜索「铅笔」应精准命中右上角原版编辑铅笔开关');
-    const pencilToggle = pencilCard.querySelector('.stm-settings-search-toggle');
-    assert.ok(pencilToggle);
-    assert.equal(store.get().floorKeepTopEdit, false);
-    pencilToggle.checked = true;
-    pencilToggle.dispatchEvent({ type: 'change' });
-    assert.equal(store.get().floorKeepTopEdit, true, '在搜索结果内直接拨动开关应即时落盘生效');
+      // 切到「砚台插件」页签：验证角色卡库直达 + 砚台·替笔「打开」与实时开关同步
+      dlgCtrl.open('plugins');
+      const charLibRow = dlgEl
+        .querySelector('.stm-charlib-plugin-row')
+        ?.querySelector('.stm-shortcut-bar');
+      assert.ok(charLibRow, '砚台插件页应展示角色卡库直达行');
+      charLibRow.click();
+      assert.equal(charLibOpened, 1, '点击角色卡库行应关闭设置并呼出角色卡库浮窗');
 
-    // 搜索「批量」并点击「进入」直达扩展批量管理子页
-    searchInput.value = '批量';
-    searchInput.dispatchEvent({ type: 'input' });
-    const extBatchCard = dlgEl.findAll(n => n.dataset?.searchItemId === 'sub_extensions')[0];
-    assert.ok(extBatchCard, '搜索「批量」应命中扩展批量管理');
-    const jumpBtn = extBatchCard.querySelector('.stm-settings-search-jump-btn');
-    assert.ok(jumpBtn);
-    jumpBtn.click();
-    assert.equal(searchInput.value, '', '跳转子页面后自动清空搜索关键词');
-    assert.equal(
-      dlgEl.querySelector('.stm-settings-search-wrap')?.hidden,
-      true,
-      '进入二级子页面时隐藏顶部搜索条',
-    );
+      dlgCtrl.open('plugins');
+      const gpCard = dlgEl
+        .findAll(n => n.classList.contains('stm-switch-card'))
+        .find(c => c.querySelector('.stm-switch-title')?.textContent === '砚台 · 替笔');
+      assert.ok(gpCard, '砚台插件页应展示「砚台 · 替笔」行');
+      const gpOpenBtn = gpCard.querySelector('.stm-row-inline-btn');
+      assert.equal(gpOpenBtn?.textContent, '打开', '替笔已启用时展示「打开」直达按钮');
+      gpOpenBtn.click();
+      assert.equal(ghostpenOpened, 1, '点击「打开」应呼出替笔浮窗');
 
-    // 重新打开搜索不存在词，展示空态并点「返回全部设置」恢复双页签
-    dlgCtrl.open('modules');
-    const searchInput2 = dlgEl.querySelector('.stm-settings-search-input');
-    searchInput2.value = '绝对不存在的魔法词xyz';
-    searchInput2.dispatchEvent({ type: 'input' });
-    assert.ok(dlgEl.querySelector('.stm-settings-search-empty'), '无匹配项时应展示友好空态提示');
-    dlgEl.querySelector('.stm-settings-search-reset')?.click();
-    assert.equal(dlgEl.querySelector('.stm-tabs')?.hidden, false, '清空搜索后恢复顶部双页签');
+      dlgCtrl.open('plugins');
+      const gpCard2 = dlgEl
+        .findAll(n => n.classList.contains('stm-switch-card'))
+        .find(c => c.querySelector('.stm-switch-title')?.textContent === '砚台 · 替笔');
+      const gpInput = gpCard2.querySelector('.stm-switch-input');
+      assert.equal(gpInput.checked, true);
+      gpInput.checked = false;
+      gpInput.dispatchEvent({ type: 'change' });
+      await new Promise(r => setTimeout(r, 20));
+      assert.equal(ctx.extensionSettings.yantai_ghostpen.enabled, false, '关闭替笔开关应同步写入 yantai_ghostpen.enabled');
+      assert.ok(gpChangeEvents >= 1, '关闭替笔开关应联动触发 #yt-gp-ext-enabled 变更事件即时隐藏笔尖');
 
-    dlgCtrl.destroy();
+      dlgCtrl.destroy();
+    } finally {
+      globalThis.__yantaiGhostpen = prevGhostpenGlobal;
+    }
   } finally {
     globalThis.document = prevDoc;
   }
