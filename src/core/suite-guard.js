@@ -7,7 +7,7 @@
  * 4. 养蛊排障逃生舱：支持 ?stm_safe=1 URL 安全模式挂起启动，以及零隐私泄漏的「一键复制环境排障体检单」。
  */
 
-import { detectPlatform } from './env.js?v=0.9.86';
+import { detectPlatform } from './env.js?v=0.9.87';
 
 export const TAVERN_HELPER_SPEC = Object.freeze({
   folderName: 'JS-Slash-Runner',
@@ -43,7 +43,7 @@ export const COMPANION_PLUGINS = Object.freeze([
     folderName: 'yantai-echoes',
     displayName: '砚台 · 重Roll助手',
     repoUrl: 'https://github.com/ayan-atelier/yantai-echoes',
-    minVersion: '1.0.4',
+    minVersion: '1.1.0',
     defaultEnabled: false,
     legacyDomSelector: '#yte-setting-enabled, .yte-bar',
   },

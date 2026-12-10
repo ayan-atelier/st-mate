@@ -14,66 +14,66 @@ import {
   syncCompanionUiTheme,
   syncSurfaceOpacityGuard,
   syncTauriSafeAreaGuard,
-} from './src/core/env.js?v=0.9.86';
+} from './src/core/env.js?v=0.9.87';
 import {
   closeExportFallbackDialog,
   isExportFallbackDialogOpen,
-} from './src/core/file-saver.js?v=0.9.86';
-import { STM_SCHEMA_VERSION, createSettingsStore } from './src/core/schema.js?v=0.9.86';
-import { CONTROL_REGISTRY_KEY, STM_RUNTIME_KEY, createModuleBridge, ensureControlRegistry } from './src/core/registry.js?v=0.9.86';
-import { createSuiteCoordinator, isSafeModeRequested } from './src/core/suite-guard.js?v=0.9.86';
+} from './src/core/file-saver.js?v=0.9.87';
+import { STM_SCHEMA_VERSION, createSettingsStore } from './src/core/schema.js?v=0.9.87';
+import { CONTROL_REGISTRY_KEY, STM_RUNTIME_KEY, createModuleBridge, ensureControlRegistry } from './src/core/registry.js?v=0.9.87';
+import { createSuiteCoordinator, isSafeModeRequested } from './src/core/suite-guard.js?v=0.9.87';
 import {
   closeAllNativeDrawers,
   formatStartupToastText,
   getOpenNativeDrawerIds,
   toastMessage,
-} from './src/shell/host-actions.js?v=0.9.86';
-import { createDrawerBridge } from './src/shell/drawer-bridge.js?v=0.9.86';
-import { createExtensionsTidy } from './src/shell/extensions-tidy.js?v=0.9.86';
-import { createChatVision } from './src/shell/chat-vision.js?v=0.9.86';
-import { createComposerExpand } from './src/shell/composer-expand.js?v=0.9.86';
-import { createFloorActions } from './src/shell/floor-actions.js?v=0.9.86';
-import { createFloatCapsule } from './src/shell/float-capsule.js?v=0.9.86';
-import { createGamesFloat } from './src/shell/games-float.js?v=0.9.86';
-import { createTopbar } from './src/shell/topbar.js?v=0.9.86';
-import { createHomeCloak } from './src/shell/home-cloak.js?v=0.9.86';
-import { createTapImmersive } from './src/shell/tap-immersive.js?v=0.9.86';
-import { createAtmosphere } from './src/shell/atmosphere.js?v=0.9.86';
-import { createPerfEngine } from './src/shell/perf-engine.js?v=0.9.86';
-import { createReaderDock } from './src/shell/reader-dock.js?v=0.9.86';
-import { createReadingTools } from './src/shell/reading-tools.js?v=0.9.86';
-import { readSecretsMap } from './src/modules/api-backend.js?v=0.9.86';
+} from './src/shell/host-actions.js?v=0.9.87';
+import { createDrawerBridge } from './src/shell/drawer-bridge.js?v=0.9.87';
+import { createExtensionsTidy } from './src/shell/extensions-tidy.js?v=0.9.87';
+import { createChatVision } from './src/shell/chat-vision.js?v=0.9.87';
+import { createComposerExpand } from './src/shell/composer-expand.js?v=0.9.87';
+import { createFloorActions } from './src/shell/floor-actions.js?v=0.9.87';
+import { createFloatCapsule } from './src/shell/float-capsule.js?v=0.9.87';
+import { createGamesFloat } from './src/shell/games-float.js?v=0.9.87';
+import { createTopbar } from './src/shell/topbar.js?v=0.9.87';
+import { createHomeCloak } from './src/shell/home-cloak.js?v=0.9.87';
+import { createTapImmersive } from './src/shell/tap-immersive.js?v=0.9.87';
+import { createAtmosphere } from './src/shell/atmosphere.js?v=0.9.87';
+import { createPerfEngine } from './src/shell/perf-engine.js?v=0.9.87';
+import { createReaderDock } from './src/shell/reader-dock.js?v=0.9.87';
+import { createReadingTools } from './src/shell/reading-tools.js?v=0.9.87';
+import { readSecretsMap } from './src/modules/api-backend.js?v=0.9.87';
 import {
   requestAssistantCompletion,
   resolveAssistantRuntimeChannel,
-} from './src/modules/assistant-core.js?v=0.9.86';
-import { createApiDock } from './src/modules/api-dock.js?v=0.9.86';
+} from './src/modules/assistant-core.js?v=0.9.87';
+import { createApiDock } from './src/modules/api-dock.js?v=0.9.87';
 import {
   createActiveChatPresetSyncScheduler,
   evaluateChatChangedPresetSync,
   getEntityBindingKey,
   primeHostOpenAiModule,
   syncPresetForActiveChat,
-} from './src/modules/preset-backend.js?v=0.9.86';
+} from './src/modules/preset-backend.js?v=0.9.87';
 import {
   createActiveChatAppearanceSyncScheduler,
   createAppearanceBaselineTracker,
   syncAppearanceForActiveChat,
-} from './src/modules/theme-binding.js?v=0.9.86';
-import { createPresetDock } from './src/modules/preset-dock.js?v=0.9.86';
+} from './src/modules/theme-binding.js?v=0.9.87';
+import { createPresetDock } from './src/modules/preset-dock.js?v=0.9.87';
 import {
   primeHostWorldInfoModule,
   refreshHostWorldInfoList,
-} from './src/modules/char-world-backend.js?v=0.9.86';
-import { createCharWorldDock } from './src/modules/char-world-dock.js?v=0.9.86';
-import { createCharLibraryModal } from './src/modules/char-library-modal.js?v=0.9.86';
-import { createSmartImporterController } from './src/modules/smart-importer.js?v=0.9.86';
-import { syncActiveCompanionThemeOnBoot } from './src/core/companion-kit.js?v=0.9.86';
-import { createSettingsDialog } from './src/shell/settings-dialog.js?v=0.9.86';
-import { createWelcomeGuide } from './src/shell/welcome-guide.js?v=0.9.86';
+} from './src/modules/char-world-backend.js?v=0.9.87';
+import { createCharWorldDock } from './src/modules/char-world-dock.js?v=0.9.87';
+import { createCharLibraryModal } from './src/modules/char-library-modal.js?v=0.9.87';
+import { createSmartImporterController } from './src/modules/smart-importer.js?v=0.9.87';
+import { syncActiveCompanionThemeOnBoot } from './src/core/companion-kit.js?v=0.9.87';
+import { createSettingsDialog } from './src/shell/settings-dialog.js?v=0.9.87';
+import { createWelcomeGuide } from './src/shell/welcome-guide.js?v=0.9.87';
 
-const STM_VERSION = '0.9.86';
-const STM_ASSET_REV = '0.9.86';
+const STM_VERSION = '0.9.87';
+const STM_ASSET_REV = '0.9.87';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，

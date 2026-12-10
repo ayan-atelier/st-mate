@@ -17447,6 +17447,11 @@ html[data-stm-ui-tone="light"] .stm-gsheep-slot.is-filled {
   opacity: 0.82;
 }
 
+.stm-echoes-marker-input {
+  width: 100%;
+  margin-top: 6px;
+}
+
 @media screen and (max-width: 480px) {
   .stm-games-float {
     width: min(292px, calc(100vw - 14px));

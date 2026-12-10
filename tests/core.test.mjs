@@ -6917,7 +6917,7 @@ test('v0.8.0 settings overhaul: SillyTavern 伴侣权威命名 + 双卡顶栏选
       ['third-party/st-mate', { type: 'local', version: '0.8.0' }],
       ['third-party/yantai-bookshelf', { type: 'local', version: '1.5.10', isUpToDate: false }],
       ['third-party/yantai-persona-studio', { type: 'local', version: '1.2.5', isUpToDate: true }],
-      ['third-party/yantai-echoes', { type: 'local', version: '1.0.4', isUpToDate: true }],
+      ['third-party/yantai-echoes', { type: 'local', version: '1.1.0', isUpToDate: true }],
       ['third-party/yantai-memory', { type: 'local', version: '0.4.3', isUpToDate: true }],
     ]);
     const installCalls = [];
@@ -23729,7 +23729,7 @@ test('v0.9.80: TT 聊天 DOM 虚拟化让位 + 全局世界书快捷 × 关闭 +
     globalThis.window = { document: doc, innerWidth: 400, innerHeight: 800 };
 
     try {
-      const { primeHostWorldInfoModule } = await import('../src/modules/char-world-backend.js?v=0.9.86');
+      const { primeHostWorldInfoModule } = await import('../src/modules/char-world-backend.js?v=0.9.87');
       const mockWiMod80 = {
         world_names: ['全球通用书', '角色主书A'],
         selected_world_info: ['全球通用书'],
@@ -24857,4 +24857,58 @@ test('v0.9.86: 角色卡库排序切换生效 + 副通道4A流式收尾抢救 + 
   const cssText = readFileSync(new URL('../style.css', import.meta.url), 'utf8');
   assert.match(cssText, /\.stm-cw-lib-row\s*\{[\s\S]*?flex-wrap:\s*wrap;/);
   assert.match(cssText, /\.stm-cw-lib-name\s*\{[\s\S]*?white-space:\s*normal;/);
+});
+
+test('v0.9.87: 重Roll助手设置子页读取/写入/自动重Roll开关与阈值联动同步', async () => {
+  const { createSettingsStore } = await import('../src/core/schema.js');
+  const { createSettingsDialog } = await import('../src/shell/settings-dialog.js');
+
+  const prevDoc = globalThis.document;
+  const harness = createMiniDomHarness();
+  globalThis.document = harness.doc;
+  try {
+    const ctx = {
+      extensionSettings: {
+        yantai_echoes: {
+          enabled: true,
+          autoRetryEnabled: false,
+          autoRetryMaxAttempts: 2,
+          autoRetryMinChars: 12,
+        },
+      },
+      saveSettingsDebounced() {},
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.update({ modules: { echoes: true } });
+
+    const dlg = createSettingsDialog({ getContext: () => ctx, store });
+    dlg.open('echoes');
+
+    const titleEl = harness.doc.querySelector('.stm-subview-title');
+    assert.equal(titleEl?.textContent, '重Roll助手设置', '打开 echoes 子页应渲染重Roll助手设置标题');
+
+    // 开启「空回 / 截断自动重 Roll」开关后应展开最大重试次数与尾标输入框
+    const switches = [...harness.doc.querySelectorAll('.stm-switch-input')];
+    const retryToggle = switches[switches.length - 1];
+    retryToggle.checked = true;
+    retryToggle.dispatchEvent({ type: 'change' });
+    assert.equal(ctx.extensionSettings.yantai_echoes.autoRetryEnabled, true);
+
+    const attemptBtn3 = [...harness.doc.querySelectorAll('.stm-bs-pill')].find(
+      b => b.dataset?.echoesKey === 'autoRetryMaxAttempts' && b.dataset?.echoesVal === '3',
+    );
+    assert.ok(attemptBtn3, '开启自动重 Roll 后应显示重试次数 3 次胶囊');
+    attemptBtn3.click();
+    assert.equal(ctx.extensionSettings.yantai_echoes.autoRetryMaxAttempts, 3);
+
+    const markerInput = harness.doc.querySelector('.stm-echoes-marker-input');
+    assert.ok(markerInput, '应渲染必须包含的闭合尾标输入框');
+    markerInput.value = '</content>';
+    markerInput.dispatchEvent({ type: 'change' });
+    assert.equal(ctx.extensionSettings.yantai_echoes.autoRetryMustContain, '</content>');
+
+    dlg.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+  }
 });

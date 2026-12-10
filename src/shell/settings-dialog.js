@@ -16,28 +16,28 @@ import {
   isMoonNoteThemeName,
   listSavedMoonNoteThemes,
   removeSavedMoonNoteThemes,
-} from '../core/companion-kit.js?v=0.9.86';
-import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.86';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.86';
+} from '../core/companion-kit.js?v=0.9.87';
+import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.87';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.87';
 import {
   DEFAULT_RP_TOPBAR_RIGHT_ICONS,
   NATIVE_TOPBAR_DRAWER_ITEMS,
   RP_TOPBAR_ICON_ITEMS,
   parseHexColorInput,
-} from '../core/schema.js?v=0.9.86';
+} from '../core/schema.js?v=0.9.87';
 import {
   batchCheckExtensionUpdates,
   batchDeleteExtensions,
   batchSetExtensionsEnabled,
   batchUpdateExtensions,
   discoverThirdPartyExtensions,
-} from '../core/extension-batch-manager.js?v=0.9.86';
-import { createVersionManager } from '../core/version-manager.js?v=0.9.86';
-import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.86';
-import { discoverOptionsMenuEntries } from './atmosphere.js?v=0.9.86';
-import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.86';
-import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.86';
-import { discoverExternalTopbarDrawers } from './topbar.js?v=0.9.86';
+} from '../core/extension-batch-manager.js?v=0.9.87';
+import { createVersionManager } from '../core/version-manager.js?v=0.9.87';
+import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.87';
+import { discoverOptionsMenuEntries } from './atmosphere.js?v=0.9.87';
+import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.87';
+import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.87';
+import { discoverExternalTopbarDrawers } from './topbar.js?v=0.9.87';
 
 const TABS = Object.freeze([
   { id: 'modules', icon: 'spark', label: '扩展功能' },
@@ -118,6 +118,36 @@ const BOOKSHELF_TOOL_STYLE_OPTS = Object.freeze([
   { value: 'pill', label: '半透圆底' },
   { value: 'bare', label: '极简无底' },
   { value: 'mini', label: '小巧无底' },
+]);
+
+const ECHOES_SETTINGS_DEFAULTS = Object.freeze({
+  enabled: true,
+  enableHistoricalSwipes: true,
+  directRerollOnRightArrow: false,
+  skipHiddenOnNativeSwipe: true,
+  rescueOnRegenerate: true,
+  autoRetryEnabled: false,
+  autoRetryOnEmpty: true,
+  autoRetryMinChars: 12,
+  autoRetryOnTruncated: true,
+  autoRetryMustContain: '',
+  autoRetryMaxAttempts: 2,
+  autoRetryHideFailed: true,
+  autoRetryDelayMs: 1200,
+});
+
+const ECHOES_RETRY_ATTEMPT_OPTS = Object.freeze([
+  { value: 1, label: '1 次' },
+  { value: 2, label: '2 次' },
+  { value: 3, label: '3 次' },
+  { value: 5, label: '5 次' },
+]);
+
+const ECHOES_MIN_CHAR_OPTS = Object.freeze([
+  { value: 0, label: '仅纯空回' },
+  { value: 12, label: '12 字' },
+  { value: 30, label: '30 字' },
+  { value: 80, label: '80 字' },
 ]);
 
 const CORE_TAKEOVER_ROWS = Object.freeze([
@@ -1964,6 +1994,266 @@ export function createSettingsDialog({
     );
   }
 
+  function readEchoesSettings() {
+    const handle = moduleBridge?.getRegisteredHandle?.('yantai-echoes');
+    let raw = null;
+    if (handle && typeof handle.getSettings === 'function') {
+      try {
+        raw = handle.getSettings();
+      } catch {
+        raw = null;
+      }
+    }
+    if (!raw) {
+      const ctx = getContext?.();
+      raw = ctx?.extensionSettings?.yantai_echoes || {};
+    }
+    const src = raw && typeof raw === 'object' ? raw : {};
+    const pickBool = (val, fb) => (typeof val === 'boolean' ? val : fb);
+    const pickInt = (val, allowed, fb) => {
+      const n = Math.round(Number(val));
+      return allowed.includes(n) ? n : fb;
+    };
+    return {
+      enabled: pickBool(src.enabled, ECHOES_SETTINGS_DEFAULTS.enabled),
+      enableHistoricalSwipes: pickBool(src.enableHistoricalSwipes, ECHOES_SETTINGS_DEFAULTS.enableHistoricalSwipes),
+      directRerollOnRightArrow: pickBool(src.directRerollOnRightArrow, ECHOES_SETTINGS_DEFAULTS.directRerollOnRightArrow),
+      skipHiddenOnNativeSwipe: pickBool(src.skipHiddenOnNativeSwipe, ECHOES_SETTINGS_DEFAULTS.skipHiddenOnNativeSwipe),
+      rescueOnRegenerate: pickBool(src.rescueOnRegenerate, ECHOES_SETTINGS_DEFAULTS.rescueOnRegenerate),
+      autoRetryEnabled: pickBool(src.autoRetryEnabled, ECHOES_SETTINGS_DEFAULTS.autoRetryEnabled),
+      autoRetryOnEmpty: pickBool(src.autoRetryOnEmpty, ECHOES_SETTINGS_DEFAULTS.autoRetryOnEmpty),
+      autoRetryMinChars: pickInt(src.autoRetryMinChars, [0, 12, 30, 80], ECHOES_SETTINGS_DEFAULTS.autoRetryMinChars),
+      autoRetryOnTruncated: pickBool(src.autoRetryOnTruncated, ECHOES_SETTINGS_DEFAULTS.autoRetryOnTruncated),
+      autoRetryMustContain: String(src.autoRetryMustContain ?? '').trim().slice(0, 240),
+      autoRetryMaxAttempts: pickInt(src.autoRetryMaxAttempts, [1, 2, 3, 5], ECHOES_SETTINGS_DEFAULTS.autoRetryMaxAttempts),
+      autoRetryHideFailed: pickBool(src.autoRetryHideFailed, ECHOES_SETTINGS_DEFAULTS.autoRetryHideFailed),
+      autoRetryDelayMs: Number.isFinite(Number(src.autoRetryDelayMs))
+        ? Number(src.autoRetryDelayMs)
+        : ECHOES_SETTINGS_DEFAULTS.autoRetryDelayMs,
+    };
+  }
+
+  function writeEchoesSettings(patch, { rerender = true } = {}) {
+    const handle = moduleBridge?.getRegisteredHandle?.('yantai-echoes');
+    const prev = readEchoesSettings();
+    const nextPatch =
+      patch === null
+        ? { ...ECHOES_SETTINGS_DEFAULTS, enabled: prev.enabled }
+        : { ...patch };
+
+    if (handle && typeof handle.updateSettings === 'function') {
+      try {
+        handle.updateSettings(nextPatch);
+        if (rerender) render();
+        return;
+      } catch {
+        // fallback to direct extensionSettings write
+      }
+    }
+    const ctx = getContext?.();
+    if (ctx?.extensionSettings && typeof ctx.extensionSettings === 'object') {
+      if (
+        !ctx.extensionSettings.yantai_echoes ||
+        typeof ctx.extensionSettings.yantai_echoes !== 'object'
+      ) {
+        ctx.extensionSettings.yantai_echoes = {};
+      }
+      ctx.extensionSettings.yantai_echoes = {
+        ...prev,
+        ...nextPatch,
+      };
+      ctx.saveSettingsDebounced?.();
+      globalThis.dispatchEvent?.(new CustomEvent('yantai:echoes:settings-updated'));
+    }
+    if (rerender) render();
+  }
+
+  function renderEchoesSubView(container) {
+    const doc = globalThis.document;
+    const cfg = readEchoesSettings();
+    const compareKeys = [
+      'enableHistoricalSwipes',
+      'directRerollOnRightArrow',
+      'skipHiddenOnNativeSwipe',
+      'rescueOnRegenerate',
+      'autoRetryEnabled',
+      'autoRetryOnEmpty',
+      'autoRetryMinChars',
+      'autoRetryOnTruncated',
+      'autoRetryMustContain',
+      'autoRetryMaxAttempts',
+      'autoRetryHideFailed',
+    ];
+    const isCustomized = compareKeys.some(k => cfg[k] !== ECHOES_SETTINGS_DEFAULTS[k]);
+
+    const navRow = el('div', 'stm-subview-bar');
+    const backBtn = el('button', 'stm-subview-back-btn');
+    backBtn.type = 'button';
+    backBtn.append(createIconNode(doc, 'back', 'stm-row-icon'), el('span', '', '返回扩展功能'));
+    backBtn.addEventListener('click', () => {
+      activeSubView = '';
+      expandedHelpKey = '';
+      render();
+    });
+    navRow.append(backBtn, el('strong', 'stm-subview-title', '重Roll助手设置'));
+    if (isCustomized) {
+      const resetBtn = el('button', 'stm-text-btn stm-bs-reset-btn', '恢复默认');
+      resetBtn.type = 'button';
+      resetBtn.addEventListener('click', () => {
+        writeEchoesSettings(null);
+      });
+      navRow.append(resetBtn);
+    }
+    container.append(navRow);
+
+    const makeOptionRow = ({ title, keyName, options, currentVal }) => {
+      const card = el('div', 'stm-switch-card is-compact stm-bs-opt-card');
+      const row = el('div', 'stm-bs-opt-row');
+      row.append(el('span', 'stm-bs-opt-title', title));
+      const pills = el('div', 'stm-bs-pills');
+      pills.setAttribute('role', 'radiogroup');
+      pills.setAttribute('aria-label', title);
+      for (const opt of options) {
+        const selected = currentVal === opt.value;
+        const btn = el('button', `stm-bs-pill${selected ? ' is-active' : ''}`, opt.label);
+        btn.type = 'button';
+        btn.dataset.echoesKey = keyName;
+        btn.dataset.echoesVal = String(opt.value);
+        btn.setAttribute('role', 'radio');
+        btn.setAttribute('aria-checked', String(selected));
+        btn.addEventListener('click', () => {
+          if (currentVal === opt.value) return;
+          writeEchoesSettings({ [keyName]: opt.value });
+        });
+        pills.append(btn);
+      }
+      row.append(pills);
+      card.append(row);
+      return card;
+    };
+
+    container.append(el('div', 'stm-settings-subhead', '回看与翻页行为'));
+    const browseGroup = el('div', 'stm-settings-group');
+    browseGroup.append(
+      makeSwitchRow({
+        helpKey: 'echoes_hist_swipes',
+        icon: 'branch',
+        title: '历史楼层保留右下角页码切换',
+        desc: '在过往 AI 楼层右下角保留原生样式的 < 2/3 >，点击即可原地回看历史重 roll、收藏备注或开启新分支，不影响当前主线进度。',
+        checked: cfg.enableHistoricalSwipes,
+        onChange: val => writeEchoesSettings({ enableHistoricalSwipes: val }),
+      }),
+      makeSwitchRow({
+        helpKey: 'echoes_direct_reroll',
+        icon: 'refresh',
+        title: '历史末页点右箭头 > 直接重 roll',
+        desc: '默认关闭（先展开工具栏防误触）；开启后在历史楼层最后一页点 > 直接生成一条新可能。',
+        checked: cfg.directRerollOnRightArrow,
+        onChange: val => writeEchoesSettings({ directRerollOnRightArrow: val }),
+      }),
+      makeSwitchRow({
+        helpKey: 'echoes_skip_hidden',
+        icon: 'eye',
+        title: '翻页自动跳过已隐藏条目',
+        desc: '左右箭头自动跳过标为「已隐藏」的废条；若右侧全是隐藏条，点 > 会直接新 roll 下一条，不会原地死循环弹回；点工具栏「已隐藏」按钮随时可恢复。',
+        checked: cfg.skipHiddenOnNativeSwipe,
+        onChange: val => writeEchoesSettings({ skipHiddenOnNativeSwipe: val }),
+      }),
+      makeSwitchRow({
+        helpKey: 'echoes_rescue_regen',
+        icon: 'shield',
+        title: '重新生成 (Regenerate) 防误删保护',
+        desc: '点击菜单「重新生成」时自动抢救并保留本楼之前全部重 roll 记录、收藏与备注。',
+        checked: cfg.rescueOnRegenerate,
+        onChange: val => writeEchoesSettings({ rescueOnRegenerate: val }),
+      }),
+    );
+    container.append(browseGroup);
+
+    container.append(el('div', 'stm-settings-subhead', '空回 / 截断自动重 Roll'));
+    const retryGroup = el('div', 'stm-settings-group');
+    retryGroup.append(
+      makeSwitchRow({
+        helpKey: 'echoes_auto_retry',
+        icon: 'sparkle',
+        title: '空回 / 截断自动重 Roll',
+        desc: '默认关闭。开启后仅对最新一条 AI 回复生效；用户手动点停止绝不触发，倒计时横条可随时点取消，并受下方最大重试次数封顶保护防耗额度。',
+        checked: cfg.autoRetryEnabled,
+        onChange: val => writeEchoesSettings({ autoRetryEnabled: val }),
+      }),
+    );
+
+    if (cfg.autoRetryEnabled) {
+      retryGroup.append(
+        makeOptionRow({
+          title: '单楼最多连续重试',
+          keyName: 'autoRetryMaxAttempts',
+          options: ECHOES_RETRY_ATTEMPT_OPTS,
+          currentVal: cfg.autoRetryMaxAttempts,
+        }),
+        makeSwitchRow({
+          helpKey: 'echoes_retry_empty',
+          icon: 'book',
+          title: '检测空回与过短正文',
+          desc: '剥离思考块后若无正文，或正文有效字数低于下方阈值时自动重 Roll。',
+          checked: cfg.autoRetryOnEmpty,
+          onChange: val => writeEchoesSettings({ autoRetryOnEmpty: val }),
+        }),
+      );
+
+      if (cfg.autoRetryOnEmpty) {
+        retryGroup.append(
+          makeOptionRow({
+            title: '最少正文字数阈值',
+            keyName: 'autoRetryMinChars',
+            options: ECHOES_MIN_CHAR_OPTS,
+            currentVal: cfg.autoRetryMinChars,
+          }),
+        );
+      }
+
+      retryGroup.append(
+        makeSwitchRow({
+          helpKey: 'echoes_retry_trunc',
+          icon: 'layers',
+          title: '检测疑似截断',
+          desc: '自动识别未闭合思考块 / 代码块 / 折叠块，以及长正文末尾停在半截无标点词句。',
+          checked: cfg.autoRetryOnTruncated,
+          onChange: val => writeEchoesSettings({ autoRetryOnTruncated: val }),
+        }),
+        makeSwitchRow({
+          helpKey: 'echoes_retry_hide',
+          icon: 'fold',
+          title: '自动隐藏废条',
+          desc: '自动重 Roll 前顺手将空回/截断条目移入「已隐藏」，翻页更清爽且随时可在列表里找回。',
+          checked: cfg.autoRetryHideFailed,
+          onChange: val => writeEchoesSettings({ autoRetryHideFailed: val }),
+        }),
+      );
+
+      const markerCard = el('div', 'stm-switch-card is-compact stm-bs-opt-card');
+      const markerHead = el('div', 'stm-bs-opt-title', '必须包含的闭合尾标（选填）');
+      const markerInput = el('input', 'stm-api-input stm-compact-input stm-echoes-marker-input');
+      markerInput.type = 'text';
+      markerInput.value = cfg.autoRetryMustContain;
+      markerInput.placeholder = '例如：</content> 或 【状态栏】（逗号分隔，留空不限）';
+      markerInput.addEventListener('change', () => {
+        writeEchoesSettings({ autoRetryMustContain: markerInput.value.trim() }, { rerender: false });
+      });
+      markerCard.append(markerHead, markerInput);
+      retryGroup.append(markerCard);
+    }
+
+    container.append(retryGroup);
+    container.append(
+      el(
+        'p',
+        'stm-ver-foot-hint',
+        '全部重Roll助手设置均实时生效并与其独立设置页 100% 同步；自动重 Roll 仅在最新 AI 回复且未手动中止时触发。',
+      ),
+    );
+  }
+
   function renderModulesTab(container, current) {
     const doc = globalThis.document;
     const suiteBusy = Boolean(suiteCoordinator?.isBusy?.());
@@ -2189,7 +2479,13 @@ export function createSettingsDialog({
         helpKey: 'mod_echoes',
         icon: 'branch',
         title: '重Roll回看加强',
-        desc: '默认关闭保持楼层极简；开启后可在消息楼层底部随时回看历史重Roll、加星收藏或分叉新对话支线。',
+        desc: '默认关闭保持楼层极简；开启后可在消息楼层底部随时回看历史重Roll、收藏备注、分叉支线，点「设置」可配置空回/截断自动重 Roll 等规则。',
+        actionLabel: current.modules.echoes ? '设置' : '',
+        onAction: () => {
+          activeSubView = 'echoes';
+          expandedHelpKey = '';
+          render();
+        },
         badgeText: resolveCompanionBadge('echoes', current, suiteBusy),
         checked: Boolean(current.modules.echoes),
         onChange: val => {
@@ -3633,6 +3929,8 @@ export function createSettingsDialog({
       renderTidySubView(targetContainer, current);
     } else if (activeSubView === 'bookshelf') {
       renderBookshelfSubView(targetContainer, current);
+    } else if (activeSubView === 'echoes') {
+      renderEchoesSubView(targetContainer, current);
     } else if (activeSubView === 'version') {
       renderVersionSubView(targetContainer);
     } else if (activeSubView === 'extensions') {
@@ -3662,6 +3960,9 @@ export function createSettingsDialog({
     } else if (tabId === 'bookshelf') {
       activeTab = 'modules';
       activeSubView = 'bookshelf';
+    } else if (tabId === 'echoes') {
+      activeTab = 'modules';
+      activeSubView = 'echoes';
     } else if (tabId === 'version') {
       activeTab = 'native';
       activeSubView = 'version';
