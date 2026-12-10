@@ -6,14 +6,15 @@
  * 3. 「副 API 通道」独立卡片清晰呈现，选定站子后支持直接下拉搜索该站子模型列表（收藏置顶）或后台静默拉取模型，告别纯手填。
  */
 
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.100';
-import { normalizeApiStation, sanitizeEndpointUrl } from '../core/schema.js?v=0.9.100';
+import { computeDockContentBounds } from '../core/env.js?v=0.9.101';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.101';
+import { normalizeApiStation, sanitizeEndpointUrl } from '../core/schema.js?v=0.9.101';
 import {
   closeAllNativeDrawers,
   isExternalFloatingOverlayTarget,
   openNativeDrawer,
   toastMessage,
-} from '../shell/host-actions.js?v=0.9.100';
+} from '../shell/host-actions.js?v=0.9.101';
 import {
   API_SOURCES,
   MORE_SOURCE_IDS,
@@ -42,7 +43,7 @@ import {
   testStationChatReply,
   toggleFavoriteModel,
   writeStationSecret,
-} from './api-backend.js?v=0.9.100';
+} from './api-backend.js?v=0.9.101';
 
 export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOpen }) {
   let dockEl = null;
@@ -186,11 +187,10 @@ export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOp
       return;
     }
 
-    const sheld = doc.getElementById('sheld');
-    const rect = sheld?.getBoundingClientRect?.();
-    if (rect && rect.width > 0) {
-      dockEl.style.setProperty('--stm-dock-left', `${Math.round(rect.left)}px`);
-      dockEl.style.setProperty('--stm-dock-width', `${Math.round(rect.width)}px`);
+    const bounds = computeDockContentBounds(win, doc);
+    if (bounds && bounds.width > 0) {
+      dockEl.style.setProperty('--stm-dock-left', `${bounds.left}px`);
+      dockEl.style.setProperty('--stm-dock-width', `${bounds.width}px`);
     }
   }
 

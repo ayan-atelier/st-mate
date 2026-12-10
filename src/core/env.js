@@ -777,3 +777,130 @@ export function createTauriOverlayBackGuard({
     },
   };
 }
+
+const DOCK_SIDEBAR_SKIP_IDS = new Set([
+  'sheld',
+  'chat',
+  'form_sheld',
+  'bg1',
+  'bg_custom',
+  'top-bar',
+  'top-settings-holder',
+  'movingDivs',
+]);
+
+/**
+ * 计算桌面端伴侣顶栏下拉抽屉（Aa / API / 预设 / 角色与世界书）的实际可用水平区域：
+ * - 普通主题下与 `#sheld` 100% 保持原样对齐；
+ * - 遇到 Claude Web / ChatGPT 等「`#sheld` 铺满整窗 + 左侧/右侧常驻固定侧栏」美化主题时，
+ *   自动扣减 `#sheld` 侧栏预留内边距、`#chat` 内缩边与可见高侧栏占位，彻底避免侧栏遮挡抽屉面板。
+ */
+export function computeDockContentBounds(win = globalThis, doc = globalThis.document) {
+  if (!doc) return null;
+  const vw = Number(win?.innerWidth || 0);
+  const vh = Number(win?.innerHeight || 0);
+  if (vw > 0 && vw <= 1000) return null;
+
+  const sheld = doc.getElementById?.('sheld');
+  const sheldRect = sheld?.getBoundingClientRect?.();
+  if (!sheldRect || sheldRect.width <= 0) return null;
+
+  const rawLeft = Number(sheldRect.left) || 0;
+  const rawRight = rawLeft + Number(sheldRect.width);
+  let left = rawLeft;
+  let right = rawRight;
+
+  const getCs = node => {
+    try {
+      return typeof win?.getComputedStyle === 'function' ? win.getComputedStyle(node) : null;
+    } catch {
+      return null;
+    }
+  };
+
+  // 1) 若主题通过 #sheld 的大额 padding-left / padding-right 给固定侧栏留位，优先扣减
+  const sheldCs = getCs(sheld);
+  if (sheldCs) {
+    const padL = Number.parseFloat(sheldCs.paddingLeft) || 0;
+    const padR = Number.parseFloat(sheldCs.paddingRight) || 0;
+    if (padL >= 48 && right - (rawLeft + padL) >= 340) {
+      left = Math.max(left, rawLeft + padL);
+    }
+    if (padR >= 48 && rawRight - padR - left >= 340) {
+      right = Math.min(right, rawRight - padR);
+    }
+  }
+
+  // 2) 若 #sheld 满宽而 #chat 被推到侧栏右侧/左侧，按 #chat 的可用内缩边对齐
+  const chatEl = doc.getElementById?.('chat');
+  const chatRect = chatEl?.getBoundingClientRect?.();
+  if (chatRect && chatRect.width >= 300) {
+    const cLeft = Number(chatRect.left) || 0;
+    const cRight = cLeft + Number(chatRect.width);
+    if (cLeft > left + 40 && right - cLeft >= 340) {
+      left = cLeft;
+    }
+    if (cRight < right - 40 && cRight - left >= 340) {
+      right = cRight;
+    }
+  }
+
+  // 3) 检测贴靠左/右视口边缘的独立高侧栏浮层（如 Claude Web 固定左侧栏），确保抽屉贴在侧栏外侧不被遮挡
+  if (vw > 1000 && vh > 0 && doc.body?.children) {
+    const candidateSet = new Set(Array.from(doc.body.children));
+    if (sheld?.children) {
+      for (const ch of Array.from(sheld.children)) candidateSet.add(ch);
+    }
+    if (typeof doc.querySelectorAll === 'function') {
+      try {
+        for (const extra of doc.querySelectorAll(
+          'aside, nav, #hp-side, [id*="sidebar"], [class*="sidebar"]',
+        )) {
+          candidateSet.add(extra);
+          if (candidateSet.size >= 40) break;
+        }
+      } catch {
+        // mock DOM 忽略复合选择器
+      }
+    }
+    for (const node of candidateSet) {
+      if (!node || typeof node.getBoundingClientRect !== 'function') continue;
+      const id = String(node.id || '');
+      const cls = String(node.className || '');
+      if (
+        DOCK_SIDEBAR_SKIP_IDS.has(id) ||
+        id.startsWith('stm-') ||
+        id.startsWith('jd-') ||
+        /(?:^|\s)(?:stm-|jd-|yt-)/.test(cls)
+      ) {
+        continue;
+      }
+      if (node.hidden || node.hasAttribute?.('hidden')) continue;
+      const cs = getCs(node);
+      if (cs) {
+        if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+        if (cs.opacity !== '' && cs.opacity !== undefined && Number(cs.opacity) <= 0.05) continue;
+        if (String(cs.pointerEvents || '').toLowerCase() === 'none') continue;
+        const pos = String(cs.position || '').toLowerCase();
+        if (pos !== 'fixed' && pos !== 'sticky' && pos !== 'absolute') continue;
+      }
+      const r = node.getBoundingClientRect();
+      if (!r || r.width < 120 || r.width > vw * 0.45 || r.height < vh * 0.55) continue;
+      const rLeft = Number(r.left) || 0;
+      const rRight = rLeft + Number(r.width);
+      // 左侧常驻侧栏
+      if (rLeft <= 12 && rRight > left && right - (rRight + 8) >= 340) {
+        left = Math.max(left, rRight + 8);
+      } else if (rRight >= vw - 12 && rLeft < right && rLeft - 8 - left >= 340) {
+        // 右侧常驻侧栏
+        right = Math.min(right, rLeft - 8);
+      }
+    }
+  }
+
+  const finalWidth = Math.round(right - left);
+  if (finalWidth < 280) {
+    return { left: Math.round(rawLeft), width: Math.round(sheldRect.width) };
+  }
+  return { left: Math.round(left), width: finalWidth };
+}

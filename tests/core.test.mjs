@@ -26122,8 +26122,7 @@ test('v0.9.97: 配套组件双头卡(角色卡库|存档管理) + 存档管理�
     musicEngine.bindTrackToActiveEntity('');
     assert.equal(store.get().musicStudio.charBindings['char:shen.png'], undefined, '解绑后应清除该角色 BGM 绑定');
 
-    // 切到「我的歌单」添加音频直链曲目并删除
-    mfPanel.findAll(n => n.classList.contains('stm-mf-tab-btn'))[1].click();
+    // 「我的歌单」已在首位，直接点「+ 音频直链」添加直链曲目
     mfPanel.querySelector('.stm-mf-url-toggle-btn').click();
     const uName = mfPanel.querySelector('.stm-mf-url-name');
     const uLink = mfPanel.querySelector('.stm-mf-url-link');
@@ -26348,4 +26347,66 @@ test('v0.9.100: 移除内置旧版砚台预设文件与原生面板快捷按钮�
   } finally {
     globalThis.document = prevDoc;
   }
+});
+
+test('v0.9.101: 伴侣抽屉自动避让 Claude Web 等固定左侧栏 + 背景音乐「我的歌单」置顶且去除 0KB 歧义标签 + 顶栏短名紧凑贴合预设', async () => {
+  const { computeDockContentBounds } = await import('../src/core/env.js');
+  const { createSettingsStore } = await import('../src/core/schema.js');
+  const { createMusicEngine } = await import('../src/core/music-engine.js');
+  const { createMusicFloat } = await import('../src/shell/music-float.js');
+  const fsMod = await import('node:fs');
+  const pathMod = await import('node:path');
+
+  // 1) 模拟 Claude Web：#sheld 占满 1440px 视口，左侧常驻 260px 固定侧栏
+  const harness = createMiniDomHarness();
+  const sheld = harness.doc.createElement('div');
+  sheld.id = 'sheld';
+  sheld.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1440, height: 900 });
+  const sidebar = harness.doc.createElement('aside');
+  sidebar.id = 'claude-sidebar';
+  sidebar.className = 'claude-sidebar';
+  sidebar.getBoundingClientRect = () => ({ left: 0, top: 0, width: 260, height: 900 });
+  harness.doc.body.append(sheld, sidebar);
+
+  const mockWin = {
+    innerWidth: 1440,
+    innerHeight: 900,
+    getComputedStyle(node) {
+      if (node === sidebar) {
+        return { display: 'flex', visibility: 'visible', opacity: '1', position: 'fixed', pointerEvents: 'auto' };
+      }
+      return { display: 'block', visibility: 'visible', opacity: '1', position: 'relative', paddingLeft: '0px', paddingRight: '0px' };
+    },
+  };
+  const bounds = computeDockContentBounds(mockWin, harness.doc);
+  assert.deepEqual(bounds, { left: 268, width: 1172 }, '桌面端抽屉应自动让出 260px 固定左侧栏 + 8px 呼吸间距');
+
+  // 2) 背景音乐浮窗默认首栏为「我的歌单」，次栏「内置白噪音」不再显示易误会的 0KB 标签
+  const prevDoc = globalThis.document;
+  globalThis.document = harness.doc;
+  try {
+    const ctx = { extensionSettings: {}, saveSettingsDebounced() {} };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.update({ modules: { musicPlayer: true } });
+    const eng = createMusicEngine({ root: { document: harness.doc }, store, getContext: () => ctx });
+    const mf = createMusicFloat({ root: { document: harness.doc, innerWidth: 390, innerHeight: 780 }, store, musicEngine: eng });
+    mf.open();
+    const panel = harness.doc.getElementById('stm-music-float');
+    const tabBtns = panel.findAll(n => n.classList.contains('stm-mf-tab-btn'));
+    assert.ok(tabBtns[0].textContent.startsWith('我的歌单'), '我的歌单应排在第一页签');
+    assert.equal(tabBtns[0].classList.contains('is-active'), true, '默认打开即落焦我的歌单');
+    assert.equal(tabBtns[1].textContent, '内置白噪音');
+    tabBtns[1].click();
+    const textAll = panel.findAll(() => true).map(n => n.textContent || '').join(' ');
+    assert.equal(textAll.includes('0KB'), false, '内置白噪音列表不再展示易引起误会的 0KB 标签');
+    mf.destroy();
+    eng.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+  }
+
+  // 3) style.css 顶栏角色身份卡不再强设 82px/88px min-width，短名自然紧贴预设
+  const css = fsMod.readFileSync(pathMod.resolve('integrated-suite/st-mate/style.css'), 'utf8');
+  assert.equal(css.includes('min-width: min(82px, 58%)'), false);
+  assert.equal(css.includes('min-width: min(88px, 56%)'), false);
 });

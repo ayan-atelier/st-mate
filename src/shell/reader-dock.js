@@ -7,9 +7,9 @@
  * 4. 其它：字体切换 · 隐去头像 · 无框书页 · 右滑重Roll开关（直连酒馆底层 power_user.gestures）
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.100';
-import { svgMarkup } from '../core/icons.js?v=0.9.100';
-import { clearLocalFontFile, saveLocalFontFile } from '../core/local-font-store.js?v=0.9.100';
+import { computeDockContentBounds, hasActiveChatSelection } from '../core/env.js?v=0.9.101';
+import { svgMarkup } from '../core/icons.js?v=0.9.101';
+import { clearLocalFontFile, saveLocalFontFile } from '../core/local-font-store.js?v=0.9.101';
 import {
   LOCAL_FONT_SENTINEL,
   SYSTEM_FONT_PREFIX,
@@ -18,8 +18,8 @@ import {
   parseHexColorInput,
   sanitizeAssetUrl,
   sanitizeHexColor,
-} from '../core/schema.js?v=0.9.100';
-import { warmBuiltinFontPreconnect } from './atmosphere.js?v=0.9.100';
+} from '../core/schema.js?v=0.9.101';
+import { warmBuiltinFontPreconnect } from './atmosphere.js?v=0.9.101';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,
@@ -28,8 +28,8 @@ import {
   setSwipeGesturesEnabled,
   toastMessage,
   uploadBackgroundAsset,
-} from './host-actions.js?v=0.9.100';
-import { openImageCropDialog } from './image-cropper.js?v=0.9.100';
+} from './host-actions.js?v=0.9.101';
+import { openImageCropDialog } from './image-cropper.js?v=0.9.101';
 import {
   bindCurrentAppearanceToEntity,
   collectOtherThemesUsingCompanion,
@@ -58,8 +58,8 @@ import {
   toggleThemeCompanionScript,
   toggleThemeInGroup,
   unbindAppearanceForEntity,
-} from '../modules/theme-binding.js?v=0.9.100';
-import { readSmartGroupsThemeGroups } from '../modules/preset-backend.js?v=0.9.100';
+} from '../modules/theme-binding.js?v=0.9.101';
+import { readSmartGroupsThemeGroups } from '../modules/preset-backend.js?v=0.9.101';
 
 const FONT_OPTIONS = Object.freeze([
   { id: 'default', shortLabel: '默认', label: '跟随原美化' },
@@ -447,11 +447,10 @@ export function createReaderDock({
       return;
     }
 
-    const sheld = doc.getElementById('sheld');
-    const rect = sheld?.getBoundingClientRect?.();
-    if (rect && rect.width > 0) {
-      dockEl.style.setProperty('--stm-dock-left', `${Math.round(rect.left)}px`);
-      dockEl.style.setProperty('--stm-dock-width', `${Math.round(rect.width)}px`);
+    const bounds = computeDockContentBounds(win, doc);
+    if (bounds && bounds.width > 0) {
+      dockEl.style.setProperty('--stm-dock-left', `${bounds.left}px`);
+      dockEl.style.setProperty('--stm-dock-width', `${bounds.width}px`);
     }
   }
 

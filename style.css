@@ -938,7 +938,7 @@ body.stm-shell-active.jd-bookshelf-home-active #chat.jd-bookshelf-home:has(> .hp
   align-items: center;
   gap: 6px;
   flex: 0 1 auto;
-  min-width: min(88px, 56%);
+  min-width: 0;
   max-width: calc(100% - 92px);
   height: 34px;
   min-height: 34px;
@@ -1001,7 +1001,7 @@ body.stm-shell-active.jd-bookshelf-home-active #chat.jd-bookshelf-home:has(> .hp
   display: inline-flex;
   align-items: baseline;
   gap: 2px;
-  flex: 0 3 auto;
+  flex: 0 100 auto;
   min-width: 38px;
   max-width: 112px;
   height: 26px;
@@ -1078,14 +1078,14 @@ body.stm-shell-active.jd-bookshelf-home-active #chat.jd-bookshelf-home:has(> .hp
 
   .stm-topbar-identity {
     gap: 5px;
-    min-width: min(82px, 58%);
+    min-width: 0;
     max-width: calc(100% - 76px);
     padding-inline: 2px 4px;
   }
 
   .stm-topbar-preset {
     min-width: 36px;
-    max-width: 76px;
+    max-width: 104px;
     padding-inline: 4px;
     font-size: 11px;
   }

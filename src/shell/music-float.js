@@ -8,9 +8,9 @@
  * 4. 全部 1.5px 单色细线图标（零彩色 Emoji），100% 跟随伴侣/酒馆 SmartTheme 配色。
  */
 
-import { createIconNode } from '../core/icons.js?v=0.9.100';
-import { createMusicTrackId, saveLocalAudioBlob } from '../core/music-engine.js?v=0.9.100';
-import { toastMessage } from './host-actions.js?v=0.9.100';
+import { createIconNode } from '../core/icons.js?v=0.9.101';
+import { createMusicTrackId, saveLocalAudioBlob } from '../core/music-engine.js?v=0.9.101';
+import { toastMessage } from './host-actions.js?v=0.9.101';
 
 const STORE_POS_KEY = 'stm_music_pos_v1';
 
@@ -64,7 +64,7 @@ export function createMusicFloat({
   let bodyEl = null;
 
   let opened = false;
-  let activeListTab = 'ambient'; // 'ambient' | 'tracks'
+  let activeListTab = 'tracks'; // 'tracks' | 'ambient'（常用个人歌单放首位）
   let addUrlOpen = false;
   let urlNameDraft = '';
   let urlLinkDraft = '';
@@ -390,11 +390,11 @@ export function createMusicFloat({
       bodyEl.append(bindBar);
     }
 
-    // 3. 双栏歌单切换：白噪音 ｜ 我的歌单
+    // 3. 双栏歌单切换：我的歌单（首位） ｜ 内置白噪音
     const tabRow = el('div', 'stm-mf-tabs');
     for (const tb of [
-      { id: 'ambient', label: '内置白噪音' },
       { id: 'tracks', label: `我的歌单 (${st.userTracks.length})` },
+      { id: 'ambient', label: '内置白噪音' },
     ]) {
       const b = el('button', `stm-mf-tab-btn${activeListTab === tb.id ? ' is-active' : ''}`, tb.label);
       b.type = 'button';
@@ -420,10 +420,10 @@ export function createMusicFloat({
           el('strong', 'stm-mf-track-title', item.name),
           el('span', 'stm-mf-track-sub', item.sub),
         );
-        row.append(
-          copy,
-          el('span', 'stm-mf-track-tag', isCur && st.playing ? '播放中' : '0KB'),
-        );
+        row.append(copy);
+        if (isCur && st.playing) {
+          row.append(el('span', 'stm-mf-track-tag', '播放中'));
+        }
         row.addEventListener('click', () => {
           if (isCur && st.playing) {
             musicEngine.pause();
