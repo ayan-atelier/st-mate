@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "0.9.87",
+  "latest": "0.9.88",
   "releases": [
     {
-      "version": "0.9.87",
+      "version": "0.9.88",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "恢复首页书架卡片右上角「置顶」按钮的克制纯白配色样式（移除金色高亮，保持与收藏、多封面角标一致的素雅观感）。"
+    },
+    {
+      "version": "0.9.87",
+      "branch": "release-0.9.87",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "伴侣设置中心「扩展功能 → 重Roll回看加强」新增专属「设置」子页（与《砚台 · 重Roll助手 v1.1.0》独立设置页实时互通）：一站式调节历史楼层页码、翻页跳过隐藏项、重新生成防误删，以及全新的「空回 / 截断自动重 Roll」总开关、单楼重试上限、最少正文字数阈值、截断检测、自动隐藏废条与可选闭合尾标。"

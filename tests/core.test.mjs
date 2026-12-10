@@ -23729,7 +23729,7 @@ test('v0.9.80: TT 聊天 DOM 虚拟化让位 + 全局世界书快捷 × 关闭 +
     globalThis.window = { document: doc, innerWidth: 400, innerHeight: 800 };
 
     try {
-      const { primeHostWorldInfoModule } = await import('../src/modules/char-world-backend.js?v=0.9.87');
+      const { primeHostWorldInfoModule } = await import('../src/modules/char-world-backend.js?v=0.9.88');
       const mockWiMod80 = {
         world_names: ['全球通用书', '角色主书A'],
         selected_world_info: ['全球通用书'],

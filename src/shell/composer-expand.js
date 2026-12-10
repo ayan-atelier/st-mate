@@ -12,7 +12,7 @@
  * 4. 失焦收起自带 220ms 缓冲窗，防止展开状态下点击替笔/发图/发送键时因 blur 提前塌缩导致点偏。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.87';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.88';
 
 export const COLLAPSE_GRACE_MS = 220;
 

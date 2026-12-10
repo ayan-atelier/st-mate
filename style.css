@@ -621,18 +621,13 @@ html body.stm-shell-active.jd-bookshelf-home-active:not(.hp-js) #chat#chat#chat#
   display: none !important;
 }
 
-/* 浅色/日间主题兜底：半透圆底态下角标激活保高对比；置顶态使用暖金实心高亮一眼区分；极简无底/小巧无底态保持透明底托不被覆写 */
+/* 浅色/日间主题兜底：半透圆底态下角标激活保纯白高对比；极简无底/小巧无底态保持透明底托不被覆写 */
 body.stm-shell-active .jd-bookshelf:not([data-jd-tool-style="bare"]):not([data-jd-tool-style="mini"]) .jd-card-tools .jd-favorite[aria-pressed="true"],
+body.stm-shell-active .jd-bookshelf:not([data-jd-tool-style="bare"]):not([data-jd-tool-style="mini"]) .jd-card-tools .jd-pin[aria-pressed="true"],
 body.stm-shell-active .jd-bookshelf:not([data-jd-tool-style="bare"]):not([data-jd-tool-style="mini"]) .jd-card-tools .jd-gallery[aria-pressed="true"] {
-  background: rgba(14, 14, 18, 0.68) !important;
+  background: rgba(14, 14, 18, 0.62) !important;
   color: #ffffff !important;
   border: 0 !important;
-}
-
-body.stm-shell-active .jd-bookshelf:not([data-jd-tool-style="bare"]):not([data-jd-tool-style="mini"]) .jd-card-tools .jd-pin[aria-pressed="true"] {
-  background: rgba(34, 24, 8, 0.82) !important;
-  color: #f6c967 !important;
-  border: 1px solid rgba(246, 201, 103, 0.65) !important;
 }
 
 body.stm-shell-active .jd-bookshelf:is([data-jd-tool-style="bare"], [data-jd-tool-style="mini"]) .jd-card-tools .jd-icon-button[aria-pressed="true"] {
@@ -641,19 +636,11 @@ body.stm-shell-active .jd-bookshelf:is([data-jd-tool-style="bare"], [data-jd-too
   border: 0 !important;
 }
 
-body.stm-shell-active .jd-bookshelf:is([data-jd-tool-style="bare"], [data-jd-tool-style="mini"]) .jd-card-tools .jd-pin[aria-pressed="true"] {
-  color: #f6c967 !important;
-}
-
 body.stm-shell-active .jd-bookshelf .jd-card-tools .jd-favorite[aria-pressed="true"] svg path,
+body.stm-shell-active .jd-bookshelf .jd-card-tools .jd-pin[aria-pressed="true"] svg path,
 body.stm-shell-active .jd-bookshelf .jd-card-tools .jd-gallery[aria-pressed="true"] svg path {
   fill: currentColor;
   fill-opacity: 0.42;
-}
-
-body.stm-shell-active .jd-bookshelf .jd-card-tools .jd-pin[aria-pressed="true"] svg path {
-  fill: currentColor;
-  fill-opacity: 0.92;
 }
 
 body.stm-shell-active.jd-bookshelf-home-active #chat.jd-bookshelf-home > .hp-image-banner {
