@@ -11,9 +11,9 @@
  *    - 页面上若有角色卡或外部脚本挂出的小型 position:fixed 野生悬浮球（如大梁邸报卷轴球、柏宝书、千千结、两三事等），按住它直接拖到伴侣圆球上松手即可「吞入收纳」（亦支持在收纳面板内一键吸纳或点选收纳，全局跨角色卡自动记忆，随时可点「放出」还原）。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.91';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.91';
-import { toastMessage } from './host-actions.js?v=0.9.91';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.92';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.92';
+import { toastMessage } from './host-actions.js?v=0.9.92';
 
 export const DEFAULT_STEP_FLOORS = 5;
 export const DOUBLE_TAP_WINDOW_MS = 750;
@@ -1425,7 +1425,7 @@ export function stepChatByFloors(
 
     const targetIdx = Math.max(0, anchorIdx + deltaFloors);
     const targetEl = floors[targetIdx];
-    wakeFloorsAroundIndex(floors, targetIdx, 3);
+    wakeFloorsAroundIndex(floors, targetIdx, 4);
     const freshTop = computeSingleFloorTop(chatEl, targetEl, floors);
     const rawTargetTop =
       targetIdx === 0 && !showMoreEl ? 0 : Math.max(0, Math.round(freshTop - padTop));
@@ -1457,7 +1457,7 @@ export function stepChatByFloors(
   }
 
   const targetEl = floors[targetIdx];
-  wakeFloorsAroundIndex(floors, targetIdx, 3);
+  wakeFloorsAroundIndex(floors, targetIdx, 4);
   const freshScrollH = Math.max(clientH, Number(chatEl.scrollHeight) || scrollH);
   const freshMaxScroll = Math.max(0, freshScrollH - clientH);
   const freshTop = computeSingleFloorTop(chatEl, targetEl, floors);
@@ -3122,7 +3122,7 @@ export function createFloatCapsule({
     stepSettleAbortCleanup = null;
   }
 
-  function scheduleStepFloorSettle(chatEl, targetEl, padTop) {
+  function scheduleStepFloorSettle(chatEl, targetEl, padTop, initialTargetTop) {
     clearStepSettle();
     if (!chatEl || !targetEl) return;
 
@@ -3134,31 +3134,42 @@ export function createFloatCapsule({
     for (const evtName of abortEvents) {
       chatEl.addEventListener?.(evtName, cancelOnUserInteract, { passive: true, once: true });
     }
-    stepSettleAbortCleanup = () => {
-      for (const evtName of abortEvents) {
-        chatEl.removeEventListener?.(evtName, cancelOnUserInteract);
-      }
-    };
 
-    const alignNow = () => {
+    let settled = false;
+    const alignAfterGlide = () => {
+      if (settled) return;
+      settled = true;
+      clearStepSettle();
       if (!targetEl.isConnected || !chatEl.isConnected) return;
       targetEl.classList?.remove?.('stm-mes-hibernate');
       const freshTop = computeSingleFloorTop(chatEl, targetEl);
       const desired = Math.max(0, Math.round(freshTop - padTop));
       const cur = Number(chatEl.scrollTop) || 0;
-      if (Math.abs(cur - desired) > 10) {
+      const layoutShifted = Math.abs(desired - initialTargetTop) > 12;
+      if (layoutShifted || Math.abs(cur - desired) > 18) {
         scrollChatElementTo(chatEl, desired, false);
       }
     };
 
-    // 仅在平滑滚动基本到位后做两段温和复核（休眠楼层唤醒或图片撑开导致高度偏移时自动贴回楼顶）
-    stepSettleTimers.push(
-      setTimeout(alignNow, 180),
-      setTimeout(() => {
-        alignNow();
-        clearStepSettle();
-      }, 420),
-    );
+    const onScrollEnd = () => {
+      alignAfterGlide();
+    };
+    const supportsScrollEnd = 'onscrollend' in (root || globalThis);
+    if (supportsScrollEnd) {
+      chatEl.addEventListener?.('scrollend', onScrollEnd, { passive: true, once: true });
+    }
+
+    stepSettleAbortCleanup = () => {
+      for (const evtName of abortEvents) {
+        chatEl.removeEventListener?.(evtName, cancelOnUserInteract);
+      }
+      if (supportsScrollEnd) {
+        chatEl.removeEventListener?.('scrollend', onScrollEnd);
+      }
+    };
+
+    // 等平滑滚动完整落地后再静默微调一次（绝不在动画中途 180ms 粗暴打断引发卡顿闪跳）
+    stepSettleTimers.push(setTimeout(alignAfterGlide, 520));
   }
 
   function handleStepArrowClick(dir) {
@@ -3197,7 +3208,7 @@ export function createFloatCapsule({
         expectedScrollTop: res.targetTop,
         expiresAt: now + 700,
       };
-      scheduleStepFloorSettle(chatEl, res.targetEl, res.padTop || 8);
+      scheduleStepFloorSettle(chatEl, res.targetEl, res.padTop || 8, res.targetTop);
     } else {
       pendingStepTarget = null;
     }

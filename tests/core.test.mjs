@@ -25372,3 +25372,88 @@ test('v0.9.91: 楼层目录跳过 logic_check/dream_scene/bbs_start 与纯日期
   assert.equal(stepRes.targetTop, 1300, '落点应精准对齐 floor[3] 顶边 (1356 - 56)');
   assert.equal(floors[3].classList.contains('stm-mes-hibernate'), false, '目标休眠楼层应提前唤醒');
 });
+
+test('v0.9.92: 首页打开 Aa 主题管理批量归组触发 refresh 不再自动关窗 + 世界书拖拽落点锚定目标卡防回顶', async () => {
+  const { createSettingsStore } = await import('../src/core/schema.js');
+  const { createThemeGroup } = await import('../src/modules/theme-binding.js');
+  const { createReaderDock } = await import('../src/shell/reader-dock.js');
+  const { readFileSync } = await import('node:fs');
+
+  const prevDoc = globalThis.document;
+  const harness = createMiniDomHarness();
+  globalThis.document = harness.doc;
+  try {
+    const themesSel = harness.doc.createElement('select');
+    themesSel.id = 'themes';
+    for (const tName of ['主题甲', '主题乙', '主题丙']) {
+      const opt = harness.doc.createElement('option');
+      opt.value = tName;
+      opt.textContent = tName;
+      themesSel.append(opt);
+    }
+    themesSel.value = '主题甲';
+    harness.doc.body.append(themesSel);
+
+    // 模拟首页态（characterId=undefined, groupId=null）
+    const ctx = {
+      characterId: undefined,
+      groupId: null,
+      characters: [],
+      powerUserSettings: { theme: '主题甲' },
+      extensionSettings: {},
+      saveSettingsDebounced() {},
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    const grpRes = createThemeGroup(store.get().appearanceStudio, '易碎蝶');
+    store.update({
+      shellEnabled: true,
+      modules: { reader: true },
+      appearanceStudio: grpRes.appearanceStudio,
+    });
+
+    let dock;
+    dock = createReaderDock({
+      getContext: () => ctx,
+      store,
+      onPreviewAtmosphere() {},
+      onAppearanceChanged() {
+        dock.refresh();
+      },
+      onOpenStateChange() {},
+    });
+
+    dock.open('themes');
+    assert.equal(dock.isOpen(), true, '首页打开主题管理抽屉应保持开启');
+    assert.equal(harness.doc.getElementById('stm-pure-aa-pill')?.hidden, true, '首页纯享悬浮药丸保持隐藏');
+
+    // 在首页进入分组管理 -> 点「选主题」 -> 连续勾选 2 套主题，每次都触发 onAppearanceChanged -> dock.refresh()
+    harness.doc.querySelector('.stm-theme-manage-btn').click();
+    const pickBtn = [...harness.doc.querySelectorAll('.stm-theme-mini-btn')].find(
+      b => b.textContent === '选主题',
+    );
+    assert.ok(pickBtn);
+    pickBtn.click();
+
+    for (const targetName of ['主题甲', '主题乙']) {
+      const rowBtn = [...harness.doc.querySelectorAll('.stm-theme-row-select')].find(
+        b => b.querySelector('.stm-theme-row-name')?.textContent === targetName,
+      );
+      assert.ok(rowBtn, `首页批量勾选时应找到 ${targetName}`);
+      rowBtn.click();
+      assert.equal(dock.isOpen(), true, `勾选 ${targetName} 后首页主题管理抽屉不得被 refresh 自动关闭`);
+    }
+    const members = store.get().appearanceStudio.themeGroups[0].themes;
+    assert.deepEqual(members, ['主题甲', '主题乙']);
+
+    dock.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+  }
+
+  // 校验世界书拖拽松手锚定到落点 targetUid（不再错锚被拖走的 item.uid 导致视口回顶/回底）
+  const cwdSrc = readFileSync(new URL('../src/modules/char-world-dock.js', import.meta.url), 'utf8');
+  assert.ok(
+    cwdSrc.includes('anchorUid: finalTarget.targetUid'),
+    '世界书条目拖拽重排落盘后应锚定到落点目标条目 finalTarget.targetUid，避免视口跳回原位置',
+  );
+});

@@ -7,9 +7,9 @@
  * 4. 其它：字体切换 · 隐去头像 · 无框书页 · 右滑重Roll开关（直连酒馆底层 power_user.gestures）
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.91';
-import { svgMarkup } from '../core/icons.js?v=0.9.91';
-import { clearLocalFontFile, saveLocalFontFile } from '../core/local-font-store.js?v=0.9.91';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.92';
+import { svgMarkup } from '../core/icons.js?v=0.9.92';
+import { clearLocalFontFile, saveLocalFontFile } from '../core/local-font-store.js?v=0.9.92';
 import {
   LOCAL_FONT_SENTINEL,
   SYSTEM_FONT_PREFIX,
@@ -18,8 +18,8 @@ import {
   parseHexColorInput,
   sanitizeAssetUrl,
   sanitizeHexColor,
-} from '../core/schema.js?v=0.9.91';
-import { warmBuiltinFontPreconnect } from './atmosphere.js?v=0.9.91';
+} from '../core/schema.js?v=0.9.92';
+import { warmBuiltinFontPreconnect } from './atmosphere.js?v=0.9.92';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,
@@ -28,8 +28,8 @@ import {
   setSwipeGesturesEnabled,
   toastMessage,
   uploadBackgroundAsset,
-} from './host-actions.js?v=0.9.91';
-import { openImageCropDialog } from './image-cropper.js?v=0.9.91';
+} from './host-actions.js?v=0.9.92';
+import { openImageCropDialog } from './image-cropper.js?v=0.9.92';
 import {
   bindCurrentAppearanceToEntity,
   collectOtherThemesUsingCompanion,
@@ -54,8 +54,8 @@ import {
   toggleThemeCompanionScript,
   toggleThemeInGroup,
   unbindAppearanceForEntity,
-} from '../modules/theme-binding.js?v=0.9.91';
-import { readSmartGroupsThemeGroups } from '../modules/preset-backend.js?v=0.9.91';
+} from '../modules/theme-binding.js?v=0.9.92';
+import { readSmartGroupsThemeGroups } from '../modules/preset-backend.js?v=0.9.92';
 
 const FONT_OPTIONS = Object.freeze([
   { id: 'default', shortLabel: '默认', label: '跟随原美化' },
@@ -3093,6 +3093,7 @@ export function createReaderDock({
     purePillBtn = doc.getElementById('stm-pure-aa-pill') || el('button', 'stm-pure-aa-pill');
     purePillBtn.id = 'stm-pure-aa-pill';
     purePillBtn.type = 'button';
+    purePillBtn.hidden = !hasActiveChatSelection(getContext?.());
     purePillBtn.title = '页面排版与背景';
     purePillBtn.setAttribute('aria-label', '页面排版与背景');
     purePillBtn.innerHTML = svgMarkup('typography');
@@ -3200,17 +3201,19 @@ export function createReaderDock({
     const s = store.get();
     const ctx = getContext?.();
     const hasChat = hasActiveChatSelection(ctx);
-    const readerEnabled = Boolean(s.shellEnabled && s.modules.reader && hasChat);
+    const readerModuleEnabled = Boolean(s.shellEnabled && s.modules.reader);
 
-    if (!readerEnabled) {
+    if (!readerModuleEnabled) {
       close();
       if (purePillBtn) purePillBtn.hidden = true;
       return;
     }
 
-    ensureDom();
+    if (hasChat || isOpen) {
+      ensureDom();
+    }
     if (purePillBtn) {
-      purePillBtn.hidden = false;
+      purePillBtn.hidden = !hasChat;
     }
     if (isOpen) {
       syncBoundsToSheldNow();
