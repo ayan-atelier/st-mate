@@ -6,14 +6,14 @@
  * 3. 「副 API 通道」独立卡片清晰呈现，选定站子后支持直接下拉搜索该站子模型列表（收藏置顶）或后台静默拉取模型，告别纯手填。
  */
 
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.97';
-import { normalizeApiStation, sanitizeEndpointUrl } from '../core/schema.js?v=0.9.97';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.98';
+import { normalizeApiStation, sanitizeEndpointUrl } from '../core/schema.js?v=0.9.98';
 import {
   closeAllNativeDrawers,
   isExternalFloatingOverlayTarget,
   openNativeDrawer,
   toastMessage,
-} from '../shell/host-actions.js?v=0.9.97';
+} from '../shell/host-actions.js?v=0.9.98';
 import {
   API_SOURCES,
   MORE_SOURCE_IDS,
@@ -42,7 +42,7 @@ import {
   testStationChatReply,
   toggleFavoriteModel,
   writeStationSecret,
-} from './api-backend.js?v=0.9.97';
+} from './api-backend.js?v=0.9.98';
 
 export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOpen }) {
   let dockEl = null;
@@ -2468,7 +2468,8 @@ export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOp
     onOpenStateChange?.(true);
     void primeHostScriptModule();
 
-    void refreshSecretsAndBootstrap({ forceImport: !bootstrappedOnce })
+    // 已有站子时不再每次刷新自动强制重导 connectionManager.profiles（避免已删除的残留站子如兔子镜反复复活；需要时点「导入已有」手动增量导入）
+    void refreshSecretsAndBootstrap({ forceImport: false })
       .then(() => {
         if (!isOpen) return;
         const doc = globalThis.document;

@@ -7,9 +7,9 @@
  * 4. 任何时候都可在「伴侣设置中心」右上角点击「上手导览」或输入 /stmate guide 重新打开。
  */
 
-import { createIconNode } from '../core/icons.js?v=0.9.97';
-import { copyTextSafely, openDiagnosticCopyFallback } from '../core/suite-guard.js?v=0.9.97';
-import { toastMessage } from './host-actions.js?v=0.9.97';
+import { createIconNode } from '../core/icons.js?v=0.9.98';
+import { copyTextSafely, openDiagnosticCopyFallback } from '../core/suite-guard.js?v=0.9.98';
+import { toastMessage } from './host-actions.js?v=0.9.98';
 
 const GUIDE_TABS = Object.freeze([
   { id: 'quick', label: '快速上手', icon: 'zap' },

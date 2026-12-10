@@ -19027,6 +19027,10 @@ html[data-stm-ui-tone="light"] .stm-gsheep-slot.is-filled {
   50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--stm-accent) 10%, transparent); }
 }
 
+.stm-float-slot.stm-float-music {
+  touch-action: manipulation;
+}
+
 .stm-float-slot.stm-float-music.is-playing {
   border-color: color-mix(in srgb, var(--stm-accent) 62%, transparent) !important;
   color: var(--stm-accent) !important;
@@ -19035,14 +19039,16 @@ html[data-stm-ui-tone="light"] .stm-gsheep-slot.is-filled {
 }
 
 .stm-music-float {
-  position: fixed;
+  position: fixed !important;
   right: 54px;
   bottom: 88px;
-  z-index: 3070;
+  z-index: 3205 !important;
   width: min(312px, calc(100vw - 24px));
   max-height: min(470px, 74dvh);
-  display: flex;
+  display: flex !important;
   flex-direction: column;
+  visibility: visible !important;
+  opacity: 1 !important;
   box-sizing: border-box;
   border-radius: 12px;
   border: 1px solid var(--stm-border);
@@ -19108,18 +19114,19 @@ body.no-blur .stm-music-float {
 }
 
 .stm-mf-close-btn {
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
   padding: 0;
   margin: 0;
   border: 0;
   border-radius: 6px;
   background: transparent;
   color: var(--stm-muted);
-  font-size: 16px;
+  font-size: 18px;
   line-height: 1;
   cursor: pointer;
   flex-shrink: 0;
+  touch-action: manipulation;
 }
 
 .stm-mf-close-btn:hover {
@@ -19453,8 +19460,8 @@ body.no-blur .stm-music-float {
   .stm-music-float {
     left: 12px;
     right: 12px;
-    bottom: 72px;
+    bottom: calc(74px + var(--stm-safe-bottom, 0px));
     width: auto;
-    max-height: min(440px, 72dvh);
+    max-height: min(440px, calc(100dvh - 132px));
   }
 }

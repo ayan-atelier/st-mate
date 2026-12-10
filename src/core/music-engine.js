@@ -10,7 +10,7 @@
  * 3. 支持为单个角色/群聊绑定专属 BGM，已在播放时切角色卡自动无缝切到该角色主题曲。
  */
 
-import { getActiveArchiveEntity } from '../modules/chat-archive-backend.js?v=0.9.97';
+import { getActiveArchiveEntity } from '../modules/chat-archive-backend.js?v=0.9.98';
 
 const MUSIC_DB_NAME = 'stm_music_audio_v1';
 const MUSIC_DB_VERSION = 1;
@@ -305,7 +305,7 @@ export function createMusicEngine({ root = globalThis, store, getContext } = {})
     if (!audioCtx) {
       audioCtx = new AudioCtxCtor();
     }
-    if (audioCtx.state === 'suspended') {
+    if (audioCtx.state && audioCtx.state !== 'running') {
       void audioCtx.resume?.().catch(() => {});
     }
 
@@ -436,6 +436,8 @@ export function createMusicEngine({ root = globalThis, store, getContext } = {})
     }
 
     stopAmbientNodes();
+    // 移动端用户手势保护：在异步读取 IndexedDB 前先同步准备 Audio 元素
+    const elAudio = ensureAudioElement();
     const mediaUrl = await resolveTrackMediaUrl(target);
     if (!mediaUrl) {
       lastError = '音频文件缺失，请重新导入本地音频或检查链接';
@@ -443,7 +445,6 @@ export function createMusicEngine({ root = globalThis, store, getContext } = {})
       emit();
       return false;
     }
-    const elAudio = ensureAudioElement();
     if (!elAudio) {
       playing = true;
       emit();

@@ -26183,3 +26183,137 @@ test('v0.9.97: 配套组件双头卡(角色卡库|存档管理) + 存档管理�
     globalThis.document = prevDoc;
   }
 });
+
+test('v0.9.98: 手机端背景音乐点开防误关(280ms宽限+visualViewport定位+14px触控防抖) & API 面板不再自动复活已删残留站子(如兔子镜)', async () => {
+  const { createSettingsStore } = await import('../src/core/schema.js');
+  const { createMusicEngine } = await import('../src/core/music-engine.js');
+  const { createMusicFloat } = await import('../src/shell/music-float.js');
+  const { createFloatCapsule } = await import('../src/shell/float-capsule.js');
+  const { createApiDock } = await import('../src/modules/api-dock.js');
+
+  const harness = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  globalThis.document = harness.doc;
+
+  try {
+    const ctx = {
+      extensionSettings: {
+        connectionManager: {
+          profiles: [
+            {
+              id: 'rabbit-legacy',
+              name: '兔子镜 · custom · [1Enter]gemini-4-argon',
+              api: 'custom',
+              'api-url': 'https://rabbit.example/v1',
+              model: '[1Enter]gemini-4-argon',
+              mode: 'cc',
+            },
+          ],
+        },
+      },
+      saveSettingsDebounced() {},
+      getRequestHeaders: () => ({}),
+      characterId: 0,
+      characters: [{ name: '测试角色', avatar: 'test.png', chat: 'c1' }],
+      groups: [],
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.update({
+      modules: { musicPlayer: true },
+      apiStudio: {
+        activeStationId: 'st_user_main',
+        defaultStationId: 'st_user_main',
+        stations: [
+          {
+            id: 'st_user_main',
+            name: '自用主力站',
+            source: 'custom',
+            url: 'https://my.example/v1',
+            model: 'gpt-4o',
+          },
+        ],
+      },
+    });
+
+    // 1) 手机端打开背景音乐：即使打开瞬间/280ms内出现合成 pointerdown，也不得误关，并正确按 390px 视口定位
+    const mobileRoot = {
+      document: harness.doc,
+      innerWidth: 390,
+      innerHeight: 780,
+      visualViewport: {
+        width: 390,
+        height: 780,
+        offsetLeft: 0,
+        offsetTop: 0,
+        addEventListener() {},
+        removeEventListener() {},
+      },
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    const musicEngine = createMusicEngine({ root: mobileRoot, store, getContext: () => ctx });
+    const musicFloat = createMusicFloat({ root: mobileRoot, store, musicEngine });
+
+    musicFloat.open();
+    assert.equal(musicFloat.isOpen(), true);
+    const panel = harness.doc.getElementById('stm-music-float');
+    assert.equal(panel.style.left, '12px', '窄屏手机应贴 12px 边距居中展开');
+    assert.equal(panel.style.width, '366px', '窄屏手机宽度按 visualViewport 精准计算');
+
+    // 立即触发一次外部 pointerdown（模拟手机点击尾随合成事件），280ms 宽限期内必须保持打开
+    await new Promise(r => setTimeout(r, 10));
+    harness.doc.dispatchEvent({ type: 'pointerdown', target: harness.doc.body });
+    assert.equal(musicFloat.isOpen(), true, '打开后 280ms 内尾随合成 pointerdown 不得误关背景音乐浮窗');
+
+    // 2) 悬浮球在手机 touch 上允许 10px 正常指肚抖动不误判为拖拽
+    let toggleCalls = 0;
+    const winListeners = {};
+    const capRoot = {
+      ...mobileRoot,
+      addEventListener(ev, fn) {
+        (winListeners[ev] ||= []).push(fn);
+      },
+      removeEventListener(ev, fn) {
+        winListeners[ev] = (winListeners[ev] || []).filter(f => f !== fn);
+      },
+    };
+    const capsule = createFloatCapsule({
+      root: capRoot,
+      store,
+      getContext: () => ctx,
+      onToggleMusic: () => {
+        toggleCalls += 1;
+      },
+      isMusicPlaying: () => false,
+    });
+    capsule.refresh();
+    const capEl = harness.doc.getElementById('stm-float-capsule');
+    const mBtn = capEl.querySelector('.stm-float-music');
+    capEl.dispatchEvent({ type: 'pointerdown', pointerId: 1, pointerType: 'touch', clientX: 370, clientY: 500, target: mBtn });
+    for (const fn of winListeners.pointermove || []) {
+      fn({ pointerId: 1, pointerType: 'touch', clientX: 376, clientY: 508, preventDefault() {} }); // hypot = 10px < 14px
+    }
+    for (const fn of winListeners.pointerup || []) {
+      fn({ pointerId: 1, pointerType: 'touch' });
+    }
+    mBtn.click();
+    assert.equal(toggleCalls, 1, '手机 touch 10px 指肚抖动不应吞掉音乐钮点击');
+
+    // 3) API 面板首次打开（已有站子）不得再强行把酒馆残留的 connectionManager.profiles（如已卸载的兔子镜）重新拉回
+    const apiDock = createApiDock({
+      getContext: () => ctx,
+      store,
+    });
+    apiDock.open();
+    await new Promise(r => setTimeout(r, 25));
+    const names = store.get().apiStudio.stations.map(s => s.name);
+    assert.deepEqual(names, ['自用主力站'], '已删除的残留站子（如兔子镜）刷新重开 API 面板后绝不复活');
+
+    apiDock.destroy();
+    capsule.destroy();
+    musicFloat.destroy();
+    musicEngine.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});

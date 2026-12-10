@@ -18,7 +18,7 @@ import {
   isMoonNoteThemeName,
   listSavedMoonNoteThemes,
   removeSavedMoonNoteThemes,
-} from '../core/companion-kit.js?v=0.9.97';
+} from '../core/companion-kit.js?v=0.9.98';
 import {
   BUILTIN_MINI_GAMES,
   CUSTOM_GAME_AI_PROMPT,
@@ -26,30 +26,30 @@ import {
   deleteCustomGameHtml,
   loadCustomGameHtml,
   saveCustomGameHtml,
-} from '../core/custom-games-store.js?v=0.9.97';
-import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.97';
-import { saveExportBlob } from '../core/file-saver.js?v=0.9.97';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.97';
+} from '../core/custom-games-store.js?v=0.9.98';
+import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.98';
+import { saveExportBlob } from '../core/file-saver.js?v=0.9.98';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.98';
 import {
   DEFAULT_RP_TOPBAR_RIGHT_ICONS,
   NATIVE_TOPBAR_DRAWER_ITEMS,
   RP_TOPBAR_ICON_ITEMS,
   parseHexColorInput,
-} from '../core/schema.js?v=0.9.97';
+} from '../core/schema.js?v=0.9.98';
 import {
   batchCheckExtensionUpdates,
   batchDeleteExtensions,
   batchSetExtensionsEnabled,
   batchUpdateExtensions,
   discoverThirdPartyExtensions,
-} from '../core/extension-batch-manager.js?v=0.9.97';
-import { copyTextSafely, openDiagnosticCopyFallback } from '../core/suite-guard.js?v=0.9.97';
-import { createVersionManager } from '../core/version-manager.js?v=0.9.97';
-import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.97';
-import { discoverOptionsMenuEntries } from './atmosphere.js?v=0.9.97';
-import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.97';
-import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.97';
-import { discoverExternalTopbarDrawers } from './topbar.js?v=0.9.97';
+} from '../core/extension-batch-manager.js?v=0.9.98';
+import { copyTextSafely, openDiagnosticCopyFallback } from '../core/suite-guard.js?v=0.9.98';
+import { createVersionManager } from '../core/version-manager.js?v=0.9.98';
+import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.98';
+import { discoverOptionsMenuEntries } from './atmosphere.js?v=0.9.98';
+import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.98';
+import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.98';
+import { discoverExternalTopbarDrawers } from './topbar.js?v=0.9.98';
 
 const TABS = Object.freeze([
   { id: 'experience', icon: 'spark', label: '体验优化' },

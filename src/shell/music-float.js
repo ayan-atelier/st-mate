@@ -7,9 +7,9 @@
  * 3. 点击浮窗外部或按 ESC 立即收起，音乐继续在后台丝滑播放，悬浮球「♪」保持柔和呼吸微光。
  */
 
-import { createIconNode } from '../core/icons.js?v=0.9.97';
-import { createMusicTrackId, saveLocalAudioBlob } from '../core/music-engine.js?v=0.9.97';
-import { toastMessage } from './host-actions.js?v=0.9.97';
+import { createIconNode } from '../core/icons.js?v=0.9.98';
+import { createMusicTrackId, saveLocalAudioBlob } from '../core/music-engine.js?v=0.9.98';
+import { toastMessage } from './host-actions.js?v=0.9.98';
 
 const LOOP_MODE_LABELS = Object.freeze({
   list: '列表循环',
@@ -31,9 +31,54 @@ export function createMusicFloat({
   let urlLinkDraft = '';
   let unsubEngine = null;
   let outsideBound = false;
+  let outsideBindTimer = 0;
+  let lastOpenedAt = 0;
+  let viewportBound = false;
 
   function getDoc() {
     return root?.document || globalThis.document || null;
+  }
+
+  function applyViewportBounds() {
+    if (!panelEl || panelEl.hidden) return;
+    const vv = root?.visualViewport;
+    const vpW = Math.max(260, Number(vv?.width || root?.innerWidth || 390));
+    const vpH = Math.max(360, Number(vv?.height || root?.innerHeight || 780));
+    const ox = Number(vv?.offsetLeft) || 0;
+    const oy = Number(vv?.offsetTop) || 0;
+    if (!panelEl.style) return;
+
+    if (vpW <= 480) {
+      const margin = 12;
+      const maxH = Math.max(220, Math.min(440, Math.round(vpH - 132)));
+      panelEl.style.left = `${Math.round(ox + margin)}px`;
+      panelEl.style.right = 'auto';
+      panelEl.style.width = `${Math.max(236, Math.round(vpW - margin * 2))}px`;
+      panelEl.style.maxHeight = `${maxH}px`;
+      panelEl.style.top = 'auto';
+      panelEl.style.bottom = `${Math.round(Math.max(72, vpH * 0.1))}px`;
+    } else {
+      panelEl.style.left = 'auto';
+      panelEl.style.right = '54px';
+      panelEl.style.width = `${Math.min(312, Math.round(vpW - 24))}px`;
+      panelEl.style.maxHeight = `${Math.max(240, Math.min(470, Math.round(vpH - 120)))}px`;
+      panelEl.style.top = 'auto';
+      panelEl.style.bottom = `${Math.round(Math.max(84, oy + 84))}px`;
+    }
+  }
+
+  function bindViewport() {
+    if (viewportBound) return;
+    viewportBound = true;
+    root?.addEventListener?.('resize', applyViewportBounds, { passive: true });
+    root?.visualViewport?.addEventListener?.('resize', applyViewportBounds, { passive: true });
+  }
+
+  function unbindViewport() {
+    if (!viewportBound) return;
+    viewportBound = false;
+    root?.removeEventListener?.('resize', applyViewportBounds);
+    root?.visualViewport?.removeEventListener?.('resize', applyViewportBounds);
   }
 
   function el(tag, className = '', text = '') {
@@ -49,9 +94,17 @@ export function createMusicFloat({
 
   const onDocPointerDown = evt => {
     if (!isOpen() || !panelEl) return;
-    const target = evt?.target;
+    // 移动端点击打开后 280ms 宽限期，防止同一次点击尾随的合成 pointerdown 立刻把刚弹出的播放条关掉
+    if (Date.now() - lastOpenedAt < 280) return;
+    const composedPath = typeof evt?.composedPath === 'function' ? evt.composedPath() : null;
+    if (Array.isArray(composedPath) && composedPath.includes(panelEl)) return;
+    const target = (Array.isArray(composedPath) && composedPath[0]) || evt?.target;
     if (target && panelEl.contains?.(target)) return;
-    if (target && typeof target.closest === 'function' && target.closest('.stm-float-music')) {
+    if (
+      target &&
+      typeof target.closest === 'function' &&
+      (target.closest('.stm-float-music') || target.closest('#stm-wand-music-entry'))
+    ) {
       return;
     }
     close();
@@ -66,6 +119,10 @@ export function createMusicFloat({
   }
 
   function unbindOutside() {
+    if (outsideBindTimer) {
+      clearTimeout(outsideBindTimer);
+      outsideBindTimer = 0;
+    }
     if (!outsideBound) return;
     const doc = getDoc();
     outsideBound = false;
@@ -390,6 +447,7 @@ export function createMusicFloat({
     panelEl.setAttribute('aria-label', '背景音乐播放器');
     panelEl.hidden = true;
     const stopProp = evt => evt.stopPropagation?.();
+    panelEl.addEventListener('pointerdown', stopProp);
     panelEl.addEventListener('mousedown', stopProp);
     panelEl.addEventListener('touchstart', stopProp, { passive: true });
     doc.body.append(panelEl);
@@ -408,9 +466,19 @@ export function createMusicFloat({
     if (!panelEl) return;
     const wasOpen = isOpen();
     opened = true;
+    lastOpenedAt = Date.now();
     panelEl.hidden = false;
+    applyViewportBounds();
     render();
-    bindOutside();
+    bindViewport();
+    if (outsideBindTimer) {
+      clearTimeout(outsideBindTimer);
+      outsideBindTimer = 0;
+    }
+    outsideBindTimer = setTimeout(() => {
+      outsideBindTimer = 0;
+      if (isOpen()) bindOutside();
+    }, 0);
     if (!wasOpen) {
       onOpenStateChange?.(true);
     }
@@ -421,6 +489,7 @@ export function createMusicFloat({
     opened = false;
     addUrlOpen = false;
     unbindOutside();
+    unbindViewport();
     if (panelEl) panelEl.hidden = true;
     onOpenStateChange?.(false);
   }
