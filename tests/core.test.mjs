@@ -7071,14 +7071,16 @@ test('v0.8.0 settings overhaul: SillyTavern 伴侣权威命名 + 双卡顶栏选
       .map(n => n.textContent);
     assert.equal(/v1\.1\.6|v0\.4\.0|v1\.0\.4|v1\.4\.5/.test(pluginsText), false, '配套组件列表不再显示任何子插件版本号');
     assert.deepEqual(pluginSwitchTitles, [
+      '角色卡库',
+      '存档管理',
       '界面整理与低频收纳',
       '角色卡展示首页',
       '人设系统',
-      '角色卡库',
       '记忆插件',
       '替笔（AI 扮演 User）',
       '重Roll回看加强',
       '候场小游戏',
+      '背景音乐',
     ]);
 
     // 验证「人设系统 -> 进入」与「记忆插件 -> 设置」内联按钮
@@ -25686,8 +25688,13 @@ test('v0.9.93-0.9.94: 主题联动绑定酒馆原生背景图与自动还原 + �
       );
       compExpand.destroy();
 
-      // 切到「配套组件」页签：验证 8 项顺序、角色卡库「打开」+开关、替笔「打开」+开关
+      // 切到「配套组件」页签：验证顶部双头卡（角色卡库｜存档管理）+ 8 项列表顺序与联动
       dlgCtrl.open('components');
+      const heroCards = dlgEl.findAll(n => n.classList.contains('stm-comp-hero-card'));
+      assert.deepEqual(
+        heroCards.map(c => c.querySelector('.stm-comp-hero-title')?.textContent),
+        ['角色卡库', '存档管理'],
+      );
       const compCards = dlgEl.findAll(n => n.classList.contains('stm-switch-card'));
       assert.deepEqual(
         compCards.map(c => c.querySelector('.stm-switch-title')?.textContent),
@@ -25695,25 +25702,24 @@ test('v0.9.93-0.9.94: 主题联动绑定酒馆原生背景图与自动还原 + �
           '界面整理与低频收纳',
           '角色卡展示首页',
           '人设系统',
-          '角色卡库',
           '记忆插件',
           '替笔（AI 扮演 User）',
           '重Roll回看加强',
           '候场小游戏',
+          '背景音乐',
         ],
       );
 
-      // 角色卡库：左侧「打开」按钮 + 右侧开关控制魔法棒入口显隐
-      const charLibCard = compCards[3];
-      const charLibOpenBtn = charLibCard.querySelector('.stm-row-inline-btn');
-      assert.equal(charLibOpenBtn?.textContent, '打开');
+      // 角色卡库头卡：「打开 ›」按钮 + 右上开关控制魔法棒入口显隐
+      const charLibCard = heroCards[0];
+      const charLibOpenBtn = charLibCard.querySelector('.stm-comp-hero-open-btn');
+      assert.equal(charLibOpenBtn?.textContent, '打开 ›');
       charLibOpenBtn.click();
       assert.equal(charLibOpened, 1, '点击角色卡库「打开」应呼出角色卡库浮窗');
 
       dlgCtrl.open('components');
       const charLibToggle = dlgEl
-        .findAll(n => n.classList.contains('stm-switch-card'))
-        .find(c => c.querySelector('.stm-switch-title')?.textContent === '角色卡库')
+        .querySelector('.stm-comp-hero-charlib')
         ?.querySelector('.stm-switch-input');
       charLibToggle.checked = false;
       charLibToggle.dispatchEvent({ type: 'change' });
@@ -25907,5 +25913,273 @@ test('v0.9.96: 手机端 <dialog> (overflow:clip) 内一键复制修复 + 异步
   } finally {
     globalThis.document = prevDoc;
     Object.defineProperty(globalThis, 'navigator', { configurable: true, value: prevNav });
+  }
+});
+
+test('v0.9.97: 配套组件双头卡(角色卡库|存档管理) + 存档管理全功能 + 背景音乐与侧边悬浮球音乐钮', async () => {
+  const { createSettingsStore } = await import('../src/core/schema.js');
+  const { createSettingsDialog } = await import('../src/shell/settings-dialog.js');
+  const { createChatArchiveModal } = await import('../src/modules/chat-archive-modal.js');
+  const { makeArchiveSaveKey } = await import('../src/modules/chat-archive-backend.js');
+  const { createMusicEngine } = await import('../src/core/music-engine.js');
+  const { createMusicFloat } = await import('../src/shell/music-float.js');
+  const { createFloatCapsule } = await import('../src/shell/float-capsule.js');
+
+  const harness = createMiniDomHarness();
+  const wandMenu = harness.doc.createElement('div');
+  wandMenu.id = 'extensionsMenu';
+  harness.doc.body.append(wandMenu);
+  const chatEl = harness.doc.createElement('div');
+  chatEl.id = 'chat';
+  harness.doc.body.append(chatEl);
+
+  const prevDoc = globalThis.document;
+  globalThis.document = harness.doc;
+
+  try {
+    const ctx = {
+      extensionSettings: {},
+      saveSettingsDebounced() {},
+      getRequestHeaders: () => ({ 'X-CSRF-Token': 'tok' }),
+      characterId: 0,
+      groupId: null,
+      chatId: 'save-main',
+      characters: [
+        { name: '江寒衣', avatar: 'jiang.png', chat: 'save-main' },
+        { name: '沈清秋', avatar: 'shen.png', chat: 'shen-chat' },
+      ],
+      groups: [],
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    assert.equal(store.get().modules.chatArchive, true, '存档管理默认开启');
+    assert.equal(store.get().modules.musicPlayer, false, '背景音乐默认关闭，按需开启');
+
+    // 1) 配套组件双头卡（角色卡库｜存档管理）+ 背景音乐开关与魔法棒入口联动
+    let archiveOpened = 0;
+    let musicOpened = 0;
+    let musicPaused = 0;
+    const sDlg = createSettingsDialog({
+      getContext: () => ctx,
+      store,
+      onToggleShell() {},
+      onOpenChatArchive() {
+        archiveOpened += 1;
+      },
+      onOpenMusicFloat() {
+        musicOpened += 1;
+      },
+      onPauseMusic() {
+        musicPaused += 1;
+      },
+    });
+    sDlg.installFallbackEntries();
+    assert.ok(harness.doc.getElementById('stm-wand-archive-entry'), '存档管理开启时挂载魔法棒入口');
+    assert.equal(harness.doc.getElementById('stm-wand-music-entry'), null, '背景音乐关闭时不挂载魔法棒入口');
+
+    sDlg.open('components');
+    const sDlgEl = harness.doc.getElementById('stm-settings-dialog');
+    const archiveHero = sDlgEl.querySelector('.stm-comp-hero-archive');
+    assert.ok(archiveHero, '配套组件顶部右侧应渲染存档管理头卡');
+    archiveHero.querySelector('.stm-comp-hero-open-btn').click();
+    assert.equal(archiveOpened, 1, '点存档管理头卡「打开 ›」应呼出存档管理浮窗');
+
+    // 开启「背景音乐」后应立即出现「打开」按钮并挂载魔法棒入口
+    sDlg.open('components');
+    const musicRow = sDlgEl
+      .findAll(n => n.classList.contains('stm-switch-card'))
+      .find(c => c.querySelector('.stm-switch-title')?.textContent === '背景音乐');
+    assert.ok(musicRow);
+    const musicInput = musicRow.querySelector('.stm-switch-input');
+    musicInput.checked = true;
+    musicInput.dispatchEvent({ type: 'change' });
+    assert.equal(store.get().modules.musicPlayer, true);
+    assert.ok(harness.doc.getElementById('stm-wand-music-entry'), '开启背景音乐后应挂载魔法棒入口');
+
+    const musicRowAfter = sDlgEl
+      .findAll(n => n.classList.contains('stm-switch-card'))
+      .find(c => c.querySelector('.stm-switch-title')?.textContent === '背景音乐');
+    musicRowAfter.querySelector('.stm-row-inline-btn').click();
+    assert.equal(musicOpened, 1, '点背景音乐行内「打开」应呼出播放器浮窗');
+
+    // 2) 存档管理浮窗：加载、置顶、编辑备注+同步磁盘改名、筛选与安全删除
+    const mockChats = [
+      {
+        file_name: 'save-main.jsonl',
+        file_size: '12KB',
+        chat_items: 42,
+        mes: '长夜微雨，檐下灯火未灭。',
+        last_mes: '2026-12-10 @20h 00m 00s 000ms',
+      },
+      {
+        file_name: 'save-he.jsonl',
+        file_size: '8KB',
+        chat_items: 18,
+        mes: '雨过天晴，并肩回京。',
+        last_mes: '2026-12-09 @10h 00m 00s 000ms',
+      },
+    ];
+    const apiCalls = [];
+    const mockFetcher = async (url, opts) => {
+      const urlStr = String(url || '');
+      const body = opts?.body ? JSON.parse(opts.body) : {};
+      apiCalls.push({ url: urlStr, body });
+      if (urlStr.endsWith('api/chats/search')) {
+        return { ok: true, async json() { return [...mockChats]; } };
+      }
+      if (urlStr.endsWith('api/chats/rename')) {
+        return {
+          ok: true,
+          async json() {
+            return { ok: true, sanitizedFileName: body.renamed_file };
+          },
+        };
+      }
+      if (urlStr.endsWith('api/chats/delete')) {
+        return { ok: true, async json() { return { ok: true }; } };
+      }
+      return { ok: true, async json() { return []; } };
+    };
+
+    const archiveModal = createChatArchiveModal({
+      getContext: () => ctx,
+      store,
+      fetcher: mockFetcher,
+    });
+    archiveModal.open();
+    await new Promise(r => setTimeout(r, 25));
+
+    const archDlg = harness.doc.getElementById('stm-archive-dialog');
+    assert.ok(archDlg, '存档管理浮窗已挂载');
+    const initialCards = archDlg.findAll(n => n.classList.contains('stm-archive-card'));
+    assert.equal(initialCards.length, 2);
+    assert.equal(initialCards[0].querySelector('.stm-archive-title')?.textContent, 'save-main');
+    assert.equal(initialCards[0].querySelector('.stm-archive-del-btn'), null, '当前正聊存档严禁显示删除按钮防误删');
+
+    // 置顶第二条存档 save-he，应自动排至最顶
+    initialCards[1].querySelector('.stm-archive-pin-btn').click();
+    const afterPinCards = archDlg.findAll(n => n.classList.contains('stm-archive-card'));
+    assert.equal(afterPinCards[0].querySelector('.stm-archive-title')?.textContent, 'save-he', '置顶后应立即排到第一位');
+
+    // 编辑第一条（已置顶的 save-he）：写备注名、标签、剧情备注并勾选同步改磁盘文件名
+    afterPinCards[0].querySelector('.stm-archive-edit-btn').click();
+    const aliasInput = archDlg.querySelector('.stm-archive-alias-input');
+    const tagInput = archDlg.querySelector('.stm-archive-tag-input');
+    const noteInput = archDlg.querySelector('.stm-archive-note-input');
+    const diskCb = archDlg.querySelector('.stm-archive-disk-check')?.querySelector('input');
+    aliasInput.value = 'HE主线完结';
+    aliasInput.dispatchEvent({ type: 'input' });
+    tagInput.value = '甜线';
+    tagInput.dispatchEvent({ type: 'input' });
+    noteInput.value = '第 18 楼并肩回京';
+    noteInput.dispatchEvent({ type: 'input' });
+    diskCb.checked = true;
+    diskCb.dispatchEvent({ type: 'change' });
+    archDlg.querySelector('.stm-archive-save-meta-btn').click();
+    await new Promise(r => setTimeout(r, 25));
+
+    const renameCall = apiCalls.find(c => c.url.endsWith('api/chats/rename'));
+    assert.ok(renameCall, '勾选同步改磁盘文件名时应调用 /api/chats/rename');
+    assert.equal(renameCall.body.renamed_file, 'HE主线完结.jsonl');
+    const migratedKey = makeArchiveSaveKey('char:jiang.png', 'HE主线完结');
+    assert.ok(store.get().chatArchive.pins.includes(migratedKey), '磁盘改名后置顶键应无缝迁移');
+    assert.equal(store.get().chatArchive.meta[migratedKey]?.tag, '甜线');
+
+    // 二次确认安全删除非当前存档
+    const cardsBeforeDel = archDlg.findAll(n => n.classList.contains('stm-archive-card'));
+    cardsBeforeDel[0].querySelector('.stm-archive-del-btn').click();
+    archDlg.querySelector('.stm-archive-del-confirm').click();
+    await new Promise(r => setTimeout(r, 25));
+    assert.ok(apiCalls.some(c => c.url.endsWith('api/chats/delete')), '二次确认后应调用 /api/chats/delete');
+    assert.equal(store.get().chatArchive.pins.includes(migratedKey), false, '删除后同步清理置顶与备注元数据');
+    assert.equal(archDlg.findAll(n => n.classList.contains('stm-archive-card')).length, 1);
+    archiveModal.destroy();
+
+    // 3) 背景音乐引擎 + 迷你浮窗 + 侧边悬浮球第 4 枚「♪」按钮
+    const musicEngine = createMusicEngine({
+      root: { document: harness.doc },
+      store,
+      getContext: () => ctx,
+    });
+    const musicFloat = createMusicFloat({
+      root: { document: harness.doc },
+      store,
+      musicEngine,
+    });
+    const capsule = createFloatCapsule({
+      root: {
+        document: harness.doc,
+        innerWidth: 1280,
+        innerHeight: 800,
+        addEventListener() {},
+        removeEventListener() {},
+      },
+      store,
+      getContext: () => ctx,
+      onToggleMusic: () => musicFloat.toggle(),
+      isMusicPlaying: () => musicEngine.getState().playing,
+    });
+    capsule.refresh();
+
+    const musicCapBtn = harness.doc.getElementById('stm-float-capsule')?.querySelector('.stm-float-music');
+    assert.ok(musicCapBtn, '悬浮球应内置第 4 枚音乐音符钮');
+    assert.equal(musicCapBtn.hidden, false, '开启背景音乐后音符钮应显示');
+    assert.equal(musicCapBtn.classList.contains('is-playing'), false);
+
+    // 点悬浮球音符钮呼出迷你浮窗并播放「细雨听檐」
+    musicCapBtn.click();
+    assert.equal(musicFloat.isOpen(), true, '点悬浮球音乐钮应打开背景音乐迷你浮窗');
+    const mfPanel = harness.doc.getElementById('stm-music-float');
+    mfPanel.querySelector('.stm-mf-play-btn').click();
+    await new Promise(r => setTimeout(r, 15));
+    assert.equal(musicEngine.getState().playing, true);
+    capsule.refresh();
+    assert.equal(musicCapBtn.classList.contains('is-playing'), true, '播放中音符钮应呈现 is-playing 呼吸高亮');
+
+    // 绑定「壁炉暖火」给角色 1（沈清秋），在播放态切角色后应自动切换为专属 BGM
+    await musicEngine.next();
+    assert.equal(musicEngine.getState().activeTrack.id, 'ambient:fire');
+    ctx.characterId = 1;
+    musicEngine.bindTrackToActiveEntity('ambient:waves');
+    assert.equal(store.get().musicStudio.charBindings['char:shen.png'], 'ambient:waves');
+    musicEngine.handleEntityChanged();
+    await new Promise(r => setTimeout(r, 15));
+    assert.equal(musicEngine.getState().activeTrack.id, 'ambient:waves', '播放中切到绑定了专属 BGM 的角色应自动切曲');
+
+    // 验证解绑能彻底清空绑定（不误回退为当前曲目）
+    musicEngine.bindTrackToActiveEntity('');
+    assert.equal(store.get().musicStudio.charBindings['char:shen.png'], undefined, '解绑后应清除该角色 BGM 绑定');
+
+    // 切到「我的歌单」添加音频直链曲目并删除
+    mfPanel.findAll(n => n.classList.contains('stm-mf-tab-btn'))[1].click();
+    mfPanel.querySelector('.stm-mf-url-toggle-btn').click();
+    const uName = mfPanel.querySelector('.stm-mf-url-name');
+    const uLink = mfPanel.querySelector('.stm-mf-url-link');
+    uName.value = '月下古琴';
+    uName.dispatchEvent({ type: 'input' });
+    uLink.value = 'https://example.com/guqin.mp3';
+    uLink.dispatchEvent({ type: 'input' });
+    mfPanel.querySelector('.stm-mf-url-save-btn').click();
+    await new Promise(r => setTimeout(r, 20));
+    assert.equal(store.get().musicStudio.tracks.length, 1);
+    assert.equal(store.get().musicStudio.tracks[0].name, '月下古琴');
+
+    // 关闭背景音乐总开关后，悬浮球音符钮隐藏、触发暂停回调
+    sDlg.open('components');
+    const musicOffInput = sDlgEl
+      .findAll(n => n.classList.contains('stm-switch-card'))
+      .find(c => c.querySelector('.stm-switch-title')?.textContent === '背景音乐')
+      ?.querySelector('.stm-switch-input');
+    musicOffInput.checked = false;
+    musicOffInput.dispatchEvent({ type: 'change' });
+    assert.equal(musicPaused, 1, '关闭背景音乐模块时应立即暂停音乐');
+    capsule.refresh();
+    assert.equal(musicCapBtn.hidden, true, '关闭背景音乐后悬浮球音符钮应自动隐藏');
+
+    capsule.destroy();
+    musicFloat.destroy();
+    musicEngine.destroy();
+    sDlg.destroy();
+  } finally {
+    globalThis.document = prevDoc;
   }
 });

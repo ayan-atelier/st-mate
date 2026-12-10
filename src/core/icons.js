@@ -171,6 +171,16 @@ const PATHS = Object.freeze({
     '<line x1="7.2" y1="12" x2="10.8" y2="12"/><line x1="9" y1="10.2" x2="9" y2="13.8"/>' +
     '<circle cx="15" cy="10.8" r="0.9"/><circle cx="17" cy="13.2" r="0.9"/>',
   minus: '<line x1="6" y1="12" x2="18" y2="12"/>',
+  music:
+    '<path d="M9 17.5V6.2l10-1.7v11.3"/><circle cx="6.5" cy="17.5" r="2.5"/><circle cx="16.5" cy="15.8" r="2.5"/>',
+  volume:
+    '<polygon points="4.5 9.5 8.8 9.5 13.5 5.5 13.5 18.5 8.8 14.5 4.5 14.5 4.5 9.5"/>' +
+    '<path d="M16.5 9.2a4.2 4.2 0 0 1 0 5.6"/><path d="M19 6.8a7.4 7.4 0 0 1 0 10.4"/>',
+  skipprev: '<line x1="6.5" y1="6" x2="6.5" y2="18"/><polygon points="17.5 6.5 9.5 12 17.5 17.5 17.5 6.5"/>',
+  skipnext: '<line x1="17.5" y1="6" x2="17.5" y2="18"/><polygon points="6.5 6.5 14.5 12 6.5 17.5 6.5 6.5"/>',
+  repeat:
+    '<polyline points="16.5 4.5 19.5 7.5 16.5 10.5"/><path d="M4.5 11.5v-1a3 3 0 0 1 3-3h12"/>' +
+    '<polyline points="7.5 19.5 4.5 16.5 7.5 13.5"/><path d="M19.5 12.5v1a3 3 0 0 1-3 3h-12"/>',
 });
 
 export const ICON_NAMES = Object.freeze(Object.keys(PATHS));

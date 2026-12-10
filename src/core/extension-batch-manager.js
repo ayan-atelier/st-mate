@@ -8,7 +8,7 @@
  * 3. 若勾选列表包含伴侣自身（`st-mate`），自动排至队列末尾执行，避免半途自改中断后续操作。
  */
 
-import { STM_EXTENSION_ID } from './version-manager.js?v=0.9.96';
+import { STM_EXTENSION_ID } from './version-manager.js?v=0.9.97';
 
 export function stripThirdPartyPrefix(rawName) {
   return String(rawName || '')

@@ -178,6 +178,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
     memory: false, // 默认关闭，完全不注册拦截器，避免与其他记忆插件冲突
     ghostpen: false, // 可选配套插件：替笔（点开按需安装，已装用户以替笔自身配置为准）
     charLibrary: true, // 默认开启：伴侣内置角色卡库浮窗（在魔法棒与角色档案页挂载入口，可随时关闭让位给其他卡库插件）
+    chatArchive: true, // 默认开启：伴侣内置存档管理浮窗（置顶、备注标签、跨角色切档、导出与安全删除）
+    musicPlayer: false, // 默认关闭：沉浸背景音乐与白噪音播放器（开启后在侧边悬浮球挂载低调音符键并支持角色专属 BGM 绑定）
   }),
   turboConfig: Object.freeze({
     floorWindowEnabled: true, // 默认开启：智能分端维护轻量 DOM 窗口（自动驻留 0 楼美化样式，不改存档），回顶按步长分段展开
@@ -268,6 +270,19 @@ export const DEFAULT_SETTINGS = Object.freeze({
   gamesConfig: Object.freeze({
     hiddenBuiltins: Object.freeze([]),
     customGames: Object.freeze([]),
+  }),
+  chatArchive: Object.freeze({
+    pins: Object.freeze([]),
+    meta: Object.freeze({}),
+    sortMode: 'recent', // recent | messages | name
+  }),
+  musicStudio: Object.freeze({
+    volume: 0.45,
+    loopMode: 'list', // list | one | shuffle
+    autoPlayBound: true,
+    activeTrackId: 'ambient:rain',
+    tracks: Object.freeze([]), // [{ id, name, source: 'local' | 'url', url, createdAt }]
+    charBindings: Object.freeze({}), // { 'char:<avatar>' | 'group:<id>': trackId }
   }),
   suiteProvisioned: Object.freeze([]),
   suiteSync: Object.freeze({
@@ -756,6 +771,95 @@ export function normalizeGamesConfig(raw = {}) {
   };
 }
 
+const CHAT_ARCHIVE_SORT_MODES = Object.freeze(['recent', 'messages', 'name']);
+
+/**
+ * 归一化「存档管理」置顶清单、备注名/剧情标签元数据与排序偏好。
+ */
+export function normalizeChatArchive(raw = {}) {
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const pins = cleanStringList(src.pins, 300, 320);
+  const meta = {};
+  if (src.meta && typeof src.meta === 'object' && !Array.isArray(src.meta)) {
+    let count = 0;
+    for (const [rawKey, rawVal] of Object.entries(src.meta)) {
+      const key = String(rawKey || '').trim().slice(0, 320);
+      if (!key || !rawVal || typeof rawVal !== 'object') continue;
+      const alias = typeof rawVal.alias === 'string' ? rawVal.alias.trim().slice(0, 80) : '';
+      const note = typeof rawVal.note === 'string' ? rawVal.note.trim().slice(0, 300) : '';
+      const tag = typeof rawVal.tag === 'string' ? rawVal.tag.trim().slice(0, 24) : '';
+      if (!alias && !note && !tag) continue;
+      meta[key] = { alias, note, tag };
+      count += 1;
+      if (count >= 400) break;
+    }
+  }
+  return {
+    pins,
+    meta,
+    sortMode: pickEnum(src.sortMode, CHAT_ARCHIVE_SORT_MODES, DEFAULT_SETTINGS.chatArchive.sortMode),
+  };
+}
+
+const MUSIC_LOOP_MODES = Object.freeze(['list', 'one', 'shuffle']);
+
+/**
+ * 归一化「背景音乐与白噪音」音量、循环模式、歌单元数据（本地音频本体存 IndexedDB）与角色 BGM 绑定。
+ */
+export function normalizeMusicStudio(raw = {}) {
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const rawVol = Number(src.volume);
+  const volume = Number.isFinite(rawVol)
+    ? Math.max(0, Math.min(1, Math.round(rawVol * 100) / 100))
+    : DEFAULT_SETTINGS.musicStudio.volume;
+  const tracks = [];
+  const seenIds = new Set();
+  if (Array.isArray(src.tracks)) {
+    for (const item of src.tracks) {
+      if (!item || typeof item !== 'object') continue;
+      const id = String(item.id || '').trim().slice(0, 64);
+      const name = String(item.name || '').trim().slice(0, 60);
+      const source = item.source === 'local' ? 'local' : item.source === 'url' ? 'url' : '';
+      const url = source === 'url' && typeof item.url === 'string' ? item.url.trim().slice(0, 1200) : '';
+      if (!id || !name || !source || (source === 'url' && !url) || seenIds.has(id)) continue;
+      seenIds.add(id);
+      const createdAt = Number(item.createdAt);
+      tracks.push({
+        id,
+        name,
+        source,
+        url,
+        createdAt: Number.isFinite(createdAt) && createdAt > 0 ? Math.round(createdAt) : 0,
+      });
+      if (tracks.length >= 60) break;
+    }
+  }
+  const charBindings = {};
+  if (src.charBindings && typeof src.charBindings === 'object' && !Array.isArray(src.charBindings)) {
+    let count = 0;
+    for (const [k, v] of Object.entries(src.charBindings)) {
+      const entityKey = String(k || '').trim().slice(0, 240);
+      const trackId = String(v || '').trim().slice(0, 80);
+      if (!entityKey || !trackId) continue;
+      charBindings[entityKey] = trackId;
+      count += 1;
+      if (count >= 240) break;
+    }
+  }
+  const activeTrackId =
+    typeof src.activeTrackId === 'string' && src.activeTrackId.trim()
+      ? src.activeTrackId.trim().slice(0, 80)
+      : DEFAULT_SETTINGS.musicStudio.activeTrackId;
+  return {
+    volume,
+    loopMode: pickEnum(src.loopMode, MUSIC_LOOP_MODES, DEFAULT_SETTINGS.musicStudio.loopMode),
+    autoPlayBound: pickBool(src.autoPlayBound, DEFAULT_SETTINGS.musicStudio.autoPlayBound),
+    activeTrackId,
+    tracks,
+    charBindings,
+  };
+}
+
 /**
  * 归一化「世界书收藏与条目排序」工作台配置。
  */
@@ -1060,6 +1164,8 @@ export function normalizeSettings(raw = {}) {
       memory: pickBool(rawModules.memory, DEFAULT_SETTINGS.modules.memory),
       ghostpen: pickBool(rawModules.ghostpen, DEFAULT_SETTINGS.modules.ghostpen),
       charLibrary: pickBool(rawModules.charLibrary, DEFAULT_SETTINGS.modules.charLibrary),
+      chatArchive: pickBool(rawModules.chatArchive, DEFAULT_SETTINGS.modules.chatArchive),
+      musicPlayer: pickBool(rawModules.musicPlayer, DEFAULT_SETTINGS.modules.musicPlayer),
     },
     turboConfig: {
       floorWindowEnabled: pickBool(
@@ -1110,6 +1216,8 @@ export function normalizeSettings(raw = {}) {
     worldStudio: normalizeWorldStudio(src.worldStudio),
     charLibrary: normalizeCharLibrary(src.charLibrary),
     gamesConfig: normalizeGamesConfig(src.gamesConfig),
+    chatArchive: normalizeChatArchive(src.chatArchive),
+    musicStudio: normalizeMusicStudio(src.musicStudio),
     suiteProvisioned: Array.isArray(src.suiteProvisioned)
       ? [
           ...new Set(
@@ -1177,6 +1285,8 @@ export function createSettingsStore({ getContext }) {
       worldStudio: patch?.worldStudio ? { ...cache.worldStudio, ...patch.worldStudio } : cache.worldStudio,
       charLibrary: patch?.charLibrary ? { ...cache.charLibrary, ...patch.charLibrary } : cache.charLibrary,
       gamesConfig: patch?.gamesConfig ? { ...cache.gamesConfig, ...patch.gamesConfig } : cache.gamesConfig,
+      chatArchive: patch?.chatArchive ? { ...cache.chatArchive, ...patch.chatArchive } : cache.chatArchive,
+      musicStudio: patch?.musicStudio ? { ...cache.musicStudio, ...patch.musicStudio } : cache.musicStudio,
       suiteSync: patch?.suiteSync ? { ...cache.suiteSync, ...patch.suiteSync } : cache.suiteSync,
     };
     cache = normalizeSettings(nextRaw);

@@ -18,7 +18,7 @@ import {
   isMoonNoteThemeName,
   listSavedMoonNoteThemes,
   removeSavedMoonNoteThemes,
-} from '../core/companion-kit.js?v=0.9.96';
+} from '../core/companion-kit.js?v=0.9.97';
 import {
   BUILTIN_MINI_GAMES,
   CUSTOM_GAME_AI_PROMPT,
@@ -26,30 +26,30 @@ import {
   deleteCustomGameHtml,
   loadCustomGameHtml,
   saveCustomGameHtml,
-} from '../core/custom-games-store.js?v=0.9.96';
-import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.96';
-import { saveExportBlob } from '../core/file-saver.js?v=0.9.96';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.96';
+} from '../core/custom-games-store.js?v=0.9.97';
+import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.97';
+import { saveExportBlob } from '../core/file-saver.js?v=0.9.97';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.97';
 import {
   DEFAULT_RP_TOPBAR_RIGHT_ICONS,
   NATIVE_TOPBAR_DRAWER_ITEMS,
   RP_TOPBAR_ICON_ITEMS,
   parseHexColorInput,
-} from '../core/schema.js?v=0.9.96';
+} from '../core/schema.js?v=0.9.97';
 import {
   batchCheckExtensionUpdates,
   batchDeleteExtensions,
   batchSetExtensionsEnabled,
   batchUpdateExtensions,
   discoverThirdPartyExtensions,
-} from '../core/extension-batch-manager.js?v=0.9.96';
-import { copyTextSafely, openDiagnosticCopyFallback } from '../core/suite-guard.js?v=0.9.96';
-import { createVersionManager } from '../core/version-manager.js?v=0.9.96';
-import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.96';
-import { discoverOptionsMenuEntries } from './atmosphere.js?v=0.9.96';
-import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.96';
-import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.96';
-import { discoverExternalTopbarDrawers } from './topbar.js?v=0.9.96';
+} from '../core/extension-batch-manager.js?v=0.9.97';
+import { copyTextSafely, openDiagnosticCopyFallback } from '../core/suite-guard.js?v=0.9.97';
+import { createVersionManager } from '../core/version-manager.js?v=0.9.97';
+import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.97';
+import { discoverOptionsMenuEntries } from './atmosphere.js?v=0.9.97';
+import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.97';
+import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.97';
+import { discoverExternalTopbarDrawers } from './topbar.js?v=0.9.97';
 
 const TABS = Object.freeze([
   { id: 'experience', icon: 'spark', label: '体验优化' },
@@ -213,8 +213,11 @@ export function createSettingsDialog({
   onOpenPersonaStudio,
   onOpenReaderDock = null,
   onOpenCharLibrary = null,
+  onOpenChatArchive = null,
   onOpenGamesFloat = null,
   onCloseGamesFloat = null,
+  onOpenMusicFloat = null,
+  onPauseMusic = null,
   onOpenStateChange,
   onAfterOpenNativeDrawer,
 }) {
@@ -1351,6 +1354,24 @@ export function createSettingsDialog({
       return;
     }
     toastMessage('角色卡库浮窗仅在伴侣开启状态下可用', 'info');
+  }
+
+  function handleOpenChatArchiveFromSettings() {
+    if (typeof onOpenChatArchive === 'function') {
+      close();
+      onOpenChatArchive();
+      return;
+    }
+    toastMessage('存档管理浮窗仅在伴侣开启状态下可用', 'info');
+  }
+
+  function handleOpenMusicFromSettings() {
+    if (typeof onOpenMusicFloat === 'function') {
+      close();
+      onOpenMusicFloat();
+      return;
+    }
+    toastMessage('背景音乐播放器准备中，请稍后再试', 'info');
   }
 
   function handleOpenGhostpenFromSettings() {
@@ -2538,15 +2559,104 @@ export function createSettingsDialog({
   function renderComponentsTab(container, current) {
     const doc = globalThis.document;
     const suiteBusy = Boolean(suiteCoordinator?.isBusy?.());
-    const auxGroup = el('div', 'stm-settings-group');
 
     const charLibOn = current.modules.charLibrary !== false;
+    const chatArchiveOn = current.modules.chatArchive !== false;
+    const musicOn = Boolean(current.modules.musicPlayer);
     const ghostpenOn = isGhostpenEnabled();
     const ghostpenReady = Boolean(
       globalThis.__yantaiGhostpen?.open ||
         ['ready', 'outdated'].includes(suiteCoordinator?.getCompanionStatus?.('ghostpen')?.status),
     );
     const gamesOn = isMiniGamesEnabled(current);
+
+    // 顶部视觉重点：左右双主卡「角色卡库 ｜ 存档管理」
+    const heroGrid = el('div', 'stm-comp-hero-grid');
+    const buildHeroCard = ({
+      cardClass,
+      icon,
+      title,
+      sub,
+      checked,
+      canOpen,
+      onOpen,
+      onToggle,
+    }) => {
+      const card = el('div', `stm-comp-hero-card ${cardClass}${checked ? ' is-on' : ' is-off'}`);
+      const top = el('div', 'stm-comp-hero-top');
+      const head = el('div', 'stm-comp-hero-head');
+      head.append(
+        createIconNode(doc, icon, 'stm-comp-hero-icon'),
+        el('strong', 'stm-switch-title stm-comp-hero-title', title),
+      );
+      const toggleLabel = el('label', 'stm-switch-toggle-wrap');
+      const input = el('input', 'stm-switch-input');
+      input.type = 'checkbox';
+      input.checked = Boolean(checked);
+      input.setAttribute('aria-label', title);
+      input.addEventListener('change', () => {
+        onToggle(input.checked);
+      });
+      toggleLabel.append(input, el('span', 'stm-switch-track'));
+      top.append(head, toggleLabel);
+
+      const descEl = el('div', 'stm-comp-hero-sub', sub);
+
+      const foot = el('div', 'stm-comp-hero-foot');
+      const openBtn = el(
+        'button',
+        'stm-row-inline-btn stm-comp-hero-open-btn',
+        canOpen ? '打开 ›' : '已关闭',
+      );
+      openBtn.type = 'button';
+      openBtn.disabled = !canOpen;
+      openBtn.addEventListener('click', evt => {
+        evt.stopPropagation();
+        if (canOpen) onOpen();
+      });
+      foot.append(openBtn);
+
+      card.addEventListener('click', evt => {
+        const t = evt.target;
+        if (t && typeof t.closest === 'function' && t.closest('label, input, button')) return;
+        if (canOpen) onOpen();
+      });
+
+      card.append(top, descEl, foot);
+      return card;
+    };
+
+    heroGrid.append(
+      buildHeroCard({
+        cardClass: 'stm-comp-hero-charlib',
+        icon: 'archive',
+        title: '角色卡库',
+        sub: '多层文件夹逛卡、预览与批量归类',
+        checked: charLibOn,
+        canOpen: Boolean(charLibOn && current.shellEnabled),
+        onOpen: handleOpenCharLibraryFromSettings,
+        onToggle: val => {
+          updateStoreFromDialog({ modules: { charLibrary: val } });
+          installFallbackEntries();
+        },
+      }),
+      buildHeroCard({
+        cardClass: 'stm-comp-hero-archive',
+        icon: 'bookmark',
+        title: '存档管理',
+        sub: '置顶常用档、支线备注、跨卡切档与导出',
+        checked: chatArchiveOn,
+        canOpen: Boolean(chatArchiveOn && current.shellEnabled),
+        onOpen: handleOpenChatArchiveFromSettings,
+        onToggle: val => {
+          updateStoreFromDialog({ modules: { chatArchive: val } });
+          installFallbackEntries();
+        },
+      }),
+    );
+    container.append(heroGrid);
+
+    const auxGroup = el('div', 'stm-settings-group');
 
     auxGroup.append(
       // 1. 界面整理与低频收纳
@@ -2598,21 +2708,7 @@ export function createSettingsDialog({
           void toggleCompanionModule('persona', val);
         },
       }),
-      // 4. 角色卡库
-      makeSwitchRow({
-        helpKey: 'mod_char_library',
-        icon: 'archive',
-        title: '角色卡库',
-        desc: '伴侣内置多级目录角色卡库浮窗（与角色卡展示首页数据 100% 互通）：支持多层嵌套文件夹、只逛不切预览、单卡多存档直达与批量归类；关闭后收起底栏魔法棒与角色档案页内的卡库入口。',
-        actionLabel: charLibOn && current.shellEnabled ? '打开' : '',
-        onAction: charLibOn && current.shellEnabled ? handleOpenCharLibraryFromSettings : null,
-        checked: charLibOn,
-        onChange: val => {
-          updateStoreFromDialog({ modules: { charLibrary: val } });
-          installFallbackEntries();
-        },
-      }),
-      // 5. 记忆插件
+      // 4. 记忆插件
       makeSwitchRow({
         helpKey: 'mod_memory',
         icon: 'memory',
@@ -2628,7 +2724,7 @@ export function createSettingsDialog({
           void toggleCompanionModule('memory', val);
         },
       }),
-      // 6. 替笔（AI 扮演 User）
+      // 5. 替笔（AI 扮演 User）
       makeSwitchRow({
         helpKey: 'mod_ghostpen',
         icon: 'edit',
@@ -2642,7 +2738,7 @@ export function createSettingsDialog({
           void toggleCompanionModule('ghostpen', val);
         },
       }),
-      // 7. 重Roll回看加强
+      // 6. 重Roll回看加强
       makeSwitchRow({
         helpKey: 'mod_echoes',
         icon: 'branch',
@@ -2660,7 +2756,7 @@ export function createSettingsDialog({
           void toggleCompanionModule('echoes', val);
         },
       }),
-      // 8. 候场小游戏
+      // 7. 候场小游戏
       makeSwitchRow({
         helpKey: 'mod_mini_games',
         icon: 'gamepad',
@@ -2676,6 +2772,23 @@ export function createSettingsDialog({
         checked: gamesOn,
         onChange: val => {
           toggleMiniGamesEnabled(current, val);
+        },
+      }),
+      // 8. 背景音乐
+      makeSwitchRow({
+        helpKey: 'mod_music_player',
+        icon: 'music',
+        title: '背景音乐',
+        desc: '默认关闭；开启后在侧边悬浮球里多露一枚小巧的音符键（未开悬浮球时可从底栏魔法棒或点此处「打开」控制）。内置 4 款 0KB 离线白噪音，支持导入本地音频、粘贴直链与给角色卡绑定专属 BGM。',
+        actionLabel: musicOn && current.shellEnabled ? '打开' : '',
+        onAction: musicOn && current.shellEnabled ? handleOpenMusicFromSettings : null,
+        checked: musicOn,
+        onChange: val => {
+          if (!val) {
+            onPauseMusic?.();
+          }
+          updateStoreFromDialog({ modules: { musicPlayer: val } });
+          installFallbackEntries();
         },
       }),
     );
@@ -4597,6 +4710,93 @@ export function createSettingsDialog({
       } else {
         doc.getElementById('stm-wand-charlib-entry')?.remove();
       }
+
+      const shouldMountArchiveWand = Boolean(
+        currentState.shellEnabled &&
+          currentState.modules?.chatArchive !== false &&
+          typeof onOpenChatArchive === 'function',
+      );
+      if (shouldMountArchiveWand) {
+        let archiveEntry = doc.getElementById('stm-wand-archive-entry');
+        if (!archiveEntry) {
+          archiveEntry = el('div', 'list-group-item flex-container flexGap5 interactable');
+          archiveEntry.id = 'stm-wand-archive-entry';
+          archiveEntry.tabIndex = 0;
+          archiveEntry.setAttribute('role', 'button');
+          archiveEntry.append(
+            createIconNode(doc, 'bookmark', 'stm-inline-svg'),
+            el('span', '', '存档管理'),
+          );
+          const openArchiveFromWand = () => {
+            if (wandMenu.style) wandMenu.style.display = 'none';
+            onOpenChatArchive();
+          };
+          archiveEntry.addEventListener('click', openArchiveFromWand);
+          archiveEntry.addEventListener('keydown', event => {
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault();
+              openArchiveFromWand();
+            }
+          });
+          const anchor =
+            doc.getElementById('stm-wand-charlib-entry') ||
+            doc.getElementById('stm-wand-reader-entry') ||
+            settingsEntry;
+          if (typeof anchor?.after === 'function') {
+            anchor.after(archiveEntry);
+          } else if (typeof wandMenu.insertBefore === 'function') {
+            wandMenu.insertBefore(archiveEntry, anchor?.nextSibling || null);
+          } else {
+            wandMenu.appendChild(archiveEntry);
+          }
+        }
+      } else {
+        doc.getElementById('stm-wand-archive-entry')?.remove();
+      }
+
+      const shouldMountMusicWand = Boolean(
+        currentState.shellEnabled &&
+          currentState.modules?.musicPlayer === true &&
+          typeof onOpenMusicFloat === 'function',
+      );
+      if (shouldMountMusicWand) {
+        let musicEntry = doc.getElementById('stm-wand-music-entry');
+        if (!musicEntry) {
+          musicEntry = el('div', 'list-group-item flex-container flexGap5 interactable');
+          musicEntry.id = 'stm-wand-music-entry';
+          musicEntry.tabIndex = 0;
+          musicEntry.setAttribute('role', 'button');
+          musicEntry.append(
+            createIconNode(doc, 'music', 'stm-inline-svg'),
+            el('span', '', '背景音乐'),
+          );
+          const openMusicFromWand = () => {
+            if (wandMenu.style) wandMenu.style.display = 'none';
+            onOpenMusicFloat();
+          };
+          musicEntry.addEventListener('click', openMusicFromWand);
+          musicEntry.addEventListener('keydown', event => {
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault();
+              openMusicFromWand();
+            }
+          });
+          const anchor =
+            doc.getElementById('stm-wand-archive-entry') ||
+            doc.getElementById('stm-wand-charlib-entry') ||
+            doc.getElementById('stm-wand-reader-entry') ||
+            settingsEntry;
+          if (typeof anchor?.after === 'function') {
+            anchor.after(musicEntry);
+          } else if (typeof wandMenu.insertBefore === 'function') {
+            wandMenu.insertBefore(musicEntry, anchor?.nextSibling || null);
+          } else {
+            wandMenu.appendChild(musicEntry);
+          }
+        }
+      } else {
+        doc.getElementById('stm-wand-music-entry')?.remove();
+      }
     } else {
       doc.body?.classList?.remove?.('stm-charlib-wand-active');
     }
@@ -4620,6 +4820,8 @@ export function createSettingsDialog({
     doc?.getElementById('stm-wand-entry')?.remove();
     doc?.getElementById('stm-wand-reader-entry')?.remove();
     doc?.getElementById('stm-wand-charlib-entry')?.remove();
+    doc?.getElementById('stm-wand-archive-entry')?.remove();
+    doc?.getElementById('stm-wand-music-entry')?.remove();
     doc?.body?.classList?.remove?.('stm-charlib-wand-active');
     doc?.getElementById('stm-ext-inline-drawer')?.remove();
   }

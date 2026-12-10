@@ -11,9 +11,9 @@
  *    - 页面上若有角色卡或外部脚本挂出的小型 position:fixed 野生悬浮球（如大梁邸报卷轴球、柏宝书、千千结、两三事等），按住它直接拖到伴侣圆球上松手即可「吞入收纳」（亦支持在收纳面板内一键吸纳或点选收纳，全局跨角色卡自动记忆，随时可点「放出」还原）。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.96';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.96';
-import { toastMessage } from './host-actions.js?v=0.9.96';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.97';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.97';
+import { toastMessage } from './host-actions.js?v=0.9.97';
 
 export const DEFAULT_STEP_FLOORS = 5;
 export const DOUBLE_TAP_WINDOW_MS = 750;
@@ -1506,10 +1506,13 @@ export function createFloatCapsule({
   store,
   isHomeCloaked = () => false,
   onOpenStateChange = null,
+  onToggleMusic = null,
+  isMusicPlaying = () => false,
 } = {}) {
   let capsuleEl = null;
   let upBtn = null;
   let bagBtn = null;
+  let musicBtn = null;
   let downBtn = null;
   let quickJumpBtn = null;
   let popoverEl = null;
@@ -1950,6 +1953,11 @@ export function createFloatCapsule({
     return Boolean(s.shellEnabled && s.floatCapsuleEnabled);
   }
 
+  function isMusicSlotActive() {
+    const s = store.get();
+    return Boolean(s.shellEnabled && s.modules?.musicPlayer);
+  }
+
   function isInChatView() {
     if (!isCapsuleEnabled()) return false;
     const ctx = getContext?.();
@@ -2378,8 +2386,9 @@ export function createFloatCapsule({
       }
     }
     if (capsuleEl) {
+      const musicOn = isMusicSlotActive();
       capsuleEl.classList.toggle('is-home-bag-only', !inChat);
-      const nextCapHidden = !inChat && !shouldShowBagSphere;
+      const nextCapHidden = !inChat && !shouldShowBagSphere && !musicOn;
       if (capsuleEl.hidden !== nextCapHidden) {
         capsuleEl.hidden = nextCapHidden;
         if (!nextCapHidden) {
@@ -3685,6 +3694,19 @@ export function createFloatCapsule({
       togglePopover();
     });
 
+    musicBtn = el('button', 'stm-float-slot stm-float-music');
+    musicBtn.type = 'button';
+    musicBtn.hidden = !Boolean(store.get()?.modules?.musicPlayer);
+    musicBtn.title = '背景音乐与白噪音播放控制';
+    musicBtn.setAttribute('aria-label', '打开背景音乐控制条');
+    musicBtn.innerHTML = svgMarkup('music');
+    musicBtn.addEventListener('click', evt => {
+      evt.stopPropagation?.();
+      if (suppressNextClick) return;
+      closePopover();
+      onToggleMusic?.();
+    });
+
     downBtn = el('button', 'stm-float-slot stm-float-down');
     downBtn.type = 'button';
     downBtn.title = `向下翻 ${step} 楼（连点两下浮出「到底」）`;
@@ -3692,7 +3714,7 @@ export function createFloatCapsule({
     downBtn.innerHTML = svgMarkup('chevron');
     downBtn.addEventListener('click', () => handleStepArrowClick('down'));
 
-    track.append(upBtn, bagBtn, downBtn);
+    track.append(upBtn, bagBtn, musicBtn, downBtn);
 
     quickJumpBtn = el('button', 'stm-float-quick-jump');
     quickJumpBtn.type = 'button';
@@ -3869,7 +3891,8 @@ export function createFloatCapsule({
     if (!doc) return;
 
     const active = isCapsuleEnabled();
-    if (!active) {
+    const musicOnly = !active && isMusicSlotActive();
+    if (!active && !musicOnly) {
       lastRefreshActive = false;
       lastRefreshInChat = null;
       clearDelayedScanTimers();
@@ -3885,8 +3908,37 @@ export function createFloatCapsule({
       tapTracker.reset();
       doc.body?.classList?.remove?.('stm-float-capsule-on');
       clearAllClutterMarks();
+      if (musicBtn) {
+        musicBtn.hidden = true;
+        musicBtn.classList.remove('is-playing');
+      }
       if (capsuleEl) {
         capsuleEl.hidden = true;
+      }
+      return;
+    }
+
+    if (musicOnly) {
+      lastRefreshActive = false;
+      lastRefreshInChat = null;
+      clearDelayedScanTimers();
+      closePopover();
+      clearQuickJump();
+      tapTracker.reset();
+      doc.body?.classList?.remove?.('stm-float-capsule-on');
+      clearAllClutterMarks();
+      ensureDom();
+      if (upBtn) upBtn.hidden = true;
+      if (downBtn) downBtn.hidden = true;
+      if (bagBtn) bagBtn.hidden = true;
+      if (musicBtn) {
+        musicBtn.hidden = false;
+        musicBtn.classList.toggle('is-playing', Boolean(isMusicPlaying?.()));
+      }
+      if (capsuleEl) {
+        capsuleEl.classList.add('is-home-bag-only');
+        capsuleEl.hidden = false;
+        syncPositionAndBoundsNow();
       }
       return;
     }
@@ -3902,6 +3954,11 @@ export function createFloatCapsule({
       tapTracker.reset();
     }
     syncStepButtonLabels();
+    if (musicBtn) {
+      const musicOn = Boolean(store.get()?.modules?.musicPlayer);
+      musicBtn.hidden = !musicOn;
+      musicBtn.classList.toggle('is-playing', Boolean(musicOn && isMusicPlaying?.()));
+    }
     bindHostObservers(doc);
     if (upBtn) upBtn.hidden = !inChat;
     if (downBtn) downBtn.hidden = !inChat;
@@ -3987,6 +4044,7 @@ export function createFloatCapsule({
     capsuleEl = null;
     upBtn = null;
     bagBtn = null;
+    musicBtn = null;
     downBtn = null;
     quickJumpBtn = null;
     popoverEl = null;
