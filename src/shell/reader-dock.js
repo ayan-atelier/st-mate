@@ -7,9 +7,9 @@
  * 4. 其它：字体切换 · 隐去头像 · 无框书页 · 右滑重Roll开关（直连酒馆底层 power_user.gestures）
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.88';
-import { svgMarkup } from '../core/icons.js?v=0.9.88';
-import { clearLocalFontFile, saveLocalFontFile } from '../core/local-font-store.js?v=0.9.88';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.89';
+import { svgMarkup } from '../core/icons.js?v=0.9.89';
+import { clearLocalFontFile, saveLocalFontFile } from '../core/local-font-store.js?v=0.9.89';
 import {
   LOCAL_FONT_SENTINEL,
   SYSTEM_FONT_PREFIX,
@@ -18,8 +18,8 @@ import {
   parseHexColorInput,
   sanitizeAssetUrl,
   sanitizeHexColor,
-} from '../core/schema.js?v=0.9.88';
-import { warmBuiltinFontPreconnect } from './atmosphere.js?v=0.9.88';
+} from '../core/schema.js?v=0.9.89';
+import { warmBuiltinFontPreconnect } from './atmosphere.js?v=0.9.89';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,
@@ -28,16 +28,34 @@ import {
   setSwipeGesturesEnabled,
   toastMessage,
   uploadBackgroundAsset,
-} from './host-actions.js?v=0.9.88';
-import { openImageCropDialog } from './image-cropper.js?v=0.9.88';
+} from './host-actions.js?v=0.9.89';
+import { openImageCropDialog } from './image-cropper.js?v=0.9.89';
 import {
   bindCurrentAppearanceToEntity,
+  collectOtherThemesUsingCompanion,
+  createThemeGroup,
+  deleteThemeGroup,
+  formatCompanionSyncToastNote,
   getAppearanceBindingForEntity,
   getHostThemeState,
+  getThemeCompanionBinding,
+  readHostGlobalRegexScripts,
+  readHostTavernHelperGlobalScripts,
   reapplyBoundAppearanceForEntity,
+  renameThemeGroup,
+  resolveEffectiveThemeGroups,
+  selectHostThemeByName,
+  setBoundThemeForEntity,
+  setThemeCompanionAutoSync,
   syncBoundVibeEditIfActive,
+  syncThemeCompanionsForActiveTheme,
+  toggleFavoriteTheme,
+  toggleThemeCompanionRegex,
+  toggleThemeCompanionScript,
+  toggleThemeInGroup,
   unbindAppearanceForEntity,
-} from '../modules/theme-binding.js?v=0.9.88';
+} from '../modules/theme-binding.js?v=0.9.89';
+import { readSmartGroupsThemeGroups } from '../modules/preset-backend.js?v=0.9.89';
 
 const FONT_OPTIONS = Object.freeze([
   { id: 'default', shortLabel: '默认', label: '跟随原美化' },
@@ -349,6 +367,7 @@ export function createReaderDock({
   let bodyEl = null;
   let purePillBtn = null;
   let isOpen = false;
+  let activeTab = 'vibe'; // 'vibe' (排版与背景) | 'themes' (主题管理)
   let lastOpenedAt = 0;
   let fontDrawerOpen = false;
   let styleTrayMode = 'none'; // 'none' | 'recipes' | 'body' | 'quote' | 'em'
@@ -357,6 +376,19 @@ export function createReaderDock({
   let busyUploading = false;
   let bindIncludeTheme = true;
   let bindIncludeVibe = true;
+  // 主题管理页局部状态
+  let themeSearchQuery = '';
+  let activeThemeGroupFilter = 'all'; // 'all' | 'fav' | 'linked' | '__uncategorized__' | <groupId>
+  let themeGroupManageOpen = false;
+  let newThemeGroupDraft = '';
+  let renamingThemeGroupId = '';
+  let renameThemeGroupDraft = '';
+  let expandedGroupTheme = '';
+  let quickNewGroupDraft = '';
+  let expandedCompanionTheme = '';
+  let companionScriptFilter = '';
+  let companionRegexFilter = '';
+  let themeListWrapEl = null;
   let previewRaf = 0;
   let boundsRaf = 0;
   let lastRenderedSignature = '';
@@ -575,15 +607,1016 @@ export function createReaderDock({
     return row;
   }
 
+  function updateAppearanceStudio(nextStudio, { reRender = true, silent = true } = {}) {
+    store.update({ appearanceStudio: nextStudio }, { silent });
+    onAppearanceChanged?.();
+    if (reRender && isOpen) {
+      renderBodyPreservingScroll();
+    }
+  }
+
+  function renderTopNavTabs(doc, current, ctx) {
+    const hostTheme = getHostThemeState({ getContext, doc });
+    const nav = el('div', 'stm-reader-nav-tabs');
+    nav.setAttribute('role', 'tablist');
+
+    const tabs = [
+      { id: 'vibe', icon: 'typography', label: '排版与背景', badge: '' },
+      {
+        id: 'themes',
+        icon: 'palette',
+        label: '主题管理',
+        badge: hostTheme.themeNames.length > 0 ? String(hostTheme.themeNames.length) : '',
+      },
+    ];
+
+    for (const tab of tabs) {
+      const btn = el(
+        'button',
+        `stm-reader-nav-tab${activeTab === tab.id ? ' is-active' : ''}`,
+      );
+      btn.type = 'button';
+      btn.setAttribute('role', 'tab');
+      btn.setAttribute('aria-selected', String(activeTab === tab.id));
+      const iconSpan = el('span', 'stm-reader-nav-icon');
+      iconSpan.innerHTML = svgMarkup(tab.icon);
+      btn.append(iconSpan, el('span', '', tab.label));
+      if (tab.badge) {
+        btn.append(el('span', 'stm-reader-nav-count', tab.badge));
+      }
+      btn.addEventListener('click', () => {
+        if (activeTab === tab.id) return;
+        activeTab = tab.id;
+        renderBody();
+        if (bodyEl) bodyEl.scrollTop = 0;
+      });
+      nav.append(btn);
+    }
+
+    return nav;
+  }
+
+  function renderThemeListOnly() {
+    const wrap = themeListWrapEl;
+    const doc = globalThis.document;
+    if (!wrap || !doc) return;
+    wrap.replaceChildren();
+
+    const current = store.get();
+    const ctx = getContext?.();
+    const studio = current.appearanceStudio || {};
+    const hostTheme = getHostThemeState({ getContext, doc });
+    const entityMeta = getCurrentEntityMeta(ctx);
+    const charBinding = entityMeta?.active ? getAppearanceBindingForEntity(studio, ctx) : null;
+    const smartGroupsFallback = readSmartGroupsThemeGroups(ctx, hostTheme.themeNames);
+    const groupsState = resolveEffectiveThemeGroups({
+      appearanceStudio: studio,
+      themeNames: hostTheme.themeNames,
+      fallbackGroupsState: smartGroupsFallback,
+    });
+
+    const query = String(themeSearchQuery || '').trim().toLowerCase();
+    const groupById = new Map(groupsState.groups.map(g => [g.id, g]));
+    const uncatSet = new Set(groupsState.uncategorized || []);
+
+    let filtered = hostTheme.themeNames.filter(name => {
+      if (query && !name.toLowerCase().includes(query)) return false;
+      if (activeThemeGroupFilter === 'fav') {
+        return groupsState.favoriteSet.has(name);
+      }
+      if (activeThemeGroupFilter === 'linked') {
+        return getThemeCompanionBinding(studio, name).totalCount > 0;
+      }
+      if (activeThemeGroupFilter === '__uncategorized__') {
+        return uncatSet.has(name);
+      }
+      if (activeThemeGroupFilter !== 'all') {
+        const grp = groupById.get(activeThemeGroupFilter);
+        return grp ? grp.members.includes(name) : true;
+      }
+      return true;
+    });
+
+    // 排序：当前生效主题置顶 -> 星标收藏优先 -> 原顺序
+    filtered = [...filtered].sort((a, b) => {
+      const aActive = a === hostTheme.activeTheme ? 1 : 0;
+      const bActive = b === hostTheme.activeTheme ? 1 : 0;
+      if (aActive !== bActive) return bActive - aActive;
+      const aFav = groupsState.favoriteSet.has(a) ? 1 : 0;
+      const bFav = groupsState.favoriteSet.has(b) ? 1 : 0;
+      if (aFav !== bFav) return bFav - aFav;
+      return 0;
+    });
+
+    if (filtered.length === 0) {
+      const emptyMsg =
+        hostTheme.themeNames.length === 0
+          ? '未读取到已保存的酒馆 UI 主题'
+          : query
+            ? `没有找到包含「${themeSearchQuery.trim()}」的主题`
+            : '当前分组下暂无主题，可点击主题右侧文件夹图标将其归入此分组';
+      wrap.append(el('div', 'stm-theme-empty', emptyMsg));
+      return;
+    }
+
+    const thInfo = expandedCompanionTheme
+      ? readHostTavernHelperGlobalScripts({ getContext })
+      : null;
+    const rxInfo = expandedCompanionTheme
+      ? readHostGlobalRegexScripts({ getContext })
+      : null;
+
+    for (const themeName of filtered) {
+      const isActive = themeName === hostTheme.activeTheme;
+      const isFav = groupsState.favoriteSet.has(themeName);
+      const isCharBound = Boolean(charBinding?.theme && charBinding.theme === themeName);
+      const assignedGroups = groupsState.groupsByTheme?.get(themeName) || [];
+      const companion = getThemeCompanionBinding(studio, themeName);
+      const isGroupOpen = expandedGroupTheme === themeName;
+      const isCompOpen = expandedCompanionTheme === themeName;
+
+      const card = el('div', `stm-theme-row${isActive ? ' is-active' : ''}`);
+      const mainRow = el('div', 'stm-theme-row-main');
+
+      const selectBtn = el('button', 'stm-theme-row-select');
+      selectBtn.type = 'button';
+      selectBtn.title = isActive
+        ? `当前正在使用「${themeName}」`
+        : `点击切换到主题「${themeName}」`;
+
+      const titleLine = el('div', 'stm-theme-row-title-line');
+      titleLine.append(el('span', 'stm-theme-row-name', themeName));
+      if (isActive) {
+        titleLine.append(el('span', 'stm-theme-pill is-current', '当前'));
+      }
+      if (isCharBound) {
+        titleLine.append(el('span', 'stm-theme-pill is-char', '本卡专属'));
+      }
+      selectBtn.append(titleLine);
+
+      if (assignedGroups.length > 0 || companion.totalCount > 0) {
+        const metaLine = el('div', 'stm-theme-row-meta');
+        for (const grp of assignedGroups.slice(0, 3)) {
+          metaLine.append(el('span', 'stm-theme-meta-tag', grp.name));
+        }
+        if (assignedGroups.length > 3) {
+          metaLine.append(el('span', 'stm-theme-meta-tag', `+${assignedGroups.length - 3}`));
+        }
+        if (companion.totalCount > 0) {
+          const compParts = [];
+          if (companion.scripts.length > 0) compParts.push(`${companion.scripts.length} 脚本`);
+          if (companion.regexIds.length > 0) compParts.push(`${companion.regexIds.length} 正则`);
+          metaLine.append(el('span', 'stm-theme-meta-tag is-companion', `联动 ${compParts.join(' · ')}`));
+        }
+        selectBtn.append(metaLine);
+      }
+
+      selectBtn.addEventListener('click', () => {
+        const switchRes = selectHostThemeByName(themeName, {
+          getContext,
+          doc,
+          force: isActive,
+        });
+        if (!switchRes?.ok) {
+          toastMessage(`切换主题「${themeName}」失败，请检查酒馆主题列表`, 'warning');
+          return;
+        }
+        const syncRes = syncThemeCompanionsForActiveTheme({
+          getContext,
+          store,
+          doc,
+          activeThemeOverride: themeName,
+        });
+        onAppearanceChanged?.();
+        const note = formatCompanionSyncToastNote(syncRes);
+        if (isActive) {
+          toastMessage(
+            note ? `已重新校准「${themeName}」并${note}` : `当前已处于主题「${themeName}」`,
+            'info',
+          );
+        } else {
+          toastMessage(
+            note ? `已切换至「${themeName}」，并${note}` : `已切换至主题「${themeName}」`,
+            'success',
+          );
+        }
+        renderBodyPreservingScroll();
+      });
+
+      const actions = el('div', 'stm-theme-row-actions');
+
+      // 收藏按钮
+      const favBtn = el('button', `stm-theme-icon-btn${isFav ? ' is-fav' : ''}`);
+      favBtn.type = 'button';
+      favBtn.title = isFav ? '取消收藏' : '收藏并靠前展示';
+      favBtn.setAttribute('aria-pressed', String(isFav));
+      favBtn.innerHTML = svgMarkup('star');
+      favBtn.addEventListener('click', evt => {
+        evt.stopPropagation();
+        const res = toggleFavoriteTheme(store.get().appearanceStudio, themeName);
+        if (res.ok) {
+          updateAppearanceStudio(res.appearanceStudio);
+        }
+      });
+
+      // 分组按钮
+      const grpBtn = el(
+        'button',
+        `stm-theme-icon-btn${isGroupOpen || assignedGroups.length > 0 ? ' is-active' : ''}`,
+      );
+      grpBtn.type = 'button';
+      grpBtn.title = '设置此主题所属分组';
+      grpBtn.setAttribute('aria-expanded', String(isGroupOpen));
+      grpBtn.innerHTML = svgMarkup('folder');
+      grpBtn.addEventListener('click', evt => {
+        evt.stopPropagation();
+        expandedGroupTheme = isGroupOpen ? '' : themeName;
+        if (expandedGroupTheme) expandedCompanionTheme = '';
+        quickNewGroupDraft = '';
+        renderBodyPreservingScroll();
+      });
+
+      // 配套脚本与正则联动按钮
+      const linkBtn = el(
+        'button',
+        `stm-theme-icon-btn${isCompOpen || companion.totalCount > 0 ? ' is-linked' : ''}`,
+      );
+      linkBtn.type = 'button';
+      linkBtn.title =
+        companion.totalCount > 0
+          ? `已绑定 ${companion.totalCount} 项配套脚本/正则（点击管理）`
+          : '绑定此主题配套的酒馆助手脚本或全局正则';
+      linkBtn.setAttribute('aria-expanded', String(isCompOpen));
+      linkBtn.innerHTML = svgMarkup('link');
+      linkBtn.addEventListener('click', evt => {
+        evt.stopPropagation();
+        expandedCompanionTheme = isCompOpen ? '' : themeName;
+        if (expandedCompanionTheme) expandedGroupTheme = '';
+        companionScriptFilter = '';
+        companionRegexFilter = '';
+        renderBodyPreservingScroll();
+      });
+
+      actions.append(favBtn, grpBtn, linkBtn);
+      mainRow.append(selectBtn, actions);
+      card.append(mainRow);
+
+      // 展开抽屉 1：内联分组归类
+      if (isGroupOpen) {
+        const sub = el('div', 'stm-theme-subdrawer');
+        const subHead = el('div', 'stm-theme-subdrawer-head');
+        subHead.append(el('span', 'stm-theme-subdrawer-title', '归入分组（支持多选）'));
+        const closeSubBtn = el('button', 'stm-theme-sub-close', '收起');
+        closeSubBtn.type = 'button';
+        closeSubBtn.addEventListener('click', () => {
+          expandedGroupTheme = '';
+          renderBodyPreservingScroll();
+        });
+        subHead.append(closeSubBtn);
+        sub.append(subHead);
+
+        const nativeGroups = Array.isArray(studio.themeGroups) ? studio.themeGroups : [];
+        if (nativeGroups.length > 0) {
+          const chipsWrap = el('div', 'stm-theme-assign-chips');
+          for (const g of nativeGroups) {
+            const checked = g.themes.includes(themeName);
+            const chip = el('button', `stm-theme-assign-chip${checked ? ' is-active' : ''}`);
+            chip.type = 'button';
+            chip.setAttribute('aria-pressed', String(checked));
+            chip.textContent = checked ? `${g.name} ✓` : g.name;
+            chip.addEventListener('click', () => {
+              const res = toggleThemeInGroup(store.get().appearanceStudio, g.id, themeName);
+              if (res.ok) {
+                updateAppearanceStudio(res.appearanceStudio);
+              }
+            });
+            chipsWrap.append(chip);
+          }
+          sub.append(chipsWrap);
+        } else {
+          sub.append(el('div', 'stm-theme-sub-hint', '还没有自定义分组，直接在下方新建即可归入'));
+        }
+
+        const quickRow = el('div', 'stm-theme-quick-group-row');
+        const quickInput = el('input', 'stm-theme-mini-input');
+        quickInput.type = 'text';
+        quickInput.placeholder = '新建分组并直接归入（如：深色 / 古风）…';
+        quickInput.value = quickNewGroupDraft;
+        quickInput.addEventListener('input', () => {
+          quickNewGroupDraft = quickInput.value;
+        });
+        const doQuickCreate = () => {
+          const clean = String(quickNewGroupDraft || quickInput.value || '').trim();
+          if (!clean) {
+            toastMessage('请先输入分组名称', 'warning');
+            return;
+          }
+          const created = createThemeGroup(store.get().appearanceStudio, clean);
+          if (!created.ok) {
+            toastMessage(
+              created.reason === 'duplicate_name' ? `分组「${clean}」已存在` : '创建分组失败',
+              'warning',
+            );
+            return;
+          }
+          const assigned = toggleThemeInGroup(created.appearanceStudio, created.group.id, themeName);
+          quickNewGroupDraft = '';
+          updateAppearanceStudio(assigned.appearanceStudio);
+          toastMessage(`已新建分组「${created.group.name}」并归入当前主题`, 'success');
+        };
+        quickInput.addEventListener('keydown', evt => {
+          if (evt.key === 'Enter') {
+            evt.preventDefault();
+            doQuickCreate();
+          }
+        });
+        const quickBtn = el('button', 'stm-theme-mini-btn', '+ 新建并归入');
+        quickBtn.type = 'button';
+        quickBtn.addEventListener('click', doQuickCreate);
+        quickRow.append(quickInput, quickBtn);
+        sub.append(quickRow);
+
+        card.append(sub);
+      }
+
+      // 展开抽屉 2：配套酒馆助手脚本 & 全局正则联动
+      if (isCompOpen) {
+        const sub = el('div', 'stm-theme-subdrawer is-companion');
+        const subHead = el('div', 'stm-theme-subdrawer-head');
+        subHead.append(el('span', 'stm-theme-subdrawer-title', '配套脚本与全局正则联动'));
+        const closeSubBtn = el('button', 'stm-theme-sub-close', '收起');
+        closeSubBtn.type = 'button';
+        closeSubBtn.addEventListener('click', () => {
+          expandedCompanionTheme = '';
+          renderBodyPreservingScroll();
+        });
+        subHead.append(closeSubBtn);
+        sub.append(subHead);
+
+        sub.append(
+          el(
+            'div',
+            'stm-theme-sub-hint',
+            `切到「${themeName}」时自动开启已勾选项，切离时自动关闭；未绑定的其他日常脚本与正则绝不受影响。`,
+          ),
+        );
+
+        // --- 子区 1：酒馆助手全局脚本 ---
+        const scriptBlock = el('div', 'stm-theme-comp-block');
+        const scriptHead = el('div', 'stm-theme-comp-head');
+        scriptHead.append(
+          el(
+            'span',
+            'stm-theme-comp-title',
+            `酒馆助手 · 全局脚本${companion.scripts.length > 0 ? `（已选 ${companion.scripts.length}）` : ''}`,
+          ),
+        );
+        scriptBlock.append(scriptHead);
+
+        const availableScripts = thInfo?.scripts || [];
+        const scriptById = new Map(availableScripts.map(s => [s.id, s]));
+
+        if (!thInfo?.available) {
+          scriptBlock.append(
+            el('div', 'stm-theme-sub-hint', '未检测到《酒馆助手》，安装并启用后即可在此绑定配套全局脚本。'),
+          );
+        } else if (availableScripts.length === 0) {
+          scriptBlock.append(
+            el('div', 'stm-theme-sub-hint', '《酒馆助手》全局脚本库目前为空。'),
+          );
+        } else {
+          if (!thInfo.writable) {
+            scriptBlock.append(
+              el('div', 'stm-theme-sub-hint is-warn', '当前《酒馆助手》版本不支持自动开关接口，建议更新后再使用联动。'),
+            );
+          }
+
+          const scriptListEl = el('div', 'stm-theme-check-list');
+          const renderScriptChecks = () => {
+            scriptListEl.replaceChildren();
+            const q = String(companionScriptFilter || '').trim().toLowerCase();
+            const curComp = getThemeCompanionBinding(store.get().appearanceStudio, themeName);
+            const curSet = new Set(curComp.scripts);
+            const rows = availableScripts
+              .filter(s => {
+                if (!q) return true;
+                return (
+                  s.name.toLowerCase().includes(q) ||
+                  (s.folderName && s.folderName.toLowerCase().includes(q))
+                );
+              })
+              .sort((a, b) => Number(curSet.has(b.id)) - Number(curSet.has(a.id)));
+
+            if (rows.length === 0) {
+              scriptListEl.append(el('div', 'stm-theme-sub-hint', '没有匹配的全局脚本'));
+              return;
+            }
+            for (const sc of rows) {
+              const checked = curSet.has(sc.id);
+              const others = collectOtherThemesUsingCompanion(store.get().appearanceStudio, {
+                kind: 'script',
+                id: sc.id,
+                excludeTheme: themeName,
+              });
+              const row = el('label', `stm-theme-check-row${checked ? ' is-checked' : ''}`);
+              const cb = el('input', 'stm-theme-checkbox');
+              cb.type = 'checkbox';
+              cb.checked = checked;
+              cb.addEventListener('change', () => {
+                const toggled = toggleThemeCompanionScript(
+                  store.get().appearanceStudio,
+                  themeName,
+                  sc.id,
+                );
+                if (!toggled.ok) return;
+                store.update({ appearanceStudio: toggled.appearanceStudio }, { silent: true });
+                if (isActive && toggled.appearanceStudio.companionAutoSync) {
+                  const syncRes = syncThemeCompanionsForActiveTheme({
+                    getContext,
+                    store,
+                    doc,
+                    activeThemeOverride: themeName,
+                    explicitDisableScriptIds: toggled.bound ? [] : [sc.id],
+                  });
+                  const note = formatCompanionSyncToastNote(syncRes);
+                  toastMessage(
+                    toggled.bound
+                      ? note
+                        ? `已绑定「${sc.name}」并立即开启`
+                        : `已绑定「${sc.name}」（当前已处于开启状态）`
+                      : note
+                        ? `已取消绑定「${sc.name}」并同步关闭`
+                        : `已取消绑定「${sc.name}」`,
+                    toggled.bound ? 'success' : 'info',
+                  );
+                } else {
+                  toastMessage(
+                    toggled.bound
+                      ? `已为「${themeName}」绑定脚本：${sc.name}`
+                      : `已从「${themeName}」移除脚本：${sc.name}`,
+                    'info',
+                  );
+                }
+                onAppearanceChanged?.();
+                renderBodyPreservingScroll();
+              });
+
+              const nameWrap = el('span', 'stm-theme-check-name-wrap');
+              if (sc.folderName) {
+                nameWrap.append(el('span', 'stm-theme-check-folder', `${sc.folderName} /`));
+              }
+              nameWrap.append(el('span', 'stm-theme-check-name', sc.name));
+              if (others.length > 0) {
+                nameWrap.append(
+                  el(
+                    'span',
+                    'stm-theme-check-shared',
+                    `亦绑: ${others.slice(0, 2).join('、')}${others.length > 2 ? ' 等' : ''}`,
+                  ),
+                );
+              }
+              const stateBadge = el(
+                'span',
+                `stm-theme-live-state${sc.effectiveEnabled ? ' is-on' : ''}`,
+                sc.effectiveEnabled ? '运行中' : '已关',
+              );
+              row.append(cb, nameWrap, stateBadge);
+              scriptListEl.append(row);
+            }
+          };
+
+          if (availableScripts.length > 6) {
+            const filterInput = el('input', 'stm-theme-mini-input stm-theme-comp-filter');
+            filterInput.type = 'text';
+            filterInput.placeholder = `筛选 ${availableScripts.length} 项全局脚本…`;
+            filterInput.value = companionScriptFilter;
+            filterInput.addEventListener('input', () => {
+              companionScriptFilter = filterInput.value;
+              renderScriptChecks();
+            });
+            scriptBlock.append(filterInput);
+          }
+          renderScriptChecks();
+          scriptBlock.append(scriptListEl);
+        }
+
+        // 失效脚本清理项
+        const missingScriptIds = companion.scripts.filter(id => !scriptById.has(id));
+        if (missingScriptIds.length > 0) {
+          const staleRow = el('div', 'stm-theme-stale-row');
+          staleRow.append(
+            el('span', 'stm-theme-sub-hint', `含 ${missingScriptIds.length} 项已不存在的旧脚本绑定`),
+          );
+          const cleanBtn = el('button', 'stm-theme-sub-close', '清理失效项');
+          cleanBtn.type = 'button';
+          cleanBtn.addEventListener('click', () => {
+            let nextStudio = store.get().appearanceStudio;
+            for (const mid of missingScriptIds) {
+              nextStudio = toggleThemeCompanionScript(nextStudio, themeName, mid).appearanceStudio;
+            }
+            updateAppearanceStudio(nextStudio);
+            toastMessage('已清理失效的脚本绑定', 'info');
+          });
+          staleRow.append(cleanBtn);
+          scriptBlock.append(staleRow);
+        }
+
+        sub.append(scriptBlock);
+
+        // --- 子区 2：酒馆原生全局正则 ---
+        const regexBlock = el('div', 'stm-theme-comp-block');
+        const regexHead = el('div', 'stm-theme-comp-head');
+        regexHead.append(
+          el(
+            'span',
+            'stm-theme-comp-title',
+            `酒馆原生 · 全局正则${companion.regexIds.length > 0 ? `（已选 ${companion.regexIds.length}）` : ''}`,
+          ),
+        );
+        regexBlock.append(regexHead);
+
+        const availableRegexes = rxInfo?.regexes || [];
+        const regexById = new Map(availableRegexes.map(r => [r.id, r]));
+
+        if (availableRegexes.length === 0) {
+          regexBlock.append(el('div', 'stm-theme-sub-hint', '当前酒馆暂无全局正则条目。'));
+        } else {
+          const regexListEl = el('div', 'stm-theme-check-list');
+          const renderRegexChecks = () => {
+            regexListEl.replaceChildren();
+            const q = String(companionRegexFilter || '').trim().toLowerCase();
+            const curComp = getThemeCompanionBinding(store.get().appearanceStudio, themeName);
+            const curSet = new Set(curComp.regexIds);
+            const rows = availableRegexes
+              .filter(r => (!q ? true : r.name.toLowerCase().includes(q)))
+              .sort((a, b) => Number(curSet.has(b.id)) - Number(curSet.has(a.id)));
+
+            if (rows.length === 0) {
+              regexListEl.append(el('div', 'stm-theme-sub-hint', '没有匹配的全局正则'));
+              return;
+            }
+            for (const rx of rows) {
+              const checked = curSet.has(rx.id);
+              const others = collectOtherThemesUsingCompanion(store.get().appearanceStudio, {
+                kind: 'regex',
+                id: rx.id,
+                excludeTheme: themeName,
+              });
+              const row = el('label', `stm-theme-check-row${checked ? ' is-checked' : ''}`);
+              const cb = el('input', 'stm-theme-checkbox');
+              cb.type = 'checkbox';
+              cb.checked = checked;
+              cb.addEventListener('change', () => {
+                const toggled = toggleThemeCompanionRegex(
+                  store.get().appearanceStudio,
+                  themeName,
+                  rx.id,
+                );
+                if (!toggled.ok) return;
+                store.update({ appearanceStudio: toggled.appearanceStudio }, { silent: true });
+                if (isActive && toggled.appearanceStudio.companionAutoSync) {
+                  const syncRes = syncThemeCompanionsForActiveTheme({
+                    getContext,
+                    store,
+                    doc,
+                    activeThemeOverride: themeName,
+                    explicitDisableRegexIds: toggled.bound ? [] : [rx.id],
+                  });
+                  const note = formatCompanionSyncToastNote(syncRes);
+                  toastMessage(
+                    toggled.bound
+                      ? note
+                        ? `已绑定全局正则「${rx.name}」并立即开启`
+                        : `已绑定全局正则「${rx.name}」（当前已处于开启状态）`
+                      : note
+                        ? `已取消绑定全局正则「${rx.name}」并同步关闭`
+                        : `已取消绑定全局正则「${rx.name}」`,
+                    toggled.bound ? 'success' : 'info',
+                  );
+                } else {
+                  toastMessage(
+                    toggled.bound
+                      ? `已为「${themeName}」绑定全局正则：${rx.name}`
+                      : `已从「${themeName}」移除全局正则：${rx.name}`,
+                    'info',
+                  );
+                }
+                onAppearanceChanged?.();
+                renderBodyPreservingScroll();
+              });
+
+              const nameWrap = el('span', 'stm-theme-check-name-wrap');
+              nameWrap.append(el('span', 'stm-theme-check-name', rx.name));
+              if (others.length > 0) {
+                nameWrap.append(
+                  el(
+                    'span',
+                    'stm-theme-check-shared',
+                    `亦绑: ${others.slice(0, 2).join('、')}${others.length > 2 ? ' 等' : ''}`,
+                  ),
+                );
+              }
+              const stateBadge = el(
+                'span',
+                `stm-theme-live-state${rx.enabled ? ' is-on' : ''}`,
+                rx.enabled ? '启用中' : '已停用',
+              );
+              row.append(cb, nameWrap, stateBadge);
+              regexListEl.append(row);
+            }
+          };
+
+          if (availableRegexes.length > 6) {
+            const filterInput = el('input', 'stm-theme-mini-input stm-theme-comp-filter');
+            filterInput.type = 'text';
+            filterInput.placeholder = `筛选 ${availableRegexes.length} 条全局正则…`;
+            filterInput.value = companionRegexFilter;
+            filterInput.addEventListener('input', () => {
+              companionRegexFilter = filterInput.value;
+              renderRegexChecks();
+            });
+            regexBlock.append(filterInput);
+          }
+          renderRegexChecks();
+          regexBlock.append(regexListEl);
+        }
+
+        const missingRegexIds = companion.regexIds.filter(id => !regexById.has(id));
+        if (missingRegexIds.length > 0) {
+          const staleRow = el('div', 'stm-theme-stale-row');
+          staleRow.append(
+            el('span', 'stm-theme-sub-hint', `含 ${missingRegexIds.length} 条已不存在的旧正则绑定`),
+          );
+          const cleanBtn = el('button', 'stm-theme-sub-close', '清理失效项');
+          cleanBtn.type = 'button';
+          cleanBtn.addEventListener('click', () => {
+            let nextStudio = store.get().appearanceStudio;
+            for (const mid of missingRegexIds) {
+              nextStudio = toggleThemeCompanionRegex(nextStudio, themeName, mid).appearanceStudio;
+            }
+            updateAppearanceStudio(nextStudio);
+            toastMessage('已清理失效的正则绑定', 'info');
+          });
+          staleRow.append(cleanBtn);
+          regexBlock.append(staleRow);
+        }
+
+        sub.append(regexBlock);
+        card.append(sub);
+      }
+
+      wrap.append(card);
+    }
+  }
+
+  function renderThemesTab(doc, current, ctx) {
+    const studio = current.appearanceStudio || {};
+    const hostTheme = getHostThemeState({ getContext, doc });
+    const entityMeta = getCurrentEntityMeta(ctx);
+    const charBinding = entityMeta?.active ? getAppearanceBindingForEntity(studio, ctx) : null;
+    const smartGroupsFallback = readSmartGroupsThemeGroups(ctx, hostTheme.themeNames);
+    const groupsState = resolveEffectiveThemeGroups({
+      appearanceStudio: studio,
+      themeNames: hostTheme.themeNames,
+      fallbackGroupsState: smartGroupsFallback,
+    });
+    const nativeGroups = Array.isArray(studio.themeGroups) ? studio.themeGroups : [];
+    const autoSyncOn = studio.companionAutoSync !== false;
+
+    // 校验当前筛选分组是否仍有效
+    if (
+      activeThemeGroupFilter !== 'all' &&
+      activeThemeGroupFilter !== 'fav' &&
+      activeThemeGroupFilter !== 'linked' &&
+      activeThemeGroupFilter !== '__uncategorized__' &&
+      !groupsState.groups.some(g => g.id === activeThemeGroupFilter)
+    ) {
+      activeThemeGroupFilter = 'all';
+    }
+
+    const secThemes = el('section', 'stm-dock-section stm-theme-manager-sec');
+
+    // 1. 当前主题 + 联动总开关条
+    const statusBar = el('div', 'stm-theme-status-bar');
+    const statusLeft = el('div', 'stm-theme-status-left');
+    statusLeft.append(el('span', 'stm-theme-status-label', '当前主题'));
+    statusLeft.append(
+      el('strong', 'stm-theme-status-name', hostTheme.activeTheme || '未检测到主题'),
+    );
+    statusBar.append(statusLeft);
+
+    const statusRight = el('div', 'stm-theme-status-actions');
+    if (entityMeta?.active && hostTheme.activeTheme) {
+      const alreadyBound = charBinding?.theme === hostTheme.activeTheme;
+      const bindCharBtn = el(
+        'button',
+        `stm-theme-mini-btn${alreadyBound ? ' is-active' : ''}`,
+        alreadyBound ? '已绑本卡' : '绑给当前卡',
+      );
+      bindCharBtn.type = 'button';
+      bindCharBtn.title = alreadyBound
+        ? `当前角色「${entityMeta.name}」已绑定此主题`
+        : `将「${hostTheme.activeTheme}」设为「${entityMeta.name}」的专属美化主题`;
+      bindCharBtn.addEventListener('click', () => {
+        if (alreadyBound) return;
+        const res = setBoundThemeForEntity({
+          getContext,
+          store,
+          doc,
+          baselineTracker,
+          themeName: hostTheme.activeTheme,
+        });
+        if (res?.ok) {
+          onAppearanceChanged?.();
+          toastMessage(`已将「${hostTheme.activeTheme}」绑给「${entityMeta.name}」`, 'success');
+          renderBodyPreservingScroll();
+        }
+      });
+      statusRight.append(bindCharBtn);
+    }
+
+    const syncToggleBtn = el(
+      'button',
+      `stm-theme-autosync-btn${autoSyncOn ? ' is-on' : ''}`,
+    );
+    syncToggleBtn.type = 'button';
+    syncToggleBtn.setAttribute('aria-pressed', String(autoSyncOn));
+    syncToggleBtn.title =
+      '切换主题时自动开启该主题绑定的酒馆助手脚本与全局正则，并自动关闭上一套主题的配套项（绝不误伤未绑定的日常脚本）';
+    const syncIcon = el('span', 'stm-theme-btn-icon');
+    syncIcon.innerHTML = svgMarkup('link');
+    syncToggleBtn.append(syncIcon, el('span', '', autoSyncOn ? '联动：开' : '联动：关'));
+    syncToggleBtn.addEventListener('click', () => {
+      const next = setThemeCompanionAutoSync(store.get().appearanceStudio, !autoSyncOn);
+      updateAppearanceStudio(next.appearanceStudio);
+      if (!autoSyncOn) {
+        const syncRes = syncThemeCompanionsForActiveTheme({ getContext, store, doc });
+        const note = formatCompanionSyncToastNote(syncRes);
+        toastMessage(note ? `已开启主题配套联动，并${note}` : '已开启主题配套脚本与正则联动', 'success');
+      } else {
+        toastMessage('已暂停主题切换时的脚本/正则自动联动', 'info');
+      }
+    });
+    statusRight.append(syncToggleBtn);
+    statusBar.append(statusRight);
+    secThemes.append(statusBar);
+
+    // 2. 搜索 + 管理分组栏
+    const toolbar = el('div', 'stm-theme-toolbar');
+    const searchBox = el('div', 'stm-theme-search-box');
+    const sIcon = el('span', 'stm-theme-search-icon');
+    sIcon.innerHTML = svgMarkup('search');
+    const searchInput = el('input', 'stm-theme-search-input');
+    searchInput.type = 'text';
+    searchInput.placeholder = '搜索主题名称…';
+    searchInput.value = themeSearchQuery;
+    searchInput.addEventListener('input', () => {
+      themeSearchQuery = searchInput.value;
+      renderThemeListOnly();
+    });
+    searchBox.append(sIcon, searchInput);
+
+    const manageGrpBtn = el(
+      'button',
+      `stm-theme-manage-btn${themeGroupManageOpen ? ' is-active' : ''}`,
+    );
+    manageGrpBtn.type = 'button';
+    const gIcon = el('span', 'stm-theme-btn-icon');
+    gIcon.innerHTML = svgMarkup('folderplus');
+    manageGrpBtn.append(
+      gIcon,
+      el('span', '', nativeGroups.length > 0 ? `分组 (${nativeGroups.length})` : '新建分组'),
+    );
+    manageGrpBtn.addEventListener('click', () => {
+      themeGroupManageOpen = !themeGroupManageOpen;
+      renamingThemeGroupId = '';
+      renderBodyPreservingScroll();
+    });
+
+    toolbar.append(searchBox, manageGrpBtn);
+    secThemes.append(toolbar);
+
+    // 2.1 分组管理轻量展开栏
+    if (themeGroupManageOpen) {
+      const mgrBox = el('div', 'stm-theme-group-mgr');
+      const createRow = el('div', 'stm-theme-quick-group-row');
+      const grpInput = el('input', 'stm-theme-mini-input');
+      grpInput.type = 'text';
+      grpInput.placeholder = '输入新分组名称（如：深色 / 浅色 / 极简）…';
+      grpInput.value = newThemeGroupDraft;
+      grpInput.addEventListener('input', () => {
+        newThemeGroupDraft = grpInput.value;
+      });
+      const doCreate = () => {
+        const clean = String(newThemeGroupDraft || grpInput.value || '').trim();
+        if (!clean) {
+          toastMessage('请先输入分组名称', 'warning');
+          return;
+        }
+        const res = createThemeGroup(store.get().appearanceStudio, clean);
+        if (!res.ok) {
+          toastMessage(
+            res.reason === 'duplicate_name' ? `分组「${clean}」已存在` : '新建分组失败',
+            'warning',
+          );
+          return;
+        }
+        newThemeGroupDraft = '';
+        updateAppearanceStudio(res.appearanceStudio);
+        toastMessage(`已新建主题分组「${res.group.name}」`, 'success');
+      };
+      grpInput.addEventListener('keydown', evt => {
+        if (evt.key === 'Enter') {
+          evt.preventDefault();
+          doCreate();
+        }
+      });
+      const createBtn = el('button', 'stm-theme-mini-btn is-primary', '+ 新建分组');
+      createBtn.type = 'button';
+      createBtn.addEventListener('click', doCreate);
+      createRow.append(grpInput, createBtn);
+      mgrBox.append(createRow);
+
+      // 若用户装了嘎嘎资源分组且尚无伴侣自建分组，提供一键导入
+      if (nativeGroups.length === 0 && smartGroupsFallback?.available && smartGroupsFallback.groups.length > 0) {
+        const importRow = el('div', 'stm-theme-stale-row');
+        importRow.append(
+          el(
+            'span',
+            'stm-theme-sub-hint',
+            `检测到「${smartGroupsFallback.sourceLabel}」含 ${smartGroupsFallback.groups.length} 个主题分组`,
+          ),
+        );
+        const importBtn = el('button', 'stm-theme-mini-btn', '一键导入为伴侣分组');
+        importBtn.type = 'button';
+        importBtn.addEventListener('click', () => {
+          let nextStudio = store.get().appearanceStudio;
+          let count = 0;
+          for (const g of smartGroupsFallback.groups) {
+            const cr = createThemeGroup(nextStudio, g.name);
+            if (!cr.ok) continue;
+            nextStudio = cr.appearanceStudio;
+            count += 1;
+            for (const m of g.members || []) {
+              nextStudio = toggleThemeInGroup(nextStudio, cr.group.id, m).appearanceStudio;
+            }
+          }
+          if (count > 0) {
+            updateAppearanceStudio(nextStudio);
+            toastMessage(`已导入 ${count} 个主题分组`, 'success');
+          }
+        });
+        importRow.append(importBtn);
+        mgrBox.append(importRow);
+      }
+
+      if (nativeGroups.length > 0) {
+        const mgrList = el('div', 'stm-theme-group-mgr-list');
+        for (const g of nativeGroups) {
+          const item = el('div', 'stm-theme-group-mgr-item');
+          const memberCount = g.themes.filter(t => hostTheme.themeNames.includes(t)).length;
+          if (renamingThemeGroupId === g.id) {
+            const editInput = el('input', 'stm-theme-mini-input');
+            editInput.type = 'text';
+            editInput.value = renameThemeGroupDraft;
+            editInput.addEventListener('input', () => {
+              renameThemeGroupDraft = editInput.value;
+            });
+            const doSaveRename = () => {
+              const res = renameThemeGroup(
+                store.get().appearanceStudio,
+                g.id,
+                renameThemeGroupDraft || editInput.value,
+              );
+              if (!res.ok) {
+                toastMessage(
+                  res.reason === 'duplicate_name' ? '已有同名分组' : '分组名不能为空',
+                  'warning',
+                );
+                return;
+              }
+              renamingThemeGroupId = '';
+              renameThemeGroupDraft = '';
+              updateAppearanceStudio(res.appearanceStudio);
+            };
+            editInput.addEventListener('keydown', evt => {
+              if (evt.key === 'Enter') {
+                evt.preventDefault();
+                doSaveRename();
+              } else if (evt.key === 'Escape') {
+                renamingThemeGroupId = '';
+                renderBodyPreservingScroll();
+              }
+            });
+            const saveBtn = el('button', 'stm-theme-mini-btn is-primary', '保存');
+            saveBtn.type = 'button';
+            saveBtn.addEventListener('click', doSaveRename);
+            const cancelBtn = el('button', 'stm-theme-mini-btn', '取消');
+            cancelBtn.type = 'button';
+            cancelBtn.addEventListener('click', () => {
+              renamingThemeGroupId = '';
+              renderBodyPreservingScroll();
+            });
+            item.append(editInput, saveBtn, cancelBtn);
+          } else {
+            item.append(
+              el('span', 'stm-theme-mgr-name', `${g.name}`),
+              el('span', 'stm-theme-mgr-count', `${memberCount} 套`),
+            );
+            const mgrBtns = el('div', 'stm-theme-mgr-btns');
+            const editBtn = el('button', 'stm-theme-icon-btn');
+            editBtn.type = 'button';
+            editBtn.title = '重命名分组';
+            editBtn.innerHTML = svgMarkup('edit');
+            editBtn.addEventListener('click', () => {
+              renamingThemeGroupId = g.id;
+              renameThemeGroupDraft = g.name;
+              renderBodyPreservingScroll();
+            });
+            const delBtn = el('button', 'stm-theme-icon-btn is-danger');
+            delBtn.type = 'button';
+            delBtn.title = '删除分组（不会删除主题本身）';
+            delBtn.innerHTML = svgMarkup('trash');
+            delBtn.addEventListener('click', () => {
+              const res = deleteThemeGroup(store.get().appearanceStudio, g.id);
+              if (res.ok) {
+                if (activeThemeGroupFilter === g.id) activeThemeGroupFilter = 'all';
+                updateAppearanceStudio(res.appearanceStudio);
+                toastMessage(`已删除分组「${g.name}」（主题本身已保留）`, 'info');
+              }
+            });
+            mgrBtns.append(editBtn, delBtn);
+            item.append(mgrBtns);
+          }
+          mgrList.append(item);
+        }
+        mgrBox.append(mgrList);
+      }
+      secThemes.append(mgrBox);
+    }
+
+    // 3. 分组筛选胶囊条
+    const pillsRow = el('div', 'stm-theme-filter-pills');
+    const linkedCount = hostTheme.themeNames.filter(
+      n => getThemeCompanionBinding(studio, n).totalCount > 0,
+    ).length;
+
+    const addPill = (key, label) => {
+      const btn = el(
+        'button',
+        `stm-theme-filter-pill${activeThemeGroupFilter === key ? ' is-active' : ''}`,
+        label,
+      );
+      btn.type = 'button';
+      btn.addEventListener('click', () => {
+        activeThemeGroupFilter = activeThemeGroupFilter === key && key !== 'all' ? 'all' : key;
+        renderBodyPreservingScroll();
+      });
+      pillsRow.append(btn);
+    };
+
+    addPill('all', `全部 (${hostTheme.themeNames.length})`);
+    if (groupsState.favoriteSet.size > 0) {
+      addPill('fav', `收藏 (${groupsState.favoriteSet.size})`);
+    }
+    if (linkedCount > 0) {
+      addPill('linked', `已绑联动 (${linkedCount})`);
+    }
+    for (const grp of groupsState.groups) {
+      addPill(grp.id, `${grp.name} (${grp.members.length})`);
+    }
+    if (groupsState.groups.length > 0 && groupsState.uncategorized.length > 0) {
+      addPill('__uncategorized__', `未分组 (${groupsState.uncategorized.length})`);
+    }
+    secThemes.append(pillsRow);
+
+    // 4. 主题列表容器（供搜索时局部无抖动刷新）
+    themeListWrapEl = el('div', 'stm-theme-list');
+    secThemes.append(themeListWrapEl);
+    renderThemeListOnly();
+
+    bodyEl.append(secThemes);
+  }
+
   function renderBody() {
     const doc = globalThis.document;
     if (!doc || !bodyEl) return;
     bodyEl.replaceChildren();
+    themeListWrapEl = null;
 
     const current = store.get();
     const vibe = current.vibe;
     const ctx = getContext?.();
     const entityMeta = getCurrentEntityMeta(ctx);
+
+    // 顶部双页签：排版与背景 | 主题管理
+    bodyEl.append(renderTopNavTabs(doc, current, ctx));
+
+    if (activeTab === 'themes') {
+      renderThemesTab(doc, current, ctx);
+      lastRenderedSignature = buildRefreshSignature();
+      return;
+    }
 
     // =========================================================================
     // 0. 角色专属美化一键绑定条（酒馆界面美化主题 + 伴侣 Aa 排版配色）
@@ -1896,11 +2929,23 @@ export function createReaderDock({
     const ctx = getContext?.();
     const entity = getCurrentEntityMeta(ctx);
     const binding = getAppearanceBindingForEntity(s.appearanceStudio, ctx);
-    const activeTheme = getHostThemeState({ getContext, doc: globalThis.document }).activeTheme;
+    const hostTheme = getHostThemeState({ getContext, doc: globalThis.document });
+    const appStudio = s.appearanceStudio || {};
     return [
+      activeTab,
       JSON.stringify(s.vibe || {}),
       JSON.stringify(binding || null),
-      activeTheme,
+      hostTheme.activeTheme,
+      String(hostTheme.themeNames.length),
+      JSON.stringify(appStudio.themeGroups || []),
+      JSON.stringify(appStudio.favoriteThemes || []),
+      JSON.stringify(appStudio.themeCompanions || {}),
+      appStudio.companionAutoSync === false ? '0' : '1',
+      activeThemeGroupFilter,
+      themeGroupManageOpen ? '1' : '0',
+      renamingThemeGroupId,
+      expandedGroupTheme,
+      expandedCompanionTheme,
       entity?.active ? `${entity.name || ''}|${entity.thumbUrl || ''}` : '',
       bindIncludeTheme ? '1' : '0',
       bindIncludeVibe ? '1' : '0',
@@ -2017,9 +3062,12 @@ export function createReaderDock({
     return dockEl;
   }
 
-  function open() {
+  function open(initialTab = '') {
     const s = store.get();
     if (!s.shellEnabled || !s.modules.reader) return;
+    if (initialTab === 'vibe' || initialTab === 'themes') {
+      activeTab = initialTab;
+    }
     closeAllNativeDrawers();
     ensureDom();
     isOpen = true;
@@ -2041,6 +3089,7 @@ export function createReaderDock({
     styleTrayMode = 'none';
     manualPaletteTone = '';
     fontDrawerOpen = false;
+    renamingThemeGroupId = '';
     if (dockEl) dockEl.hidden = true;
     onOpenStateChange?.(false);
   }

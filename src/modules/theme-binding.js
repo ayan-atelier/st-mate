@@ -1,5 +1,5 @@
 /**
- * SillyTavern 伴侣 (st-mate) · 切卡自动绑定美化引擎（酒馆界面美化主题 + 伴侣 Aa 排版配色二合一）
+ * SillyTavern 伴侣 (st-mate) · 主题分组、配套脚本/全局正则联动与切卡自动绑定美化引擎
  * 设计准则：
  * 1. 每张角色卡（char:<avatar>）或群聊（group:<id>）可绑定：
  *    - 酒馆原生「界面美化主题」（#themes 下拉中的任意已保存主题，如《观月札记》《天气预报·雪》）；
@@ -7,14 +7,16 @@
  *    二者可一键双绑，也可单独绑定其中一项。
  * 2. 切进已绑定角色卡前自动保存当前全局默认主题与默认 Aa 排版；切到未绑定卡或返回首页时无缝还原全局默认，绝不串染；
  * 3. 在已绑定 Aa 排版的角色卡内微调滑块或配色时，自动同步更新该卡专属快照且绝不污染全局默认 Aa；
- * 4. 切卡调度器采用微延迟防重入 + 最新序号优先，极速连切多卡绝不乱闪。
+ * 4. 主题分组与配套联动：支持自定义主题分组与收藏，每个主题可绑定 1~N 个《酒馆助手》全局脚本与酒馆原生全局正则；
+ *    切换主题时仅在「已被某主题绑定托管」的脚本/正则集合内做精确启停，绝不误伤未绑定的日常全局脚本与正则；
+ * 5. 切卡调度器采用微延迟防重入 + 最新序号优先，极速连切多卡绝不乱闪。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.88';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.89';
 import {
   normalizeAppearanceStudio,
   normalizeVibeSnapshot,
-} from '../core/schema.js?v=0.9.88';
+} from '../core/schema.js?v=0.9.89';
 
 /**
  * 为当前打开的角色卡或群聊生成稳定唯一键（与 preset-backend 保持同源格式）。
@@ -235,6 +237,7 @@ export function bindCurrentAppearanceToEntity({
   }
 
   const nextStudio = normalizeAppearanceStudio({
+    ...studio,
     defaultTheme: nextDefaultTheme,
     defaultVibe: nextDefaultVibe,
     activeBoundKey: key,
@@ -243,8 +246,17 @@ export function bindCurrentAppearanceToEntity({
   store.update({ appearanceStudio: nextStudio }, { silent: true });
 
   let themeSwitchRes = null;
+  let companionSyncRes = null;
   if (chosenTheme && chosenTheme !== hostState.activeTheme) {
     themeSwitchRes = selectHostThemeByName(chosenTheme, { getContext, doc });
+  }
+  if (chosenTheme) {
+    companionSyncRes = syncThemeCompanionsForActiveTheme({
+      getContext,
+      store,
+      doc,
+      activeThemeOverride: chosenTheme,
+    });
   }
 
   return {
@@ -252,6 +264,7 @@ export function bindCurrentAppearanceToEntity({
     entityKey: key,
     binding: nextStudio.charBindings[key],
     themeSwitchRes,
+    companionSyncRes,
   };
 }
 
@@ -300,6 +313,7 @@ export function setBoundThemeForEntity({
     [key]: { theme: cleanTheme, vibe: existing.vibe || null },
   };
   const nextStudio = normalizeAppearanceStudio({
+    ...studio,
     defaultTheme: nextDefaultTheme,
     defaultVibe: nextDefaultVibe,
     activeBoundKey: key,
@@ -309,8 +323,15 @@ export function setBoundThemeForEntity({
 
   const targetThemeToApply = cleanTheme || nextStudio.defaultTheme || '';
   let themeSwitchRes = null;
+  let companionSyncRes = null;
   if (targetThemeToApply) {
     themeSwitchRes = selectHostThemeByName(targetThemeToApply, { getContext, doc });
+    companionSyncRes = syncThemeCompanionsForActiveTheme({
+      getContext,
+      store,
+      doc,
+      activeThemeOverride: targetThemeToApply,
+    });
   }
 
   return {
@@ -318,6 +339,7 @@ export function setBoundThemeForEntity({
     entityKey: key,
     binding: nextStudio.charBindings[key] || null,
     themeSwitchRes,
+    companionSyncRes,
   };
 }
 
@@ -344,6 +366,7 @@ export function unbindAppearanceForEntity({
 
   const wasActiveHere = studio.activeBoundKey === key;
   const nextStudio = normalizeAppearanceStudio({
+    ...studio,
     defaultTheme: studio.defaultTheme,
     defaultVibe: studio.defaultVibe,
     activeBoundKey: wasActiveHere ? '' : studio.activeBoundKey,
@@ -357,9 +380,16 @@ export function unbindAppearanceForEntity({
   store.update(patch);
 
   let restoredTheme = '';
+  let companionSyncRes = null;
   if (wasActiveHere && prevBinding?.theme && studio.defaultTheme) {
     const res = selectHostThemeByName(studio.defaultTheme, { getContext, doc });
     if (res.ok) restoredTheme = studio.defaultTheme;
+    companionSyncRes = syncThemeCompanionsForActiveTheme({
+      getContext,
+      store,
+      doc,
+      activeThemeOverride: studio.defaultTheme,
+    });
   }
 
   if (wasActiveHere) {
@@ -376,6 +406,7 @@ export function unbindAppearanceForEntity({
     entityKey: key,
     restoredTheme,
     restoredVibe: Boolean(wasActiveHere && prevBinding?.vibe && studio.defaultVibe),
+    companionSyncRes,
   };
 }
 
@@ -401,11 +432,19 @@ export function reapplyBoundAppearanceForEntity({
   }
 
   let themeSwitchRes = null;
+  let companionSyncRes = null;
   if (binding.theme) {
     themeSwitchRes = selectHostThemeByName(binding.theme, { getContext, doc, force: true });
+    companionSyncRes = syncThemeCompanionsForActiveTheme({
+      getContext,
+      store,
+      doc,
+      activeThemeOverride: binding.theme,
+    });
   }
 
   const nextStudio = normalizeAppearanceStudio({
+    ...studio,
     defaultTheme: studio.defaultTheme,
     defaultVibe: studio.defaultVibe,
     activeBoundKey: key,
@@ -426,6 +465,7 @@ export function reapplyBoundAppearanceForEntity({
     entityKey: key,
     themeName: binding.theme || '',
     themeSwitchRes,
+    companionSyncRes,
     themeMissing: themeSwitchRes?.reason === 'theme_not_found',
     vibeApplied,
   };
@@ -528,6 +568,7 @@ export function syncAppearanceForActiveChat({
         : null;
 
     const nextStudio = normalizeAppearanceStudio({
+      ...studio,
       defaultTheme: nextDefaultTheme,
       defaultVibe: nextDefaultVibe,
       activeBoundKey: entityKey,
@@ -542,6 +583,16 @@ export function syncAppearanceForActiveChat({
     }
     store.update(patch, { silent: !vibeChanged });
 
+    const effectiveTheme = desiredTheme || hostState.activeTheme;
+    const companionSyncRes = effectiveTheme
+      ? syncThemeCompanionsForActiveTheme({
+          getContext,
+          store,
+          doc,
+          activeThemeOverride: effectiveTheme,
+        })
+      : null;
+
     const changed = Boolean(themeChanged || vibeChanged || studio.activeBoundKey !== entityKey);
     if (changed) {
       onApplied?.({
@@ -552,6 +603,7 @@ export function syncAppearanceForActiveChat({
         themeMissing,
         retryNeeded,
         vibeChanged,
+        companionSyncRes,
       });
     }
     return {
@@ -563,6 +615,7 @@ export function syncAppearanceForActiveChat({
       themeMissing,
       retryNeeded,
       vibeChanged,
+      companionSyncRes,
     };
   }
 
@@ -577,6 +630,7 @@ export function syncAppearanceForActiveChat({
     }
 
     const nextStudio = normalizeAppearanceStudio({
+      ...studio,
       defaultTheme: studio.defaultTheme,
       defaultVibe: studio.defaultVibe,
       activeBoundKey: '',
@@ -592,6 +646,16 @@ export function syncAppearanceForActiveChat({
     store.update(patch, { silent: !vibeChanged });
 
     const latestHost = getHostThemeState({ getContext, doc });
+    const restoredThemeName = shouldRestoreTheme ? studio.defaultTheme || latestHost.activeTheme : latestHost.activeTheme;
+    const companionSyncRes = restoredThemeName
+      ? syncThemeCompanionsForActiveTheme({
+          getContext,
+          store,
+          doc,
+          activeThemeOverride: restoredThemeName,
+        })
+      : null;
+
     baselineTracker?.capture?.({
       themeName: latestHost.activeTheme,
       vibeSnapshot: store.get().vibe,
@@ -601,17 +665,19 @@ export function syncAppearanceForActiveChat({
     onApplied?.({
       mode: 'restored',
       entityKey,
-      themeName: shouldRestoreTheme ? studio.defaultTheme : latestHost.activeTheme,
+      themeName: restoredThemeName,
       themeChanged,
       vibeChanged,
+      companionSyncRes,
     });
     return {
       changed: true,
       mode: 'restored',
       entityKey,
-      themeName: shouldRestoreTheme ? studio.defaultTheme : latestHost.activeTheme,
+      themeName: restoredThemeName,
       themeChanged,
       vibeChanged,
+      companionSyncRes,
     };
   }
 
@@ -664,4 +730,768 @@ export function createActiveChatAppearanceSyncScheduler({
   }
 
   return { schedule, cancel };
+}
+
+// =============================================================================
+// 主题分组、收藏与「美化联动配套脚本 / 全局正则」自动开关引擎 (v0.9.89)
+// =============================================================================
+
+let pendingCompanionRegexReloadTimer = 0;
+
+function makeThemeGroupId(existingIds = new Set()) {
+  const base = `tg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  if (!existingIds.has(base)) return base;
+  let n = 2;
+  while (existingIds.has(`${base}_${n}`)) n += 1;
+  return `${base}_${n}`;
+}
+
+export function createThemeGroup(appearanceStudio, rawName) {
+  const studio = normalizeAppearanceStudio(appearanceStudio);
+  const name = String(rawName || '').trim().slice(0, 60);
+  if (!name) {
+    return { ok: false, reason: 'empty_name', appearanceStudio: studio };
+  }
+  if (studio.themeGroups.length >= 48) {
+    return { ok: false, reason: 'max_groups', appearanceStudio: studio };
+  }
+  const lower = name.toLowerCase();
+  if (studio.themeGroups.some(g => g.name.toLowerCase() === lower)) {
+    return { ok: false, reason: 'duplicate_name', appearanceStudio: studio };
+  }
+  const existingIds = new Set(studio.themeGroups.map(g => g.id));
+  const group = { id: makeThemeGroupId(existingIds), name, themes: [] };
+  const nextStudio = normalizeAppearanceStudio({
+    ...studio,
+    themeGroups: [...studio.themeGroups, group],
+  });
+  return { ok: true, group, appearanceStudio: nextStudio };
+}
+
+export function renameThemeGroup(appearanceStudio, groupId, rawName) {
+  const studio = normalizeAppearanceStudio(appearanceStudio);
+  const id = String(groupId || '').trim();
+  const name = String(rawName || '').trim().slice(0, 60);
+  if (!id || !name) {
+    return { ok: false, reason: 'empty_name', appearanceStudio: studio };
+  }
+  const idx = studio.themeGroups.findIndex(g => g.id === id);
+  if (idx === -1) {
+    return { ok: false, reason: 'not_found', appearanceStudio: studio };
+  }
+  const lower = name.toLowerCase();
+  if (studio.themeGroups.some(g => g.id !== id && g.name.toLowerCase() === lower)) {
+    return { ok: false, reason: 'duplicate_name', appearanceStudio: studio };
+  }
+  const nextGroups = studio.themeGroups.map(g => (g.id === id ? { ...g, name } : g));
+  return {
+    ok: true,
+    appearanceStudio: normalizeAppearanceStudio({ ...studio, themeGroups: nextGroups }),
+  };
+}
+
+export function deleteThemeGroup(appearanceStudio, groupId) {
+  const studio = normalizeAppearanceStudio(appearanceStudio);
+  const id = String(groupId || '').trim();
+  if (!id) return { ok: false, appearanceStudio: studio };
+  const nextGroups = studio.themeGroups.filter(g => g.id !== id);
+  if (nextGroups.length === studio.themeGroups.length) {
+    return { ok: false, appearanceStudio: studio };
+  }
+  return {
+    ok: true,
+    appearanceStudio: normalizeAppearanceStudio({ ...studio, themeGroups: nextGroups }),
+  };
+}
+
+export function toggleThemeInGroup(appearanceStudio, groupId, themeName) {
+  const studio = normalizeAppearanceStudio(appearanceStudio);
+  const id = String(groupId || '').trim();
+  const theme = String(themeName || '').trim().slice(0, 160);
+  if (!id || !theme) {
+    return { ok: false, inGroup: false, appearanceStudio: studio };
+  }
+  let found = false;
+  let inGroup = false;
+  const nextGroups = studio.themeGroups.map(g => {
+    if (g.id !== id) return g;
+    found = true;
+    const exists = g.themes.includes(theme);
+    inGroup = !exists;
+    return {
+      ...g,
+      themes: exists ? g.themes.filter(t => t !== theme) : [...g.themes, theme],
+    };
+  });
+  if (!found) {
+    return { ok: false, inGroup: false, appearanceStudio: studio };
+  }
+  return {
+    ok: true,
+    inGroup,
+    appearanceStudio: normalizeAppearanceStudio({ ...studio, themeGroups: nextGroups }),
+  };
+}
+
+export function toggleFavoriteTheme(appearanceStudio, themeName) {
+  const studio = normalizeAppearanceStudio(appearanceStudio);
+  const theme = String(themeName || '').trim().slice(0, 160);
+  if (!theme) {
+    return { ok: false, favorited: false, appearanceStudio: studio };
+  }
+  const exists = studio.favoriteThemes.includes(theme);
+  const nextFavs = exists
+    ? studio.favoriteThemes.filter(t => t !== theme)
+    : [...studio.favoriteThemes, theme];
+  return {
+    ok: true,
+    favorited: !exists,
+    appearanceStudio: normalizeAppearanceStudio({ ...studio, favoriteThemes: nextFavs }),
+  };
+}
+
+/**
+ * 统一解析生效的主题分组：优先使用伴侣内置 `appearanceStudio.themeGroups`，
+ * 若尚未建立伴侣分组则平滑回退兼容外部「嘎嘎资源分组 (SillyTavern-SmartGroups)」。
+ */
+export function resolveEffectiveThemeGroups({
+  appearanceStudio,
+  themeNames = [],
+  fallbackGroupsState = null,
+} = {}) {
+  const studio = normalizeAppearanceStudio(appearanceStudio);
+  const validList = [];
+  const validSet = new Set();
+  for (const raw of Array.isArray(themeNames) ? themeNames : []) {
+    const clean = String(raw || '').trim();
+    if (!clean || validSet.has(clean)) continue;
+    validSet.add(clean);
+    validList.push(clean);
+  }
+  const favoriteSet = new Set(studio.favoriteThemes.filter(t => validSet.has(t)));
+
+  if (studio.themeGroups.length > 0) {
+    const assignedSet = new Set();
+    const groupsByTheme = new Map();
+    const groups = studio.themeGroups.map(g => {
+      const members = g.themes.filter(t => validSet.has(t));
+      for (const m of members) {
+        assignedSet.add(m);
+        if (!groupsByTheme.has(m)) groupsByTheme.set(m, []);
+        groupsByTheme.get(m).push({ id: g.id, name: g.name });
+      }
+      return {
+        id: g.id,
+        name: g.name,
+        members,
+        rawCount: g.themes.length,
+      };
+    });
+    const uncategorized = validList.filter(t => !assignedSet.has(t));
+    return {
+      available: true,
+      hasGroups: groups.length > 0,
+      source: 'st-mate',
+      sourceLabel: '伴侣主题分组',
+      groups,
+      uncategorized,
+      favoriteSet,
+      groupsByTheme,
+    };
+  }
+
+  if (
+    fallbackGroupsState?.available &&
+    Array.isArray(fallbackGroupsState.groups) &&
+    fallbackGroupsState.groups.length > 0
+  ) {
+    const assignedSet = new Set();
+    const groupsByTheme = new Map();
+    const groups = fallbackGroupsState.groups.map(g => {
+      const members = (Array.isArray(g.members) ? g.members : []).filter(t => validSet.has(t));
+      for (const m of members) {
+        assignedSet.add(m);
+        if (!groupsByTheme.has(m)) groupsByTheme.set(m, []);
+        groupsByTheme.get(m).push({ id: g.id, name: g.name });
+      }
+      return { id: g.id, name: g.name, members, rawCount: members.length };
+    });
+    const uncategorized = validList.filter(t => !assignedSet.has(t));
+    return {
+      available: true,
+      hasGroups: groups.length > 0,
+      source: fallbackGroupsState.source || 'smartGroups',
+      sourceLabel: fallbackGroupsState.sourceLabel || '嘎嘎资源分组',
+      groups,
+      uncategorized,
+      favoriteSet,
+      groupsByTheme,
+    };
+  }
+
+  return {
+    available: false,
+    hasGroups: false,
+    source: 'none',
+    sourceLabel: '',
+    groups: [],
+    uncategorized: validList,
+    favoriteSet,
+    groupsByTheme: new Map(),
+  };
+}
+
+export function getThemeCompanionBinding(appearanceStudio, themeName) {
+  const studio = normalizeAppearanceStudio(appearanceStudio);
+  const theme = String(themeName || '').trim();
+  const entry = theme ? studio.themeCompanions[theme] : null;
+  const scripts = Array.isArray(entry?.scripts) ? [...entry.scripts] : [];
+  const regexIds = Array.isArray(entry?.regexIds) ? [...entry.regexIds] : [];
+  return {
+    scripts,
+    regexIds,
+    totalCount: scripts.length + regexIds.length,
+  };
+}
+
+export function toggleThemeCompanionScript(appearanceStudio, themeName, scriptId) {
+  const studio = normalizeAppearanceStudio(appearanceStudio);
+  const theme = String(themeName || '').trim().slice(0, 160);
+  const id = String(scriptId || '').trim().slice(0, 160);
+  if (!theme || !id) {
+    return { ok: false, bound: false, appearanceStudio: studio };
+  }
+  const cur = studio.themeCompanions[theme] || { scripts: [], regexIds: [] };
+  const exists = cur.scripts.includes(id);
+  const nextScripts = exists ? cur.scripts.filter(x => x !== id) : [...cur.scripts, id];
+  const nextCompanions = { ...studio.themeCompanions };
+  if (nextScripts.length === 0 && cur.regexIds.length === 0) {
+    delete nextCompanions[theme];
+  } else {
+    nextCompanions[theme] = { scripts: nextScripts, regexIds: [...cur.regexIds] };
+  }
+  return {
+    ok: true,
+    bound: !exists,
+    appearanceStudio: normalizeAppearanceStudio({
+      ...studio,
+      themeCompanions: nextCompanions,
+    }),
+  };
+}
+
+export function toggleThemeCompanionRegex(appearanceStudio, themeName, regexId) {
+  const studio = normalizeAppearanceStudio(appearanceStudio);
+  const theme = String(themeName || '').trim().slice(0, 160);
+  const id = String(regexId || '').trim().slice(0, 160);
+  if (!theme || !id) {
+    return { ok: false, bound: false, appearanceStudio: studio };
+  }
+  const cur = studio.themeCompanions[theme] || { scripts: [], regexIds: [] };
+  const exists = cur.regexIds.includes(id);
+  const nextRegexIds = exists ? cur.regexIds.filter(x => x !== id) : [...cur.regexIds, id];
+  const nextCompanions = { ...studio.themeCompanions };
+  if (cur.scripts.length === 0 && nextRegexIds.length === 0) {
+    delete nextCompanions[theme];
+  } else {
+    nextCompanions[theme] = { scripts: [...cur.scripts], regexIds: nextRegexIds };
+  }
+  return {
+    ok: true,
+    bound: !exists,
+    appearanceStudio: normalizeAppearanceStudio({
+      ...studio,
+      themeCompanions: nextCompanions,
+    }),
+  };
+}
+
+export function setThemeCompanionAutoSync(appearanceStudio, enabled) {
+  const studio = normalizeAppearanceStudio(appearanceStudio);
+  return {
+    appearanceStudio: normalizeAppearanceStudio({
+      ...studio,
+      companionAutoSync: Boolean(enabled),
+    }),
+  };
+}
+
+export function collectOtherThemesUsingCompanion(
+  appearanceStudio,
+  { kind = 'script', id = '', excludeTheme = '' } = {},
+) {
+  const studio = normalizeAppearanceStudio(appearanceStudio);
+  const targetId = String(id || '').trim();
+  const skip = String(excludeTheme || '').trim();
+  if (!targetId) return [];
+  const field = kind === 'regex' ? 'regexIds' : 'scripts';
+  const out = [];
+  for (const [themeName, entry] of Object.entries(studio.themeCompanions)) {
+    if (themeName === skip) continue;
+    if (Array.isArray(entry?.[field]) && entry[field].includes(targetId)) {
+      out.push(themeName);
+    }
+  }
+  return out;
+}
+
+/**
+ * 纯函数：基于全部已配置主题的「托管配套集合」计算当前主题应生效的脚本/正则目标开关态。
+ * 铁律：只操作「至少被某主题绑定过」或本次显式指定关闭的条目，绝不触碰用户未绑定的其他日常全局脚本与正则。
+ */
+export function computeCompanionTargetStates(
+  appearanceStudio,
+  activeThemeName = '',
+  { explicitDisableScriptIds = [], explicitDisableRegexIds = [] } = {},
+) {
+  const studio = normalizeAppearanceStudio(appearanceStudio);
+  const activeTheme = String(activeThemeName || '').trim();
+  const managedScriptIds = new Set();
+  const managedRegexIds = new Set();
+
+  for (const entry of Object.values(studio.themeCompanions)) {
+    for (const sid of entry.scripts || []) managedScriptIds.add(sid);
+    for (const rid of entry.regexIds || []) managedRegexIds.add(rid);
+  }
+
+  const activeEntry = activeTheme ? studio.themeCompanions[activeTheme] : null;
+  const activeScriptSet = new Set(activeEntry?.scripts || []);
+  const activeRegexSet = new Set(activeEntry?.regexIds || []);
+
+  const desiredScripts = new Map();
+  for (const sid of managedScriptIds) {
+    desiredScripts.set(sid, activeScriptSet.has(sid));
+  }
+  for (const sid of Array.isArray(explicitDisableScriptIds) ? explicitDisableScriptIds : []) {
+    const clean = String(sid || '').trim();
+    if (clean && !activeScriptSet.has(clean)) {
+      desiredScripts.set(clean, false);
+    }
+  }
+
+  const desiredRegexIds = new Map();
+  for (const rid of managedRegexIds) {
+    desiredRegexIds.set(rid, activeRegexSet.has(rid));
+  }
+  for (const rid of Array.isArray(explicitDisableRegexIds) ? explicitDisableRegexIds : []) {
+    const clean = String(rid || '').trim();
+    if (clean && !activeRegexSet.has(clean)) {
+      desiredRegexIds.set(clean, false);
+    }
+  }
+
+  return {
+    managedScriptIds,
+    managedRegexIds,
+    desiredScripts,
+    desiredRegexIds,
+  };
+}
+
+function flattenTavernHelperScriptTrees(trees, out = [], { folderName = '', folderEnabled = true } = {}) {
+  if (!Array.isArray(trees)) return out;
+  for (const node of trees) {
+    if (!node || typeof node !== 'object') continue;
+    const isFolder = node.type === 'folder' || Array.isArray(node.scripts);
+    if (isFolder) {
+      const fName = String(node.name || '').trim();
+      const fEnabled = folderEnabled && node.enabled !== false;
+      flattenTavernHelperScriptTrees(node.scripts, out, {
+        folderName: folderName ? `${folderName} / ${fName}` : fName,
+        folderEnabled: fEnabled,
+      });
+      continue;
+    }
+    const id = String(node.id || '').trim();
+    if (!id) continue;
+    const name = String(node.name || '未命名脚本').trim();
+    const enabled = Boolean(node.enabled);
+    out.push({
+      id,
+      name,
+      enabled,
+      folderName,
+      folderEnabled,
+      effectiveEnabled: Boolean(enabled && folderEnabled),
+    });
+  }
+  return out;
+}
+
+/**
+ * 读取《酒馆助手 (TavernHelper / JS-Slash-Runner)》全局脚本清单。
+ */
+export function readHostTavernHelperGlobalScripts({ root = globalThis, getContext } = {}) {
+  const th = root?.TavernHelper || null;
+  const ctx = typeof getContext === 'function' ? getContext() : null;
+  const settingsBlock = ctx?.extensionSettings?.tavern_helper?.script || null;
+  const globalToggle = settingsBlock ? settingsBlock.enabled !== false : true;
+
+  let rawTrees = null;
+  let viaApi = false;
+  if (th && typeof th.getScriptTrees === 'function') {
+    try {
+      rawTrees = th.getScriptTrees({ type: 'global' });
+      viaApi = Array.isArray(rawTrees);
+    } catch {
+      rawTrees = null;
+    }
+  }
+  if (!viaApi && Array.isArray(settingsBlock?.scripts)) {
+    rawTrees = settingsBlock.scripts;
+  }
+
+  const writable = Boolean(
+    th &&
+      typeof th.getScriptTrees === 'function' &&
+      (typeof th.updateScriptTreesWith === 'function' || typeof th.replaceScriptTrees === 'function'),
+  );
+  const available = Boolean(th || Array.isArray(rawTrees));
+  const scripts = flattenTavernHelperScriptTrees(rawTrees, []);
+
+  return {
+    available,
+    writable,
+    globalToggle,
+    scripts,
+  };
+}
+
+/**
+ * 幂等写回《酒馆助手》全局脚本开关：仅修改 `desiredScripts` 中存在状态差异的节点，
+ * 绝不往节点上写入额外字段（严格遵守 TavernHelper Zod Schema），且若目标启用脚本位于停用文件夹内则顺带放行该文件夹。
+ */
+export function applyTavernHelperScriptStates(desiredScripts, { root = globalThis } = {}) {
+  if (!(desiredScripts instanceof Map) || desiredScripts.size === 0) {
+    return { ok: true, changed: false, enabledNames: [], disabledNames: [], reason: 'empty' };
+  }
+  const th = root?.TavernHelper || null;
+  if (
+    !th ||
+    typeof th.getScriptTrees !== 'function' ||
+    (typeof th.updateScriptTreesWith !== 'function' && typeof th.replaceScriptTrees !== 'function')
+  ) {
+    return {
+      ok: false,
+      changed: false,
+      enabledNames: [],
+      disabledNames: [],
+      reason: 'tavern_helper_unavailable',
+    };
+  }
+
+  let currentTrees;
+  try {
+    currentTrees = th.getScriptTrees({ type: 'global' });
+  } catch {
+    return {
+      ok: false,
+      changed: false,
+      enabledNames: [],
+      disabledNames: [],
+      reason: 'read_failed',
+    };
+  }
+  if (!Array.isArray(currentTrees)) {
+    return { ok: true, changed: false, enabledNames: [], disabledNames: [], reason: 'empty_trees' };
+  }
+
+  const transformTrees = (trees, log) => {
+    let anyChanged = false;
+    let hasDesiredEnabled = false;
+    const nextTrees = trees.map(node => {
+      if (!node || typeof node !== 'object') return node;
+      const isFolder = node.type === 'folder' || Array.isArray(node.scripts);
+      if (isFolder) {
+        const inner = transformTrees(Array.isArray(node.scripts) ? node.scripts : [], log);
+        if (inner.hasDesiredEnabled) hasDesiredEnabled = true;
+        const needsFolderEnable = node.enabled === false && inner.hasDesiredEnabled;
+        if (!inner.changed && !needsFolderEnable) return node;
+        anyChanged = true;
+        return {
+          ...node,
+          enabled: needsFolderEnable ? true : node.enabled,
+          scripts: inner.trees,
+        };
+      }
+      const id = String(node.id || '').trim();
+      if (!id || !desiredScripts.has(id)) return node;
+      const targetEnabled = Boolean(desiredScripts.get(id));
+      if (targetEnabled) hasDesiredEnabled = true;
+      const curEnabled = Boolean(node.enabled);
+      if (curEnabled === targetEnabled) return node;
+      anyChanged = true;
+      if (log) {
+        const label = String(node.name || id).trim();
+        if (targetEnabled) log.enabledNames.push(label);
+        else log.disabledNames.push(label);
+      }
+      return {
+        ...node,
+        enabled: targetEnabled,
+      };
+    });
+    return { trees: nextTrees, changed: anyChanged, hasDesiredEnabled };
+  };
+
+  const probeLog = { enabledNames: [], disabledNames: [] };
+  const probe = transformTrees(currentTrees, probeLog);
+  if (!probe.changed) {
+    return { ok: true, changed: false, enabledNames: [], disabledNames: [], reason: 'already_aligned' };
+  }
+
+  try {
+    const appliedLog = { enabledNames: [], disabledNames: [] };
+    if (typeof th.updateScriptTreesWith === 'function') {
+      th.updateScriptTreesWith(
+        freshTrees => transformTrees(Array.isArray(freshTrees) ? freshTrees : [], appliedLog).trees,
+        { type: 'global' },
+      );
+    } else {
+      th.replaceScriptTrees(probe.trees, { type: 'global' });
+      appliedLog.enabledNames = probeLog.enabledNames;
+      appliedLog.disabledNames = probeLog.disabledNames;
+    }
+    return {
+      ok: true,
+      changed: true,
+      enabledNames: [...new Set(appliedLog.enabledNames)],
+      disabledNames: [...new Set(appliedLog.disabledNames)],
+    };
+  } catch (err) {
+    console.warn('[ST伴侣] 联动更新酒馆助手脚本开关失败:', err);
+    return {
+      ok: false,
+      changed: false,
+      enabledNames: [],
+      disabledNames: [],
+      reason: 'write_failed',
+    };
+  }
+}
+
+/**
+ * 读取酒馆原生「全局正则」条目列表（`extension_settings.regex`）。
+ */
+export function readHostGlobalRegexScripts({ getContext } = {}) {
+  const ctx = typeof getContext === 'function' ? getContext() : null;
+  const rawList = ctx?.extensionSettings?.regex;
+  if (!Array.isArray(rawList)) {
+    return { available: Boolean(ctx?.extensionSettings), regexes: [] };
+  }
+  const regexes = [];
+  const seen = new Set();
+  for (const item of rawList) {
+    if (!item || typeof item !== 'object') continue;
+    const id = String(item.id || '').trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    regexes.push({
+      id,
+      name: String(item.scriptName || '未命名全局正则').trim(),
+      enabled: !item.disabled,
+    });
+  }
+  return { available: true, regexes };
+}
+
+/**
+ * 幂等写回酒馆原生「全局正则」开关，仅同步变更项的 DOM 勾选态并至多合并触发一次温和的重载聊天。
+ */
+export function applyGlobalRegexStates(
+  desiredRegexIds,
+  {
+    getContext,
+    doc = globalThis.document,
+    reloadChat = true,
+    setTimer = globalThis.setTimeout?.bind(globalThis) || setTimeout,
+    clearTimer = globalThis.clearTimeout?.bind(globalThis) || clearTimeout,
+  } = {},
+) {
+  if (!(desiredRegexIds instanceof Map) || desiredRegexIds.size === 0) {
+    return { ok: true, changed: false, enabledNames: [], disabledNames: [], reason: 'empty' };
+  }
+  const ctx = typeof getContext === 'function' ? getContext() : null;
+  const rawList = ctx?.extensionSettings?.regex;
+  if (!Array.isArray(rawList) || rawList.length === 0) {
+    return { ok: true, changed: false, enabledNames: [], disabledNames: [], reason: 'no_regex_list' };
+  }
+
+  const enabledNames = [];
+  const disabledNames = [];
+  const changedIds = new Map();
+
+  for (const item of rawList) {
+    if (!item || typeof item !== 'object') continue;
+    const id = String(item.id || '').trim();
+    if (!id || !desiredRegexIds.has(id)) continue;
+    const targetEnabled = Boolean(desiredRegexIds.get(id));
+    const targetDisabled = !targetEnabled;
+    if (Boolean(item.disabled) === targetDisabled) continue;
+    item.disabled = targetDisabled;
+    changedIds.set(id, targetDisabled);
+    const label = String(item.scriptName || id).trim();
+    if (targetEnabled) enabledNames.push(label);
+    else disabledNames.push(label);
+  }
+
+  if (changedIds.size === 0) {
+    return { ok: true, changed: false, enabledNames: [], disabledNames: [], reason: 'already_aligned' };
+  }
+
+  // 无感同步原生正则面板勾选框（避免逐条触发 input 引发多次 reloadCurrentChat）
+  try {
+    const container = doc?.getElementById?.('saved_regex_scripts');
+    if (container && typeof container.querySelectorAll === 'function') {
+      const rows = container.querySelectorAll('.regex-script-label');
+      for (const row of rows) {
+        const rid = String(row?.id || '').trim();
+        if (!changedIds.has(rid)) continue;
+        const cb = row.querySelector?.('.disable_regex');
+        if (cb && 'checked' in cb) {
+          cb.checked = Boolean(changedIds.get(rid));
+        }
+      }
+    }
+  } catch {
+    // ignore native DOM sync error
+  }
+
+  ctx?.saveSettingsDebounced?.();
+
+  if (reloadChat && hasActiveChatSelection(ctx) && typeof ctx?.reloadCurrentChat === 'function') {
+    if (pendingCompanionRegexReloadTimer) {
+      clearTimer(pendingCompanionRegexReloadTimer);
+      pendingCompanionRegexReloadTimer = 0;
+    }
+    pendingCompanionRegexReloadTimer = setTimer(() => {
+      pendingCompanionRegexReloadTimer = 0;
+      try {
+        const freshCtx = typeof getContext === 'function' ? getContext() : ctx;
+        if (hasActiveChatSelection(freshCtx) && typeof freshCtx?.reloadCurrentChat === 'function') {
+          void freshCtx.reloadCurrentChat();
+        }
+      } catch {
+        // ignore reload error
+      }
+    }, 80);
+  }
+
+  return {
+    ok: true,
+    changed: true,
+    enabledNames,
+    disabledNames,
+  };
+}
+
+/**
+ * 为当前生效主题执行配套《酒馆助手》全局脚本与酒馆原生全局正则的联动同步（完全幂等，无变化时零副作用）。
+ */
+export function syncThemeCompanionsForActiveTheme({
+  getContext,
+  store,
+  doc = globalThis.document,
+  root = globalThis,
+  activeThemeOverride = '',
+  force = false,
+  explicitDisableScriptIds = [],
+  explicitDisableRegexIds = [],
+  reloadChatOnRegexChange = true,
+} = {}) {
+  const current = store?.get?.();
+  if (!current?.shellEnabled) {
+    return {
+      ok: true,
+      skipped: true,
+      reason: 'disabled',
+      activeTheme: '',
+      scriptsChanged: false,
+      enabledScriptNames: [],
+      disabledScriptNames: [],
+      regexesChanged: false,
+      enabledRegexNames: [],
+      disabledRegexNames: [],
+    };
+  }
+
+  const studio = normalizeAppearanceStudio(current.appearanceStudio);
+  if (!force && !studio.companionAutoSync) {
+    return {
+      ok: true,
+      skipped: true,
+      reason: 'auto_sync_off',
+      activeTheme: '',
+      scriptsChanged: false,
+      enabledScriptNames: [],
+      disabledScriptNames: [],
+      regexesChanged: false,
+      enabledRegexNames: [],
+      disabledRegexNames: [],
+    };
+  }
+
+  const hostState = getHostThemeState({ getContext, doc });
+  const activeTheme = String(activeThemeOverride || hostState.activeTheme || '').trim();
+  const plan = computeCompanionTargetStates(studio, activeTheme, {
+    explicitDisableScriptIds,
+    explicitDisableRegexIds,
+  });
+
+  if (plan.desiredScripts.size === 0 && plan.desiredRegexIds.size === 0) {
+    return {
+      ok: true,
+      skipped: true,
+      reason: 'no_companions',
+      activeTheme,
+      scriptsChanged: false,
+      enabledScriptNames: [],
+      disabledScriptNames: [],
+      regexesChanged: false,
+      enabledRegexNames: [],
+      disabledRegexNames: [],
+    };
+  }
+
+  const scriptRes = applyTavernHelperScriptStates(plan.desiredScripts, { root });
+  const regexRes = applyGlobalRegexStates(plan.desiredRegexIds, {
+    getContext,
+    doc,
+    reloadChat: reloadChatOnRegexChange,
+  });
+
+  return {
+    ok: Boolean(scriptRes.ok || regexRes.ok),
+    skipped: false,
+    activeTheme,
+    scriptsChanged: Boolean(scriptRes.changed),
+    enabledScriptNames: scriptRes.enabledNames || [],
+    disabledScriptNames: scriptRes.disabledNames || [],
+    scriptsUnavailable: scriptRes.reason === 'tavern_helper_unavailable',
+    regexesChanged: Boolean(regexRes.changed),
+    enabledRegexNames: regexRes.enabledNames || [],
+    disabledRegexNames: regexRes.disabledNames || [],
+  };
+}
+
+/**
+ * 格式化联动提示短句（仅在实际发生脚本/正则启停变化时返回非空文本）。
+ */
+export function formatCompanionSyncToastNote(syncRes) {
+  if (!syncRes || syncRes.skipped) return '';
+  const parts = [];
+  const sOn = syncRes.enabledScriptNames?.length || 0;
+  const sOff = syncRes.disabledScriptNames?.length || 0;
+  const rOn = syncRes.enabledRegexNames?.length || 0;
+  const rOff = syncRes.disabledRegexNames?.length || 0;
+
+  if (sOn > 0 && sOff > 0) parts.push(`开启 ${sOn} / 关闭 ${sOff} 项脚本`);
+  else if (sOn > 0) parts.push(`开启 ${sOn} 项配套脚本`);
+  else if (sOff > 0) parts.push(`关闭 ${sOff} 项旧主题脚本`);
+
+  if (rOn > 0 && rOff > 0) parts.push(`开启 ${rOn} / 关闭 ${rOff} 条正则`);
+  else if (rOn > 0) parts.push(`开启 ${rOn} 条配套正则`);
+  else if (rOff > 0) parts.push(`关闭 ${rOff} 条旧主题正则`);
+
+  return parts.join('，');
 }

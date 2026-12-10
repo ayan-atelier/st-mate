@@ -24912,3 +24912,335 @@ test('v0.9.87: 重Roll助手设置子页读取/写入/自动重Roll开关与阈�
     globalThis.document = prevDoc;
   }
 });
+
+test('v0.9.89: 主题分组整理、收藏与美化联动配套酒馆助手脚本/全局正则自动开关（含切卡与 Aa 抽屉集成）', async () => {
+  const { createSettingsStore } = await import('../src/core/schema.js');
+  const {
+    applyGlobalRegexStates,
+    applyTavernHelperScriptStates,
+    computeCompanionTargetStates,
+    createThemeGroup,
+    deleteThemeGroup,
+    formatCompanionSyncToastNote,
+    renameThemeGroup,
+    resolveEffectiveThemeGroups,
+    setBoundThemeForEntity,
+    setThemeCompanionAutoSync,
+    syncAppearanceForActiveChat,
+    syncThemeCompanionsForActiveTheme,
+    toggleFavoriteTheme,
+    toggleThemeCompanionRegex,
+    toggleThemeCompanionScript,
+    toggleThemeInGroup,
+  } = await import('../src/modules/theme-binding.js');
+  const { createReaderDock } = await import('../src/shell/reader-dock.js');
+
+  const prevDoc = globalThis.document;
+  const prevTH = globalThis.TavernHelper;
+  const harness = createMiniDomHarness();
+  globalThis.document = harness.doc;
+
+  try {
+    // 1) 构造酒馆原生 #themes 下拉、全局正则与模拟 TavernHelper 全局脚本树（含文件夹与日常无关脚本）
+    const themesSel = harness.doc.createElement('select');
+    themesSel.id = 'themes';
+    for (const tName of ['观月札记', 'AO3 红白', '纯白极简']) {
+      const opt = harness.doc.createElement('option');
+      opt.value = tName;
+      opt.textContent = tName;
+      themesSel.append(opt);
+    }
+    themesSel.value = '观月札记';
+    harness.doc.body.append(themesSel);
+
+    // 模拟原生全局正则 DOM 勾选框
+    const savedRegexWrap = harness.doc.createElement('div');
+    savedRegexWrap.id = 'saved_regex_scripts';
+    const mkRegexRow = (id, disabled) => {
+      const row = harness.doc.createElement('div');
+      row.className = 'regex-script-label';
+      row.id = id;
+      const cb = harness.doc.createElement('input');
+      cb.type = 'checkbox';
+      cb.className = 'disable_regex';
+      cb.checked = disabled;
+      row.append(cb);
+      savedRegexWrap.append(row);
+      return cb;
+    };
+    const rxCbAo3 = mkRegexRow('rx-ao3', true);
+    const rxCbDaily = mkRegexRow('rx-daily', false);
+    harness.doc.body.append(savedRegexWrap);
+
+    let thTrees = [
+      { type: 'script', id: 'sc-moon', name: '观月美化脚本', enabled: false },
+      {
+        type: 'folder',
+        id: 'fld-themes',
+        name: '美化脚本夹',
+        enabled: false,
+        scripts: [
+          { type: 'script', id: 'sc-ao3', name: 'AO3 红白脚本', enabled: false },
+          { type: 'script', id: 'sc-shared', name: '通用排版助手', enabled: false },
+        ],
+      },
+      { type: 'script', id: 'sc-daily', name: '聊天备份（日常）', enabled: true },
+    ];
+    let thWriteCalls = 0;
+    globalThis.TavernHelper = {
+      getScriptTrees(opt) {
+        assert.equal(opt?.type, 'global');
+        return structuredClone(thTrees);
+      },
+      updateScriptTreesWith(updater, opt) {
+        assert.equal(opt?.type, 'global');
+        thWriteCalls += 1;
+        thTrees = updater(structuredClone(thTrees));
+        return structuredClone(thTrees);
+      },
+    };
+
+    let reloadCalls = 0;
+    let savedSettingsCalls = 0;
+    const ctx = {
+      characterId: 0,
+      groupId: null,
+      characters: [
+        { avatar: 'a.png', name: '角色甲' },
+        { avatar: 'b.png', name: '角色乙' },
+      ],
+      powerUserSettings: { theme: '观月札记' },
+      extensionSettings: {
+        regex: [
+          { id: 'rx-ao3', scriptName: 'AO3 仿红白顶栏', disabled: true },
+          { id: 'rx-daily', scriptName: '日常隐藏思考', disabled: false },
+        ],
+      },
+      saveSettingsDebounced() {
+        savedSettingsCalls += 1;
+      },
+      reloadCurrentChat() {
+        reloadCalls += 1;
+      },
+    };
+    themesSel.addEventListener('change', () => {
+      ctx.powerUserSettings.theme = themesSel.value;
+    });
+
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.update({ shellEnabled: true, modules: { reader: true } });
+
+    // 2) 主题分组 CRUD 与去重校验 + SmartGroups 回退
+    const fallbackRes = resolveEffectiveThemeGroups({
+      appearanceStudio: store.get().appearanceStudio,
+      themeNames: ['观月札记', 'AO3 红白', '纯白极简'],
+      fallbackGroupsState: {
+        available: true,
+        source: 'smartGroups',
+        sourceLabel: '嘎嘎资源分组',
+        groups: [{ id: 'sg1', name: '嘎嘎深色', members: ['观月札记'] }],
+      },
+    });
+    assert.equal(fallbackRes.source, 'smartGroups');
+    assert.equal(fallbackRes.groups.length, 1);
+
+    let studio = store.get().appearanceStudio;
+    const cr1 = createThemeGroup(studio, '深色精选');
+    assert.equal(cr1.ok, true);
+    studio = cr1.appearanceStudio;
+    assert.equal(createThemeGroup(studio, '深色精选').reason, 'duplicate_name');
+
+    const cr2 = createThemeGroup(studio, '浅色阅读');
+    studio = cr2.appearanceStudio;
+    studio = toggleThemeInGroup(studio, cr1.group.id, '观月札记').appearanceStudio;
+    studio = toggleThemeInGroup(studio, cr2.group.id, 'AO3 红白').appearanceStudio;
+    studio = renameThemeGroup(studio, cr2.group.id, '极简浅色').appearanceStudio;
+    studio = toggleFavoriteTheme(studio, '观月札记').appearanceStudio;
+
+    const eff = resolveEffectiveThemeGroups({
+      appearanceStudio: studio,
+      themeNames: ['观月札记', 'AO3 红白', '纯白极简'],
+    });
+    assert.equal(eff.source, 'st-mate');
+    assert.deepEqual(eff.groups.map(g => g.name), ['深色精选', '极简浅色']);
+    assert.deepEqual(eff.uncategorized, ['纯白极简']);
+    assert.equal(eff.favoriteSet.has('观月札记'), true);
+
+    // 3) 绑定配套脚本与全局正则：观月绑 sc-moon + sc-shared；AO3 绑 sc-ao3 + sc-shared + rx-ao3
+    studio = toggleThemeCompanionScript(studio, '观月札记', 'sc-moon').appearanceStudio;
+    studio = toggleThemeCompanionScript(studio, '观月札记', 'sc-shared').appearanceStudio;
+    studio = toggleThemeCompanionScript(studio, 'AO3 红白', 'sc-ao3').appearanceStudio;
+    studio = toggleThemeCompanionScript(studio, 'AO3 红白', 'sc-shared').appearanceStudio;
+    studio = toggleThemeCompanionRegex(studio, 'AO3 红白', 'rx-ao3').appearanceStudio;
+    store.update({ appearanceStudio: studio }, { silent: true });
+
+    // 验证纯函数托管集合绝不包含日常脚本/正则
+    const planMoon = computeCompanionTargetStates(studio, '观月札记');
+    assert.equal(planMoon.desiredScripts.get('sc-moon'), true);
+    assert.equal(planMoon.desiredScripts.get('sc-shared'), true);
+    assert.equal(planMoon.desiredScripts.get('sc-ao3'), false);
+    assert.equal(planMoon.desiredScripts.has('sc-daily'), false);
+    assert.equal(planMoon.desiredRegexIds.get('rx-ao3'), false);
+    assert.equal(planMoon.desiredRegexIds.has('rx-daily'), false);
+
+    // 4) 同步「观月札记」：自动开启 sc-moon、sc-shared，放行停用的文件夹，且不动 sc-daily 与 rx-daily
+    const sync1 = syncThemeCompanionsForActiveTheme({
+      getContext: () => ctx,
+      store,
+      doc: harness.doc,
+      activeThemeOverride: '观月札记',
+      reloadChatOnRegexChange: false,
+    });
+    assert.equal(sync1.scriptsChanged, true);
+    assert.equal(thTrees[0].enabled, true, '观月美化脚本应开启');
+    assert.equal(thTrees[1].enabled, true, '包含目标启用脚本的文件夹应自动放行启用');
+    assert.equal(thTrees[1].scripts[0].enabled, false, 'AO3 脚本保持关闭');
+    assert.equal(thTrees[1].scripts[1].enabled, true, '共享排版助手应开启');
+    assert.equal(thTrees[2].enabled, true, '日常聊天备份脚本绝不被触碰');
+    assert.ok(formatCompanionSyncToastNote(sync1).includes('开启 2 项配套脚本'));
+
+    // 再次同步同主题应 100% 幂等零写回
+    const writesBeforeIdem = thWriteCalls;
+    const syncIdem = syncThemeCompanionsForActiveTheme({
+      getContext: () => ctx,
+      store,
+      doc: harness.doc,
+      activeThemeOverride: '观月札记',
+    });
+    assert.equal(syncIdem.scriptsChanged, false);
+    assert.equal(thWriteCalls, writesBeforeIdem, '状态一致时不得重复调用 updateScriptTreesWith');
+
+    // 5) 切到「AO3 红白」：关闭 sc-moon，开启 sc-ao3 与全局正则 rx-ao3，共享 sc-shared 保持开启，日常项不动
+    const syncAo3 = syncThemeCompanionsForActiveTheme({
+      getContext: () => ctx,
+      store,
+      doc: harness.doc,
+      activeThemeOverride: 'AO3 红白',
+      reloadChatOnRegexChange: false,
+    });
+    assert.equal(syncAo3.scriptsChanged, true);
+    assert.equal(syncAo3.regexesChanged, true);
+    assert.equal(thTrees[0].enabled, false, '旧主题观月脚本应自动关闭');
+    assert.equal(thTrees[1].scripts[0].enabled, true, 'AO3 脚本应自动开启');
+    assert.equal(thTrees[1].scripts[1].enabled, true, '共享脚本应保持开启');
+    assert.equal(thTrees[2].enabled, true, '日常备份脚本原封不动');
+    assert.equal(ctx.extensionSettings.regex[0].disabled, false, 'AO3 全局正则应开启');
+    assert.equal(rxCbAo3.checked, false, '原生正则面板勾选框应同步更新');
+    assert.equal(ctx.extensionSettings.regex[1].disabled, false, '日常全局正则原封不动');
+    assert.equal(rxCbDaily.checked, false);
+    assert.ok(savedSettingsCalls >= 1);
+
+    // 验证 applyGlobalRegexStates 带 reloadChat 时防抖触发一次重载
+    const directRx = applyGlobalRegexStates(new Map([['rx-ao3', false]]), {
+      getContext: () => ctx,
+      doc: harness.doc,
+      reloadChat: true,
+      setTimer: fn => {
+        fn();
+        return 1;
+      },
+      clearTimer() {},
+    });
+    assert.equal(directRx.changed, true);
+    assert.equal(reloadCalls, 1);
+
+    // 6) 角色绑定主题后不得丢失 themeGroups 与 themeCompanions，且切卡自动联动配套脚本/正则！
+    setBoundThemeForEntity({
+      getContext: () => ctx,
+      store,
+      doc: harness.doc,
+      themeName: 'AO3 红白',
+    });
+    assert.equal(store.get().appearanceStudio.themeGroups.length, 2, '绑定角色主题不得丢失主题分组');
+    assert.equal(
+      store.get().appearanceStudio.themeCompanions['AO3 红白'].scripts.includes('sc-ao3'),
+      true,
+      '绑定角色主题不得丢失配套脚本绑定',
+    );
+    assert.equal(ctx.extensionSettings.regex[0].disabled, false, '绑并切至 AO3 红白时配套正则已自动开启');
+
+    // 切到未绑定角色乙 -> 还原全局默认「观月札记」并自动关闭 AO3 脚本与正则、开启观月脚本
+    ctx.characterId = 1;
+    const restoreRes = syncAppearanceForActiveChat({
+      getContext: () => ctx,
+      store,
+      doc: harness.doc,
+    });
+    assert.equal(restoreRes.mode, 'restored');
+    assert.equal(ctx.powerUserSettings.theme, '观月札记');
+    assert.equal(thTrees[0].enabled, true, '还原观月札记后观月脚本应自动恢复开启');
+    assert.equal(thTrees[1].scripts[0].enabled, false, '还原观月札记后 AO3 脚本应自动关闭');
+    assert.equal(ctx.extensionSettings.regex[0].disabled, true, '还原观月札记后 AO3 正则应自动关闭');
+
+    // 7) 切到完全未绑定脚本的「纯白极简」-> 自动关掉托管主题脚本，仍不碰日常脚本
+    syncThemeCompanionsForActiveTheme({
+      getContext: () => ctx,
+      store,
+      doc: harness.doc,
+      activeThemeOverride: '纯白极简',
+      reloadChatOnRegexChange: false,
+    });
+    assert.equal(thTrees[0].enabled, false);
+    assert.equal(thTrees[1].scripts[0].enabled, false);
+    assert.equal(thTrees[1].scripts[1].enabled, false);
+    assert.equal(thTrees[2].enabled, true, '切到无绑定主题也绝不关闭日常脚本');
+
+    // 8) 关闭总开关 companionAutoSync=false 时跳过联动
+    store.update({
+      appearanceStudio: setThemeCompanionAutoSync(store.get().appearanceStudio, false).appearanceStudio,
+    });
+    const skipped = syncThemeCompanionsForActiveTheme({
+      getContext: () => ctx,
+      store,
+      doc: harness.doc,
+      activeThemeOverride: '观月札记',
+    });
+    assert.equal(skipped.skipped, true);
+    assert.equal(skipped.reason, 'auto_sync_off');
+    assert.equal(thTrees[0].enabled, false);
+
+    // 恢复开启联动并测试删除分组仅删分组不删主题
+    store.update({
+      appearanceStudio: setThemeCompanionAutoSync(
+        deleteThemeGroup(store.get().appearanceStudio, cr1.group.id).appearanceStudio,
+        true,
+      ).appearanceStudio,
+    });
+    assert.equal(store.get().appearanceStudio.themeGroups.length, 1);
+
+    // 9) Aa 抽屉双页签 UI 渲染与切主题交互验证
+    const readerDock = createReaderDock({
+      getContext: () => ctx,
+      store,
+      onPreviewAtmosphere() {},
+      onAppearanceChanged() {},
+      onOpenStateChange() {},
+    });
+    readerDock.open('themes');
+    const navTabs = [...harness.doc.querySelectorAll('.stm-reader-nav-tab')];
+    assert.equal(navTabs.length, 2, 'Aa 抽屉顶部应渲染「排版与背景 / 主题管理」双页签');
+    const themeRows = [...harness.doc.querySelectorAll('.stm-theme-row')];
+    assert.equal(themeRows.length, 3, '主题管理页应列出全部 3 套主题');
+
+    // 点击「AO3 红白」主题行 -> 立刻切主题并自动联动开启 AO3 脚本与正则
+    const ao3Btn = [...harness.doc.querySelectorAll('.stm-theme-row-select')].find(
+      b => b.querySelector('.stm-theme-row-name')?.textContent === 'AO3 红白',
+    );
+    assert.ok(ao3Btn);
+    ao3Btn.click();
+    assert.equal(ctx.powerUserSettings.theme, 'AO3 红白');
+    assert.equal(thTrees[1].scripts[0].enabled, true);
+    assert.equal(ctx.extensionSettings.regex[0].disabled, false);
+
+    // applyTavernHelperScriptStates 在 TavernHelper 缺失时优雅降级不抛错
+    globalThis.TavernHelper = null;
+    const noThRes = applyTavernHelperScriptStates(new Map([['sc-ao3', false]]));
+    assert.equal(noThRes.ok, false);
+    assert.equal(noThRes.reason, 'tavern_helper_unavailable');
+
+    readerDock.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.TavernHelper = prevTH;
+  }
+});

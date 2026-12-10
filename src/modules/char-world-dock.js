@@ -7,9 +7,9 @@
  * 4. Tab 2「清爽世界书」：四源生效聚合、未启用世界书强预警一键绑定、预设世界书槽位双关自检修复、人话蓝绿灯切换、绿灯空词预警、中英文逗号关键词解析与 300ms 防串书自动落盘。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.88';
-import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.88';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.88';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.89';
+import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.89';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.89';
 import {
   closeAllNativeDrawers,
   isExternalFloatingOverlayTarget,
@@ -17,7 +17,7 @@ import {
   resolveAssetHref,
   returnToHomeScreen,
   toastMessage,
-} from '../shell/host-actions.js?v=0.9.88';
+} from '../shell/host-actions.js?v=0.9.89';
 import {
   formatSubtleImportTime,
   getBoundPresetForEntity,
@@ -27,14 +27,16 @@ import {
   readTtPresetGroupsState,
   selectHostPresetByName,
   setBoundPresetForEntity,
-} from './preset-backend.js?v=0.9.88';
+} from './preset-backend.js?v=0.9.89';
 import {
+  formatCompanionSyncToastNote,
   getAppearanceBindingForEntity,
   getHostThemeState,
   reapplyBoundAppearanceForEntity,
+  resolveEffectiveThemeGroups,
   setBoundThemeForEntity,
-} from './theme-binding.js?v=0.9.88';
-import { importWorldBookFileToHost } from './smart-importer.js?v=0.9.88';
+} from './theme-binding.js?v=0.9.89';
+import { importWorldBookFileToHost } from './smart-importer.js?v=0.9.89';
 import {
   CHAR_PROFILE_AUTO_SAVE_MS,
   REGEX_PLACEMENT_OPTIONS,
@@ -116,7 +118,7 @@ import {
   updateWorldInfoBookEntry,
   uploadCharacterGalleryFiles,
   writeCharacterCoverGallery,
-} from './char-world-backend.js?v=0.9.88';
+} from './char-world-backend.js?v=0.9.89';
 
 function appendGroupedBindOptions(doc, select, names, groupsState, { formatLabel, isSelected }) {
   const list = Array.isArray(names) ? names : [];
@@ -1071,11 +1073,21 @@ export function createCharWorldDock({
       select.append(missingOpt);
     }
 
-    appendGroupedBindOptions(doc, select, names, readSmartGroupsThemeGroups(ctx, names), {
-      formatLabel: tName =>
-        tName === hostThemeState.activeTheme ? `${tName}（当前使用）` : tName,
-      isSelected: tName => boundTheme === tName,
-    });
+    appendGroupedBindOptions(
+      doc,
+      select,
+      names,
+      resolveEffectiveThemeGroups({
+        appearanceStudio: store.get().appearanceStudio,
+        themeNames: names,
+        fallbackGroupsState: readSmartGroupsThemeGroups(ctx, names),
+      }),
+      {
+        formatLabel: tName =>
+          tName === hostThemeState.activeTheme ? `${tName}（当前使用）` : tName,
+        isSelected: tName => boundTheme === tName,
+      },
+    );
 
     select.addEventListener('change', () => {
       const targetTheme = select.value;
@@ -1088,14 +1100,25 @@ export function createCharWorldDock({
       });
       if (res?.ok) {
         onAppearanceChanged?.();
+        const compNote = formatCompanionSyncToastNote(res.companionSyncRes);
         if (targetTheme) {
           if (res.themeSwitchRes?.reason === 'theme_not_found') {
             toastMessage(`已记录绑定「${targetTheme}」，但酒馆主题列表中未找到该主题`, 'warning');
           } else {
-            toastMessage(`已为「${profile.name}」绑定并切换美化主题：${targetTheme}`, 'success');
+            toastMessage(
+              compNote
+                ? `已为「${profile.name}」绑定并切换美化主题：${targetTheme}（${compNote}）`
+                : `已为「${profile.name}」绑定并切换美化主题：${targetTheme}`,
+              'success',
+            );
           }
         } else if (res.restoredTheme) {
-          toastMessage(`已解除专属美化主题，回退至全局默认：${res.restoredTheme}`, 'info');
+          toastMessage(
+            compNote
+              ? `已解除专属美化主题，回退至全局默认：${res.restoredTheme}（${compNote}）`
+              : `已解除专属美化主题，回退至全局默认：${res.restoredTheme}`,
+            'info',
+          );
         } else {
           toastMessage(`已解除「${profile.name}」的专属美化主题绑定`, 'info');
         }
@@ -1498,11 +1521,21 @@ export function createCharWorldDock({
       select.append(missingOpt);
     }
 
-    appendGroupedBindOptions(doc, select, names, readSmartGroupsThemeGroups(ctx, names), {
-      formatLabel: tName =>
-        tName === hostThemeState.activeTheme ? `${tName}（当前）` : tName,
-      isSelected: tName => boundTheme === tName,
-    });
+    appendGroupedBindOptions(
+      doc,
+      select,
+      names,
+      resolveEffectiveThemeGroups({
+        appearanceStudio: store.get().appearanceStudio,
+        themeNames: names,
+        fallbackGroupsState: readSmartGroupsThemeGroups(ctx, names),
+      }),
+      {
+        formatLabel: tName =>
+          tName === hostThemeState.activeTheme ? `${tName}（当前）` : tName,
+        isSelected: tName => boundTheme === tName,
+      },
+    );
 
     select.addEventListener('change', () => {
       const targetTheme = select.value;
@@ -1515,14 +1548,25 @@ export function createCharWorldDock({
       });
       if (res?.ok) {
         onAppearanceChanged?.();
+        const compNote = formatCompanionSyncToastNote(res.companionSyncRes);
         if (targetTheme) {
           if (res.themeSwitchRes?.reason === 'theme_not_found') {
             toastMessage(`已记录绑定「${targetTheme}」，但酒馆主题列表中未找到该主题`, 'warning');
           } else {
-            toastMessage(`已为「${profile.name}」绑定并切换美化主题：${targetTheme}`, 'success');
+            toastMessage(
+              compNote
+                ? `已为「${profile.name}」绑定并切换美化主题：${targetTheme}（${compNote}）`
+                : `已为「${profile.name}」绑定并切换美化主题：${targetTheme}`,
+              'success',
+            );
           }
         } else if (res.restoredTheme) {
-          toastMessage(`已解除专属美化主题，回退至全局默认：${res.restoredTheme}`, 'info');
+          toastMessage(
+            compNote
+              ? `已解除专属美化主题，回退至全局默认：${res.restoredTheme}（${compNote}）`
+              : `已解除专属美化主题，回退至全局默认：${res.restoredTheme}`,
+            'info',
+          );
         } else {
           toastMessage(`已解除「${profile.name}」的专属美化主题绑定`, 'info');
         }

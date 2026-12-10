@@ -248,6 +248,10 @@ export const DEFAULT_SETTINGS = Object.freeze({
     defaultVibe: null,
     activeBoundKey: '',
     charBindings: Object.freeze({}),
+    themeGroups: Object.freeze([]),
+    favoriteThemes: Object.freeze([]),
+    themeCompanions: Object.freeze({}),
+    companionAutoSync: true,
   }),
   worldStudio: Object.freeze({
     favoriteBooks: Object.freeze([]),
@@ -753,11 +757,58 @@ export function normalizeAppearanceStudio(raw = {}) {
     }
   }
 
+  const themeGroups = [];
+  if (Array.isArray(src.themeGroups)) {
+    const seenGroupIds = new Set();
+    for (let i = 0; i < src.themeGroups.length && themeGroups.length < 48; i += 1) {
+      const rawGroup = src.themeGroups[i];
+      if (!rawGroup || typeof rawGroup !== 'object' || Array.isArray(rawGroup)) continue;
+      const name = typeof rawGroup.name === 'string' ? rawGroup.name.trim().slice(0, 60) : '';
+      if (!name) continue;
+      let id = typeof rawGroup.id === 'string' ? rawGroup.id.trim().slice(0, 64) : '';
+      if (!id) id = `tg_${i + 1}`;
+      if (seenGroupIds.has(id)) {
+        let suffix = 2;
+        while (seenGroupIds.has(`${id}_${suffix}`)) suffix += 1;
+        id = `${id}_${suffix}`;
+      }
+      seenGroupIds.add(id);
+      themeGroups.push({
+        id,
+        name,
+        themes: cleanStringList(rawGroup.themes, 200, 160),
+      });
+    }
+  }
+
+  const favoriteThemes = cleanStringList(src.favoriteThemes, 120, 160);
+
+  const themeCompanions = {};
+  if (src.themeCompanions && typeof src.themeCompanions === 'object' && !Array.isArray(src.themeCompanions)) {
+    let compCount = 0;
+    for (const [rawTheme, rawEntry] of Object.entries(src.themeCompanions)) {
+      if (compCount >= 240) break;
+      const themeName = String(rawTheme || '').trim().slice(0, 160);
+      if (!themeName || !rawEntry || typeof rawEntry !== 'object' || Array.isArray(rawEntry)) continue;
+      const scripts = cleanStringList(rawEntry.scripts, 48, 160);
+      const regexIds = cleanStringList(rawEntry.regexIds, 48, 160);
+      if (scripts.length === 0 && regexIds.length === 0) continue;
+      themeCompanions[themeName] = { scripts, regexIds };
+      compCount += 1;
+    }
+  }
+
+  const companionAutoSync = pickBool(src.companionAutoSync, true);
+
   return {
     defaultTheme,
     defaultVibe,
     activeBoundKey,
     charBindings,
+    themeGroups,
+    favoriteThemes,
+    themeCompanions,
+    companionAutoSync,
   };
 }
 
