@@ -7,9 +7,9 @@
  * 4. 100% 代理触发酒馆原生按钮事件与官方 `deleteMessage`，零 DOM 破坏、关闭开关即瞬间无损退回原版布局。
  */
 
-import { createIconNode } from '../core/icons.js?v=0.9.90';
-import { primeHostCoreModule } from '../modules/char-world-backend.js?v=0.9.90';
-import { toastMessage } from './host-actions.js?v=0.9.90';
+import { createIconNode } from '../core/icons.js?v=0.9.91';
+import { primeHostCoreModule } from '../modules/char-world-backend.js?v=0.9.91';
+import { toastMessage } from './host-actions.js?v=0.9.91';
 
 const BODY_ACTIVE_CLASS = 'stm-floor-actions-bottom';
 
@@ -917,6 +917,7 @@ export function createFloorActions({
       doc.body?.classList?.add(BODY_ACTIVE_CLASS);
       ensureListenersAndObserver();
     }
+    doc.body?.classList?.toggle('stm-floor-keep-top-edit', Boolean(current?.floorKeepTopEdit));
 
     const chatEl = doc.getElementById('chat');
     if (!chatEl) return;
@@ -1151,6 +1152,7 @@ export function createFloorActions({
     const doc = getDoc();
     if (doc) {
       doc.body?.classList?.remove(BODY_ACTIVE_CLASS);
+      doc.body?.classList?.remove('stm-floor-keep-top-edit');
       for (const cls of ['.stm-floor-bar', '.stm-floor-edit-bar']) {
         for (const node of [...(doc.querySelectorAll?.(cls) || [])]) {
           node.remove();
@@ -1197,6 +1199,7 @@ export function createFloorActions({
     // 后台 SETTINGS_UPDATED 且楼底条已活跃、主题与横竖屏宽度段均未变化时，
     // 仅处理待刷脏楼层，绝不对几十层楼反复执行全量 getComputedStyle 回流扫描！
     if (lightweight && active && nextEnvSig === lastFloorEnvSig) {
+      doc?.body?.classList?.toggle('stm-floor-keep-top-edit', Boolean(current?.floorKeepTopEdit));
       if (dirtyFloors.size > 0 || fullScanNeeded) {
         syncAllFloorsNow();
       } else if (isMenuOpen() && menuMesEl && !menuMesEl.isConnected) {

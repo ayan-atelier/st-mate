@@ -25273,3 +25273,102 @@ test('v0.9.89: 主题分组整理、收藏与美化联动配套酒馆助手脚�
     globalThis.TavernHelper = prevTH;
   }
 });
+
+test('v0.9.91: 楼层目录跳过 logic_check/dream_scene/bbs_start 与纯日期时间头 + 双编辑铅笔开关 + 悬浮球翻楼唤醒校准', async () => {
+  const { extractFloorCatalogTitle } = await import('../src/shell/reading-tools.js');
+  const { createSettingsStore } = await import('../src/core/schema.js');
+  const { createFloorActions } = await import('../src/shell/floor-actions.js');
+  const { stepChatByFloors } = await import('../src/shell/float-capsule.js');
+  const { readFileSync } = await import('node:fs');
+
+  // 1) 原始文本含 <logic_check>、<dream_scene>、<bbs_start> 时精准提取正文第一句
+  const rawMes = [
+    '<logic_check>【第一重审查人格】核对时间线无误</logic_check>',
+    '<dream_scene>',
+    '<date>二十六元会历 3726 年 6 月 11 日 周三</date>',
+    '<time>下午 2:40 到 下午 2:55</time>',
+    '<location>玄天界 - 中央神州 - 青霖仙城西郊二十里 - 黑风乱石岗废弃铁矿洞前碎石谷地</location>',
+    '</dream_scene>',
+    '<bbs_start>二十六元会历3726年6月11日 14:40</bbs_start>',
+    '碎石谷地里的风卷着铁锈味吹过衣角，他停在矿洞口前皱起眉头。',
+  ].join('\n');
+  const resRaw = extractFloorCatalogTitle(rawMes);
+  assert.equal(resRaw.title.includes('审查'), false);
+  assert.equal(resRaw.title.includes('元会历'), false);
+  assert.ok(resRaw.title.startsWith('碎石谷地里的风卷着铁锈味吹过衣角'));
+
+  // 2) 即使正则把时间/地点渲染成可见首行文本，也能自动跳过日期/时间/层级地点头直取正文首句
+  const renderedVisible = [
+    '二十六元会历 3726 年 6 月 11 日 周三',
+    '下午 2:40 到 下午 2:55',
+    '玄天界 - 中央神州 - 青霖仙城西郊二十里 - 黑风乱石岗',
+    '石壁上渗出的水珠顺着青苔滴落。',
+  ].join('\n');
+  const resVis = extractFloorCatalogTitle(renderedVisible);
+  assert.equal(resVis.title, '石壁上渗出的水珠顺着青苔滴落。');
+
+  // 3) floorKeepTopEdit 开关联动 body.stm-floor-keep-top-edit 与 CSS 放行
+  const prevDoc = globalThis.document;
+  const harness = createMiniDomHarness();
+  globalThis.document = harness.doc;
+  try {
+    const ctx = { extensionSettings: {}, saveSettingsDebounced() {} };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.update({ shellEnabled: true, floorActionsBottom: true, floorKeepTopEdit: false });
+    const fa = createFloorActions({ getContext: () => ctx, store, root: globalThis });
+    fa.refresh();
+    assert.equal(harness.doc.body.classList.contains('stm-floor-keep-top-edit'), false);
+
+    store.update({ floorKeepTopEdit: true });
+    fa.refresh();
+    assert.equal(harness.doc.body.classList.contains('stm-floor-keep-top-edit'), true);
+
+    fa.destroy();
+    assert.equal(harness.doc.body.classList.contains('stm-floor-keep-top-edit'), false);
+  } finally {
+    globalThis.document = prevDoc;
+  }
+
+  const cssText = readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  assert.ok(
+    cssText.includes('body.stm-floor-actions-bottom:not(.stm-floor-keep-top-edit)'),
+    '开启 floorKeepTopEdit 时 CSS 应放行原生右上角 .mes_edit 编辑铅笔',
+  );
+
+  // 4) stepChatByFloors 识别 paddingTop 留白并唤醒邻近休眠楼层 (.stm-mes-hibernate)
+  const mkFloor = (idx, top, h) => {
+    const cls = new Set(['mes', ...(idx >= 2 ? ['stm-mes-hibernate'] : [])]);
+    return {
+      offsetTop: top,
+      offsetHeight: h,
+      style: {},
+      classList: {
+        contains: c => cls.has(c),
+        remove: c => cls.delete(c),
+      },
+    };
+  };
+  const floors = [
+    mkFloor(0, 56, 400),
+    mkFloor(1, 456, 400),
+    mkFloor(2, 856, 500),
+    mkFloor(3, 1356, 500),
+    mkFloor(4, 1856, 500),
+  ];
+  const fakeChat = {
+    scrollTop: 400, // 正对 floor[1] 顶边 (456 - 56 = 400)，但 floor[0] 底边还在 456 > 416
+    clientHeight: 600,
+    scrollHeight: 2400,
+    children: floors,
+    scrollTo({ top }) {
+      this.scrollTop = top;
+    },
+  };
+  const fakeWin = {
+    getComputedStyle: () => ({ scrollPaddingTop: '56px', paddingTop: '56px' }),
+  };
+  const stepRes = stepChatByFloors(fakeChat, 2, { smooth: false, win: fakeWin });
+  assert.equal(stepRes.targetIndex, 3, '扣除 56px 顶栏留白后应从 floor[1] 精准下翻 2 层至 floor[3]');
+  assert.equal(stepRes.targetTop, 1300, '落点应精准对齐 floor[3] 顶边 (1356 - 56)');
+  assert.equal(floors[3].classList.contains('stm-mes-hibernate'), false, '目标休眠楼层应提前唤醒');
+});

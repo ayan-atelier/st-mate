@@ -11,9 +11,9 @@
  *    - 页面上若有角色卡或外部脚本挂出的小型 position:fixed 野生悬浮球（如大梁邸报卷轴球、柏宝书、千千结、两三事等），按住它直接拖到伴侣圆球上松手即可「吞入收纳」（亦支持在收纳面板内一键吸纳或点选收纳，全局跨角色卡自动记忆，随时可点「放出」还原）。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.90';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.90';
-import { toastMessage } from './host-actions.js?v=0.9.90';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.91';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.91';
+import { toastMessage } from './host-actions.js?v=0.9.91';
 
 export const DEFAULT_STEP_FLOORS = 5;
 export const DOUBLE_TAP_WINDOW_MS = 750;
@@ -1307,29 +1307,81 @@ function scrollChatElementTo(chatEl, targetTop, smooth = true) {
   }
 }
 
+function resolveChatTopPadding(chatEl, win = globalThis) {
+  let padTop = 8;
+  if (typeof win?.getComputedStyle === 'function' && chatEl) {
+    try {
+      const cs = win.getComputedStyle(chatEl);
+      const spt = parseFloat(cs?.scrollPaddingTop || '0');
+      const pt = parseFloat(cs?.paddingTop || '0');
+      if (Number.isFinite(spt) && spt > 0) padTop = spt;
+      else if (Number.isFinite(pt) && pt > 0) padTop = pt;
+    } catch {
+      // 忽略计算样式异常，沿用默认 8px 留白
+    }
+  }
+  return padTop;
+}
+
+function collectVisibleChatFloors(chatEl) {
+  if (!chatEl) return [];
+  const direct = Array.from(chatEl.children || []).filter(
+    node => node?.classList?.contains?.('mes') && !isIntrinsicallyHidden(node),
+  );
+  if (direct.length > 0) return direct;
+  if (typeof chatEl.querySelectorAll === 'function') {
+    return Array.from(chatEl.querySelectorAll('.mes')).filter(
+      node => !isIntrinsicallyHidden(node) && !node.closest?.('.jd-bookshelf'),
+    );
+  }
+  return [];
+}
+
+function computeSingleFloorTop(chatEl, mesNode, floors = null) {
+  if (!chatEl || !mesNode) return 0;
+  const list = Array.isArray(floors) && floors.length > 0 ? floors : collectVisibleChatFloors(chatEl);
+  const idx = list.indexOf(mesNode);
+  if (idx >= 0) {
+    return computeAllFloorMetrics(chatEl, list)[idx]?.top || 0;
+  }
+  const rawTop = Number(mesNode.offsetTop);
+  return Number.isFinite(rawTop) ? rawTop : 0;
+}
+
+function wakeFloorsAroundIndex(floors, centerIdx, radius = 3) {
+  if (!Array.isArray(floors) || floors.length === 0) return;
+  const from = Math.max(0, centerIdx - radius);
+  const to = Math.min(floors.length - 1, centerIdx + radius);
+  for (let i = from; i <= to; i += 1) {
+    floors[i]?.classList?.remove?.('stm-mes-hibernate');
+  }
+}
+
 /**
- * 按楼层步幅在 #chat 内向上或向下平滑翻动（默认 5 楼）。
+ * 按楼层步幅在 #chat 内向上或向下平滑翻动（默认 5 楼）：
+ * 1. 自动识别 #chat 的 scrollPaddingTop / paddingTop 顶栏留白，避免把上方隐藏在顶栏后的旧楼误当锚点；
+ * 2. 翻楼前主动唤醒目标邻近的休眠楼层 (.stm-mes-hibernate) 再测算真实楼顶，防止内容高度展开把视野顶进正文中间；
+ * 3. 同时兼容 TT 虚拟容器嵌套的 .mes 结构，并返回 targetEl 与 padTop 供温和二段校准。
  */
 export function stepChatByFloors(
   chatEl,
   deltaFloors = -DEFAULT_STEP_FLOORS,
-  { smooth = true } = {},
+  { smooth = true, anchorIndexOverride = -1, win = globalThis } = {},
 ) {
   if (!chatEl || !deltaFloors) {
-    return { action: 'noop', targetIndex: -1, targetTop: 0 };
+    return { action: 'noop', targetIndex: -1, targetTop: 0, targetEl: null, padTop: 8 };
   }
 
-  const floors = Array.from(chatEl.children || []).filter(
-    node => node?.classList?.contains?.('mes') && !isIntrinsicallyHidden(node),
-  );
+  const floors = collectVisibleChatFloors(chatEl);
   const showMoreEl = Array.from(chatEl.children || []).find(
     node => String(node?.id || '') === 'show_more_messages' && !isIntrinsicallyHidden(node),
   );
 
   if (floors.length === 0) {
-    return { action: 'empty', targetIndex: -1, targetTop: 0 };
+    return { action: 'empty', targetIndex: -1, targetTop: 0, targetEl: null, padTop: 8 };
   }
 
+  const padTop = resolveChatTopPadding(chatEl, win);
   const curTop = Math.max(0, Number(chatEl.scrollTop) || 0);
   const clientH = Math.max(1, Number(chatEl.clientHeight) || 600);
   const scrollH = Math.max(clientH, Number(chatEl.scrollHeight) || clientH);
@@ -1338,10 +1390,23 @@ export function stepChatByFloors(
   const metrics = computeAllFloorMetrics(chatEl, floors);
 
   let anchorIdx = -1;
-  for (let i = 0; i < metrics.length; i += 1) {
-    if (metrics[i].top + metrics[i].height > curTop + 16) {
-      anchorIdx = i;
-      break;
+  if (
+    Number.isInteger(anchorIndexOverride) &&
+    anchorIndexOverride >= 0 &&
+    anchorIndexOverride < floors.length
+  ) {
+    anchorIdx = anchorIndexOverride;
+  } else {
+    const viewLine = curTop + padTop;
+    for (let i = 0; i < metrics.length; i += 1) {
+      if (metrics[i].top >= viewLine - 20) {
+        anchorIdx = i;
+        break;
+      }
+      if (metrics[i].top + metrics[i].height > viewLine + 24) {
+        anchorIdx = i;
+        break;
+      }
     }
   }
   if (anchorIdx < 0) {
@@ -1352,32 +1417,56 @@ export function stepChatByFloors(
     if (curTop <= 10 && anchorIdx === 0) {
       if (showMoreEl && typeof showMoreEl.click === 'function') {
         showMoreEl.click();
-        return { action: 'load_more', targetIndex: 0, targetTop: 0 };
+        return { action: 'load_more', targetIndex: 0, targetTop: 0, targetEl: floors[0], padTop };
       }
       scrollChatElementTo(chatEl, 0, smooth);
-      return { action: 'at_top', targetIndex: 0, targetTop: 0 };
+      return { action: 'at_top', targetIndex: 0, targetTop: 0, targetEl: floors[0], padTop };
     }
 
     const targetIdx = Math.max(0, anchorIdx + deltaFloors);
-    const rawTargetTop = targetIdx === 0 && !showMoreEl ? 0 : Math.max(0, metrics[targetIdx].top - 8);
+    const targetEl = floors[targetIdx];
+    wakeFloorsAroundIndex(floors, targetIdx, 3);
+    const freshTop = computeSingleFloorTop(chatEl, targetEl, floors);
+    const rawTargetTop =
+      targetIdx === 0 && !showMoreEl ? 0 : Math.max(0, Math.round(freshTop - padTop));
     scrollChatElementTo(chatEl, rawTargetTop, smooth);
-    return { action: 'step_up', targetIndex: targetIdx, targetTop: rawTargetTop };
+    return { action: 'step_up', targetIndex: targetIdx, targetTop: rawTargetTop, targetEl, padTop };
   }
 
-  if (maxScroll > 0 && curTop >= maxScroll - 12) {
+  if (maxScroll > 0 && curTop >= maxScroll - 12 && anchorIndexOverride < 0) {
     scrollChatElementTo(chatEl, scrollH, smooth);
-    return { action: 'at_bottom', targetIndex: floors.length - 1, targetTop: scrollH };
+    return {
+      action: 'at_bottom',
+      targetIndex: floors.length - 1,
+      targetTop: scrollH,
+      targetEl: floors[floors.length - 1],
+      padTop,
+    };
   }
 
   const targetIdx = anchorIdx + deltaFloors;
   if (targetIdx >= floors.length) {
     scrollChatElementTo(chatEl, scrollH, smooth);
-    return { action: 'to_bottom', targetIndex: floors.length - 1, targetTop: scrollH };
+    return {
+      action: 'to_bottom',
+      targetIndex: floors.length - 1,
+      targetTop: scrollH,
+      targetEl: floors[floors.length - 1],
+      padTop,
+    };
   }
 
-  const rawTargetTop = Math.min(maxScroll > 0 ? maxScroll : scrollH, Math.max(0, metrics[targetIdx].top - 8));
+  const targetEl = floors[targetIdx];
+  wakeFloorsAroundIndex(floors, targetIdx, 3);
+  const freshScrollH = Math.max(clientH, Number(chatEl.scrollHeight) || scrollH);
+  const freshMaxScroll = Math.max(0, freshScrollH - clientH);
+  const freshTop = computeSingleFloorTop(chatEl, targetEl, floors);
+  const rawTargetTop = Math.min(
+    freshMaxScroll > 0 ? freshMaxScroll : freshScrollH,
+    Math.max(0, Math.round(freshTop - padTop)),
+  );
   scrollChatElementTo(chatEl, rawTargetTop, smooth);
-  return { action: 'step_down', targetIndex: targetIdx, targetTop: rawTargetTop };
+  return { action: 'step_down', targetIndex: targetIdx, targetTop: rawTargetTop, targetEl, padTop };
 }
 
 /**
@@ -2466,6 +2555,8 @@ export function createFloatCapsule({
   }
 
   function jumpChatExtreme(mode) {
+    clearStepSettle();
+    pendingStepTarget = null;
     const doc = root?.document;
     const chatEl = doc?.getElementById?.('chat');
     if (!chatEl) return;
@@ -3019,14 +3110,98 @@ export function createFloatCapsule({
     }
   }
 
+  let pendingStepTarget = null;
+  let stepSettleTimers = [];
+  let stepSettleAbortCleanup = null;
+
+  function clearStepSettle() {
+    while (stepSettleTimers.length) {
+      clearTimeout(stepSettleTimers.pop());
+    }
+    stepSettleAbortCleanup?.();
+    stepSettleAbortCleanup = null;
+  }
+
+  function scheduleStepFloorSettle(chatEl, targetEl, padTop) {
+    clearStepSettle();
+    if (!chatEl || !targetEl) return;
+
+    const cancelOnUserInteract = () => {
+      pendingStepTarget = null;
+      clearStepSettle();
+    };
+    const abortEvents = ['wheel', 'touchstart', 'pointerdown'];
+    for (const evtName of abortEvents) {
+      chatEl.addEventListener?.(evtName, cancelOnUserInteract, { passive: true, once: true });
+    }
+    stepSettleAbortCleanup = () => {
+      for (const evtName of abortEvents) {
+        chatEl.removeEventListener?.(evtName, cancelOnUserInteract);
+      }
+    };
+
+    const alignNow = () => {
+      if (!targetEl.isConnected || !chatEl.isConnected) return;
+      targetEl.classList?.remove?.('stm-mes-hibernate');
+      const freshTop = computeSingleFloorTop(chatEl, targetEl);
+      const desired = Math.max(0, Math.round(freshTop - padTop));
+      const cur = Number(chatEl.scrollTop) || 0;
+      if (Math.abs(cur - desired) > 10) {
+        scrollChatElementTo(chatEl, desired, false);
+      }
+    };
+
+    // 仅在平滑滚动基本到位后做两段温和复核（休眠楼层唤醒或图片撑开导致高度偏移时自动贴回楼顶）
+    stepSettleTimers.push(
+      setTimeout(alignNow, 180),
+      setTimeout(() => {
+        alignNow();
+        clearStepSettle();
+      }, 420),
+    );
+  }
+
   function handleStepArrowClick(dir) {
     if (suppressNextClick) return;
     const doc = root?.document;
     const chatEl = doc?.getElementById?.('chat');
     if (popoverOpen) closePopover();
 
+    clearStepSettle();
     const step = readStepFloors();
-    stepChatByFloors(chatEl, dir === 'up' ? -step : step);
+    const now = Date.now();
+    const curScroll = Math.max(0, Number(chatEl?.scrollTop) || 0);
+    let anchorOverride = -1;
+    if (pendingStepTarget && now < pendingStepTarget.expiresAt && pendingStepTarget.targetEl?.isConnected) {
+      const lo = Math.min(pendingStepTarget.prevScrollTop, pendingStepTarget.expectedScrollTop) - 24;
+      const hi = Math.max(pendingStepTarget.prevScrollTop, pendingStepTarget.expectedScrollTop) + 24;
+      if (curScroll >= lo && curScroll <= hi) {
+        const floors = collectVisibleChatFloors(chatEl);
+        const curIdx = floors.indexOf(pendingStepTarget.targetEl);
+        if (curIdx >= 0) anchorOverride = curIdx;
+      } else {
+        pendingStepTarget = null;
+      }
+    }
+
+    const res = stepChatByFloors(chatEl, dir === 'up' ? -step : step, {
+      smooth: true,
+      anchorIndexOverride: anchorOverride,
+      win: root,
+    });
+    if (res?.targetEl && (res.action === 'step_up' || res.action === 'step_down')) {
+      pendingStepTarget = {
+        targetEl: res.targetEl,
+        targetIdx: res.targetIndex,
+        prevScrollTop: curScroll,
+        expectedScrollTop: res.targetTop,
+        expiresAt: now + 700,
+      };
+      scheduleStepFloorSettle(chatEl, res.targetEl, res.padTop || 8);
+    } else {
+      pendingStepTarget = null;
+    }
+
     const tap = tapTracker.recordTap(dir);
     if (tap.showQuickJump) {
       showQuickJumpChip(tap.mode);
@@ -3754,6 +3929,8 @@ export function createFloatCapsule({
   }
 
   function destroy() {
+    clearStepSettle();
+    pendingStepTarget = null;
     clearDelayedScanTimers();
     clearFormAttrScanTimer();
     if (quickJumpTimer) {

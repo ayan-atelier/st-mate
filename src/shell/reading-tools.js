@@ -5,8 +5,8 @@
  * 2. 自动滚动从顶栏「Aa → 其它」一键触发，仅在运行时于屏幕右下角浮出单颗极简半透明药丸（暂停/调速/关闭），触屏/滚轮/切后台/到底自动暂停，绝不抢手。
  */
 
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.90';
-import { closeAllNativeDrawers, toastMessage } from './host-actions.js?v=0.9.90';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.91';
+import { closeAllNativeDrawers, toastMessage } from './host-actions.js?v=0.9.91';
 
 export const AUTOSCROLL_SPEEDS = Object.freeze([
   { id: 'slow', label: '慢', pxPerSec: 28 },
@@ -45,9 +45,14 @@ function stripNonNarrativeBlocks(rawText) {
     .replace(/<review\b[^>]*>[\s\S]*?<\/review>/gi, '\n')
     .replace(/<audit\b[^>]*>[\s\S]*?<\/audit>/gi, '\n')
     .replace(/<check(?:list)?\b[^>]*>[\s\S]*?<\/check(?:list)?>/gi, '\n')
+    .replace(/<(?:logic|self|quality|content|safety|persona|consistency)_check\b[^>]*>[\s\S]*?<\/(?:logic|self|quality|content|safety|persona|consistency)_check>/gi, '\n')
     .replace(/<verify\b[^>]*>[\s\S]*?<\/verify>/gi, '\n')
     .replace(/<planning?\b[^>]*>[\s\S]*?<\/planning?>/gi, '\n')
     .replace(/<status(?:bar)?\b[^>]*>[\s\S]*?<\/status(?:bar)?>/gi, '\n')
+    .replace(/<dream_scene\b[^>]*>[\s\S]*?<\/dream_scene>/gi, '\n')
+    .replace(/<scene_(?:info|meta|header)\b[^>]*>[\s\S]*?<\/scene_(?:info|meta|header)>/gi, '\n')
+    .replace(/<bbs_start\b[^>]*>[\s\S]*?<\/bbs_start>/gi, '\n')
+    .replace(/<(?:date|time|location|weather)\b[^>]*>[\s\S]*?<\/(?:date|time|location|weather)>/gi, '\n')
     .replace(/<meta\b[^>]*>[\s\S]*?<\/meta>/gi, '\n')
     .replace(/<ooc\b[^>]*>[\s\S]*?<\/ooc>/gi, '\n')
     .replace(/<details\b[^>]*>[\s\S]*?<\/details>/gi, '\n')
@@ -58,7 +63,7 @@ function stripNonNarrativeBlocks(rawText) {
 
   // 兼容预填 <think> 或中文审核/思考标签导致原始文本开头缺少起始标签、仅有闭合标签的预设输出
   const orphanCloseMatch = s.match(
-    /<\/(?:think|thinking|thought|reasoning|cot|review|audit|多重审核|自我审核|审核|审校|思考|推理|思维链)\s*>/i,
+    /<\/(?:think|thinking|thought|reasoning|cot|review|audit|(?:logic|self|quality|content|safety|persona|consistency)_check|多重审核|自我审核|审核|审校|思考|推理|思维链)\s*>/i,
   );
   if (orphanCloseMatch && typeof orphanCloseMatch.index === 'number') {
     const afterClose = s.slice(orphanCloseMatch.index + orphanCloseMatch[0].length);
@@ -129,10 +134,30 @@ function cleanInlineMarkdown(line) {
     .trim();
 }
 
+function isMetadataHeaderLine(cleaned) {
+  if (!cleaned) return true;
+  if (/^(?:日期|时间|地点|位置|场景|天气|坐标|状态|当前时间|当前地点|当前位置|Date|Time|Location|Weather|Scene)\s*[:：]/i.test(cleaned)) {
+    return true;
+  }
+  if (/^\d{4}\s*[-/.年]\s*\d{1,2}\s*[-/.月]\s*\d{1,2}\s*日?(?:\s|$)/.test(cleaned)) {
+    return true;
+  }
+  if (/^[\u4e00-\u9fa5A-Za-z0-9\s]{0,14}\d{2,4}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日/.test(cleaned)) {
+    return true;
+  }
+  if (/^(?:凌晨|清晨|早晨|早上|上午|中午|正午|午后|下午|傍晚|黄昏|晚上|夜晚|深夜|子时|丑时|寅时|卯时|辰时|巳时|午时|未时|申时|酉时|戌时|亥时)?\s*\d{1,2}:\d{2}(?:\s*(?:[-~—到至]\s*(?:凌晨|清晨|早晨|早上|上午|中午|正午|午后|下午|傍晚|黄昏|晚上|夜晚|深夜)?\s*\d{1,2}:\d{2}))?$/.test(cleaned)) {
+    return true;
+  }
+  if (!/[。！？!?“”「」]/.test(cleaned) && (cleaned.match(/\s+[-—/·>]\s+/g) || []).length >= 2) {
+    return true;
+  }
+  return false;
+}
+
 /**
  * 纯本地提取单楼目录标题（零 API 消耗）：
- * 1. 优先识别开头前 6 行内的 Markdown 标题、章节号（第X章/回/幕/Chapter）或方括号场景头（【时间 · 地点】）；
- * 2. 否则跳过分割线与杂项，截取正文第一句有效叙事。
+ * 1. 优先识别开头前 8 行内的 Markdown 标题、章节号（第X章/回/幕/Chapter）或非纯日期方括号场景头；
+ * 2. 否则跳过分割线、杂项与顶部纯日期/时间/地点状态头行，截取正文第一句有效叙事。
  */
 export function extractFloorCatalogTitle(rawMes, { isUser = false, name = '' } = {}) {
   const stripped = stripNonNarrativeBlocks(rawMes);
@@ -141,13 +166,13 @@ export function extractFloorCatalogTitle(rawMes, { isUser = false, name = '' } =
     .map(l => l.trim())
     .filter(Boolean);
 
-  const probeLimit = Math.min(rawLines.length, 6);
+  const probeLimit = Math.min(rawLines.length, 8);
   for (let i = 0; i < probeLimit; i += 1) {
     const line = rawLines[i];
     const mdHeading = line.match(/^#{1,4}\s+(.+)$/);
     if (mdHeading) {
       const cleaned = cleanInlineMarkdown(mdHeading[1]);
-      if (cleaned.length >= 2) {
+      if (cleaned.length >= 2 && !isMetadataHeaderLine(cleaned)) {
         return { title: clampSnippet(cleaned, 36), hasHeading: true, plainText: stripped };
       }
     }
@@ -165,19 +190,28 @@ export function extractFloorCatalogTitle(rawMes, { isUser = false, name = '' } =
     const bracketScene = cleaned.match(/^[【\[「『]([^】\]」』]{3,48})[】\]」』]$/);
     if (bracketScene) {
       const inner = bracketScene[1].trim();
-      if (inner.length >= 3) {
+      if (inner.length >= 3 && !/审查|审核|自检|思考/.test(inner)) {
         return { title: clampSnippet(inner, 36), hasHeading: true, plainText: stripped };
       }
     }
   }
 
+  let fallbackMetaLine = '';
   for (const line of rawLines) {
     const cleaned = cleanInlineMarkdown(line);
     if (!cleaned || cleaned.length <= 1) continue;
     if (/^[-_=*~·•—─═.\s]+$/.test(cleaned)) continue;
+    if (isMetadataHeaderLine(cleaned)) {
+      if (!fallbackMetaLine) fallbackMetaLine = cleaned;
+      continue;
+    }
     const firstSentence = cleaned.split(/(?<=[。！？!?])\s*/)[0] || cleaned;
     const chosen = firstSentence.length >= 6 ? firstSentence : cleaned;
     return { title: clampSnippet(chosen, 34), hasHeading: false, plainText: stripped };
+  }
+
+  if (fallbackMetaLine) {
+    return { title: clampSnippet(fallbackMetaLine, 34), hasHeading: false, plainText: stripped };
   }
 
   const fallbackName = String(name || '').trim();

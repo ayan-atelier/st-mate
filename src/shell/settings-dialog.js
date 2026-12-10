@@ -16,28 +16,28 @@ import {
   isMoonNoteThemeName,
   listSavedMoonNoteThemes,
   removeSavedMoonNoteThemes,
-} from '../core/companion-kit.js?v=0.9.90';
-import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.90';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.90';
+} from '../core/companion-kit.js?v=0.9.91';
+import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.91';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.91';
 import {
   DEFAULT_RP_TOPBAR_RIGHT_ICONS,
   NATIVE_TOPBAR_DRAWER_ITEMS,
   RP_TOPBAR_ICON_ITEMS,
   parseHexColorInput,
-} from '../core/schema.js?v=0.9.90';
+} from '../core/schema.js?v=0.9.91';
 import {
   batchCheckExtensionUpdates,
   batchDeleteExtensions,
   batchSetExtensionsEnabled,
   batchUpdateExtensions,
   discoverThirdPartyExtensions,
-} from '../core/extension-batch-manager.js?v=0.9.90';
-import { createVersionManager } from '../core/version-manager.js?v=0.9.90';
-import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.90';
-import { discoverOptionsMenuEntries } from './atmosphere.js?v=0.9.90';
-import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.90';
-import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.90';
-import { discoverExternalTopbarDrawers } from './topbar.js?v=0.9.90';
+} from '../core/extension-batch-manager.js?v=0.9.91';
+import { createVersionManager } from '../core/version-manager.js?v=0.9.91';
+import { getHostPresetState } from '../modules/preset-backend.js?v=0.9.91';
+import { discoverOptionsMenuEntries } from './atmosphere.js?v=0.9.91';
+import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.91';
+import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.91';
+import { discoverExternalTopbarDrawers } from './topbar.js?v=0.9.91';
 
 const TABS = Object.freeze([
   { id: 'modules', icon: 'spark', label: '扩展功能' },
@@ -214,6 +214,7 @@ export function createSettingsDialog({
   let nativeBarFoldOpen = false;
   let rpBarFoldOpen = false;
   let floatStepFoldOpen = false;
+  let floorActionsFoldOpen = false;
   let turboFoldOpen = false;
   let themePickerOpen = false;
   let applyingThemeBusy = false;
@@ -2281,16 +2282,58 @@ export function createSettingsDialog({
           updateStoreFromDialog({ composerAutoExpand: val });
         },
       }),
-      makeSwitchRow({
-        helpKey: 'floor_actions_bottom',
-        icon: 'more',
-        title: '楼层底部操作与人话菜单',
-        desc: '将每条消息顶部的「··· / 编辑」与长段编辑保存栏挪至楼层底部，点开「···」以清晰中文菜单展示（开新分支、保存此楼、隐藏、删除）并自动收起原生低频图标；关闭即刻退回原版。',
-        checked: current.floorActionsBottom !== false,
-        onChange: val => {
-          updateStoreFromDialog({ floorActionsBottom: val });
-        },
-      }),
+    );
+    const floorBottomOn = current.floorActionsBottom !== false;
+    const floorActionsRow = makeSwitchRow({
+      helpKey: 'floor_actions_bottom',
+      icon: 'more',
+      title: '楼层底部操作与人话菜单',
+      desc: '将每条消息顶部的「··· / 编辑」与长段编辑保存栏挪至楼层底部，点开「···」以清晰中文菜单展示（开新分支、保存此楼、隐藏、删除）并自动收起原生低频图标；点右侧「设置」可选同时保留右上角编辑小铅笔。',
+      actionLabel: floorBottomOn ? (floorActionsFoldOpen ? '收起' : '设置') : '',
+      onAction: () => {
+        floorActionsFoldOpen = !floorActionsFoldOpen;
+        render();
+      },
+      checked: floorBottomOn,
+      onChange: val => {
+        if (!val) floorActionsFoldOpen = false;
+        updateStoreFromDialog({ floorActionsBottom: val });
+      },
+    });
+
+    if (floorBottomOn && floorActionsFoldOpen) {
+      floorActionsRow.classList.add('is-fold-open');
+      const floorFold = el('div', 'stm-native-bar-fold stm-float-step-fold');
+      const keepTopRow = el('div', 'stm-float-subswitch-row');
+      keepTopRow.style.borderTop = '0';
+      keepTopRow.style.paddingTop = '0';
+      keepTopRow.style.marginTop = '0';
+      const keepTopCopy = el('div', 'stm-float-subswitch-copy');
+      keepTopCopy.append(
+        el('span', 'stm-float-step-label', '同时保留右上角原版编辑铅笔'),
+        el('span', 'stm-float-step-hint', '开启后每楼右上角与右下角都会显示小铅笔，跳楼落到楼顶时也能随手点编辑'),
+      );
+      const keepTopToggle = el('label', 'stm-switch-toggle-wrap');
+      const keepTopInput = el('input', 'stm-switch-input stm-floor-keep-top-edit-input');
+      keepTopInput.type = 'checkbox';
+      keepTopInput.checked = Boolean(current.floorKeepTopEdit);
+      keepTopInput.dataset.stmFloorKeepTopEdit = '1';
+      keepTopInput.setAttribute('aria-label', '同时保留右上角原版编辑铅笔');
+      keepTopInput.addEventListener('change', () => {
+        updateStoreFromDialog({ floorKeepTopEdit: keepTopInput.checked });
+      });
+      keepTopToggle.append(keepTopInput, el('span', 'stm-switch-track'));
+      keepTopCopy.addEventListener('click', () => {
+        keepTopInput.checked = !keepTopInput.checked;
+        updateStoreFromDialog({ floorKeepTopEdit: keepTopInput.checked });
+      });
+      keepTopRow.append(keepTopCopy, keepTopToggle);
+      floorFold.append(keepTopRow);
+      floorActionsRow.append(floorFold);
+    }
+
+    expGroup.append(
+      floorActionsRow,
       makeSwitchRow({
         helpKey: 'hide_home_composer',
         icon: 'eyeoff',

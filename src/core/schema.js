@@ -145,6 +145,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   chatImageButton: true,
   composerAutoExpand: true, // 默认开启：平时保持单行瘦身底栏，点进打字或框内有草稿时自动展开为上排满宽输入框 + 下排图标行
   floorActionsBottom: true, // 默认开启：将每楼顶部「··· / 编辑」与长段编辑保存栏挪至楼层底部，并升级为手机看得懂的人话菜单
+  floorKeepTopEdit: false, // 默认关闭：开启后在保留楼层底部操作条的同时，也在每楼右上角保留酒馆原版编辑小铅笔
   floatCapsuleEnabled: false, // 默认关闭：对话侧边独立圆球快捷组（上翻 N 楼 / 动态收纳球 / 下翻 N 楼，连戳两下浮出到顶到底）
   floatCapsuleAbsorbBottom: true, // 默认开启：开启悬浮快捷栏时自动收纳底栏外挂按钮；关闭后仅保留侧边翻楼球，不触碰底栏美化按钮
   floatCapsuleSide: 'right',
@@ -972,6 +973,7 @@ export function normalizeSettings(raw = {}) {
     chatImageButton: pickBool(src.chatImageButton, DEFAULT_SETTINGS.chatImageButton),
     composerAutoExpand: pickBool(src.composerAutoExpand, DEFAULT_SETTINGS.composerAutoExpand),
     floorActionsBottom: pickBool(src.floorActionsBottom, DEFAULT_SETTINGS.floorActionsBottom),
+    floorKeepTopEdit: pickBool(src.floorKeepTopEdit, DEFAULT_SETTINGS.floorKeepTopEdit),
     floatCapsuleEnabled: pickBool(src.floatCapsuleEnabled, DEFAULT_SETTINGS.floatCapsuleEnabled),
     floatCapsuleAbsorbBottom: pickBool(
       src.floatCapsuleAbsorbBottom,
