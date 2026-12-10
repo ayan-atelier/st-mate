@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>美化适配与 AI 写美化防冲突指南 — 砚台 · SillyTavern 伴侣</title>
+  <meta name="description" content="写给酒馆美化作者与 AI 助手的防冲突 CSS 规范：同时兼容 SillyTavern 原生、TauriTavern（TT）虚拟容器与 SillyTavern 伴侣。">
+  <link rel="stylesheet" href="./site.css">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem('stm_docs_theme');
+        if (saved === 'dark' || saved === 'light') {
+          document.documentElement.setAttribute('data-theme', saved);
+        } else if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+          document.documentElement.setAttribute('data-theme', 'dark');
+        }
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="./index.html">
+        <span class="brand-mark" aria-hidden="true">
+          <svg class="icon" viewBox="0 0 24 24"><path d="M12 3.5l1.8 5.2 5.2 1.8-5.2 1.8L12 17.5l-1.8-5.2-5.2-1.8 5.2-1.8L12 3.5z"/></svg>
+        </span>
+        <span>砚台 · SillyTavern 伴侣</span>
+        <span class="brand-ver">v0.9.89</span>
+      </a>
+      <nav class="header-nav" aria-label="站点导航">
+        <a class="nav-link" href="./index.html">使用手册</a>
+        <a class="nav-link is-active" href="./theme-compat.html">美化适配指南</a>
+        <a class="nav-link" href="https://github.com/ayan-atelier/st-mate" target="_blank" rel="noopener">GitHub</a>
+        <button class="theme-toggle" type="button" id="themeToggleBtn" aria-label="切换浅色或深色主题">
+          <svg class="icon" viewBox="0 0 24 24"><path d="M20.2 14.8A8.5 8.5 0 0 1 9.2 3.8a8.5 8.5 0 1 0 11 11z"/></svg>
+          <span id="themeToggleLabel">深色</span>
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <div class="page-shell">
+    <aside class="sidebar" aria-label="指南目录">
+      <nav class="toc-group">
+        <div class="toc-heading">避坑目录</div>
+        <a class="toc-link is-current" href="#ai-prompt">一键发给 AI 的规则</a>
+        <a class="toc-link" href="#rule-mes">别写死 #chat &gt; .mes</a>
+        <a class="toc-link" href="#rule-scope">别用全局裸标签 !important</a>
+        <a class="toc-link" href="#rule-topbar">顶栏与 #sheld 高度留白</a>
+        <a class="toc-link" href="#rule-zindex">克制的 z-index 层级</a>
+        <a class="toc-link" href="#rule-composer">底栏、翻页箭头与楼底操作条</a>
+        <a class="toc-link" href="#rule-home">兼容首页书架与净空态</a>
+        <a class="toc-link" href="#rule-companion">带配套脚本/正则的美化</a>
+      </nav>
+    </aside>
+
+    <main class="content">
+      <div class="hero">
+        <h1>美化作者 ＆ AI 写美化防冲突指南</h1>
+        <p class="hero-lead">
+          如果你正在手写 SillyTavern 美化主题，或者准备让 AI 帮你生成、二改一套美化 CSS，只要守住下面这 7 条轻量边界，做出来的美化就能一次同时兼容 <strong>原生酒馆、TauriTavern（TT）虚拟容器</strong> 与 <strong>SillyTavern 伴侣</strong>，几乎不会出现重叠、偏右、把插件面板冲花等问题。
+        </p>
+        <div class="hero-actions">
+          <button class="btn btn-primary" type="button" id="copyPromptHeroBtn">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+            <span>一键复制发给 AI 的规范</span>
+          </button>
+          <a class="btn" href="./index.html">返回使用手册</a>
+        </div>
+      </div>
+
+      <!-- 一键复制给 AI 的提示词块 -->
+      <section class="doc-section" id="ai-prompt">
+        <h2>发给 AI 的防冲突规范（整段复制直接贴进对话）</h2>
+        <p>准备让 AI 写新美化、或者帮你修一套与伴侣/TT 打架的旧美化时，直接把下面这段贴在你的需求前面或末尾就行：</p>
+        <div class="prompt-box">
+          <div class="prompt-box-head">
+            <span class="prompt-box-title">SillyTavern 美化 CSS 兼容规范（适配原生 + TT + SillyTavern 伴侣）</span>
+            <button class="btn" type="button" id="copyPromptBoxBtn">一键复制全部规则</button>
+          </div>
+          <pre class="prompt-pre" id="aiCompatPrompt">你在编写或修改 SillyTavern 自定义美化 CSS / 主题 JSON 时，请严格遵守以下防冲突规范，以确保同时兼容原生酒馆、TauriTavern（TT 聊天 DOM 虚拟化）以及「SillyTavern 伴侣 (st-mate)」与「砚台 · 角色书架」：
+
+1. 禁止对聊天楼层写死直接子代选择器 `#chat > .mes`：
+   - TT 开启聊天虚拟化（ChatSurface）时会在 `#chat` 与 `.mes` 之间插入虚拟包裹层；请一律改用后代选择器 `#chat .mes`（排除欢迎/书架可用 `#chat .mes:not(.jd-bookshelf *)`）。
+
+2. 严禁无作用域的全局裸标签 `!important` 样式：
+   - 不要直接写 `button { ... !important }`、`input { ... !important }`、`select { ... !important }`、`* { ... !important }` 或 `[role="button"] { ... }`，否则会把所有插件的抽屉、开关、输入框与弹窗冲花。
+   - 请把样式限定在酒馆主舞台作用域内（如 `#chat`、`#form_sheld`、`#send_form`、`#top-bar`），或在需要放宽时显式排除伴侣与书架容器（`:not([class*="stm-"]):not([class*="jd-"])`）。
+
+3. 顶栏与 `#sheld` 高度留白协作：
+   - 不要对 `#top-bar` 写 `display: none !important`，也不要对 `#top-settings-holder` 写 `display: none !important` 或强行锁死 `height: 0`。
+   - 不要把 `#sheld` 强行 `position: fixed !important; top: 0 !important;` 钉死在屏幕最顶边，避免顶栏和聊天首楼互相重叠。
+   - 如使用 `#sheld::before` 绘制顶部装饰页头，优先采用正常文档流或预留顶部安全留白，避免 `position: absolute; top: 0` 压住顶栏按钮。
+
+4. `z-index` 层级保持克制：
+   - 聊天内容、楼层卡片与输入栏装饰请保持在 `z-index: 1 ~ 100` 以内；
+   - 切勿给普通背景、气泡、输入框或翻页按钮写 `z-index: 9999` 以上（如 `999999` / `2147483647`），以免盖住伴侣和酒馆的弹窗、抽屉与浮层菜单。
+
+5. 兼容首页书架与净空态：
+   - 不要强行覆盖 `body.jd-bookshelf-home-active`、`#chat.jd-bookshelf-home` 或 `body.stm-home-cloak` 的布局、边距与隐藏规则，避免把首页书架挤瘦或错位。
+
+6. 翻页角标与输入框留白：
+   - 如果把 `.swipe_left` / `.swipeRightBlock` 设为绝对定位贴在楼层右下角，尽量给楼层底部留出适当内边距，不要遮挡 `.mes_buttons` 或楼层底栏。
+   - 如把 `#form_sheld` / `#send_form` 做成悬浮胶囊，不要写 `bottom: auto !important` 导致底栏漂到屏幕顶端。
+
+7. 不篡改伴侣专属类名前缀：
+   - 「SillyTavern 伴侣」所有界面元素均严格以 `.stm-` / `#stm-` 命名，请勿针对 `.stm-*` 或 `#stm-*` 编写破坏性覆盖样式。</pre>
+        </div>
+      </section>
+
+      <!-- 规则 1 -->
+      <section class="doc-section" id="rule-mes">
+        <h2>1. 聊天楼层别写死 <code>#chat &gt; .mes</code></h2>
+        <p>在 TauriTavern（TT）开启内置「聊天 DOM 虚拟化（ChatSurface）」后，<code>#chat</code> 下面会多包一层虚拟滚动容器，<code>.mes</code> 不再是 <code>#chat</code> 的直接子元素。写死 <code>#chat &gt; .mes</code> 会导致用户在 TT 里字号、气泡、版心居中全部失效。</p>
+        <div class="compare-grid">
+          <div class="code-card is-bad">
+            <div class="code-card-label">容易在 TT 虚拟化下失效</div>
+            <pre>#chat &gt; .mes {
+  max-width: 760px;
+  margin: 0 auto 14px;
+}</pre>
+          </div>
+          <div class="code-card is-good">
+            <div class="code-card-label">原生 / TT / 伴侣全兼容</div>
+            <pre>#chat .mes {
+  max-width: 760px;
+  margin: 0 auto 14px;
+}</pre>
+          </div>
+        </div>
+      </section>
+
+      <!-- 规则 2 -->
+      <section class="doc-section" id="rule-scope">
+        <h2>2. 别用全局裸标签 <code>!important</code> 扫射全页</h2>
+        <p>这是「美化冲坏插件面板」的头号元凶。很多 AI 生成的美化会习惯性给全局 <code>button</code>、<code>input</code>、<code>select</code> 或 <code>*</code> 加上背景色、圆角或 <code>border: none !important</code>，结果把酒馆原生设置、伴侣抽屉、人设馆、预设编辑器的输入框和开关全洗白或透明了。</p>
+        <div class="compare-grid">
+          <div class="code-card is-bad">
+            <div class="code-card-label">会把所有插件弹窗冲花</div>
+            <pre>button, input, select {
+  background: transparent !important;
+  border: none !important;
+}</pre>
+          </div>
+          <div class="code-card is-good">
+            <div class="code-card-label">限定在酒馆聊天与输入区</div>
+            <pre>#chat button,
+#form_sheld input,
+#form_sheld textarea {
+  background: transparent;
+  border: none;
+}</pre>
+          </div>
+        </div>
+      </section>
+
+      <!-- 规则 3 -->
+      <section class="doc-section" id="rule-topbar">
+        <h2>3. 顶栏与 <code>#sheld</code> 高度协作</h2>
+        <p><code>SillyTavern 伴侣</code> 默认 100% 保留你的原版顶栏美化，并会自动测量 <code>#top-bar</code> 和 <code>#top-settings-holder</code> 的高度来对齐正文和抽屉顶边。只要注意三点就不会重叠：</p>
+        <ul>
+          <li>不要写 <code>#top-bar { display: none !important; }</code> 或 <code>#top-settings-holder { display: none !important; }</code>（这会让依赖原生抽屉的插件彻底失灵）。</li>
+          <li>不要把 <code>#sheld</code> 写死 <code>position: fixed !important; top: 0 !important;</code>，让酒馆或伴侣自然留出顶栏安全区。</li>
+          <li>如果你用 <code>#sheld::before</code> 画了顶部通知栏/信纸页头，用流式占位（<code>display: block</code>）最稳，伴侣已经内置对流式 <code>#sheld::before</code> 装饰头的顶栏退让兼容。</li>
+        </ul>
+      </section>
+
+      <!-- 规则 4 -->
+      <section class="doc-section" id="rule-zindex">
+        <h2>4. <code>z-index</code> 层级保持克制</h2>
+        <p>酒馆原生弹窗、抽屉以及伴侣的预设馆、世界书、Aa 面板、楼层目录都需要浮在聊天内容之上。给正文气泡、装饰贴纸、输入栏或自定义浮标写 <code>z-index: 99999</code> 会直接挡住抽屉和确认弹窗。建议正文与输入区元素统一控制在 <code>1 ~ 100</code> 以内。</p>
+      </section>
+
+      <!-- 规则 5 -->
+      <section class="doc-section" id="rule-composer">
+        <h2>5. 底栏、翻页箭头与楼层操作条</h2>
+        <ul>
+          <li><strong>悬浮胶囊底栏</strong>：可以通过 <code>margin-bottom</code> 或 <code>bottom</code> 抬高输入栏，伴侣会尊重你的底栏定位，但不要给 <code>#form_sheld</code> 写 <code>bottom: auto !important</code>（容易在某些 Flex 状态下飞到屏幕顶部）。</li>
+          <li><strong>绝对定位的翻页箭头</strong>：如果美化把 <code>.swipeRightBlock</code> 贴在楼层右下角，伴侣会自动识别并把楼底编辑/复制按钮往左让开防误触；但尽量保持合理的点击热区宽度，别把整条右下角铺满透明遮罩。</li>
+        </ul>
+      </section>
+
+      <!-- 规则 6 -->
+      <section class="doc-section" id="rule-home">
+        <h2>6. 兼容首页书架与净空态</h2>
+        <p>玩家切回书架首页时，酒馆 <code>body</code> 会挂上 <code>.jd-bookshelf-home-active</code> 与 <code>.stm-home-cloak</code>，<code>#chat</code> 会挂上 <code>.jd-bookshelf-home</code>。如果美化给 <code>#chat</code> 写了很窄的左右大留白或固定高度，建议加上 <code>:not(.jd-bookshelf-home)</code>，这样聊天页保持你的精致版心，书架首页也能舒展铺开。</p>
+      </section>
+
+      <!-- 规则 7 -->
+      <section class="doc-section" id="rule-companion">
+        <h2>7. 带配套脚本 / 全局正则的成套美化</h2>
+        <ul>
+          <li><strong>推荐组合方式</strong>：一套标准酒馆主题 JSON（承载配色与 CSS）+ 轻量的《酒馆助手》全局脚本 / 全局正则（承载小组件或展示排版）。你可以在发布帖里告诉使用 <strong>SillyTavern 伴侣</strong> 的玩家：在 <strong>顶栏 Aa → 主题管理</strong> 里点击该主题右侧的<strong>链条图标</strong>，把配套脚本和全局正则绑在一起，以后换美化或切角色卡就能自动成套开关，再也不用手动去勾开关了。</li>
+          <li><strong>关于「整壳接管型」重脚本</strong>：如果脚本把酒馆原版顶栏、底栏、输入框和整页布局全盘删改重画，它本质上已经是一个完整 UI 壳子，与伴侣的顶栏/排版接管属于同层框架，通常建议与玩家说明二选一使用会更稳定。</li>
+        </ul>
+      </section>
+
+      <footer class="site-footer">
+        <span>砚台 · SillyTavern 伴侣（ayan-atelier）</span>
+        <span>
+          <a href="./index.html">使用手册</a> ·
+          <a href="https://github.com/ayan-atelier/st-mate/blob/main/THEME-COMPAT.md" target="_blank" rel="noopener">Markdown 原文</a>
+        </span>
+      </footer>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      var html = document.documentElement;
+      var toggleBtn = document.getElementById('themeToggleBtn');
+      var toggleLabel = document.getElementById('themeToggleLabel');
+
+      function syncThemeLabel() {
+        var dark = html.getAttribute('data-theme') === 'dark';
+        if (toggleLabel) toggleLabel.textContent = dark ? '浅色' : '深色';
+      }
+      syncThemeLabel();
+
+      if (toggleBtn) {
+        toggleBtn.addEventListener('click', function () {
+          var next = html.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+          html.setAttribute('data-theme', next);
+          try { localStorage.setItem('stm_docs_theme', next); } catch (e) {}
+          syncThemeLabel();
+        });
+      }
+
+      var promptEl = document.getElementById('aiCompatPrompt');
+      function bindCopyPrompt(btn, okText) {
+        if (!btn || !promptEl) return;
+        btn.addEventListener('click', function () {
+          var text = promptEl.textContent || '';
+          var orig = btn.innerHTML;
+          var done = function () {
+            btn.classList.add('is-copied');
+            btn.textContent = okText;
+            setTimeout(function () {
+              btn.classList.remove('is-copied');
+              btn.innerHTML = orig;
+            }, 1800);
+          };
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(done).catch(done);
+          } else {
+            var ta = document.createElement('textarea');
+            ta.value = text;
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+            document.body.appendChild(ta);
+            ta.select();
+            try { document.execCommand('copy'); } catch (e) {}
+            ta.remove();
+            done();
+          }
+        });
+      }
+      bindCopyPrompt(document.getElementById('copyPromptHeroBtn'), '已复制，可直接发给 AI');
+      bindCopyPrompt(document.getElementById('copyPromptBoxBtn'), '已复制全部规则');
+
+      var tocLinks = Array.prototype.slice.call(document.querySelectorAll('.toc-link'));
+      var sections = Array.prototype.slice.call(document.querySelectorAll('.doc-section'));
+      if ('IntersectionObserver' in window && tocLinks.length) {
+        var byId = {};
+        tocLinks.forEach(function (a) {
+          var href = a.getAttribute('href') || '';
+          if (href.charAt(0) === '#') byId[href.slice(1)] = a;
+        });
+        var obs = new IntersectionObserver(function (entries) {
+          entries.forEach(function (entry) {
+            if (!entry.isIntersecting) return;
+            var link = byId[entry.target.id];
+            if (!link) return;
+            tocLinks.forEach(function (a) { a.classList.remove('is-current'); });
+            link.classList.add('is-current');
+          });
+        }, { rootMargin: '-18% 0px -70% 0px' });
+        sections.forEach(function (sec) { obs.observe(sec); });
+      }
+    })();
+  </script>
+</body>
+</html>

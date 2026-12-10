@@ -1,0 +1,458 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>砚台 · SillyTavern 伴侣 — 使用手册与常见问答</title>
+  <meta name="description" content="砚台 · SillyTavern 伴侣一站式使用手册：装前建议、全功能入口速查、主题分组与脚本联动、配套模块说明与高频常见问答。">
+  <link rel="stylesheet" href="./site.css">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem('stm_docs_theme');
+        if (saved === 'dark' || saved === 'light') {
+          document.documentElement.setAttribute('data-theme', saved);
+        } else if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+          document.documentElement.setAttribute('data-theme', 'dark');
+        }
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="./index.html">
+        <span class="brand-mark" aria-hidden="true">
+          <svg class="icon" viewBox="0 0 24 24"><path d="M12 3.5l1.8 5.2 5.2 1.8-5.2 1.8L12 17.5l-1.8-5.2-5.2-1.8 5.2-1.8L12 3.5z"/></svg>
+        </span>
+        <span>砚台 · SillyTavern 伴侣</span>
+        <span class="brand-ver">v0.9.89</span>
+      </a>
+      <nav class="header-nav" aria-label="站点导航">
+        <a class="nav-link is-active" href="./index.html">使用手册</a>
+        <a class="nav-link" href="./theme-compat.html">美化适配指南</a>
+        <a class="nav-link" href="https://github.com/ayan-atelier/st-mate" target="_blank" rel="noopener">GitHub</a>
+        <button class="theme-toggle" type="button" id="themeToggleBtn" aria-label="切换浅色或深色主题">
+          <svg class="icon" viewBox="0 0 24 24"><path d="M20.2 14.8A8.5 8.5 0 0 1 9.2 3.8a8.5 8.5 0 1 0 11 11z"/></svg>
+          <span id="themeToggleLabel">深色</span>
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <div class="page-shell">
+    <aside class="sidebar" aria-label="页内目录与检索">
+      <div class="search-box">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><line x1="15.8" y1="15.8" x2="20.2" y2="20.2"/></svg>
+        <input class="search-input" id="docSearchInput" type="search" placeholder="搜索功能或问题（如：目录、到底、字体）" aria-label="搜索手册内容">
+      </div>
+      <nav class="toc-group" aria-label="章节导航">
+        <div class="toc-heading">手册目录</div>
+        <a class="toc-link is-current" href="#start">安装与装前建议</a>
+        <a class="toc-link" href="#entries">全功能入口速查</a>
+        <a class="toc-link" href="#theme-link">主题分组与脚本联动</a>
+        <a class="toc-link" href="#suite">配套扩展一览</a>
+        <a class="toc-link" href="#faq">高频常见问答</a>
+        <a class="toc-link" href="#commands">常用斜杠指令</a>
+        <a class="toc-link" href="#troubleshoot">排障与安全模式</a>
+      </nav>
+    </aside>
+
+    <main class="content">
+      <div class="hero">
+        <h1>SillyTavern 伴侣使用手册</h1>
+        <p class="hero-lead">
+          把 SillyTavern 做得更顺手、更稳、更丝滑的一站式体验优化插件。全模块独立开关、不碰旧存档、默认完整保留你的原版顶栏与美化主题，桌面浏览器、手机浏览器、云酒馆与 TauriTavern（TT）全端通用。
+        </p>
+        <div class="hero-actions">
+          <button class="btn btn-primary" type="button" data-copy="https://github.com/ayan-atelier/st-mate">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+            <span>复制安装地址</span>
+          </button>
+          <a class="btn" href="./theme-compat.html">美化作者 / AI 防冲突规范</a>
+          <a class="btn" href="https://www.bilibili.com/video/BV1Pz1tzJEp6/" target="_blank" rel="noopener">观看 90s 功能演示</a>
+        </div>
+      </div>
+
+      <div class="search-empty-banner" id="searchEmptyBanner">
+        没有找到匹配当前关键词的内容，换个简短的词试试（例如：目录、到底、书架、字体、重装、记忆）。
+      </div>
+
+      <!-- 一、安装与装前建议 -->
+      <section class="doc-section" id="start">
+        <h2>安装与装前建议</h2>
+        <p>打开酒馆顶栏 <strong>扩展程序（Extensions）→ 安装扩展程序（Install extension）</strong>，粘贴下方仓库地址并安装，完成后刷新页面即可生效：</p>
+        <div class="install-bar">
+          <span class="install-url">https://github.com/ayan-atelier/st-mate</span>
+          <button class="btn" type="button" data-copy="https://github.com/ayan-atelier/st-mate">复制地址</button>
+        </div>
+
+        <div class="callout">
+          <div class="callout-title">装前小建议（少踩坑、手机和 TT 更流畅）</div>
+          <ul>
+            <li><strong>刚装酒馆的新朋友</strong>：最推荐<strong>先只安装 SillyTavern 伴侣</strong>（配套的书架、人设馆、重Roll、记忆按需在伴侣设置里一键开启），用顺手了觉得缺什么特定功能再单独补装，清爽又省心。</li>
+            <li><strong>老玩家迁入</strong>：伴侣已经覆盖了顶栏整理、预设/API/世界书/角色卡库、主题分组与脚本联动、页面排版、长对话加速等功能，<strong>不建议和同类型的综合大插件，或功能重叠的顶栏美化 / 下拉框美化 / 主题壁纸管理 / 预设管理脚本叠在一起开</strong>。关掉重复项能避开绝大多数样式错位与卡顿。</li>
+            <li><strong>零绑架承诺</strong>：所有模块均可单独开关；在伴侣设置或首页点「切回原生酒馆」会先保存草稿再无损恢复原生界面，<strong>卸载或重装伴侣不会丢失角色卡、存档、设置、API 站点或角色绑定</strong>。</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- 二、全功能入口速查表 -->
+      <section class="doc-section" id="entries">
+        <h2>全功能入口速查（哪里点什么，一眼找到）</h2>
+        <p>伴侣把平时藏得很深的操作都收在了顺手的位置，刚上手时如果一时找不到某个功能，直接看这张表就行：</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>想做什么</th>
+                <th>入口位置</th>
+                <th>顺手小技巧</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>调字号 / 边距 / 背景 / 字体 / 对话发光</strong></td>
+                <td><span class="entry-where">顶栏 Aa → 排版与背景</span></td>
+                <td>支持导入电脑或手机<strong>本地字体</strong>（离线缓存不占配置），也可填本机系统字体名；对话文字支持加粗与柔和发光，自定义取色支持手输 <code>#RRGGBB</code> 色号；也可在此开启<strong>自动滚屏</strong>与给当前角色绑定专属外观。</td>
+              </tr>
+              <tr>
+                <td><strong>美化主题分组 &amp; 配套脚本/正则自动开关</strong></td>
+                <td><span class="entry-where">顶栏 Aa → 主题管理</span></td>
+                <td>可新建/重命名/删除主题分组、星标收藏主题、按分组筛选；点主题右侧链条图标可绑定它配套的《酒馆助手》全局脚本与酒馆全局正则，切主题或切卡自动启停。</td>
+              </tr>
+              <tr>
+                <td><strong>楼层目录 / 跳楼 / 加剧情书签</strong></td>
+                <td><span class="entry-where">底栏 ☰ 三横菜单 → 楼层目录</span></td>
+                <td>纯本地读取（0 API / 0 Token），支持按「仅剧情 / 全部 / 书签」筛选、搜楼层号或关键词、给重要节点打书签写备注。如之前收纳进了折叠夹，展开「更多」即可看到。</td>
+              </tr>
+              <tr>
+                <td><strong>一键跳到对话最底部 / 最顶部</strong></td>
+                <td><span class="entry-where">右侧悬浮翻楼球 ↑ / ↓</span></td>
+                <td>单点上下翻楼；<strong>连续点两下 <code>↓</code></strong> 会在旁边浮出「<strong>到底</strong>」按钮，点一下直达对话最底部；连点两下 <code>↑</code> 浮出「<strong>到顶</strong>」按钮。翻楼步幅可在「伴侣设置 → 界面体验」调节。</td>
+              </tr>
+              <tr>
+                <td><strong>收纳页面上的野生悬浮球 / 底栏按钮</strong></td>
+                <td><span class="entry-where">右侧悬浮球中间「收纳球」</span></td>
+                <td>可直接按住页面上第三方插件的小悬浮球拖到伴侣圆球上吞入收纳，或在收纳面板里点选收起/随时放出，跨角色自动记忆。</td>
+              </tr>
+              <tr>
+                <td><strong>切预设 / 绑卡 / 新旧对比缝合 / AI 改预设</strong></td>
+                <td><span class="entry-where">顶栏预设名（或原版预设图标）</span></td>
+                <td>常用预设与预设仓库分流；切卡自动切绑定预设且不覆盖 API；支持预设条目拖拽排序、分组折叠、新旧对比挑条缝合，以及 AI 预设助手（改前对比勾选 + 10 步无损撤回）。</td>
+              </tr>
+              <tr>
+                <td><strong>切 API 中转站 / 收藏模型 / 配副 API</strong></td>
+                <td><span class="entry-where">顶栏插头图标</span></td>
+                <td>支持 26 种补全来源与酒馆原生密钥箱，一键补全 <code>/v1</code> 与测活；可单独指定轻快便宜的「副 API 通道」，给预设助手、人设馆 Milo、叙事记忆全套共用。</td>
+              </tr>
+              <tr>
+                <td><strong>看角色 3:4 档案 / 换开场白 / 管世界书</strong></td>
+                <td><span class="entry-where">顶栏角色头像或世界书图标</span></td>
+                <td>开局第 1 楼可免删档直接切换/修改开场白；世界书集中汇总当前对话全部生效书目（蓝绿灯一指开关、全局书快捷 × 关闭、自定义拖拽排序），缺卡内书时直接提示一键导入。</td>
+              </tr>
+              <tr>
+                <td><strong>万能混传一键导入整套资源</strong></td>
+                <td><span class="entry-where">书架顶部导入 / /stmate import</span></td>
+                <td>把角色卡、预设、美化主题、世界书、正则、酒馆助手脚本全选一起丢进去，自动识别类型并分流归位。</td>
+              </tr>
+              <tr>
+                <td><strong>所有扩展一键检查更新 / 批量更新卸载</strong></td>
+                <td><span class="entry-where">伴侣设置 → 扩展批量管理</span></td>
+                <td>支持批量更新、启用、停用、卸载第三方扩展，全程不中途刷页面，全部处理完再合并刷新一次（严格保护系统内置扩展）。</td>
+              </tr>
+              <tr>
+                <td><strong>切双顶栏 / 折叠低频按钮 / 换观月札记</strong></td>
+                <td><span class="entry-where">伴侣设置中心（齿轮或 /stmate）</span></td>
+                <td>可在「酒馆原版顶栏」与「伴侣极简顶栏」随时切换；界面整理只隐藏入口、绝不关停插件；支持一键切换内置授权美化《观月札记》与按需开启候场小游戏。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 三、主题分组与脚本联动 -->
+      <section class="doc-section" id="theme-link">
+        <h2>主题分组与美化配套脚本联动</h2>
+        <p>很多精致的酒馆美化都是「一份主题 JSON + 一份配套《酒馆助手》全局脚本（甚至再加一条全局正则）」成套使用的。以前换主题总要手动跑去酒馆助手和正则里挨个勾开关，现在在 <strong>顶栏 Aa → 主题管理</strong> 里一次绑好就能全自动联动：</p>
+        <ul>
+          <li><strong>自由分组与收藏</strong>：新建「深色」「浅色」「极简」「角色专属」等分组（删除分组只会移除分类，绝不会删除主题文件）；如果你之前用过「嘎嘎资源分组」，也可以在分组管理里一键导入。角色档案页的「绑定美化」下拉框也会自动按你的分组展示。</li>
+          <li><strong>配套脚本与全局正则绑定</strong>：点任意主题右侧的链条图标，勾选它配套的《酒馆助手》全局脚本和/或酒馆原生全局正则即可。</li>
+          <li><strong>绝不误伤日常脚本</strong>：伴侣<strong>只托管被绑定到某个主题上的脚本与正则</strong>。切换主题时，自动开启新主题的配套项、关闭上一套主题的配套项；切到没绑任何脚本的普通主题时，自动关闭旧主题的配套项——你平时自己开的「聊天备份」「活跃统计」「全局隐藏思考」等未绑定项会原封不动。</li>
+          <li><strong>全路径自动生效</strong>：无论是在 <code>Aa → 主题管理</code> 里点切换、在酒馆原版界面下拉框切主题，还是<strong>切角色卡自动切到该卡绑定的主题</strong>，都会同步启停配套项；顶部也有「联动：开/关」按钮随时可暂停。</li>
+        </ul>
+      </section>
+
+      <!-- 四、配套扩展一览 -->
+      <section class="doc-section" id="suite">
+        <h2>配套扩展一览（全部独立开关、按需启用）</h2>
+        <p>以下四款砚台系列配套组件均可在「伴侣设置 → 扩展功能」里一键安装、启用或随时关闭：</p>
+        <div class="suite-list">
+          <div class="suite-item">
+            <div class="suite-item-head">
+              <span class="suite-item-title">砚台 · 角色书架</span>
+              <span class="suite-tag">书架首页 &amp; 多存档管理</span>
+            </div>
+            <p>3:4 画册式角色卡首页，支持多层文件夹整理、置顶、收藏、多封面轮换以及按卡查看和直达历史分支存档。</p>
+          </div>
+          <div class="suite-item">
+            <div class="suite-item-head">
+              <span class="suite-item-title">砚台 · 人设馆</span>
+              <span class="suite-tag">人设画册 &amp; AI 捏人设</span>
+            </div>
+            <p>高清立绘式用户人设管理，支持一键将新人设应用到对话与开场白，并内置 Milo 搭档帮你润色或起草人设（共用伴侣副 API）。</p>
+          </div>
+          <div class="suite-item">
+            <div class="suite-item-head">
+              <span class="suite-item-title">砚台 · 重Roll助手</span>
+              <span class="suite-tag">默认关闭 · 按需开启</span>
+            </div>
+            <p>历史重Roll 平行支线预览、收藏与隐藏管理，并在「伴侣设置 → 扩展功能 → 重Roll回看加强 → 设置」中提供可选的<strong>空回 / 截断自动重 Roll</strong>（可调重试上限、最少字数与必填尾标）。</p>
+          </div>
+          <div class="suite-item">
+            <div class="suite-item-head">
+              <span class="suite-item-title">砚台 · 叙事记忆</span>
+              <span class="suite-tag">默认关闭 · 按需开启</span>
+            </div>
+            <p>长对话后台无感总结，首次满轮自动创建并绑定当前对话的专属「聊天世界书」（与角色世界书天然并存），支持 <code>/hide</code> 穿透与内部防丢保险箱。</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- 五、高频常见问答 -->
+      <section class="doc-section" id="faq">
+        <h2>高频常见问答（FAQ）</h2>
+        <div class="faq-list">
+          <details class="faq-item">
+            <summary>卸载或重装 SillyTavern 伴侣，我的设置、API 站点和角色绑定会丢吗？</summary>
+            <div class="faq-body">
+              <p><strong>不会丢！</strong> 伴侣的所有设置、API 站子卡片、预设/主题角色绑定、主题分组都保存在酒馆自身的用户配置文件（<code>settings.json</code>）与酒馆密钥箱里，并不放在扩展代码目录中。遇到更新异常时放心卸载重装即可。</p>
+            </div>
+          </details>
+
+          <details class="faq-item">
+            <summary>安卓 / iOS 的 TauriTavern（TT）突然提示「加载失败：Failed to fetch dynamically imported module」怎么办？</summary>
+            <div class="faq-body">
+              <p>这通常是更新扩展时网络波动或切后台导致本地文件没拉全，或者更新后手机 WebView 残留了旧缓存。</p>
+              <p>解决三步：在扩展管理里<strong>删掉 SillyTavern 伴侣</strong>（不丢配置）→ 重新粘贴仓库地址 <code>https://github.com/ayan-atelier/st-mate</code> 安装最新版本 → <strong>把 TT 从手机后台彻底划掉再重开</strong>，即可恢复正常。</p>
+            </div>
+          </details>
+
+          <details class="faq-item">
+            <summary>开启「砚台 · 叙事记忆」后，需要我手动去世界书里开启它总结的那本书吗？</summary>
+            <div class="faq-body">
+              <p><strong>不需要，保持默认就好！</strong> 首次满轮整理时插件会自动创建并把记忆书绑定成当前聊天的「聊天世界书」，自动与角色自带世界书并存生效。千万不要手动把它挂进「全局世界书」，否则这个聊天的记忆会串到其他角色卡里。</p>
+            </div>
+          </details>
+
+          <details class="faq-item">
+            <summary>为什么切卡时绑定的美化主题没有自动切过去，或者被冲回别的主题了？</summary>
+            <div class="faq-body">
+              <p>常见有两个原因：一是酒馆助手全局脚本里同时开着「主题壁纸绑定」「美化管理」等同样接管主题的脚本，建议停用重叠脚本；二是对应主题后来被改名或删除了。</p>
+              <p>当画面主题与当前角色绑定主题不一致时，顶栏 <code>Aa</code> 和「角色档案 → 绑定美化」旁边都会自动出现<strong>「切回已绑」</strong>按钮，点一下可立刻校准，若缺失也会弹出具体原因提示。</p>
+            </div>
+          </details>
+
+          <details class="faq-item">
+            <summary>自定义字体输入云端链接后没反应，或者本地 127.0.0.1 / 局域网访问时云端字体失效怎么办？</summary>
+            <div class="faq-body">
+              <p>最新版伴侣已经做了云端字体 <code>no-referrer</code> 适配（支持直接贴 CSS 链接、<code>@import</code> / <code>&lt;link&gt;</code> 代码或 ZeoSeven 字体页面网址）。如果个别网络环境或字体源依然受限，最稳的方式是在 <strong>顶栏 Aa → 排版与背景 → 字体 → 自定义</strong> 中点击<strong>「导入本地字体」</strong>（支持 <code>.ttf / .otf / .woff2 / .woff</code>），字体会离线存在当前设备浏览器里，秒开且不占酒馆配置空间；也可以直接填入电脑或手机已经装好的系统字体名称。</p>
+            </div>
+          </details>
+
+          <details class="faq-item">
+            <summary>在 TauriTavern（TT）里开启了「聊天 DOM 虚拟化（ChatSurface）」能和伴侣一起用吗？</summary>
+            <div class="faq-body">
+              <p>可以！伴侣的流畅渲染引擎会自动检测 TT 的虚拟容器并优雅让位，避免弹出 DOM projection 报错；同时伴侣的 <code>Aa</code> 排版、楼底操作条、楼层目录跳楼与《观月札记》都已适配 TT 的嵌套虚拟容器结构。</p>
+            </div>
+          </details>
+
+          <details class="faq-item">
+            <summary>人设写好了，怎么让聊天里已经发出的开场白自动换成新的人设名字？</summary>
+            <div class="faq-body">
+              <p>在 <strong>砚台 · 人设馆</strong> 中切换或改完人设后，直接点击「将当前人设应用到所有输入」，或在开局第 1 楼点「角色档案 → 开场白」一键刷新即可生效。</p>
+            </div>
+          </details>
+
+          <details class="faq-item">
+            <summary>为什么我按「一键更新」更新了伴侣，但是角色书架或重Roll助手还是旧功能？</summary>
+            <div class="faq-body">
+              <p>伴侣本体和「砚台 · 角色书架」「砚台 · 人设馆」「砚台 · 重Roll助手」「砚台 · 叙事记忆」是互相协作的独立仓库。想一起保持最新，可以直接打开 <strong>伴侣设置 → 扩展批量管理 → 检查全部更新 → 勾选更新</strong>，一次就能把所有插件一起升到最新并合并刷新。</p>
+            </div>
+          </details>
+
+          <details class="faq-item">
+            <summary>我用了重型全壳接管类的第三方脚本美化（例如自带整套顶栏/底栏/液态玻璃重写的全局脚本），能和伴侣一起开吗？</summary>
+            <div class="faq-body">
+              <p>普通的酒馆 CSS 美化主题（以及带小挂件的普通脚本）伴侣基本都能兼容；但如果某个第三方全局脚本把酒馆原版顶栏整条隐藏、并用 <code>position: fixed</code> 强行重排了整页聊天区与输入栏，它和伴侣属于同一层级的外壳接管，同时开启容易互相抢位置。这类脚本建议二选一使用，或者把伴侣切回「原版顶栏」并关闭伴侣排版覆盖后自行测试。</p>
+            </div>
+          </details>
+        </div>
+      </section>
+
+      <!-- 六、常用斜杠指令 -->
+      <section class="doc-section" id="commands">
+        <h2>常用斜杠指令</h2>
+        <p>在聊天输入框里输入下方指令发送，可以随时快捷唤出对应面板：</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>指令</th>
+                <th>作用</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><td><code>/stmate</code></td><td>打开「SillyTavern 伴侣设置」中心</td></tr>
+              <tr><td><code>/stmate guide</code></td><td>重新打开「快速上手 / 进阶玩法」使用导览</td></tr>
+              <tr><td><code>/stmate reader</code></td><td>展开或收起「Aa 排版与背景」抽屉</td></tr>
+              <tr><td><code>/stmate themes</code></td><td>直接打开「Aa → 主题管理」（分组与脚本联动）</td></tr>
+              <tr><td><code>/stmate preset</code></td><td>展开或收起「预设馆」工作台</td></tr>
+              <tr><td><code>/stmate assistant</code></td><td>直接唤起「伴侣预设助手」</td></tr>
+              <tr><td><code>/stmate api</code></td><td>展开或收起「API 与模型工作台」</td></tr>
+              <tr><td><code>/stmate char</code></td><td>打开当前「角色档案」面板</td></tr>
+              <tr><td><code>/stmate world</code></td><td>打开「世界书」管理面板</td></tr>
+              <tr><td><code>/stmate import</code></td><td>呼出「万能混传」文件导入窗口</td></tr>
+              <tr><td><code>/stmate topbar</code></td><td>一键切换「酒馆原版顶栏 / 伴侣极简顶栏」</td></tr>
+              <tr><td><code>/stmate diag</code></td><td>一键复制零隐私「环境排障体检单」</td></tr>
+              <tr><td><code>/stmate toggle</code></td><td>一键无损切换「伴侣界面 / 纯原生酒馆」</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 七、排障与安全模式 -->
+      <section class="doc-section" id="troubleshoot">
+        <h2>遇到冲突怎么快速排障</h2>
+        <ul>
+          <li><strong>一键复制体检单</strong>：在伴侣设置底部点击「复制环境排障体检单」（或在聊天框输入 <code>/stmate diag</code>），它只记录设备尺寸、主题名与已启用的扩展/脚本名，<strong>绝不包含任何聊天记录、角色名、人设或 API 密钥</strong>，反馈问题时顺手贴上就能秒定位。</li>
+          <li><strong>安全模式应急进场</strong>：极端多插件冲突导致页面打不开或按钮被盖住时，在酒馆网址末尾加上 <code>?stm_safe=1</code> 刷新，伴侣会自动挂起界面接管、恢复纯原生酒馆方便排查。</li>
+          <li><strong>历史版本回退</strong>：在「伴侣设置 → 原生与设置 → 版本与更新」中支持一键回退至任意历史稳定版本，切换前会自动备份你的全部伴侣设置。</li>
+        </ul>
+
+        <div class="callout">
+          <div class="callout-title">自己写美化，或者打算让 AI 帮你写/改美化主题？</div>
+          <p>可以打开 <a href="./theme-compat.html">美化作者 ＆ AI 防冲突指南</a>，里面准备了一段整理好的避坑规则，点一下按钮就能整段复制发给 AI，生成的主题同时兼容原生酒馆、TauriTavern 与 SillyTavern 伴侣。</p>
+        </div>
+      </section>
+
+      <footer class="site-footer">
+        <span>砚台 · SillyTavern 伴侣（ayan-atelier）</span>
+        <span>
+          <a href="./theme-compat.html">美化适配指南</a> ·
+          <a href="https://github.com/ayan-atelier/st-mate" target="_blank" rel="noopener">GitHub 仓库</a>
+        </span>
+      </footer>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      var html = document.documentElement;
+      var toggleBtn = document.getElementById('themeToggleBtn');
+      var toggleLabel = document.getElementById('themeToggleLabel');
+
+      function syncThemeLabel() {
+        var dark = html.getAttribute('data-theme') === 'dark';
+        if (toggleLabel) toggleLabel.textContent = dark ? '浅色' : '深色';
+      }
+      syncThemeLabel();
+
+      if (toggleBtn) {
+        toggleBtn.addEventListener('click', function () {
+          var next = html.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+          html.setAttribute('data-theme', next);
+          try { localStorage.setItem('stm_docs_theme', next); } catch (e) {}
+          syncThemeLabel();
+        });
+      }
+
+      // 复制按钮
+      document.querySelectorAll('[data-copy]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var text = btn.getAttribute('data-copy') || '';
+          if (!text) return;
+          var orig = btn.innerHTML;
+          var done = function () {
+            btn.classList.add('is-copied');
+            btn.textContent = '已复制';
+            setTimeout(function () {
+              btn.classList.remove('is-copied');
+              btn.innerHTML = orig;
+            }, 1600);
+          };
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(done).catch(done);
+          } else {
+            var ta = document.createElement('textarea');
+            ta.value = text;
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+            document.body.appendChild(ta);
+            ta.select();
+            try { document.execCommand('copy'); } catch (e) {}
+            ta.remove();
+            done();
+          }
+        });
+      });
+
+      // 页内实时关键词过滤
+      var searchInput = document.getElementById('docSearchInput');
+      var sections = Array.prototype.slice.call(document.querySelectorAll('.doc-section'));
+      var faqItems = Array.prototype.slice.call(document.querySelectorAll('details.faq-item'));
+      var emptyBanner = document.getElementById('searchEmptyBanner');
+
+      if (searchInput) {
+        searchInput.addEventListener('input', function () {
+          var q = String(searchInput.value || '').trim().toLowerCase();
+          var visibleCount = 0;
+          sections.forEach(function (sec) {
+            if (!q) {
+              sec.classList.remove('is-filtered-out');
+              visibleCount += 1;
+              return;
+            }
+            var hit = (sec.textContent || '').toLowerCase().indexOf(q) !== -1;
+            sec.classList.toggle('is-filtered-out', !hit);
+            if (hit) visibleCount += 1;
+          });
+          faqItems.forEach(function (item) {
+            if (!q) {
+              item.classList.remove('is-filtered-out');
+              return;
+            }
+            var hit = (item.textContent || '').toLowerCase().indexOf(q) !== -1;
+            item.classList.toggle('is-filtered-out', !hit);
+            if (hit) item.open = true;
+          });
+          if (emptyBanner) {
+            emptyBanner.classList.toggle('is-visible', Boolean(q && visibleCount === 0));
+          }
+        });
+      }
+
+      // 滚动高亮当前章节
+      var tocLinks = Array.prototype.slice.call(document.querySelectorAll('.toc-link'));
+      if ('IntersectionObserver' in window && tocLinks.length) {
+        var byId = {};
+        tocLinks.forEach(function (a) {
+          var href = a.getAttribute('href') || '';
+          if (href.charAt(0) === '#') byId[href.slice(1)] = a;
+        });
+        var obs = new IntersectionObserver(function (entries) {
+          entries.forEach(function (entry) {
+            if (!entry.isIntersecting) return;
+            var link = byId[entry.target.id];
+            if (!link) return;
+            tocLinks.forEach(function (a) { a.classList.remove('is-current'); });
+            link.classList.add('is-current');
+          });
+        }, { rootMargin: '-18% 0px -70% 0px' });
+        sections.forEach(function (sec) { obs.observe(sec); });
+      }
+    })();
+  </script>
+</body>
+</html>
