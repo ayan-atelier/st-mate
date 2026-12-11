@@ -27069,3 +27069,68 @@ test('v0.9.106: 内置多风格云端字体库扩展与顶部酒馆通知左右�
   assert.equal(docHub.listenerCount('click'), 0);
   assert.equal(winHub.listenerCount('pointermove'), 0);
 });
+
+test('v0.9.107: Aa 排版面板展开字体/切换字体与底部开关不再回弹顶部，且展开托盘自动露全', async () => {
+  const { createSettingsStore } = await import('../src/core/schema.js');
+  const { createReaderDock } = await import('../src/shell/reader-dock.js');
+
+  const { doc } = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  globalThis.document = doc;
+  try {
+    const ctx = {
+      chatId: 'c1',
+      characterId: 0,
+      groupId: null,
+      chat: [{ is_user: false, mes: '开场白' }],
+      characters: [{ name: '阿砚', avatar: 'ayan.png' }],
+      groups: [],
+      extensionSettings: {},
+      saveSettingsDebounced() {},
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    const dock = createReaderDock({ getContext: () => ctx, store });
+    dock.open();
+
+    const dockNode = doc.getElementById('stm-reader-dock');
+    const bodyEl = dockNode.querySelector('.stm-dock-body');
+
+    // 模拟浏览器在 replaceChildren 清空内容时将容器 scrollTop 重置为 0 的真实行为
+    const origReplaceChildren = bodyEl.replaceChildren.bind(bodyEl);
+    bodyEl.replaceChildren = (...args) => {
+      bodyEl.scrollTop = 0;
+      return origReplaceChildren(...args);
+    };
+    bodyEl.getBoundingClientRect = () => ({ top: 0, bottom: 480, height: 480 });
+
+    // 1) 用户下拉到面板底部（scrollTop = 210）再点「字体」按钮：不应回弹到 0
+    bodyEl.scrollTop = 210;
+    const fontCapBtn = dockNode.querySelector('.stm-wr-capsules').querySelectorAll('.stm-wr-cap')[0];
+    fontCapBtn.click();
+    assert.equal(bodyEl.scrollTop, 210, '展开字体托盘时必须保持当前滚动位置，不能回弹回顶部');
+    const fontDrawer = bodyEl.querySelector('.stm-font-drawer');
+    assert.ok(fontDrawer, '点字体按钮后应展开 .stm-font-drawer');
+
+    // 2) 点选任意内置字体（如京华老宋）：保持滚动位置不回弹
+    bodyEl.scrollTop = 260;
+    const oldsongBtn = bodyEl
+      .querySelector('.stm-font-pills')
+      .querySelectorAll('.stm-dock-chip-btn')
+      .find(b => b.textContent === '京华老宋');
+    assert.ok(oldsongBtn);
+    oldsongBtn.click();
+    assert.equal(store.get().vibe.fontChoice, 'oldsong');
+    assert.equal(bodyEl.scrollTop, 260, '点击字体选项后必须稳在当前滚动位置，方便连切对比字体');
+
+    // 3) 点选底部其他开关（隐去头像 / 无框书页）：同样不回弹顶部
+    bodyEl.scrollTop = 240;
+    const hideAvatarBtn = dockNode.querySelector('.stm-wr-capsules').querySelectorAll('.stm-wr-cap')[1];
+    hideAvatarBtn.click();
+    assert.equal(store.get().vibe.hideAvatars, true);
+    assert.equal(bodyEl.scrollTop, 240, '切换隐去头像不应把 Aa 抽屉弹回顶部');
+
+    dock.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});

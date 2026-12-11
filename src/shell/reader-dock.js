@@ -7,9 +7,9 @@
  * 4. 其它：字体切换 · 隐去头像 · 无框书页 · 右滑重Roll开关（直连酒馆底层 power_user.gestures）
  */
 
-import { computeDockContentBounds, hasActiveChatSelection } from '../core/env.js?v=0.9.106';
-import { svgMarkup } from '../core/icons.js?v=0.9.106';
-import { clearLocalFontFile, saveLocalFontFile } from '../core/local-font-store.js?v=0.9.106';
+import { computeDockContentBounds, hasActiveChatSelection } from '../core/env.js?v=0.9.107';
+import { svgMarkup } from '../core/icons.js?v=0.9.107';
+import { clearLocalFontFile, saveLocalFontFile } from '../core/local-font-store.js?v=0.9.107';
 import {
   LOCAL_FONT_SENTINEL,
   SYSTEM_FONT_PREFIX,
@@ -18,8 +18,8 @@ import {
   parseHexColorInput,
   sanitizeAssetUrl,
   sanitizeHexColor,
-} from '../core/schema.js?v=0.9.106';
-import { warmBuiltinFontPreconnect } from './atmosphere.js?v=0.9.106';
+} from '../core/schema.js?v=0.9.107';
+import { warmBuiltinFontPreconnect } from './atmosphere.js?v=0.9.107';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,
@@ -28,8 +28,8 @@ import {
   setSwipeGesturesEnabled,
   toastMessage,
   uploadBackgroundAsset,
-} from './host-actions.js?v=0.9.106';
-import { openImageCropDialog } from './image-cropper.js?v=0.9.106';
+} from './host-actions.js?v=0.9.107';
+import { openImageCropDialog } from './image-cropper.js?v=0.9.107';
 import {
   bindCurrentAppearanceToEntity,
   collectOtherThemesUsingCompanion,
@@ -58,8 +58,8 @@ import {
   toggleThemeCompanionScript,
   toggleThemeInGroup,
   unbindAppearanceForEntity,
-} from '../modules/theme-binding.js?v=0.9.106';
-import { readSmartGroupsThemeGroups } from '../modules/preset-backend.js?v=0.9.106';
+} from '../modules/theme-binding.js?v=0.9.107';
+import { readSmartGroupsThemeGroups } from '../modules/preset-backend.js?v=0.9.107';
 
 const FONT_OPTIONS = Object.freeze([
   { id: 'default', shortLabel: '默认', label: '跟随原美化', hint: '使用当前酒馆美化主题自带字体' },
@@ -431,11 +431,11 @@ export function createReaderDock({
     }
   }
 
-  function commitVibe(vibePatch, { reRender = true } = {}) {
+  function commitVibe(vibePatch, { reRender = true, revealSelector = '' } = {}) {
     store.update({ vibe: vibePatch });
     syncBoundVibeEditIfActive({ getContext, store });
     if (reRender && isOpen) {
-      renderBody();
+      renderBodyPreservingScroll({ revealSelector });
     }
   }
 
@@ -582,7 +582,7 @@ export function createReaderDock({
     if (!chosenFile) return;
 
     busyUploading = true;
-    if (isOpen) renderBody();
+    if (isOpen) renderBodyPreservingScroll();
     try {
       const relUrl = await uploadBackgroundAsset(chosenFile, getContext);
       const shortName = String(rawFile.name || '自定义背景').slice(0, 60);
@@ -599,7 +599,7 @@ export function createReaderDock({
       toastMessage(err?.message || '底图上传失败', 'error');
     } finally {
       busyUploading = false;
-      if (isOpen) renderBody();
+      if (isOpen) renderBodyPreservingScroll();
     }
   }
 
@@ -1912,7 +1912,7 @@ export function createReaderDock({
             if (res.binding?.theme) parts.push(`主题「${res.binding.theme}」`);
             if (res.binding?.vibe) parts.push('Aa 排版配色');
             toastMessage(`已为「${entityMeta.name}」绑定专属美化：${parts.join(' + ')}`, 'success');
-            renderBody();
+            renderBodyPreservingScroll();
           }
         });
         actionWrap.append(bindBtn);
@@ -1935,7 +1935,7 @@ export function createReaderDock({
             } else if (res?.ok) {
               onAppearanceChanged?.();
               toastMessage(`已切回「${entityMeta.name}」绑定的主题：${binding.theme}`, 'success');
-              renderBody();
+              renderBodyPreservingScroll();
             } else {
               toastMessage(`切回绑定主题「${binding.theme}」未生效，请检查酒馆主题列表`, 'warning');
             }
@@ -1963,7 +1963,7 @@ export function createReaderDock({
             if (res.binding?.theme) parts.push(`主题「${res.binding.theme}」`);
             if (res.binding?.vibe) parts.push('Aa 排版配色');
             toastMessage(`已更新「${entityMeta.name}」的专属美化：${parts.join(' + ')}`, 'success');
-            renderBody();
+            renderBodyPreservingScroll();
           }
         });
 
@@ -1980,7 +1980,7 @@ export function createReaderDock({
           if (res.ok) {
             onAppearanceChanged?.();
             toastMessage(`已解除「${entityMeta.name}」专属美化并还原默认外观`, 'info');
-            renderBody();
+            renderBodyPreservingScroll();
           }
         });
         actionWrap.append(updateBtn, unbindBtn);
@@ -2001,7 +2001,7 @@ export function createReaderDock({
         themeScopeBtn.setAttribute('aria-pressed', bindIncludeTheme ? 'true' : 'false');
         themeScopeBtn.addEventListener('click', () => {
           bindIncludeTheme = !bindIncludeTheme;
-          renderBody();
+          renderBodyPreservingScroll();
         });
 
         const vibeScopeBtn = el(
@@ -2014,7 +2014,7 @@ export function createReaderDock({
         vibeScopeBtn.setAttribute('aria-pressed', bindIncludeVibe ? 'true' : 'false');
         vibeScopeBtn.addEventListener('click', () => {
           bindIncludeVibe = !bindIncludeVibe;
-          renderBody();
+          renderBodyPreservingScroll();
         });
 
         scopeRow.append(themeScopeBtn, vibeScopeBtn);
@@ -2283,7 +2283,7 @@ export function createReaderDock({
       linkBtn.type = 'button';
       linkBtn.addEventListener('click', () => {
         showUrlInput = !showUrlInput;
-        renderBody();
+        renderBodyPreservingScroll({ revealSelector: showUrlInput ? '.stm-dock-url-row' : '' });
       });
 
       subActs.append(fileInput, pickBtn, linkBtn);
@@ -2367,7 +2367,7 @@ export function createReaderDock({
     recipesBtn.title = '展开深色底/浅色底精选成套文字搭配（只改文字样式，绝不改动背景图与亮度）';
     recipesBtn.addEventListener('click', () => {
       styleTrayMode = recipesOpen ? 'none' : 'recipes';
-      renderBody();
+      renderBodyPreservingScroll({ revealSelector: styleTrayMode === 'recipes' ? '.stm-style-tray' : '' });
     });
     colorPresetsBar.append(recipesBtn);
 
@@ -2451,7 +2451,7 @@ export function createReaderDock({
 
       trigger.addEventListener('click', () => {
         styleTrayMode = slotOpen ? 'none' : slot.id;
-        renderBody();
+        renderBodyPreservingScroll({ revealSelector: styleTrayMode !== 'none' ? '.stm-style-tray' : '' });
       });
 
       trigger.append(swatch, nameSpan, stateSpan);
@@ -2563,7 +2563,7 @@ export function createReaderDock({
         toneBtn.title = '切换深色背景适读 / 浅色背景适读低饱和色盘';
         toneBtn.addEventListener('click', () => {
           manualPaletteTone = effectiveTone === 'light' ? 'dark' : 'light';
-          renderBody();
+          renderBodyPreservingScroll();
         });
         colorRow.append(toneBtn);
 
@@ -2972,7 +2972,7 @@ export function createReaderDock({
       if (fontDrawerOpen) {
         warmBuiltinFontPreconnect(globalThis.document);
       }
-      renderBody();
+      renderBodyPreservingScroll({ revealSelector: fontDrawerOpen ? '.stm-font-drawer' : '' });
     });
 
     const hideAvatarBtn = el(
@@ -3009,7 +3009,7 @@ export function createReaderDock({
         next ? '已开启左右滑动消息重Roll手势' : '已关闭左右滑动重Roll手势（防滑屏误触）',
         'info',
       );
-      renderBody();
+      renderBodyPreservingScroll();
     });
 
     capsGrid.append(fontBtn, hideAvatarBtn, bookFlowBtn, gestureBtn);
@@ -3029,7 +3029,7 @@ export function createReaderDock({
           onToggleAutoScroll();
         } else {
           onToggleAutoScroll();
-          renderBody();
+          renderBodyPreservingScroll();
         }
       });
       capsGrid.append(autoScrollBtn);
@@ -3048,7 +3048,10 @@ export function createReaderDock({
         p.type = 'button';
         p.title = opt.hint || opt.label;
         p.addEventListener('click', () => {
-          commitVibe({ fontChoice: opt.id });
+          commitVibe(
+            { fontChoice: opt.id },
+            { revealSelector: opt.id === 'custom' ? '.stm-font-drawer' : '' },
+          );
         });
         fontPills.append(p);
       }
@@ -3201,19 +3204,41 @@ export function createReaderDock({
     ].join('\u0003');
   }
 
-  function renderBodyPreservingScroll() {
+  function renderBodyPreservingScroll({ revealSelector = '' } = {}) {
     const prevTop = bodyEl ? bodyEl.scrollTop : 0;
     renderBody();
-    if (bodyEl && prevTop > 0) {
-      bodyEl.scrollTop = prevTop;
-      const req = globalThis.requestAnimationFrame;
-      if (typeof req === 'function') {
-        req(() => {
-          if (isOpen && bodyEl && !pointerInsideDown) {
-            bodyEl.scrollTop = prevTop;
-          }
-        });
+    if (!bodyEl) return;
+
+    const revealTargetIfNeeded = () => {
+      if (!isOpen || !bodyEl || !revealSelector) return;
+      const target = bodyEl.querySelector?.(revealSelector);
+      if (!target) return;
+      const bodyRect = bodyEl.getBoundingClientRect?.();
+      const targetRect = target.getBoundingClientRect?.();
+      if (bodyRect && targetRect && bodyRect.height > 0 && targetRect.height > 0) {
+        const overflowBottom = targetRect.bottom - bodyRect.bottom + 12;
+        if (overflowBottom > 0) {
+          bodyEl.scrollTop += overflowBottom;
+        }
+      } else if (typeof target.scrollIntoView === 'function') {
+        target.scrollIntoView({ block: 'nearest' });
       }
+    };
+
+    if (prevTop > 0) {
+      bodyEl.scrollTop = prevTop;
+    }
+    revealTargetIfNeeded();
+
+    const req = globalThis.requestAnimationFrame;
+    if (typeof req === 'function') {
+      req(() => {
+        if (!isOpen || !bodyEl || pointerInsideDown) return;
+        if (prevTop > 0 && bodyEl.scrollTop < prevTop) {
+          bodyEl.scrollTop = prevTop;
+        }
+        revealTargetIfNeeded();
+      });
     }
   }
 
