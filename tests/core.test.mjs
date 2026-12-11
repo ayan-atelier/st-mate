@@ -26473,3 +26473,89 @@ test('v0.9.102: 预设条目长名称自动换行完整展示 + 原版顶栏打�
     globalThis.document = prevDoc;
   }
 });
+
+test('v0.9.103: Claude Web 等将原生 #top-bar / #top-settings-holder 改为竖排固定侧栏（含展开/收起态）时正确避让且不误伤横向顶栏', async () => {
+  const { computeDockContentBounds } = await import('../src/core/env.js');
+
+  // 1) 展开态：#top-bar 竖排固定在左侧 240px × 900px
+  const h1 = createMiniDomHarness();
+  const sheld1 = h1.doc.createElement('div');
+  sheld1.id = 'sheld';
+  sheld1.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1440, height: 900 });
+  const topBar1 = h1.doc.createElement('div');
+  topBar1.id = 'top-bar';
+  topBar1.getBoundingClientRect = () => ({ left: 0, top: 0, width: 240, height: 900 });
+  h1.doc.body.append(sheld1, topBar1);
+
+  const win1 = {
+    innerWidth: 1440,
+    innerHeight: 900,
+    getComputedStyle(node) {
+      if (node === topBar1) {
+        return { display: 'flex', visibility: 'visible', opacity: '1', position: 'fixed', pointerEvents: 'auto' };
+      }
+      return { display: 'block', visibility: 'visible', opacity: '1', position: 'relative', paddingLeft: '0px', paddingRight: '0px' };
+    },
+  };
+  assert.deepEqual(
+    computeDockContentBounds(win1, h1.doc),
+    { left: 248, width: 1192 },
+    '竖排固定 #top-bar 展开态（240px）应被正确避让',
+  );
+
+  // 2) 收起态：#top-settings-holder 竖排窄轨 64px × 900px
+  const h2 = createMiniDomHarness();
+  const sheld2 = h2.doc.createElement('div');
+  sheld2.id = 'sheld';
+  sheld2.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1440, height: 900 });
+  const topBar2 = h2.doc.createElement('div');
+  topBar2.id = 'top-bar';
+  topBar2.getBoundingClientRect = () => ({ left: 0, top: 0, width: 0, height: 0 });
+  const holder2 = h2.doc.createElement('div');
+  holder2.id = 'top-settings-holder';
+  holder2.getBoundingClientRect = () => ({ left: 0, top: 0, width: 64, height: 900 });
+  topBar2.append(holder2);
+  h2.doc.body.append(sheld2, topBar2);
+
+  const win2 = {
+    innerWidth: 1440,
+    innerHeight: 900,
+    getComputedStyle(node) {
+      if (node === holder2) {
+        return { display: 'flex', visibility: 'visible', opacity: '1', position: 'fixed', pointerEvents: 'auto' };
+      }
+      return { display: 'block', visibility: 'visible', opacity: '1', position: 'relative', paddingLeft: '0px', paddingRight: '0px' };
+    },
+  };
+  assert.deepEqual(
+    computeDockContentBounds(win2, h2.doc),
+    { left: 72, width: 1368 },
+    '竖排固定 #top-settings-holder 收起窄轨（64px）应被正确避让',
+  );
+
+  // 3) 普通横向顶栏（1440px × 44px）：绝不误判为侧栏
+  const h3 = createMiniDomHarness();
+  const sheld3 = h3.doc.createElement('div');
+  sheld3.id = 'sheld';
+  sheld3.getBoundingClientRect = () => ({ left: 120, top: 44, width: 1200, height: 856 });
+  const topBar3 = h3.doc.createElement('div');
+  topBar3.id = 'top-bar';
+  topBar3.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1440, height: 44 });
+  h3.doc.body.append(sheld3, topBar3);
+
+  const win3 = {
+    innerWidth: 1440,
+    innerHeight: 900,
+    getComputedStyle(node) {
+      if (node === topBar3) {
+        return { display: 'flex', visibility: 'visible', opacity: '1', position: 'fixed', pointerEvents: 'auto' };
+      }
+      return { display: 'block', visibility: 'visible', opacity: '1', position: 'relative', paddingLeft: '0px', paddingRight: '0px' };
+    },
+  };
+  assert.deepEqual(
+    computeDockContentBounds(win3, h3.doc),
+    { left: 120, width: 1200 },
+    '普通横向顶栏绝不可触发侧栏避让',
+  );
+});

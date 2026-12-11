@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "0.9.102",
+  "latest": "0.9.103",
   "releases": [
     {
-      "version": "0.9.102",
+      "version": "0.9.103",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "完善 Claude Web 等将酒馆原生 `#top-bar` / `#top-settings-holder` 改造为竖排固定侧栏的美化主题避让：从 `DOCK_SIDEBAR_SKIP_IDS` 移除 `top-bar` 与 `top-settings-holder` 并纳入侧栏探测候选集，同时将竖排侧栏最小宽度门槛下调至 48px 以一并兼容收起态图标轨（普通横向顶栏因高度远低于 55% 视口不受任何影响）。"
+    },
+    {
+      "version": "0.9.102",
+      "branch": "release-0.9.102",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "1）修复预设馆条目名称过长时在手机窄屏被截断成四五个字并显示省略号的问题：`.stm-prompt-name` 改为自动换行完整展示并适当收紧窄屏行间距与右侧按钮宽度，长标题一眼看全；2）修复在原版顶栏开启「候场小游戏」浮窗时，部分带 `:has(.openIcon) #sheld` 规则的美化主题会误以为展开了全屏原生抽屉从而把背后聊天页面隐藏、看不到流式生成的问题（小游戏入口改用独立高亮态 `.stm-native-icon-active`，不再挂载原生 `.openIcon`）。"

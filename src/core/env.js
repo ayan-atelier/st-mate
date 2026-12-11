@@ -784,8 +784,6 @@ const DOCK_SIDEBAR_SKIP_IDS = new Set([
   'form_sheld',
   'bg1',
   'bg_custom',
-  'top-bar',
-  'top-settings-holder',
   'movingDivs',
 ]);
 
@@ -848,6 +846,10 @@ export function computeDockContentBounds(win = globalThis, doc = globalThis.docu
   // 3) 检测贴靠左/右视口边缘的独立高侧栏浮层（如 Claude Web 固定左侧栏），确保抽屉贴在侧栏外侧不被遮挡
   if (vw > 1000 && vh > 0 && doc.body?.children) {
     const candidateSet = new Set(Array.from(doc.body.children));
+    const topBarEl = doc.getElementById?.('top-bar');
+    if (topBarEl) candidateSet.add(topBarEl);
+    const topSettingsEl = doc.getElementById?.('top-settings-holder');
+    if (topSettingsEl) candidateSet.add(topSettingsEl);
     if (sheld?.children) {
       for (const ch of Array.from(sheld.children)) candidateSet.add(ch);
     }
@@ -885,7 +887,8 @@ export function computeDockContentBounds(win = globalThis, doc = globalThis.docu
         if (pos !== 'fixed' && pos !== 'sticky' && pos !== 'absolute') continue;
       }
       const r = node.getBoundingClientRect();
-      if (!r || r.width < 120 || r.width > vw * 0.45 || r.height < vh * 0.55) continue;
+      // 兼容展开态（如 240px）与折叠态图标轨（如 56px~72px）的竖排固定侧栏，普通横向顶栏高度远低于 55% 视口绝不会误判
+      if (!r || r.width < 48 || r.width > vw * 0.45 || r.height < vh * 0.55) continue;
       const rLeft = Number(r.left) || 0;
       const rRight = rLeft + Number(r.width);
       // 左侧常驻侧栏
