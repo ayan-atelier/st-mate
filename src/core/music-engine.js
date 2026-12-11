@@ -10,7 +10,7 @@
  * 3. 支持为单个角色/群聊绑定专属 BGM，已在播放时切角色卡自动无缝切到该角色主题曲。
  */
 
-import { getActiveArchiveEntity } from '../modules/chat-archive-backend.js?v=0.9.103';
+import { getActiveArchiveEntity } from '../modules/chat-archive-backend.js?v=0.9.104';
 
 const MUSIC_DB_NAME = 'stm_music_audio_v1';
 const MUSIC_DB_VERSION = 1;

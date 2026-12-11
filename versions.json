@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "0.9.103",
+  "latest": "0.9.104",
   "releases": [
     {
-      "version": "0.9.103",
+      "version": "0.9.104",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "1）优化候场小游戏电脑端游戏名切换栏体验：游戏超过 4 个或含较长自定义名称时，顶栏两侧自动出现细巧的 `‹ / ›` 翻页箭头（未溢出时自动隐藏），并支持直接在名字栏上滚动鼠标滚轮横向滑动与切游戏自动滚入视野；2）自定义 DIY 小游戏支持同酒馆后端跨端自动同步：导入或粘贴 HTML 时除本机 IndexedDB 缓存外，同步静默上传至酒馆原生用户文件目录（`/user/files/stm_game_*.txt`，零占用设置体积、删除时同步清理），且原设备之前已导入的旧游戏打开一次浮窗/设置后也会自动补传同步，电脑导入后手机端可直接游玩。"
+    },
+    {
+      "version": "0.9.103",
+      "branch": "release-0.9.103",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "完善 Claude Web 等将酒馆原生 `#top-bar` / `#top-settings-holder` 改造为竖排固定侧栏的美化主题避让：从 `DOCK_SIDEBAR_SKIP_IDS` 移除 `top-bar` 与 `top-settings-holder` 并纳入侧栏探测候选集，同时将竖排侧栏最小宽度门槛下调至 48px 以一并兼容收起态图标轨（普通横向顶栏因高度远低于 55% 视口不受任何影响）。"

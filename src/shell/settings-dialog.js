@@ -16,7 +16,7 @@ import {
   isMoonNoteThemeName,
   listSavedMoonNoteThemes,
   removeSavedMoonNoteThemes,
-} from '../core/companion-kit.js?v=0.9.103';
+} from '../core/companion-kit.js?v=0.9.104';
 import {
   BUILTIN_MINI_GAMES,
   CUSTOM_GAME_AI_PROMPT,
@@ -24,29 +24,30 @@ import {
   deleteCustomGameHtml,
   loadCustomGameHtml,
   saveCustomGameHtml,
-} from '../core/custom-games-store.js?v=0.9.103';
-import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.103';
-import { saveExportBlob } from '../core/file-saver.js?v=0.9.103';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.103';
+  syncLocalCustomGamesToServer,
+} from '../core/custom-games-store.js?v=0.9.104';
+import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.104';
+import { saveExportBlob } from '../core/file-saver.js?v=0.9.104';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.104';
 import {
   DEFAULT_RP_TOPBAR_RIGHT_ICONS,
   NATIVE_TOPBAR_DRAWER_ITEMS,
   RP_TOPBAR_ICON_ITEMS,
   parseHexColorInput,
-} from '../core/schema.js?v=0.9.103';
+} from '../core/schema.js?v=0.9.104';
 import {
   batchCheckExtensionUpdates,
   batchDeleteExtensions,
   batchSetExtensionsEnabled,
   batchUpdateExtensions,
   discoverThirdPartyExtensions,
-} from '../core/extension-batch-manager.js?v=0.9.103';
-import { copyTextSafely, openDiagnosticCopyFallback } from '../core/suite-guard.js?v=0.9.103';
-import { createVersionManager } from '../core/version-manager.js?v=0.9.103';
-import { discoverOptionsMenuEntries } from './atmosphere.js?v=0.9.103';
-import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.103';
-import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.103';
-import { discoverExternalTopbarDrawers } from './topbar.js?v=0.9.103';
+} from '../core/extension-batch-manager.js?v=0.9.104';
+import { copyTextSafely, openDiagnosticCopyFallback } from '../core/suite-guard.js?v=0.9.104';
+import { createVersionManager } from '../core/version-manager.js?v=0.9.104';
+import { discoverOptionsMenuEntries } from './atmosphere.js?v=0.9.104';
+import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.104';
+import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.104';
+import { discoverExternalTopbarDrawers } from './topbar.js?v=0.9.104';
 
 const TABS = Object.freeze([
   { id: 'experience', icon: 'spark', label: '体验优化' },
@@ -4147,6 +4148,9 @@ export function createSettingsDialog({
     const cfg = current.gamesConfig || { hiddenBuiltins: [], customGames: [] };
     const hiddenSet = new Set(Array.isArray(cfg.hiddenBuiltins) ? cfg.hiddenBuiltins : []);
     const customList = Array.isArray(cfg.customGames) ? cfg.customGames : [];
+    if (customList.length > 0) {
+      void syncLocalCustomGamesToServer(customList, { getContext });
+    }
 
     const navBar = el('div', 'stm-subview-bar');
     const backBtn = el('button', 'stm-subview-back-btn');
@@ -4249,7 +4253,7 @@ export function createSettingsDialog({
           .trim()
           .slice(0, 24) || '自定义小游戏';
         const newId = createCustomGameId();
-        const saveRes = await saveCustomGameHtml(newId, htmlText);
+        const saveRes = await saveCustomGameHtml(newId, htmlText, { getContext });
         if (!saveRes.ok) {
           toastMessage(
             saveRes.reason === 'too_large'
@@ -4260,12 +4264,14 @@ export function createSettingsDialog({
           return;
         }
         const curCfg = store.get().gamesConfig || { hiddenBuiltins: [], customGames: [] };
+        const nextEntry = { id: newId, name: baseName, createdAt: Date.now() };
+        if (saveRes.serverPath) nextEntry.serverPath = saveRes.serverPath;
         updateStoreFromDialog({
           gamesConfig: {
             ...curCfg,
             customGames: [
               ...(curCfg.customGames || []),
-              { id: newId, name: baseName, createdAt: Date.now() },
+              nextEntry,
             ],
           },
         });
@@ -4329,7 +4335,7 @@ export function createSettingsDialog({
           return;
         }
         const newId = createCustomGameId();
-        const saveRes = await saveCustomGameHtml(newId, cleanHtml);
+        const saveRes = await saveCustomGameHtml(newId, cleanHtml, { getContext });
         if (!saveRes.ok) {
           toastMessage(
             saveRes.reason === 'too_large'
@@ -4343,12 +4349,14 @@ export function createSettingsDialog({
         gamesDraftHtml = '';
         gamesAddFormOpen = false;
         const curCfg = store.get().gamesConfig || { hiddenBuiltins: [], customGames: [] };
+        const nextEntry = { id: newId, name: cleanName, createdAt: Date.now() };
+        if (saveRes.serverPath) nextEntry.serverPath = saveRes.serverPath;
         updateStoreFromDialog({
           gamesConfig: {
             ...curCfg,
             customGames: [
               ...(curCfg.customGames || []),
-              { id: newId, name: cleanName, createdAt: Date.now() },
+              nextEntry,
             ],
           },
         });
@@ -4391,7 +4399,7 @@ export function createSettingsDialog({
         const exportBtn = el('button', 'stm-row-inline-btn stm-games-export-custom-btn', '导出');
         exportBtn.type = 'button';
         exportBtn.addEventListener('click', async () => {
-          const html = await loadCustomGameHtml(cg.id);
+          const html = await loadCustomGameHtml(cg.id, { serverPath: cg.serverPath, getContext });
           if (!html) {
             toastMessage('未找到该小游戏源码', 'warning');
             return;
@@ -4403,7 +4411,7 @@ export function createSettingsDialog({
         const delBtn = el('button', 'stm-row-inline-btn is-danger stm-games-del-custom-btn', '删除');
         delBtn.type = 'button';
         delBtn.addEventListener('click', async () => {
-          await deleteCustomGameHtml(cg.id);
+          await deleteCustomGameHtml(cg.id, { serverPath: cg.serverPath, getContext });
           const curCfg = store.get().gamesConfig || { hiddenBuiltins: [], customGames: [] };
           updateStoreFromDialog({
             gamesConfig: {

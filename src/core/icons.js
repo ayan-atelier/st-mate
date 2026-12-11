@@ -126,6 +126,7 @@ const PATHS = Object.freeze({
     '<path d="M14 3.5H7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8.5L14 3.5z"/>' +
     '<polyline points="14 3.5 14 8.5 19 8.5"/>',
   chevron: '<polyline points="6.5 9.5 12 15 17.5 9.5"/>',
+  chevronleft: '<polyline points="14.5 6.5 9 12 14.5 17.5"/>',
   chevronright: '<polyline points="9.5 6.5 15 12 9.5 17.5"/>',
   folder:
     '<path d="M3.5 6.8a1.8 1.8 0 0 1 1.8-1.8h4.2l2 2.2h7.2a1.8 1.8 0 0 1 1.8 1.8v8.7a1.8 1.8 0 0 1-1.8 1.8H5.3a1.8 1.8 0 0 1-1.8-1.8V6.8z"/>',

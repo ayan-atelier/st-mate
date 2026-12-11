@@ -16986,12 +16986,61 @@ body.no-blur .stm-games-float {
   justify-content: center;
 }
 
+.stm-gf-tabs-wrap {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 5px 6px;
+  border-bottom: 1px solid var(--stm-border);
+}
+
+.stm-gf-tabs-wrap[hidden] {
+  display: none !important;
+}
+
+.stm-gf-tab-nav {
+  appearance: none;
+  flex: 0 0 22px;
+  width: 22px;
+  height: 24px;
+  padding: 0;
+  margin: 0;
+  border: 1px solid var(--stm-border);
+  border-radius: 6px;
+  background: var(--stm-sub-bg);
+  color: var(--stm-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: color 0.14s ease, border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.stm-gf-tab-nav[hidden] {
+  display: none !important;
+}
+
+.stm-gf-tab-nav:hover {
+  color: var(--stm-ink);
+  border-color: color-mix(in srgb, var(--stm-accent) 52%, var(--stm-border));
+  background: color-mix(in srgb, var(--stm-accent) 14%, transparent);
+}
+
+.stm-gf-tab-nav-svg {
+  width: 13px;
+  height: 13px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
 .stm-gf-tabs {
+  flex: 1 1 auto;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 6px 8px;
-  border-bottom: 1px solid var(--stm-border);
+  padding: 1px 2px;
 }
 
 .stm-gf-tabs.is-scrollable {

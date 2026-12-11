@@ -26559,3 +26559,135 @@ test('v0.9.103: Claude Web 等将原生 #top-bar / #top-settings-holder 改为�
     '普通横向顶栏绝不可触发侧栏避让',
   );
 });
+
+test('v0.9.104: 候场小游戏电脑端支持滚轮与左右箭头切栏 + 自定义小游戏自动同步酒馆文件目录跨端游玩', async () => {
+  const {
+    saveCustomGameHtml,
+    loadCustomGameHtml,
+    deleteCustomGameHtml,
+    buildCustomGameServerFileName,
+  } = await import('../src/core/custom-games-store.js');
+  const { createSettingsStore } = await import('../src/core/schema.js');
+  const { createGamesFloat } = await import('../src/shell/games-float.js');
+
+  // 1) 跨端同步：PC 端保存上传至 /api/files/upload，另一台设备本地无缓存时自动从 /user/files/ 拉取，删除时同步清理
+  const serverFiles = new Map();
+  const mockCtx = { getRequestHeaders: () => ({ 'X-CSRF-Token': 'tok-1' }) };
+  const mockFetcher = async (url, init = {}) => {
+    const href = String(url);
+    if (href === '/api/files/upload' && init.method === 'POST') {
+      const body = JSON.parse(init.body);
+      const rawText = Buffer.from(body.data, 'base64').toString('utf8');
+      const path = `/user/files/${body.name}`;
+      serverFiles.set(path, rawText);
+      return { ok: true, status: 200, json: async () => ({ path }) };
+    }
+    if (href.startsWith('/user/files/') && (!init.method || init.method === 'GET')) {
+      if (!serverFiles.has(href)) return { ok: false, status: 404, text: async () => '' };
+      return { ok: true, status: 200, text: async () => serverFiles.get(href) };
+    }
+    if (href === '/api/files/delete' && init.method === 'POST') {
+      const body = JSON.parse(init.body);
+      const key = body.path.startsWith('/') ? body.path : `/${body.path}`;
+      serverFiles.delete(key);
+      return { ok: true, status: 200 };
+    }
+    return { ok: false, status: 404 };
+  };
+
+  const gameId = 'cg_sync_pet_01';
+  const htmlSample = '<!DOCTYPE html><html><body><h1>像素小宠物</h1></body></html>';
+  const saveRes = await saveCustomGameHtml(gameId, htmlSample, {
+    getContext: () => mockCtx,
+    fetcher: mockFetcher,
+  });
+  assert.equal(saveRes.ok, true);
+  assert.equal(saveRes.serverPath, `/user/files/${buildCustomGameServerFileName(gameId)}`);
+  assert.equal(serverFiles.get(saveRes.serverPath), htmlSample, '导入后应同步上传至酒馆用户文件目录');
+
+  // 模拟手机端全新设备（先只清本机内存缓存，再直接远端读取）
+  await deleteCustomGameHtml(gameId, {
+    getContext: () => mockCtx,
+    fetcher: async () => ({ ok: false, status: 500 }), // 仅清本机，保留服务端文件以模拟跨端
+  });
+  const loadedOnPhone = await loadCustomGameHtml(gameId, {
+    serverPath: saveRes.serverPath,
+    getContext: () => mockCtx,
+    fetcher: mockFetcher,
+  });
+  assert.equal(loadedOnPhone, htmlSample, '手机端无本机 IndexedDB 缓存时应自动从酒馆后端拉取并游玩');
+
+  // 正常删除应连同服务端文件一并清理
+  await deleteCustomGameHtml(gameId, {
+    serverPath: saveRes.serverPath,
+    getContext: () => mockCtx,
+    fetcher: mockFetcher,
+  });
+  assert.equal(serverFiles.has(saveRes.serverPath), false, '删除游戏后应同步清理服务端文件');
+
+  // 2) 电脑端页签栏溢出时自动显示 ‹/› 箭头，支持点击翻页与鼠标滚轮横向滑动
+  const harness = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  globalThis.document = harness.doc;
+  try {
+    const ctx = { extensionSettings: {}, saveSettingsDebounced() {} };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.update({
+      shellEnabled: true,
+      gamesConfig: {
+        hiddenBuiltins: [],
+        customGames: [
+          { id: 'cg_a', name: '猛鬼夜守宿舍', createdAt: 1, serverPath: '/user/files/stm_game_cg_a.txt' },
+          { id: 'cg_b', name: '像素小宠物', createdAt: 2, serverPath: '/user/files/stm_game_cg_b.txt' },
+        ],
+      },
+    });
+    assert.equal(store.get().gamesConfig.customGames[0].serverPath, '/user/files/stm_game_cg_a.txt');
+
+    const gf = createGamesFloat({
+      root: { document: harness.doc, innerWidth: 1280, innerHeight: 800 },
+      store,
+      getContext: () => ctx,
+      loadGamesModule: async () => ({
+        createMiniGameInstance: () => ({ el: harness.doc.createElement('div'), onActivate() {}, onDeactivate() {}, destroy() {} }),
+      }),
+    });
+    gf.open();
+    const panel = harness.doc.getElementById('stm-games-float');
+    const tabBar = panel.querySelector('.stm-gf-tabs');
+    const prevBtn = panel.querySelector('.stm-gf-tab-nav.is-prev');
+    const nextBtn = panel.querySelector('.stm-gf-tab-nav.is-next');
+    assert.ok(tabBar && prevBtn && nextBtn, '浮窗应包含页签栏与左右翻页箭头');
+
+    // 模拟横向溢出（scrollWidth 480 > clientWidth 240）
+    tabBar.scrollWidth = 480;
+    tabBar.clientWidth = 240;
+    tabBar.scrollLeft = 0;
+    tabBar.dispatchEvent({ type: 'scroll' });
+    assert.equal(prevBtn.hidden, true, '位于最左侧时左箭头隐藏');
+    assert.equal(nextBtn.hidden, false, '右侧仍有隐藏游戏时右箭头显示');
+
+    // 点右箭头应向右滚动并亮出左箭头
+    nextBtn.click();
+    assert.ok(tabBar.scrollLeft > 0, '点击右箭头应横向滚动露出后续游戏');
+    assert.equal(prevBtn.hidden, false, '向右滚动后左箭头应亮出');
+
+    // 模拟鼠标纵滚轮转换为横向滚动
+    const beforeWheel = tabBar.scrollLeft;
+    let prevented = false;
+    tabBar.dispatchEvent({
+      type: 'wheel',
+      deltaY: 60,
+      deltaX: 0,
+      preventDefault() {
+        prevented = true;
+      },
+    });
+    assert.equal(prevented, true, '鼠标滚轮应拦截默认纵向滚动并转为横向滑栏');
+    assert.equal(tabBar.scrollLeft, beforeWheel + 60);
+
+    gf.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});

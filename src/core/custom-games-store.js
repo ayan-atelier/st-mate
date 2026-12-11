@@ -2,8 +2,10 @@
  * SillyTavern 伴侣 (st-mate) · 候场小游戏自定义 HTML 沙箱存储与 AI 规范提示词
  *
  * 设计准则：
- * 1. 所有玩家自定义单文件 HTML 小游戏正文存于本机浏览器 IndexedDB（零占用酒馆 settings.json）；
- * 2. 仅将轻量元数据（id / name / createdAt）记入 st_mate.gamesConfig.customGames；
+ * 1. 所有玩家自定义单文件 HTML 小游戏正文同时缓存于本机浏览器 IndexedDB 并自动同步至
+ *    酒馆原生用户文件目录（`/api/files/upload` → `/user/files/stm_game_<id>.txt`），
+ *    零占用酒馆 settings.json，且同一酒馆后端下电脑导入后手机端也能直接同步游玩；
+ * 2. 仅将轻量元数据（id / name / createdAt / serverPath）记入 st_mate.gamesConfig.customGames；
  * 3. 运行时通过 `<iframe sandbox="allow-scripts" referrerpolicy="no-referrer" srcdoc="...">` 严格隔离，
  *    绝不污染酒馆页面 DOM/CSS，并自动注入伴侣当前深浅配色 CSS 变量以融入当前主题。
  */
@@ -12,6 +14,8 @@ const DB_NAME = 'stm_custom_games_v1';
 const DB_VERSION = 1;
 const STORE_NAME = 'games';
 const MAX_HTML_BYTES = 512 * 1024; // 单款自定义小游戏上限 512KB
+const SERVER_FILE_PREFIX = 'stm_game_';
+const SERVER_FILE_EXT = '.txt';
 
 export const BUILTIN_MINI_GAMES = Object.freeze([
   { id: '2048', label: '2048', desc: '经典数字合成，随手划几步就能停下' },
@@ -40,10 +44,147 @@ export const CUSTOM_GAME_AI_PROMPT = [
 ].join('\n');
 
 const memoryCache = new Map();
+const serverSyncedIds = new Set();
 
 export function createCustomGameId() {
   const rand = Math.random().toString(36).slice(2, 7);
   return `cg_${Date.now().toString(36)}_${rand}`;
+}
+
+export function buildCustomGameServerFileName(id) {
+  const safeId = String(id || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, '_')
+    .slice(0, 64);
+  return safeId ? `${SERVER_FILE_PREFIX}${safeId}${SERVER_FILE_EXT}` : '';
+}
+
+export function normalizeCustomGameServerPath(rawPath, id = '') {
+  const clean = String(rawPath || '').trim();
+  if (/^\/?user\/files\/[a-zA-Z0-9_\-.]+$/.test(clean)) {
+    return clean.startsWith('/') ? clean : `/${clean}`;
+  }
+  const fname = buildCustomGameServerFileName(id);
+  return fname ? `/user/files/${fname}` : '';
+}
+
+function encodeUtf8Base64(text) {
+  const bytes = new TextEncoder().encode(String(text || ''));
+  if (typeof Buffer !== 'undefined' && typeof Buffer.from === 'function') {
+    return Buffer.from(bytes).toString('base64');
+  }
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+function resolveHostContext(options = {}) {
+  if (typeof options?.getContext === 'function') {
+    try {
+      return options.getContext();
+    } catch {
+      return null;
+    }
+  }
+  try {
+    return globalThis.SillyTavern?.getContext?.() || null;
+  } catch {
+    return null;
+  }
+}
+
+async function uploadCustomGameToServer(id, html, options = {}) {
+  const fileName = buildCustomGameServerFileName(id);
+  if (!fileName || !html) return '';
+  const fetchFn = typeof options?.fetcher === 'function' ? options.fetcher : globalThis.fetch;
+  if (typeof fetchFn !== 'function') return '';
+  const ctx = resolveHostContext(options);
+  if (!options?.fetcher && typeof ctx?.getRequestHeaders !== 'function') {
+    return '';
+  }
+  try {
+    const baseHeaders = typeof ctx?.getRequestHeaders === 'function' ? ctx.getRequestHeaders() || {} : {};
+    const res = await fetchFn('/api/files/upload', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        ...baseHeaders,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        name: fileName,
+        data: encodeUtf8Base64(html),
+      }),
+    });
+    if (!res?.ok) return '';
+    let remotePath = '';
+    try {
+      const json = await res.json();
+      remotePath = normalizeCustomGameServerPath(json?.path || '', id);
+    } catch {
+      remotePath = normalizeCustomGameServerPath('', id);
+    }
+    if (remotePath) {
+      serverSyncedIds.add(id);
+    }
+    return remotePath;
+  } catch {
+    return '';
+  }
+}
+
+async function fetchCustomGameFromServer(id, options = {}) {
+  const url = normalizeCustomGameServerPath(options?.serverPath || '', id);
+  if (!url) return '';
+  const fetchFn = typeof options?.fetcher === 'function' ? options.fetcher : globalThis.fetch;
+  if (typeof fetchFn !== 'function') return '';
+  const ctx = resolveHostContext(options);
+  if (!options?.fetcher && !ctx) return '';
+  try {
+    const res = await fetchFn(url, {
+      method: 'GET',
+      credentials: 'same-origin',
+      cache: 'no-cache',
+    });
+    if (!res?.ok) return '';
+    const html = String((await res.text()) || '').trim();
+    if (!html || html.length > MAX_HTML_BYTES) return '';
+    serverSyncedIds.add(id);
+    return html;
+  } catch {
+    return '';
+  }
+}
+
+async function deleteCustomGameFromServer(id, options = {}) {
+  const serverPath = normalizeCustomGameServerPath(options?.serverPath || '', id);
+  if (!serverPath) return false;
+  const fetchFn = typeof options?.fetcher === 'function' ? options.fetcher : globalThis.fetch;
+  if (typeof fetchFn !== 'function') return false;
+  const ctx = resolveHostContext(options);
+  if (!options?.fetcher && typeof ctx?.getRequestHeaders !== 'function') {
+    return false;
+  }
+  try {
+    const baseHeaders = typeof ctx?.getRequestHeaders === 'function' ? ctx.getRequestHeaders() || {} : {};
+    const res = await fetchFn('/api/files/delete', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        ...baseHeaders,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        path: serverPath.replace(/^\/+/, ''),
+      }),
+    });
+    return Boolean(res?.ok);
+  } catch {
+    return false;
+  }
 }
 
 function openDb() {
@@ -68,20 +209,9 @@ function openDb() {
   });
 }
 
-export async function saveCustomGameHtml(id, rawHtml) {
-  const cleanId = String(id || '').trim();
-  const html = String(rawHtml || '').trim();
-  if (!cleanId || !html) {
-    return { ok: false, reason: 'empty' };
-  }
-  if (html.length > MAX_HTML_BYTES) {
-    return { ok: false, reason: 'too_large', maxBytes: MAX_HTML_BYTES };
-  }
-  memoryCache.set(cleanId, html);
+async function writeLocalIdb(cleanId, html) {
   const db = await openDb();
-  if (!db) {
-    return { ok: true, id: cleanId, storage: 'memory' };
-  }
+  if (!db) return 'memory';
   return new Promise(resolve => {
     try {
       const tx = db.transaction(STORE_NAME, 'readwrite');
@@ -92,7 +222,7 @@ export async function saveCustomGameHtml(id, rawHtml) {
         } catch {
           // ignore
         }
-        resolve({ ok: true, id: cleanId, storage: 'idb' });
+        resolve('idb');
       };
       tx.onerror = () => {
         try {
@@ -100,20 +230,15 @@ export async function saveCustomGameHtml(id, rawHtml) {
         } catch {
           // ignore
         }
-        resolve({ ok: true, id: cleanId, storage: 'memory' });
+        resolve('memory');
       };
     } catch {
-      resolve({ ok: true, id: cleanId, storage: 'memory' });
+      resolve('memory');
     }
   });
 }
 
-export async function loadCustomGameHtml(id) {
-  const cleanId = String(id || '').trim();
-  if (!cleanId) return '';
-  if (memoryCache.has(cleanId)) {
-    return memoryCache.get(cleanId) || '';
-  }
+async function readLocalIdb(cleanId) {
   const db = await openDb();
   if (!db) return '';
   return new Promise(resolve => {
@@ -122,7 +247,6 @@ export async function loadCustomGameHtml(id) {
       const req = tx.objectStore(STORE_NAME).get(cleanId);
       req.onsuccess = () => {
         const html = typeof req.result?.html === 'string' ? req.result.html : '';
-        if (html) memoryCache.set(cleanId, html);
         try {
           db.close();
         } catch {
@@ -144,36 +268,112 @@ export async function loadCustomGameHtml(id) {
   });
 }
 
-export async function deleteCustomGameHtml(id) {
+export async function saveCustomGameHtml(id, rawHtml, options = {}) {
+  const cleanId = String(id || '').trim();
+  const html = String(rawHtml || '').trim();
+  if (!cleanId || !html) {
+    return { ok: false, reason: 'empty' };
+  }
+  if (html.length > MAX_HTML_BYTES) {
+    return { ok: false, reason: 'too_large', maxBytes: MAX_HTML_BYTES };
+  }
+  memoryCache.set(cleanId, html);
+  const [storage, serverPath] = await Promise.all([
+    writeLocalIdb(cleanId, html),
+    uploadCustomGameToServer(cleanId, html, options),
+  ]);
+  return {
+    ok: true,
+    id: cleanId,
+    storage,
+    serverPath,
+  };
+}
+
+export async function loadCustomGameHtml(id, options = {}) {
+  const cleanId = String(id || '').trim();
+  if (!cleanId) return '';
+
+  let html = '';
+  if (memoryCache.has(cleanId)) {
+    html = memoryCache.get(cleanId) || '';
+  } else {
+    html = await readLocalIdb(cleanId);
+    if (html) {
+      memoryCache.set(cleanId, html);
+    }
+  }
+
+  if (html) {
+    // 兼容老版本仅存于本机 IndexedDB 的游戏：在原设备首次读取时静默补传一份到酒馆用户文件目录，供手机/电脑跨端游玩
+    if (!serverSyncedIds.has(cleanId) && !options?.localOnly) {
+      void uploadCustomGameToServer(cleanId, html, options);
+    }
+    return html;
+  }
+
+  if (options?.localOnly) return '';
+
+  const remoteHtml = await fetchCustomGameFromServer(cleanId, options);
+  if (remoteHtml) {
+    memoryCache.set(cleanId, remoteHtml);
+    void writeLocalIdb(cleanId, remoteHtml);
+    return remoteHtml;
+  }
+  return '';
+}
+
+/**
+ * 静默将本机 IndexedDB 中尚未上传的旧版自定义小游戏镜像至酒馆用户文件目录，
+ * 令同一酒馆后端下另一台设备（如电脑导入 → 手机游玩）无需重新导入即可直接打开。
+ */
+export async function syncLocalCustomGamesToServer(customGames = [], options = {}) {
+  if (!Array.isArray(customGames) || customGames.length === 0) return 0;
+  let uploaded = 0;
+  for (const cg of customGames) {
+    const cleanId = String(cg?.id || '').trim();
+    if (!cleanId || serverSyncedIds.has(cleanId)) continue;
+    const localHtml = memoryCache.get(cleanId) || (await readLocalIdb(cleanId));
+    if (!localHtml) continue;
+    const path = await uploadCustomGameToServer(cleanId, localHtml, options);
+    if (path) uploaded++;
+  }
+  return uploaded;
+}
+
+export async function deleteCustomGameHtml(id, options = {}) {
   const cleanId = String(id || '').trim();
   if (!cleanId) return;
   memoryCache.delete(cleanId);
+  serverSyncedIds.delete(cleanId);
   const db = await openDb();
-  if (!db) return;
-  await new Promise(resolve => {
-    try {
-      const tx = db.transaction(STORE_NAME, 'readwrite');
-      tx.objectStore(STORE_NAME).delete(cleanId);
-      tx.oncomplete = () => {
+  const idbTask = db
+    ? new Promise(resolve => {
         try {
-          db.close();
+          const tx = db.transaction(STORE_NAME, 'readwrite');
+          tx.objectStore(STORE_NAME).delete(cleanId);
+          tx.oncomplete = () => {
+            try {
+              db.close();
+            } catch {
+              // ignore
+            }
+            resolve();
+          };
+          tx.onerror = () => {
+            try {
+              db.close();
+            } catch {
+              // ignore
+            }
+            resolve();
+          };
         } catch {
-          // ignore
+          resolve();
         }
-        resolve();
-      };
-      tx.onerror = () => {
-        try {
-          db.close();
-        } catch {
-          // ignore
-        }
-        resolve();
-      };
-    } catch {
-      resolve();
-    }
-  });
+      })
+    : Promise.resolve();
+  await Promise.all([idbTask, deleteCustomGameFromServer(cleanId, options)]);
 }
 
 /**

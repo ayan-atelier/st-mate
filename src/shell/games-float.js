@@ -12,8 +12,9 @@ import {
   buildCustomGameSrcdoc,
   loadCustomGameHtml,
   readCompanionThemeVars,
-} from '../core/custom-games-store.js?v=0.9.103';
-import { createIconNode } from '../core/icons.js?v=0.9.103';
+  syncLocalCustomGamesToServer,
+} from '../core/custom-games-store.js?v=0.9.104';
+import { createIconNode } from '../core/icons.js?v=0.9.104';
 
 const STORE_TAB_KEY = 'stm_games_tab_v1';
 const STORE_POS_KEY = 'stm_games_pos_v1';
@@ -54,6 +55,7 @@ export function clampFloatPosition(left, top, width, height, viewport) {
 export function createGamesFloat({
   root = globalThis,
   store,
+  getContext = null,
   onOpenStateChange = null,
   onOpenGamesSettings = null,
   loadGamesModule = null,
@@ -64,6 +66,9 @@ export function createGamesFloat({
   let statusTextEl = null;
   let statusBtnEl = null;
   let minBtnEl = null;
+  let tabWrapEl = null;
+  let tabPrevBtn = null;
+  let tabNextBtn = null;
   let tabBarEl = null;
   let bodyEl = null;
   let tabButtons = new Map();
@@ -93,6 +98,7 @@ export function createGamesFloat({
         id: `custom:${cg.id}`,
         customId: cg.id,
         label: cg.name,
+        serverPath: cg.serverPath || '',
         custom: true,
       });
     }
@@ -360,17 +366,92 @@ export function createGamesFloat({
     headEl.append(headLeft, headRight);
     bindHeaderDrag(headEl);
 
+    tabWrapEl = doc.createElement('div');
+    tabWrapEl.className = 'stm-gf-tabs-wrap';
+
+    tabPrevBtn = doc.createElement('button');
+    tabPrevBtn.type = 'button';
+    tabPrevBtn.className = 'stm-gf-tab-nav is-prev';
+    tabPrevBtn.title = '向左查看更多游戏';
+    tabPrevBtn.setAttribute('aria-label', '向左查看更多游戏');
+    tabPrevBtn.hidden = true;
+    tabPrevBtn.append(createIconNode(doc, 'chevronleft', 'stm-gf-tab-nav-svg'));
+    tabPrevBtn.addEventListener('click', evt => {
+      evt.stopPropagation();
+      scrollTabsBy(-1);
+    });
+
     tabBarEl = doc.createElement('nav');
     tabBarEl.className = 'stm-gf-tabs';
     tabBarEl.setAttribute('role', 'tablist');
+    tabBarEl.addEventListener('scroll', () => {
+      syncTabNavArrows();
+    }, { passive: true });
+    tabBarEl.addEventListener('wheel', evt => {
+      if (!tabBarEl) return;
+      const maxScroll = Math.max(0, (tabBarEl.scrollWidth || 0) - (tabBarEl.clientWidth || 0));
+      if (maxScroll <= 1) return;
+      const delta = Math.abs(evt.deltaY) >= Math.abs(evt.deltaX) ? evt.deltaY : evt.deltaX;
+      if (!delta) return;
+      evt.preventDefault();
+      tabBarEl.scrollLeft = Math.max(0, Math.min(maxScroll, (tabBarEl.scrollLeft || 0) + delta));
+      syncTabNavArrows();
+    }, { passive: false });
+
+    tabNextBtn = doc.createElement('button');
+    tabNextBtn.type = 'button';
+    tabNextBtn.className = 'stm-gf-tab-nav is-next';
+    tabNextBtn.title = '向右查看更多游戏';
+    tabNextBtn.setAttribute('aria-label', '向右查看更多游戏');
+    tabNextBtn.hidden = true;
+    tabNextBtn.append(createIconNode(doc, 'chevronright', 'stm-gf-tab-nav-svg'));
+    tabNextBtn.addEventListener('click', evt => {
+      evt.stopPropagation();
+      scrollTabsBy(1);
+    });
+
+    tabWrapEl.append(tabPrevBtn, tabBarEl, tabNextBtn);
     rebuildTabBar();
 
     bodyEl = doc.createElement('div');
     bodyEl.className = 'stm-gf-body';
 
-    rootEl.append(headEl, tabBarEl, bodyEl);
+    rootEl.append(headEl, tabWrapEl, bodyEl);
     doc.body?.append(rootEl);
     return rootEl;
+  }
+
+  function syncTabNavArrows() {
+    if (!tabBarEl || !tabPrevBtn || !tabNextBtn) return;
+    const sw = Number(tabBarEl.scrollWidth) || 0;
+    const cw = Number(tabBarEl.clientWidth) || 0;
+    const sl = Number(tabBarEl.scrollLeft) || 0;
+    const maxScroll = Math.max(0, sw - cw);
+    const hasOverflow = maxScroll > 2;
+    tabPrevBtn.hidden = !hasOverflow || sl <= 2;
+    tabNextBtn.hidden = !hasOverflow || sl >= maxScroll - 2;
+    tabWrapEl?.classList?.toggle?.('has-overflow', hasOverflow);
+  }
+
+  function scheduleSyncTabNavArrows() {
+    syncTabNavArrows();
+    const win = root?.window || root || globalThis;
+    if (typeof win?.requestAnimationFrame === 'function') {
+      win.requestAnimationFrame(() => syncTabNavArrows());
+    }
+  }
+
+  function scrollTabsBy(direction) {
+    if (!tabBarEl) return;
+    const step = Math.max(110, Math.round((Number(tabBarEl.clientWidth) || 200) * 0.65));
+    const delta = direction < 0 ? -step : step;
+    if (typeof tabBarEl.scrollBy === 'function') {
+      tabBarEl.scrollBy({ left: delta, behavior: 'smooth' });
+    } else {
+      const maxScroll = Math.max(0, (tabBarEl.scrollWidth || 0) - (tabBarEl.clientWidth || 0));
+      tabBarEl.scrollLeft = Math.max(0, Math.min(maxScroll, (tabBarEl.scrollLeft || 0) + delta));
+    }
+    scheduleSyncTabNavArrows();
   }
 
   function rebuildTabBar() {
@@ -409,7 +490,9 @@ export function createGamesFloat({
       tabButtons.set(tab.id, btn);
       tabBarEl.append(btn);
     }
-    tabBarEl.classList.toggle('is-scrollable', tabs.length > 4);
+    const needsScrollable = tabs.length > 4 || tabs.some(t => t.custom && t.label.length >= 5);
+    tabBarEl.classList.toggle('is-scrollable', needsScrollable);
+    scheduleSyncTabNavArrows();
   }
 
   async function ensureGamesModule() {
@@ -418,7 +501,7 @@ export function createGamesFloat({
       const loader =
         typeof loadGamesModule === 'function'
           ? loadGamesModule
-          : () => import('../modules/mini-games.js?v=0.9.103');
+          : () => import('../modules/mini-games.js?v=0.9.104');
       gamesModPromise = Promise.resolve()
         .then(() => loader())
         .then(mod => {
@@ -435,11 +518,21 @@ export function createGamesFloat({
   }
 
   function syncTabsUi() {
+    let activeBtn = null;
     for (const [id, btn] of tabButtons.entries()) {
       const isOn = id === activeTab;
       btn.classList.toggle('is-active', isOn);
       btn.setAttribute('aria-selected', String(isOn));
+      if (isOn) activeBtn = btn;
     }
+    if (activeBtn && typeof activeBtn.scrollIntoView === 'function') {
+      try {
+        activeBtn.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+      } catch {
+        // ignore mock DOM errors
+      }
+    }
+    scheduleSyncTabNavArrows();
     for (const [id, inst] of mountedGames.entries()) {
       if (inst?.el) {
         inst.el.hidden = id !== activeTab;
@@ -479,7 +572,10 @@ export function createGamesFloat({
 
     let destroyed = false;
     const loadAndMount = async () => {
-      const rawHtml = await loadCustomGameHtml(tabSpec.customId);
+      const rawHtml = await loadCustomGameHtml(tabSpec.customId, {
+        serverPath: tabSpec.serverPath,
+        getContext,
+      });
       if (destroyed) return;
       if (!rawHtml) {
         statusEl.hidden = false;
@@ -604,6 +700,7 @@ export function createGamesFloat({
     if (rootEl) {
       rootEl.classList.toggle('is-minimized', minimized);
     }
+    if (tabWrapEl) tabWrapEl.hidden = minimized;
     if (tabBarEl) tabBarEl.hidden = minimized;
     if (bodyEl) bodyEl.hidden = minimized;
     if (minBtnEl) {
@@ -622,6 +719,7 @@ export function createGamesFloat({
   const onViewportResize = () => {
     if (opened && rootEl) {
       applyClampedPosition();
+      scheduleSyncTabNavArrows();
     }
   };
 
@@ -658,6 +756,8 @@ export function createGamesFloat({
     syncStatusBadge();
     syncGenTicker();
     applyClampedPosition({ useInitialIfUnset: true });
+    scheduleSyncTabNavArrows();
+    void syncLocalCustomGamesToServer(store?.get?.()?.gamesConfig?.customGames || [], { getContext });
     void activateTab(preferredTab || activeTab);
 
     if (!wasOpen) {
