@@ -27213,3 +27213,71 @@ test('v0.9.108: Aa 字体抽屉新增「状态栏字体：跟随正文 / 保持�
     globalThis.document = prevDoc;
   }
 });
+
+test('v0.9.109: 原版顶栏（含 TT 酒馆默认）下点击「配套组件 → 候场小游戏」开关正常开启/关闭并写入 stm-native-games-button', async () => {
+  const { createSettingsStore } = await import('../src/core/schema.js');
+  const { createSettingsDialog } = await import('../src/shell/settings-dialog.js');
+
+  const { doc } = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  globalThis.document = doc;
+  try {
+    const ctx = {
+      extensionSettings: {},
+      saveSettingsDebounced() {},
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    // 模拟 TT / 原版顶栏模式
+    store.update({ shellEnabled: true, topbarMode: 'native', nativeTopbarExtraIcons: [] });
+
+    let closedGamesCount = 0;
+    const dlg = createSettingsDialog({
+      getContext: () => ctx,
+      store,
+      onCloseGamesFloat: () => {
+        closedGamesCount += 1;
+      },
+    });
+    dlg.open('components');
+
+    const dlgNode = doc.getElementById('stm-settings-dialog');
+    const findGamesSwitch = () => {
+      const card = dlgNode
+        .findAll(n => n.classList.contains('stm-switch-card'))
+        .find(c => c.querySelector('.stm-switch-title')?.textContent === '候场小游戏');
+      return card ? card.querySelector('.stm-switch-input') : null;
+    };
+    const gamesSwitch = findGamesSwitch();
+    assert.ok(gamesSwitch, '配套组件页签应渲染候场小游戏开关');
+    assert.equal(gamesSwitch.checked, false);
+
+    // 打开开关：nativeTopbarExtraIcons 必须写入 stm-native-games-button（不能被 schema 过滤掉）
+    gamesSwitch.checked = true;
+    gamesSwitch.dispatchEvent({ type: 'change' });
+    assert.equal(
+      store.get().nativeTopbarExtraIcons.includes('stm-native-games-button'),
+      true,
+      '原版顶栏开启候场小游戏必须写入 stm-native-games-button',
+    );
+    assert.equal(
+      store.get().rpTopbarRightIcons.includes('games'),
+      true,
+      '同步为伴侣顶栏写入 games 图标',
+    );
+
+    // 重新读取渲染后的开关状态应保持勾选
+    const gamesSwitchAfter = findGamesSwitch();
+    assert.equal(gamesSwitchAfter.checked, true, '开启后开关应保持打开状态而非弹回关闭');
+
+    // 关闭开关
+    gamesSwitchAfter.checked = false;
+    gamesSwitchAfter.dispatchEvent({ type: 'change' });
+    assert.equal(store.get().nativeTopbarExtraIcons.includes('stm-native-games-button'), false);
+    assert.equal(store.get().rpTopbarRightIcons.includes('games'), false);
+    assert.equal(closedGamesCount, 1);
+
+    dlg.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});

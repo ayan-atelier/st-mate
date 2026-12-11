@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "0.9.108",
+  "latest": "0.9.109",
   "releases": [
     {
-      "version": "0.9.108",
+      "version": "0.9.109",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "修复在「原版顶栏」模式（含 TauriTavern / TT 酒馆默认配置）下，进入「伴侣设置 → 配套组件」点击「候场小游戏」开关无反应、自动弹回关闭的 Bug：修正 `settings-dialog.js` 读写原版顶栏小游戏入口 ID 为正确的 `stm-native-games-button`（此前误写为 `games` 被配置白名单过滤），现在 TT 酒馆与原版顶栏均可一键开启并正常挂载顶栏小游戏入口。"
+    },
+    {
+      "version": "0.9.108",
+      "branch": "release-0.9.108",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "「Aa 排版与背景 → 字体」新增「状态栏字体：跟随正文 / 保持原样」选项（默认「跟随正文」，支持随角色卡专属美化独立记忆）：切换为「保持原样」时仅对故事正文段落、对白、内心、引用与列表更换字体，不再覆写 `--mainFontFamily`，并用零权重 `:where()` 截断 HTML 正则状态栏、折叠面板、卡片与表格容器的字体继承——自带专属字体的状态栏原样保留自身字体，未设字体的状态栏回到原美化主题默认字体。"

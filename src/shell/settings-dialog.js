@@ -16,7 +16,7 @@ import {
   isMoonNoteThemeName,
   listSavedMoonNoteThemes,
   removeSavedMoonNoteThemes,
-} from '../core/companion-kit.js?v=0.9.108';
+} from '../core/companion-kit.js?v=0.9.109';
 import {
   BUILTIN_MINI_GAMES,
   CUSTOM_GAME_AI_PROMPT,
@@ -25,29 +25,29 @@ import {
   loadCustomGameHtml,
   saveCustomGameHtml,
   syncLocalCustomGamesToServer,
-} from '../core/custom-games-store.js?v=0.9.108';
-import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.108';
-import { saveExportBlob } from '../core/file-saver.js?v=0.9.108';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.108';
+} from '../core/custom-games-store.js?v=0.9.109';
+import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.109';
+import { saveExportBlob } from '../core/file-saver.js?v=0.9.109';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.109';
 import {
   DEFAULT_RP_TOPBAR_RIGHT_ICONS,
   NATIVE_TOPBAR_DRAWER_ITEMS,
   RP_TOPBAR_ICON_ITEMS,
   parseHexColorInput,
-} from '../core/schema.js?v=0.9.108';
+} from '../core/schema.js?v=0.9.109';
 import {
   batchCheckExtensionUpdates,
   batchDeleteExtensions,
   batchSetExtensionsEnabled,
   batchUpdateExtensions,
   discoverThirdPartyExtensions,
-} from '../core/extension-batch-manager.js?v=0.9.108';
-import { copyTextSafely, openDiagnosticCopyFallback } from '../core/suite-guard.js?v=0.9.108';
-import { createVersionManager } from '../core/version-manager.js?v=0.9.108';
-import { discoverOptionsMenuEntries } from './atmosphere.js?v=0.9.108';
-import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.108';
-import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.108';
-import { discoverExternalTopbarDrawers } from './topbar.js?v=0.9.108';
+} from '../core/extension-batch-manager.js?v=0.9.109';
+import { copyTextSafely, openDiagnosticCopyFallback } from '../core/suite-guard.js?v=0.9.109';
+import { createVersionManager } from '../core/version-manager.js?v=0.9.109';
+import { discoverOptionsMenuEntries } from './atmosphere.js?v=0.9.109';
+import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.109';
+import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.109';
+import { discoverExternalTopbarDrawers } from './topbar.js?v=0.9.109';
 
 const TABS = Object.freeze([
   { id: 'experience', icon: 'spark', label: '体验优化' },
@@ -1391,7 +1391,7 @@ export function createSettingsDialog({
     const extraIcons = Array.isArray(current.nativeTopbarExtraIcons)
       ? current.nativeTopbarExtraIcons
       : [];
-    return extraIcons.includes('games');
+    return extraIcons.includes('stm-native-games-button');
   }
 
   function toggleMiniGamesEnabled(current, val) {
@@ -1404,10 +1404,10 @@ export function createSettingsDialog({
         : DEFAULT_RP_TOPBAR_RIGHT_ICONS,
     );
     if (val) {
-      nextNative.add('games');
+      nextNative.add('stm-native-games-button');
       nextRp.add('games');
     } else {
-      nextNative.delete('games');
+      nextNative.delete('stm-native-games-button');
       nextRp.delete('games');
       onCloseGamesFloat?.();
     }

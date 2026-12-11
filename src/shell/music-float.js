@@ -8,9 +8,9 @@
  * 4. 全部 1.5px 单色细线图标（零彩色 Emoji），100% 跟随伴侣/酒馆 SmartTheme 配色。
  */
 
-import { createIconNode } from '../core/icons.js?v=0.9.108';
-import { createMusicTrackId, saveLocalAudioBlob } from '../core/music-engine.js?v=0.9.108';
-import { toastMessage } from './host-actions.js?v=0.9.108';
+import { createIconNode } from '../core/icons.js?v=0.9.109';
+import { createMusicTrackId, saveLocalAudioBlob } from '../core/music-engine.js?v=0.9.109';
+import { toastMessage } from './host-actions.js?v=0.9.109';
 
 const STORE_POS_KEY = 'stm_music_pos_v1';
 
