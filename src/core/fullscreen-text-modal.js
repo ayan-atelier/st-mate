@@ -6,7 +6,7 @@
  * - 兼容中文输入法组合态 (IME composition)、Esc 快捷退出、点击遮罩安全关闭。
  */
 
-import { createIconNode } from './icons.js?v=0.9.101';
+import { createIconNode } from './icons.js?v=0.9.102';
 
 function countChars(text) {
   return [...String(text ?? '')].length;

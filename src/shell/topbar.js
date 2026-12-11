@@ -6,17 +6,17 @@
  * - 性能铁律：窄屏（<= 1000px）跳过 #sheld 几何观察器，桌面宽屏采用 rAF 合批读取，杜绝强制同步回流。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.101';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.102';
 import {
   isQuietRoomActive,
   isQuietRoomSidebarOpen,
   toggleQuietRoomSidebar,
-} from '../core/compat-bridges.js?v=0.9.101';
-import { svgMarkup } from '../core/icons.js?v=0.9.101';
+} from '../core/compat-bridges.js?v=0.9.102';
+import { svgMarkup } from '../core/icons.js?v=0.9.102';
 import {
   DEFAULT_RP_TOPBAR_RIGHT_ICONS,
   NATIVE_TOPBAR_DRAWER_ITEMS,
-} from '../core/schema.js?v=0.9.101';
+} from '../core/schema.js?v=0.9.102';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,
@@ -25,7 +25,7 @@ import {
   openNativeDrawer,
   returnToHomeScreen,
   toastMessage,
-} from './host-actions.js?v=0.9.101';
+} from './host-actions.js?v=0.9.102';
 
 const PRESET_WATCH_IDS = new Set([
   'main_api',
@@ -863,10 +863,16 @@ export function createTopbar({
     for (const [drawerId, highlighted] of map) {
       const toggle = doc.getElementById?.(drawerId)?.querySelector?.('.drawer-toggle');
       toggle?.classList?.toggle?.('stm-native-icon-active', highlighted);
-      if (drawerId === 'stm-native-reader-button' || drawerId === 'stm-native-games-button') {
+      if (drawerId === 'stm-native-reader-button') {
         const icon = toggle?.querySelector?.('.drawer-icon');
         icon?.classList?.toggle?.('openIcon', highlighted);
         icon?.classList?.toggle?.('closedIcon', !highlighted);
+      } else if (drawerId === 'stm-native-games-button') {
+        // 小游戏是独立浮窗而非全屏原生抽屉：切勿挂载原生 .openIcon，
+        // 避免带 :has(.openIcon) #sheld 规则的美化主题误将背后聊天页隐藏
+        const icon = toggle?.querySelector?.('.drawer-icon');
+        icon?.classList?.remove?.('openIcon');
+        icon?.classList?.add?.('closedIcon');
       }
     }
   }

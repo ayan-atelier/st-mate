@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "0.9.101",
+  "latest": "0.9.102",
   "releases": [
     {
-      "version": "0.9.101",
+      "version": "0.9.102",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "1）修复预设馆条目名称过长时在手机窄屏被截断成四五个字并显示省略号的问题：`.stm-prompt-name` 改为自动换行完整展示并适当收紧窄屏行间距与右侧按钮宽度，长标题一眼看全；2）修复在原版顶栏开启「候场小游戏」浮窗时，部分带 `:has(.openIcon) #sheld` 规则的美化主题会误以为展开了全屏原生抽屉从而把背后聊天页面隐藏、看不到流式生成的问题（小游戏入口改用独立高亮态 `.stm-native-icon-active`，不再挂载原生 `.openIcon`）。"
+    },
+    {
+      "version": "0.9.101",
+      "branch": "release-0.9.101",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "1）兼容 Claude Web 等固定侧栏类美化主题：抽屉定位工具 `computeDockContentBounds` 统一接入「Aa 排版与背景 / API / 预设馆 / 角色与世界书」四大下拉抽屉，当 `#sheld` 铺满整窗而页面存在固定左/右侧栏（或 `#sheld` 预留内边距 / `#chat` 内缩）时自动避让侧栏占位，不再出现左侧栏挡住伴侣面板的问题；2）背景音乐浮窗交互打磨：将「我的歌单」调至首位并设为默认打开页签，「内置白噪音」放到第二栏且去掉容易让人误会的 `0KB` 角标（仅在当前播放曲目显示「播放中」）；3）伴侣顶栏短名紧凑优化：移除角色名区域多余的 82px/88px 固定最小宽度，1～2 字角色名后方的预设入口自动自然前移贴合，手机窄屏也能多露出几个预设名字符。"

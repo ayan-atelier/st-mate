@@ -7,8 +7,8 @@
  * 3. 安全封装官方磁盘重命名（/api/chats/rename）、JSONL 导出（/api/chats/export + saveExportBlob）与删除（/api/chats/delete & /api/chats/group/delete）。
  */
 
-import { saveExportBlob } from '../core/file-saver.js?v=0.9.101';
-import { normalizeChatArchive } from '../core/schema.js?v=0.9.101';
+import { saveExportBlob } from '../core/file-saver.js?v=0.9.102';
+import { normalizeChatArchive } from '../core/schema.js?v=0.9.102';
 
 export function normalizeChatStem(rawFile) {
   return String(rawFile || '')

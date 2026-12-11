@@ -26410,3 +26410,66 @@ test('v0.9.101: 伴侣抽屉自动避让 Claude Web 等固定左侧栏 + 背景�
   assert.equal(css.includes('min-width: min(82px, 58%)'), false);
   assert.equal(css.includes('min-width: min(88px, 56%)'), false);
 });
+
+test('v0.9.102: 预设条目长名称自动换行完整展示 + 原版顶栏打开小游戏不再挂载 .openIcon 避免主题误藏聊天页', async () => {
+  const fsMod = await import('node:fs');
+  const pathMod = await import('node:path');
+  const { createSettingsStore } = await import('../src/core/schema.js');
+  const { createTopbar } = await import('../src/shell/topbar.js');
+
+  // 1) .stm-prompt-name 支持自动换行而非单行省略号截断
+  const css = fsMod.readFileSync(pathMod.resolve('integrated-suite/st-mate/style.css'), 'utf8');
+  const promptNameRule = css.match(/(?:^|\n)\.stm-prompt-name\s*\{[^}]*\}/)?.[0] || '';
+  assert.ok(promptNameRule.includes('white-space: normal'), '预设条目名称应允许换行完整显示');
+  assert.equal(promptNameRule.includes('white-space: nowrap'), false, '预设条目名称不得再单行强截断');
+  assert.equal(promptNameRule.includes('text-overflow: ellipsis'), false);
+
+  // 2) 原版顶栏打开候场小游戏浮窗时，仅使用 .stm-native-icon-active 高亮，绝不给图标挂 .openIcon
+  const harness = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  globalThis.document = harness.doc;
+  try {
+    const holder = harness.doc.createElement('div');
+    holder.id = 'top-settings-holder';
+    const userDrawer = harness.doc.createElement('div');
+    userDrawer.id = 'user-settings-button';
+    userDrawer.className = 'drawer';
+    holder.append(userDrawer);
+    harness.doc.body.append(holder);
+
+    const ctx = { extensionSettings: {}, saveSettingsDebounced() {} };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.update({
+      shellEnabled: true,
+      topbarMode: 'native',
+      nativeTopbarExtraIcons: ['stm-native-games-button'],
+    });
+
+    let gamesOpen = false;
+    const topbar = createTopbar({
+      getContext: () => ctx,
+      store,
+      moduleBridge: { getRegisteredHandle: () => null },
+      onToggleGamesFloat: () => {
+        gamesOpen = !gamesOpen;
+      },
+      isGamesFloatOpen: () => gamesOpen,
+    });
+    topbar.refresh();
+
+    const gamesBtn = harness.doc.getElementById('stm-native-games-button');
+    assert.ok(gamesBtn, '原版顶栏应已挂载小游戏入口');
+    const toggle = gamesBtn.querySelector('.drawer-toggle');
+    const icon = toggle.querySelector('.drawer-icon');
+
+    gamesOpen = true;
+    topbar.refresh();
+    assert.equal(toggle.classList.contains('stm-native-icon-active'), true, '打开小游戏后顶栏图标应保持伴侣高亮');
+    assert.equal(icon.classList.contains('openIcon'), false, '打开小游戏绝不可挂载原生 .openIcon，防止主题隐藏 #sheld');
+    assert.equal(icon.classList.contains('closedIcon'), true, '图标应保持 closedIcon 避免触发全屏抽屉遮罩规则');
+
+    topbar.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});

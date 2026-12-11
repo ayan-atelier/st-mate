@@ -5276,14 +5276,19 @@ body.stm-turbo-mobile .stm-float-slot {
     padding: 7px 9px;
   }
 
+  .stm-prompt-bar {
+    gap: 6px;
+    padding: 6px;
+  }
+
   .stm-prompt-right-ctrl {
-    gap: 2px;
+    gap: 1px;
   }
 
   .stm-prompt-order-btn,
   .stm-prompt-expand-btn {
-    width: 26px;
-    min-width: 26px;
+    width: 24px;
+    min-width: 24px;
     height: 26px;
     min-height: 26px;
   }
@@ -8065,12 +8070,13 @@ button.stm-preset-save-btn:disabled {
 .stm-prompt-name {
   font-size: 13px;
   font-weight: 500;
+  line-height: 1.38;
   color: var(--stm-ink);
   min-width: 0;
   max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 .stm-prompt-badges {
