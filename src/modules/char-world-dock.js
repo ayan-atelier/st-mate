@@ -7,9 +7,9 @@
  * 4. Tab 2「清爽世界书」：四源生效聚合、未启用世界书强预警一键绑定、预设世界书槽位双关自检修复、人话蓝绿灯切换、绿灯空词预警、中英文逗号关键词解析与 300ms 防串书自动落盘。
  */
 
-import { computeDockContentBounds, hasActiveChatSelection } from '../core/env.js?v=0.9.109';
-import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.109';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.109';
+import { computeDockContentBounds, hasActiveChatSelection } from '../core/env.js?v=0.9.110';
+import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.110';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.110';
 import {
   closeAllNativeDrawers,
   isExternalFloatingOverlayTarget,
@@ -17,17 +17,22 @@ import {
   resolveAssetHref,
   returnToHomeScreen,
   toastMessage,
-} from '../shell/host-actions.js?v=0.9.109';
+} from '../shell/host-actions.js?v=0.9.110';
 import {
   formatSubtleImportTime,
   getBoundPresetForEntity,
   getHostPresetState,
+  applyPresetSnapshotToHost,
+  captureCurrentPresetSnapshot,
+  persistCurrentHostPreset,
   primeHostOpenAiModule,
   readSmartGroupsThemeGroups,
+  readStoredPresetByName,
   readTtPresetGroupsState,
   selectHostPresetByName,
   setBoundPresetForEntity,
-} from './preset-backend.js?v=0.9.109';
+  syncHostPromptManagerAndSettings,
+} from './preset-backend.js?v=0.9.110';
 import {
   formatCompanionSyncToastNote,
   getAppearanceBindingForEntity,
@@ -35,9 +40,10 @@ import {
   reapplyBoundAppearanceForEntity,
   resolveEffectiveThemeGroups,
   setBoundThemeForEntity,
-} from './theme-binding.js?v=0.9.109';
-import { importWorldBookFileToHost } from './smart-importer.js?v=0.9.109';
-import { deleteLibraryCharacterCard } from './char-library-backend.js?v=0.9.109';
+} from './theme-binding.js?v=0.9.110';
+import { importWorldBookFileToHost } from './smart-importer.js?v=0.9.110';
+import { deleteLibraryCharacterCard } from './char-library-backend.js?v=0.9.110';
+import { stitchWorldbookEntriesIntoCurrent } from './preset-stitch.js?v=0.9.110';
 import {
   CHAR_PROFILE_AUTO_SAVE_MS,
   REGEX_PLACEMENT_OPTIONS,
@@ -122,10 +128,12 @@ import {
   toggleBookInWorldBookGroup,
   toggleFavoriteWorldBook,
   toggleWorldInfoEntryEnabled,
+  transferWorldInfoEntriesBetweenBooks,
+  undoWorldInfoTransfer,
   updateWorldInfoBookEntry,
   uploadCharacterGalleryFiles,
   writeCharacterCoverGallery,
-} from './char-world-backend.js?v=0.9.109';
+} from './char-world-backend.js?v=0.9.110';
 
 function appendGroupedBindOptions(doc, select, names, groupsState, { formatLabel, isSelected }) {
   const list = Array.isArray(names) ? names : [];
@@ -329,6 +337,22 @@ export function createCharWorldDock({
   let confirmBatchDeleteWiEntries = false;
   let wiBatchCreateGroupOpen = false;
   let wiBatchNewGroupDraft = '';
+  let wiTransferPanelOpen = false;
+  let wiTransferTargetKind = 'worldbook'; // 'worldbook' | 'preset'
+  let wiTransferTargetBook = '';
+  let wiTransferNewBookName = '';
+  let wiTransferMode = 'copy'; // 'copy' | 'move'
+  let wiTransferSkipDupes = true;
+  let wiTransferTargetGroup = '';
+  let wiTransferPresetPlacement = 'end'; // 'end' | 'start'
+  let wiTransferPresetEnableMode = 'enable'; // 'enable' | 'keep' | 'disable'
+  let wiTransferPresetDepthMode = 'preserve'; // 'preserve' | 'relative'
+  let wiTransferPresetCreateGroup = true;
+  let wiTransferPresetGroupDraft = '';
+  let wiTransferPresetGroupDirty = false;
+  let wiTransferBusy = false;
+  let wiLastTransferUndo = null; // undoToken from transferWorldInfoEntriesBetweenBooks
+  let wiLastPresetStitchUndo = null; // snapshot from captureCurrentPresetSnapshot
   let wiGroupManageOpen = false;
   let newWiGroupDraft = '';
   let renamingWiGroupId = '';
@@ -797,6 +821,9 @@ export function createCharWorldDock({
     confirmBatchDeleteWiEntries = false;
     wiBatchCreateGroupOpen = false;
     wiBatchNewGroupDraft = '';
+    wiTransferPanelOpen = false;
+    wiTransferPresetGroupDirty = false;
+    wiTransferPresetGroupDraft = '';
     creatingBookOpen = false;
     if (switchToWorldTab) {
       activeTab = 'world';
@@ -4185,18 +4212,125 @@ export function createCharWorldDock({
           wiBatchMode ? '退出多选' : '多选',
         );
         batchTogglePill.type = 'button';
-        batchTogglePill.title = '多选世界书条目进行批量启用、批量禁用、批量分组或批量删除';
+        batchTogglePill.title = '多选世界书条目进行批量启用、批量禁用、批量分组、跨书搬运、缝进预设或批量删除';
         batchTogglePill.addEventListener('click', () => {
           wiBatchMode = !wiBatchMode;
           confirmBatchDeleteWiEntries = false;
           wiBatchCreateGroupOpen = false;
           wiBatchNewGroupDraft = '';
           if (!wiBatchMode) {
+            wiTransferPanelOpen = false;
             wiSelectedEntryUids.clear();
           }
           renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
         });
         filterBarContainer.append(batchTogglePill);
+
+        const transferQuickPill = el(
+          'button',
+          `stm-cw-filter-pill stm-wi-transfer-pill${wiTransferPanelOpen ? ' is-active' : ''}`,
+          wiTransferPanelOpen ? '收起缝合 ▴' : '缝合 / 搬运',
+        );
+        transferQuickPill.type = 'button';
+        transferQuickPill.title = '批量勾选条目复制到/剪切挪移到另一本世界书，或直接缝进当前预设';
+        transferQuickPill.addEventListener('click', () => {
+          if (wiTransferPanelOpen) {
+            wiTransferPanelOpen = false;
+            if (wiSelectedEntryUids.size === 0) {
+              wiBatchMode = false;
+            }
+          } else {
+            wiBatchMode = true;
+            wiTransferPanelOpen = true;
+            confirmBatchDeleteWiEntries = false;
+            wiBatchCreateGroupOpen = false;
+          }
+          renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+        });
+        filterBarContainer.append(transferQuickPill);
+
+        if (wiLastTransferUndo) {
+          const undoTransferPill = el(
+            'button',
+            'stm-cw-filter-pill stm-wi-transfer-undo-pill',
+            wiTransferBusy ? '撤销中…' : '撤销上次搬运',
+          );
+          undoTransferPill.type = 'button';
+          undoTransferPill.disabled = wiTransferBusy;
+          undoTransferPill.title = `一键撤销最近一次将「${wiLastTransferUndo.sourceBookName}」的 ${wiLastTransferUndo.addedCount} 条条目${wiLastTransferUndo.mode === 'move' ? '挪移' : '复制'}至「${wiLastTransferUndo.targetBookName}」`;
+          undoTransferPill.addEventListener('click', async () => {
+            if (!wiLastTransferUndo || wiTransferBusy) return;
+            const token = wiLastTransferUndo;
+            wiTransferBusy = true;
+            renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+            try {
+              await flushAllPendingSaves();
+              const res = await undoWorldInfoTransfer(token, { getContext, doc });
+              if (res?.ok) {
+                wiLastTransferUndo = null;
+                if (token.sourceBookName === bookName && res.restoredSourceData) {
+                  loadedBookData = res.restoredSourceData;
+                } else if (token.targetBookName === bookName) {
+                  if (token.targetWasNew) {
+                    loadedBookData = null;
+                    loadedBookName = '';
+                    selectedWorldBook = token.sourceBookName;
+                  } else if (token.targetSnapshot) {
+                    loadedBookData = structuredClone(token.targetSnapshot);
+                  }
+                }
+                await refreshHostWorldInfoList({ getContext, doc }).catch(() => {});
+                toastMessage(
+                  `已撤销跨世界书搬运，还原「${token.sourceBookName}」与「${token.targetBookName}」`,
+                  'success',
+                );
+                renderBody();
+              } else {
+                toastMessage('撤销搬运失败，快照不可用', 'warning');
+              }
+            } catch (err) {
+              toastMessage(err?.message || '撤销搬运失败', 'warning');
+            } finally {
+              wiTransferBusy = false;
+              if (isOpen) renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+            }
+          });
+          filterBarContainer.append(undoTransferPill);
+        }
+
+        if (wiLastPresetStitchUndo) {
+          const undoPresetPill = el(
+            'button',
+            'stm-cw-filter-pill stm-wi-preset-undo-pill',
+            wiTransferBusy ? '撤销中…' : '撤销缝进预设',
+          );
+          undoPresetPill.type = 'button';
+          undoPresetPill.disabled = wiTransferBusy;
+          undoPresetPill.title = `一键恢复缝入前「${wiLastPresetStitchUndo.presetName || '当前预设'}」的状态`;
+          undoPresetPill.addEventListener('click', async () => {
+            if (!wiLastPresetStitchUndo || wiTransferBusy) return;
+            const snap = wiLastPresetStitchUndo;
+            wiTransferBusy = true;
+            renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+            try {
+              const res = await applyPresetSnapshotToHost(snap, {
+                getContext,
+                persistToFile: true,
+                doc,
+              });
+              if (res?.ok) {
+                wiLastPresetStitchUndo = null;
+                toastMessage(`已撤销并还原预设「${snap.presetName || '当前预设'}」`, 'success');
+              } else {
+                toastMessage('撤销缝入预设失败', 'warning');
+              }
+            } finally {
+              wiTransferBusy = false;
+              if (isOpen) renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+            }
+          });
+          filterBarContainer.append(undoPresetPill);
+        }
       }
     }
 
@@ -4422,6 +4556,46 @@ export function createCharWorldDock({
         batchRight.append(batchGroupSelect);
       }
 
+      const toBookBtn = el(
+        'button',
+        `stm-cw-mini-btn stm-wi-batch-transfer-btn${wiTransferPanelOpen && wiTransferTargetKind === 'worldbook' ? ' is-active' : ''}`,
+        '搬去他书',
+      );
+      toBookBtn.type = 'button';
+      toBookBtn.title = '将已选条目批量复制到或剪切挪移到另一本世界书（支持现场新建世界书）';
+      toBookBtn.addEventListener('click', () => {
+        confirmBatchDeleteWiEntries = false;
+        wiBatchCreateGroupOpen = false;
+        if (wiTransferPanelOpen && wiTransferTargetKind === 'worldbook') {
+          wiTransferPanelOpen = false;
+        } else {
+          wiTransferPanelOpen = true;
+          wiTransferTargetKind = 'worldbook';
+        }
+        renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+      });
+
+      const toPresetBtn = el(
+        'button',
+        `stm-cw-mini-btn stm-wi-batch-stitch-preset-btn${wiTransferPanelOpen && wiTransferTargetKind === 'preset' ? ' is-active' : ''}`,
+        '缝进预设',
+      );
+      toPresetBtn.type = 'button';
+      toPresetBtn.title = '将已选世界书条目直接转为提示词缝入当前激活预设';
+      toPresetBtn.addEventListener('click', () => {
+        confirmBatchDeleteWiEntries = false;
+        wiBatchCreateGroupOpen = false;
+        if (wiTransferPanelOpen && wiTransferTargetKind === 'preset') {
+          wiTransferPanelOpen = false;
+        } else {
+          wiTransferPanelOpen = true;
+          wiTransferTargetKind = 'preset';
+        }
+        renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+      });
+
+      batchRight.append(toBookBtn, toPresetBtn);
+
       if (confirmBatchDeleteWiEntries && selCount > 0) {
         const confirmDelBtn = el(
           'button',
@@ -4468,6 +4642,387 @@ export function createCharWorldDock({
 
       batchBar.append(batchLeft, batchRight);
       outNodes.push(batchBar);
+
+      // 跨世界书批量缝合/搬运 & 直接缝进当前预设面板
+      if (wiTransferPanelOpen) {
+        const panel = el('div', 'stm-wi-transfer-panel');
+        const panelHead = el('div', 'stm-wi-transfer-head');
+        const kindTabs = el('div', 'stm-wi-transfer-tabs');
+
+        const tabBookBtn = el(
+          'button',
+          `stm-mini-pill stm-wi-transfer-tab${wiTransferTargetKind === 'worldbook' ? ' is-active' : ''}`,
+          '搬去其他世界书',
+        );
+        tabBookBtn.type = 'button';
+        tabBookBtn.dataset.wiTransferTab = 'worldbook';
+        tabBookBtn.addEventListener('click', () => {
+          if (wiTransferTargetKind === 'worldbook') return;
+          wiTransferTargetKind = 'worldbook';
+          renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+        });
+
+        const tabPresetBtn = el(
+          'button',
+          `stm-mini-pill stm-wi-transfer-tab${wiTransferTargetKind === 'preset' ? ' is-active' : ''}`,
+          '缝进当前预设',
+        );
+        tabPresetBtn.type = 'button';
+        tabPresetBtn.dataset.wiTransferTab = 'preset';
+        tabPresetBtn.addEventListener('click', () => {
+          if (wiTransferTargetKind === 'preset') return;
+          wiTransferTargetKind = 'preset';
+          renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+        });
+
+        kindTabs.append(tabBookBtn, tabPresetBtn);
+        const closePanelBtn = el('button', 'stm-ghost-link', '收起');
+        closePanelBtn.type = 'button';
+        closePanelBtn.addEventListener('click', () => {
+          wiTransferPanelOpen = false;
+          renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+        });
+        panelHead.append(kindTabs, closePanelBtn);
+        panel.append(panelHead);
+
+        if (wiTransferTargetKind === 'worldbook') {
+          const activationNow = resolveWorldInfoActivationState({ getContext, doc });
+          const otherBooks = (Array.isArray(activationNow?.worldNames) ? activationNow.worldNames : []).filter(
+            n => n && n !== bookName,
+          );
+          if (
+            wiTransferTargetBook !== '__create_new__' &&
+            (!wiTransferTargetBook || !otherBooks.includes(wiTransferTargetBook))
+          ) {
+            wiTransferTargetBook = otherBooks[0] || '__create_new__';
+          }
+
+          const row1 = el('div', 'stm-wi-transfer-row');
+          const targetSelect = el('select', 'stm-cw-input stm-wi-transfer-select');
+          targetSelect.setAttribute('aria-label', '目标世界书');
+          const wsState = getWorldStudioState();
+          if (otherBooks.length > 0) {
+            appendGroupedBindOptions(doc, targetSelect, otherBooks, wsState.bookGroups, {
+              formatLabel: n => `目标书：${n}`,
+              isSelected: n => wiTransferTargetBook === n,
+            });
+          }
+          const newBookOpt = el('option', '', '+ 新建一本世界书…');
+          newBookOpt.value = '__create_new__';
+          newBookOpt.selected = wiTransferTargetBook === '__create_new__';
+          targetSelect.append(newBookOpt);
+          targetSelect.addEventListener('change', () => {
+            wiTransferTargetBook = targetSelect.value;
+            renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+          });
+          row1.append(targetSelect);
+
+          if (wiTransferTargetBook === '__create_new__') {
+            const newBookInput = el('input', 'stm-cw-input stm-wi-transfer-newbook-input');
+            newBookInput.type = 'text';
+            newBookInput.placeholder = `输入新世界书名（默认：${bookName} · 分册）…`;
+            newBookInput.value = wiTransferNewBookName;
+            newBookInput.addEventListener('input', () => {
+              wiTransferNewBookName = newBookInput.value;
+            });
+            row1.append(newBookInput);
+          }
+
+          const modeSelect = el('select', 'stm-cw-input stm-wi-transfer-mode-select');
+          for (const [mVal, mText] of [
+            ['copy', '方式：复制过去（保留原书）'],
+            ['move', '方式：剪切挪移（从原书移出）'],
+          ]) {
+            const opt = el('option', '', mText);
+            opt.value = mVal;
+            opt.selected = wiTransferMode === mVal;
+            modeSelect.append(opt);
+          }
+          modeSelect.addEventListener('change', () => {
+            wiTransferMode = modeSelect.value === 'move' ? 'move' : 'copy';
+            renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+          });
+          row1.append(modeSelect);
+
+          const row2 = el('div', 'stm-wi-transfer-row is-actions');
+          const skipLabel = el('label', 'stm-wi-transfer-check-label');
+          const skipChk = el('input');
+          skipChk.type = 'checkbox';
+          skipChk.checked = wiTransferSkipDupes;
+          skipChk.addEventListener('change', () => {
+            wiTransferSkipDupes = skipChk.checked;
+          });
+          skipLabel.append(skipChk, el('span', '', '跳过目标书完全相同条目'));
+
+          const grpInput = el('input', 'stm-cw-input stm-wi-transfer-group-input');
+          grpInput.type = 'text';
+          grpInput.placeholder = '归入目标分组名（可留空）…';
+          grpInput.value = wiTransferTargetGroup;
+          grpInput.addEventListener('input', () => {
+            wiTransferTargetGroup = grpInput.value;
+          });
+
+          const isMove = wiTransferMode === 'move';
+          const execBtn = el(
+            'button',
+            `stm-cw-primary-btn stm-wi-transfer-exec-btn${isMove ? ' is-move' : ''}`,
+            wiTransferBusy
+              ? '处理中…'
+              : selCount > 0
+                ? isMove
+                  ? `挪移 ${selCount} 条过去`
+                  : `复制 ${selCount} 条过去`
+                : '请先勾选条目',
+          );
+          execBtn.type = 'button';
+          execBtn.disabled = wiTransferBusy || selCount === 0;
+          execBtn.addEventListener('click', async () => {
+            if (wiTransferBusy || wiSelectedEntryUids.size === 0) return;
+            const createNew = wiTransferTargetBook === '__create_new__';
+            const targetNameInput = createNew
+              ? String(wiTransferNewBookName || '').trim() || `${bookName} · 分册`
+              : wiTransferTargetBook;
+            if (!targetNameInput) {
+              toastMessage('请先选择目标世界书或输入新书名', 'warning');
+              return;
+            }
+            wiTransferBusy = true;
+            renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+            try {
+              await worldAutoSaver.flush?.();
+              const res = await transferWorldInfoEntriesBetweenBooks({
+                sourceBookName: bookName,
+                sourceBookData: loadedBookData,
+                targetBookName: targetNameInput,
+                createNewTarget: createNew,
+                selectedUids: Array.from(wiSelectedEntryUids),
+                mode: wiTransferMode,
+                skipDuplicates: wiTransferSkipDupes,
+                targetGroupName: wiTransferTargetGroup,
+                getContext,
+                doc,
+              });
+              if (!res?.ok) {
+                toastMessage(res?.message || '跨世界书搬运未完成', 'warning');
+                return;
+              }
+              wiLastTransferUndo = res.undoToken;
+              wiSelectedEntryUids.clear();
+              if (res.createdNewBook) {
+                wiTransferTargetBook = res.targetBookName;
+                wiTransferNewBookName = '';
+                await refreshHostWorldInfoList({ getContext, doc }).catch(() => {});
+              }
+              if (res.mode === 'move' && expandedEntryUid !== null) {
+                const stillExists = readWorldInfoEntries(loadedBookData).entries.some(
+                  e => String(e.uid) === String(expandedEntryUid),
+                );
+                if (!stillExists) expandedEntryUid = null;
+              }
+              const skipNote = res.skippedCount > 0 ? `（跳过 ${res.skippedCount} 条重复）` : '';
+              const grpNote = res.group ? `并归入分组「${res.group.name}」` : '';
+              toastMessage(
+                res.mode === 'move'
+                  ? `已将 ${res.addedCount} 条条目挪移至「${res.targetBookName}」${grpNote}${skipNote}，原书已移出（可一键撤销）`
+                  : `已将 ${res.addedCount} 条条目复制至「${res.targetBookName}」${grpNote}${skipNote}（可一键撤销）`,
+                'success',
+              );
+              if (res.createdNewBook) {
+                renderBody();
+              } else {
+                renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+              }
+            } catch (err) {
+              toastMessage(err?.message || '跨世界书搬运失败', 'warning');
+            } finally {
+              wiTransferBusy = false;
+              if (isOpen) renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+            }
+          });
+
+          row2.append(skipLabel, grpInput, execBtn);
+          panel.append(row1, row2);
+        } else {
+          // 直接将当前选中的世界书条目缝进当前激活预设
+          const ctx = getContext?.();
+          const oai = ctx?.chatCompletionSettings;
+          const presetState = getHostPresetState({ getContext, doc });
+          const activePresetName = presetState?.activePreset || '';
+
+          const infoLine = el(
+            'div',
+            'stm-wi-transfer-preset-note',
+            activePresetName
+              ? `将已选条目直接转为提示词缝入当前预设：「${activePresetName}」`
+              : oai
+                ? '将已选条目直接转为提示词缝入当前激活预设'
+                : '当前尚未检测到可用的聊天补全预设',
+          );
+          panel.append(infoLine);
+
+          const pRow1 = el('div', 'stm-wi-transfer-row');
+          const placeSel = el('select', 'stm-cw-input stm-wi-transfer-select');
+          for (const [v, t] of [
+            ['end', '插入位置：追加到预设末尾'],
+            ['start', '插入位置：插到预设顶部'],
+          ]) {
+            const opt = el('option', '', t);
+            opt.value = v;
+            opt.selected = wiTransferPresetPlacement === v;
+            placeSel.append(opt);
+          }
+          placeSel.addEventListener('change', () => {
+            wiTransferPresetPlacement = placeSel.value === 'start' ? 'start' : 'end';
+          });
+
+          const enSel = el('select', 'stm-cw-input stm-wi-transfer-select');
+          for (const [v, t] of [
+            ['enable', '开关：缝入后全部开启'],
+            ['keep', '开关：保持世界书原开关'],
+            ['disable', '开关：缝入后先停用'],
+          ]) {
+            const opt = el('option', '', t);
+            opt.value = v;
+            opt.selected = wiTransferPresetEnableMode === v;
+            enSel.append(opt);
+          }
+          enSel.addEventListener('change', () => {
+            wiTransferPresetEnableMode = enSel.value;
+          });
+
+          const depSel = el('select', 'stm-cw-input stm-wi-transfer-select');
+          for (const [v, t] of [
+            ['preserve', '注入：保留原 @D 深度'],
+            ['relative', '注入：全部按预设顺序'],
+          ]) {
+            const opt = el('option', '', t);
+            opt.value = v;
+            opt.selected = wiTransferPresetDepthMode === v;
+            depSel.append(opt);
+          }
+          depSel.addEventListener('change', () => {
+            wiTransferPresetDepthMode = depSel.value === 'relative' ? 'relative' : 'preserve';
+          });
+
+          pRow1.append(placeSel, enSel, depSel);
+
+          const pRow2 = el('div', 'stm-wi-transfer-row is-actions');
+          const pGrpLabel = el('label', 'stm-wi-transfer-check-label');
+          const pGrpChk = el('input');
+          pGrpChk.type = 'checkbox';
+          pGrpChk.checked = wiTransferPresetCreateGroup;
+          pGrpChk.addEventListener('change', () => {
+            wiTransferPresetCreateGroup = pGrpChk.checked;
+            renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+          });
+          pGrpLabel.append(pGrpChk, el('span', '', '归入新分组'));
+          pRow2.append(pGrpLabel);
+
+          const defaultPresetGrpName = `世界书 · ${bookName}`.slice(0, 48);
+          if (wiTransferPresetCreateGroup) {
+            const pGrpInput = el('input', 'stm-cw-input stm-wi-transfer-group-input');
+            pGrpInput.type = 'text';
+            pGrpInput.placeholder = defaultPresetGrpName;
+            pGrpInput.value = wiTransferPresetGroupDirty
+              ? wiTransferPresetGroupDraft
+              : defaultPresetGrpName;
+            pGrpInput.addEventListener('input', () => {
+              wiTransferPresetGroupDirty = true;
+              wiTransferPresetGroupDraft = pGrpInput.value;
+            });
+            pRow2.append(pGrpInput);
+          }
+
+          const stitchPresetBtn = el(
+            'button',
+            'stm-cw-primary-btn stm-wi-transfer-exec-btn',
+            wiTransferBusy
+              ? '缝入中…'
+              : selCount > 0
+                ? `缝入当前预设 (${selCount} 条)`
+                : '请先勾选条目',
+          );
+          stitchPresetBtn.type = 'button';
+          stitchPresetBtn.disabled = wiTransferBusy || selCount === 0 || !oai;
+          stitchPresetBtn.addEventListener('click', async () => {
+            if (wiTransferBusy || wiSelectedEntryUids.size === 0 || !oai) return;
+            const rawEntriesObj =
+              loadedBookData?.entries && typeof loadedBookData.entries === 'object'
+                ? loadedBookData.entries
+                : {};
+            const pickedRaw = visibleEntries
+              .filter(item => wiSelectedEntryUids.has(String(item.uid)))
+              .map(item => rawEntriesObj[item.uid] || Object.values(rawEntriesObj).find(e => String(e?.uid) === String(item.uid)))
+              .filter(Boolean);
+            // 若用户勾选了当前筛选外也选中的条目，补齐剩余选中项
+            const pickedUidKeys = new Set(pickedRaw.map(e => String(e.uid)));
+            for (const uidStr of wiSelectedEntryUids) {
+              if (pickedUidKeys.has(uidStr)) continue;
+              const hit =
+                rawEntriesObj[uidStr] ||
+                Object.values(rawEntriesObj).find(e => e && String(e.uid) === uidStr);
+              if (hit) {
+                pickedRaw.push(hit);
+                pickedUidKeys.add(uidStr);
+              }
+            }
+            if (pickedRaw.length === 0) return;
+
+            wiTransferBusy = true;
+            renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+            try {
+              const snap = captureCurrentPresetSnapshot({ getContext });
+              const targetGrp = wiTransferPresetCreateGroup
+                ? String(
+                    (wiTransferPresetGroupDirty ? wiTransferPresetGroupDraft : defaultPresetGrpName) ||
+                      defaultPresetGrpName,
+                  ).trim()
+                : '';
+              const activeFallbackPreset = activePresetName
+                ? readStoredPresetByName(activePresetName, { pm: presetState?.presetManager })
+                : null;
+              const res = stitchWorldbookEntriesIntoCurrent(oai, pickedRaw, {
+                placement: wiTransferPresetPlacement,
+                enableMode: wiTransferPresetEnableMode,
+                depthMode: wiTransferPresetDepthMode,
+                createGroup: wiTransferPresetCreateGroup,
+                groupName: targetGrp,
+                fallbackPreset: activeFallbackPreset,
+              });
+              if (!res?.ok) {
+                toastMessage('未能将所选条目缝入当前预设', 'warning');
+                return;
+              }
+              if (snap?.payload) {
+                wiLastPresetStitchUndo = snap;
+              }
+              wiSelectedEntryUids.clear();
+              void syncHostPromptManagerAndSettings({
+                getContext,
+                immediateRender: true,
+                structuralChange: true,
+              });
+              await persistCurrentHostPreset({ getContext, doc }).catch(() => {});
+              toastMessage(
+                res.group
+                  ? `已将 ${res.insertedCount} 条世界书条目缝入预设「${activePresetName || '当前预设'}」，并归入分组「${res.group.name}」（可一键撤销）`
+                  : `已将 ${res.insertedCount} 条世界书条目缝入预设「${activePresetName || '当前预设'}」（可一键撤销）`,
+                'success',
+              );
+            } catch (err) {
+              toastMessage(err?.message || '缝入预设失败', 'warning');
+            } finally {
+              wiTransferBusy = false;
+              if (isOpen) renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+            }
+          });
+
+          pRow2.append(stitchPresetBtn);
+          panel.append(pRow1, pRow2);
+        }
+
+        outNodes.push(panel);
+      }
 
       if (wiBatchCreateGroupOpen && !isExternalEntryGroups && selCount > 0) {
         const createRow = el('div', 'stm-entry-group-bar stm-wi-batch-create-group');

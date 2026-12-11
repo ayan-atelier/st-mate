@@ -27281,3 +27281,244 @@ test('v0.9.109: 原版顶栏（含 TT 酒馆默认）下点击「配套组件 �
     globalThis.document = prevDoc;
   }
 });
+
+test('v0.9.110: 世界书条目挑条缝进预设 + 跨世界书批量缝合/剪切挪移/新建分册与原子撤销', async () => {
+  const {
+    isWorldbookJsonShape,
+    parseLocalWorldbookJsonForStitch,
+    readWorldbookEntriesForStitch,
+    stitchWorldbookEntriesIntoCurrent,
+  } = await import('../src/modules/preset-stitch.js');
+  const {
+    mergeEntriesIntoWorldInfoBook,
+    transferWorldInfoEntriesBetweenBooks,
+    undoWorldInfoTransfer,
+  } = await import('../src/modules/char-world-backend.js');
+
+  // 1) JSON 格式识别与本地世界书解析
+  const sampleWb = {
+    entries: {
+      0: {
+        uid: 0,
+        displayIndex: 1,
+        comment: '文风增强',
+        content: '请保持克制细腻的文学叙事。',
+        key: ['文风'],
+        constant: true,
+        disable: false,
+        position: 4,
+        depth: 2,
+        order: 88,
+        role: 0,
+        excludeRecursion: true,
+        preventRecursion: true,
+        sticky: 3,
+      },
+      1: {
+        uid: 1,
+        displayIndex: 0,
+        comment: '防抢话规范',
+        content: '严禁替 {{user}} 决定动作与心理活动。',
+        key: ['防抢话', '规则'],
+        constant: false,
+        disable: true,
+        position: 0,
+        depth: 4,
+        order: 100,
+        role: 1,
+      },
+    },
+    extensions: {
+      stmEntryGroups: {
+        groups: [{ id: 'g1', name: '核心规则', collapsed: false }],
+        entries: { 0: { groupId: 'g1' } },
+      },
+    },
+  };
+
+  assert.equal(isWorldbookJsonShape(sampleWb), true);
+  assert.equal(isWorldbookJsonShape({ prompts: [], prompt_order: [] }), false);
+  const parsedLocal = parseLocalWorldbookJsonForStitch(JSON.stringify(sampleWb), '功能书.json');
+  assert.equal(parsedLocal.ok, true);
+  assert.equal(parsedLocal.name, '功能书');
+
+  // 2) 世界书条目规范提取（按 displayIndex 排序 + 蓝绿灯/分组/深度/角色还原）
+  const wbList = readWorldbookEntriesForStitch(sampleWb, { depthMode: 'preserve' });
+  assert.equal(wbList.totalCount, 2);
+  assert.equal(wbList.enabledCount, 1);
+  assert.equal(wbList.entries[0].name, '防抢话规范', '应按 displayIndex 排在前面');
+  assert.equal(wbList.entries[0].role, 'user');
+  assert.equal(wbList.entries[0].injectionPosition, 0);
+  assert.equal(wbList.entries[1].name, '文风增强');
+  assert.equal(wbList.entries[1].groupName, '核心规则');
+  assert.equal(wbList.entries[1].injectionPosition, 1, 'position=4 在 preserve 模式下保留为 @D 注入');
+  assert.equal(wbList.entries[1].injectionDepth, 2);
+  assert.equal(wbList.entries[1].wbConstant, true);
+
+  // 3) 世界书挑条缝进当前预设：保留 @D 深度 vs 全部转顺序 + 自动建分组
+  const mockOai = {
+    prompts: [{ identifier: 'main', name: '主提示词', role: 'system', content: '基础' }],
+    prompt_order: [{ character_id: 100001, order: [{ identifier: 'main', enabled: true }] }],
+  };
+  const stitchPreserveRes = stitchWorldbookEntriesIntoCurrent(mockOai, wbList.entries, {
+    placement: 'end',
+    enableMode: 'enable',
+    depthMode: 'preserve',
+    createGroup: true,
+    groupName: '世界书 · 功能书',
+  });
+  assert.equal(stitchPreserveRes.ok, true);
+  assert.equal(stitchPreserveRes.insertedCount, 2);
+  assert.equal(stitchPreserveRes.group?.name, '世界书 · 功能书');
+  const insertedStyle = mockOai.prompts.find(p => p.name === '文风增强');
+  const insertedRule = mockOai.prompts.find(p => p.name === '防抢话规范');
+  assert.equal(insertedStyle.injection_position, 1);
+  assert.equal(insertedStyle.injection_depth, 2);
+  assert.equal(insertedRule.injection_position, 0);
+  assert.equal(insertedRule.role, 'user');
+
+  const mockOaiRel = {
+    prompts: [{ identifier: 'main', name: '主提示词', role: 'system', content: '基础' }],
+    prompt_order: [{ character_id: 100001, order: [{ identifier: 'main', enabled: true }] }],
+  };
+  const stitchRelRes = stitchWorldbookEntriesIntoCurrent(mockOaiRel, [sampleWb.entries[0]], {
+    placement: 'start',
+    enableMode: 'keep',
+    depthMode: 'relative',
+  });
+  assert.equal(stitchRelRes.ok, true);
+  assert.equal(mockOaiRel.prompts.find(p => p.name === '文风增强').injection_position, 0);
+
+  // 4) 跨世界书合并纯逻辑：字段完整深拷贝、去重、目标分组归属
+  const targetBook = {
+    entries: {
+      5: {
+        uid: 5,
+        displayIndex: 0,
+        comment: '防抢话规范',
+        content: '严禁替 {{user}} 决定动作与心理活动。',
+      },
+    },
+  };
+  const mergeRes = mergeEntriesIntoWorldInfoBook(
+    targetBook,
+    [sampleWb.entries[0], sampleWb.entries[1]],
+    { skipDuplicates: true, targetGroupName: '长期记忆' },
+  );
+  assert.equal(mergeRes.ok, true);
+  assert.equal(mergeRes.addedCount, 1);
+  assert.equal(mergeRes.skippedCount, 1, '完全重复的条目应被自动跳过');
+  assert.equal(mergeRes.group?.name, '长期记忆');
+  const copiedEntry = targetBook.entries[mergeRes.addedUids[0]];
+  assert.equal(copiedEntry.comment, '文风增强');
+  assert.equal(copiedEntry.sticky, 3, '应 100% 保留 sticky/双递归等原生字段');
+  assert.equal(copiedEntry.excludeRecursion, true);
+  assert.notEqual(copiedEntry.uid, 5);
+
+  // 5) 跨世界书原子剪切挪移 + 失败不丢原书 + 一键撤销
+  const bookStore = new Map([
+    ['记忆总库', structuredClone(sampleWb)],
+    ['分册A', { entries: { 0: { uid: 0, displayIndex: 0, comment: '已有条目', content: '旧内容' } } }],
+  ]);
+  let failNextSave = false;
+  const deletedBookNames = [];
+  const mockWi = {
+    world_names: ['记忆总库', '分册A'],
+    async loadWorldInfo(name) {
+      const b = bookStore.get(name);
+      return b ? structuredClone(b) : null;
+    },
+    async saveWorldInfo(name, data) {
+      if (failNextSave) {
+        failNextSave = false;
+        throw new Error('模拟磁盘写入失败');
+      }
+      bookStore.set(name, structuredClone(data));
+      if (!this.world_names.includes(name)) this.world_names.push(name);
+    },
+    async createNewWorldInfo(name) {
+      bookStore.set(name, { entries: {} });
+      if (!this.world_names.includes(name)) this.world_names.push(name);
+      return true;
+    },
+    async deleteWorldInfo(name) {
+      deletedBookNames.push(name);
+      bookStore.delete(name);
+      this.world_names = this.world_names.filter(n => n !== name);
+      return true;
+    },
+    async updateWorldInfoList() {},
+  };
+  const mockCtx = {
+    characters: [],
+    saveSettingsDebounced() {},
+  };
+
+  // 5a) 原子安全校验：目标书保存失败时，来源书条目 0 丢失
+  const liveSource = bookStore.get('记忆总库');
+  failNextSave = true;
+  await assert.rejects(
+    () =>
+      transferWorldInfoEntriesBetweenBooks({
+        sourceBookName: '记忆总库',
+        sourceBookData: liveSource,
+        targetBookName: '分册A',
+        selectedUids: [0],
+        mode: 'move',
+        getContext: () => mockCtx,
+        worldInfoModule: mockWi,
+      }),
+    /模拟磁盘写入失败/,
+  );
+  assert.equal(Object.keys(liveSource.entries).length, 2, '目标书落盘失败时绝不能删除来源书条目');
+
+  // 5b) 正常剪切挪移至已有目标书
+  const moveRes = await transferWorldInfoEntriesBetweenBooks({
+    sourceBookName: '记忆总库',
+    sourceBookData: liveSource,
+    targetBookName: '分册A',
+    selectedUids: [0],
+    mode: 'move',
+    skipDuplicates: true,
+    targetGroupName: '搬入记忆',
+    getContext: () => mockCtx,
+    worldInfoModule: mockWi,
+  });
+  assert.equal(moveRes.ok, true);
+  assert.equal(moveRes.addedCount, 1);
+  assert.equal(moveRes.removedFromSourceCount, 1);
+  assert.equal(Object.keys(liveSource.entries).length, 1, '剪切挪移成功后原书应移出该条目');
+  assert.equal(Object.keys(bookStore.get('分册A').entries).length, 2, '目标书应写入挪入条目');
+
+  // 5c) 一键撤销挪移：两本书同时完整还原
+  const undoRes = await undoWorldInfoTransfer(moveRes.undoToken, {
+    getContext: () => mockCtx,
+    worldInfoModule: mockWi,
+  });
+  assert.equal(undoRes.ok, true);
+  assert.equal(Object.keys(bookStore.get('记忆总库').entries).length, 2, '撤销后原书应恢复 2 条');
+  assert.equal(Object.keys(bookStore.get('分册A').entries).length, 1, '撤销后目标书应恢复 1 条');
+
+  // 5d) 现场新建目标书并复制条目 + 撤销时自动清理空新书
+  const liveSource2 = bookStore.get('记忆总库');
+  const newBookRes = await transferWorldInfoEntriesBetweenBooks({
+    sourceBookName: '记忆总库',
+    sourceBookData: liveSource2,
+    targetBookName: '新建记忆分册',
+    createNewTarget: true,
+    selectedUids: [0, 1],
+    mode: 'copy',
+    getContext: () => mockCtx,
+    worldInfoModule: mockWi,
+  });
+  assert.equal(newBookRes.ok, true);
+  assert.equal(newBookRes.createdNewBook, true);
+  assert.equal(Object.keys(bookStore.get('新建记忆分册').entries).length, 2);
+  assert.equal(Object.keys(liveSource2.entries).length, 2, '复制模式保留原书全部条目');
+
+  await undoWorldInfoTransfer(newBookRes.undoToken, {
+    getContext: () => mockCtx,
+    worldInfoModule: mockWi,
+  });
+  assert.equal(deletedBookNames.includes('新建记忆分册'), true, '撤销新建书搬运时应清理新建的目标书');
+});

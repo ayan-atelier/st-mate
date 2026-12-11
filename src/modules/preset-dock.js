@@ -7,18 +7,18 @@
  * 4. 核心参数调节（上下文快捷档位自动解锁高上限 / 最大回复 / 温度）+ 提示词条目开关、上下微调与内联编辑，350ms 防抖自动落盘。
  */
 
-import { computeDockContentBounds } from '../core/env.js?v=0.9.109';
-import { saveExportBlob } from '../core/file-saver.js?v=0.9.109';
-import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.109';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.109';
+import { computeDockContentBounds } from '../core/env.js?v=0.9.110';
+import { saveExportBlob } from '../core/file-saver.js?v=0.9.110';
+import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.110';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.110';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,
   isExternalFloatingOverlayTarget,
   openNativeDrawer,
   toastMessage,
-} from '../shell/host-actions.js?v=0.9.109';
-import { createPresetAssistantPanel } from './preset-assistant.js?v=0.9.109';
+} from '../shell/host-actions.js?v=0.9.110';
+import { createPresetAssistantPanel } from './preset-assistant.js?v=0.9.110';
 import {
   CONTEXT_QUICK_TIERS,
   MAX_TOKENS_QUICK_TIERS,
@@ -74,15 +74,23 @@ import {
   togglePromptEntryEnabled,
   toggleTtPresetGroupFavorite,
   updatePromptEntryFields,
-} from './preset-backend.js?v=0.9.109';
+} from './preset-backend.js?v=0.9.110';
 import {
   applyDiffItemToCurrent,
   computeLineDiff,
   diffPresets,
+  isWorldbookJsonShape,
   parseLocalPresetJsonForStitch,
+  parseLocalWorldbookJsonForStitch,
   readPresetEntriesForStitch,
+  readWorldbookEntriesForStitch,
   stitchPromptEntriesIntoCurrent,
-} from './preset-stitch.js?v=0.9.109';
+  stitchWorldbookEntriesIntoCurrent,
+} from './preset-stitch.js?v=0.9.110';
+import {
+  loadHostWorldBook,
+  resolveWorldInfoActivationState,
+} from './char-world-backend.js?v=0.9.110';
 
 const AUTO_SAVE_DEBOUNCE_MS = 350;
 
@@ -169,9 +177,15 @@ export function createPresetDock({
   // 预设「新旧对比 / 挑条缝合」局部状态
   let stitchPanelOpen = false;
   let stitchSubTab = 'stitch'; // 'stitch' | 'diff'
-  let stitchSourceType = 'library'; // 'library' | 'local'
+  let stitchSourceType = 'library'; // 'library' | 'local' | 'worldbook' | 'local_wb'
   let stitchSourcePresetName = '';
+  let stitchSourceWorldbookName = '';
   let stitchLocalPreset = null; // { name, preset }
+  let stitchLocalWorldbook = null; // { name, bookData }
+  const stitchWorldbookCache = new Map(); // bookName -> bookData
+  let stitchWorldbookLoadingName = '';
+  let stitchWorldbookError = '';
+  let stitchWbDepthMode = 'preserve'; // 'preserve' | 'relative'
   let stitchQuery = '';
   let stitchOnlyEnabled = false;
   const stitchSelectedIds = new Set();
@@ -3134,20 +3148,89 @@ export function createPresetDock({
   }
 
   // ===========================================================================
-  // 局部渲染 4：预设「新旧对比 / 挑条缝合」按需工作区
+  // 局部渲染 4：预设「新旧对比 / 挑条缝合」按需工作区（支持另一份预设 + 世界书挑条缝入）
   // ===========================================================================
-  function resolveStitchSource(hostState) {
+  function ensureStitchWorldbookLoaded(bookName) {
+    const clean = String(bookName || '').trim();
+    if (!clean) return;
+    if (stitchWorldbookCache.has(clean)) return;
+    if (stitchWorldbookLoadingName === clean) return;
+    stitchWorldbookLoadingName = clean;
+    stitchWorldbookError = '';
+    const doc = globalThis.document;
+    void loadHostWorldBook(clean, { getContext, doc })
+      .then(data => {
+        if (data && typeof data === 'object') {
+          stitchWorldbookCache.set(clean, data);
+          if (stitchWorldbookLoadingName === clean) {
+            stitchWorldbookError = '';
+          }
+        } else if (stitchWorldbookLoadingName === clean) {
+          stitchWorldbookError = `未能读取世界书「${clean}」`;
+        }
+      })
+      .catch(err => {
+        if (stitchWorldbookLoadingName === clean) {
+          stitchWorldbookError = err?.message || `读取世界书「${clean}」失败`;
+        }
+      })
+      .finally(() => {
+        if (stitchWorldbookLoadingName === clean) {
+          stitchWorldbookLoadingName = '';
+        }
+        if (isOpen && stitchPanelOpen && stitchSourceType === 'worldbook' && stitchSourceWorldbookName === clean) {
+          renderStitchPanelOnly();
+        }
+      });
+  }
+
+  function resolveStitchSource(hostState, doc) {
     const activeName = hostState?.activePreset || '';
     const otherPresets = (Array.isArray(hostState?.presetNames) ? hostState.presetNames : []).filter(
       name => name && name !== activeName,
     );
+    const wiState = resolveWorldInfoActivationState({ getContext, doc });
+    const worldNames = Array.isArray(wiState?.worldNames) ? wiState.worldNames : [];
+
+    if (stitchSourceType === 'local_wb' && stitchLocalWorldbook?.bookData) {
+      return {
+        kind: 'local_wb',
+        isWorldbook: true,
+        name: stitchLocalWorldbook.name,
+        bookData: stitchLocalWorldbook.bookData,
+        presetObj: null,
+        otherPresets,
+        worldNames,
+      };
+    }
+
+    if (stitchSourceType === 'worldbook') {
+      if (!stitchSourceWorldbookName || !worldNames.includes(stitchSourceWorldbookName)) {
+        stitchSourceWorldbookName = worldNames[0] || '';
+      }
+      const cachedBook = stitchSourceWorldbookName
+        ? stitchWorldbookCache.get(stitchSourceWorldbookName) || null
+        : null;
+      return {
+        kind: 'worldbook',
+        isWorldbook: true,
+        name: stitchSourceWorldbookName,
+        bookData: cachedBook,
+        presetObj: null,
+        otherPresets,
+        worldNames,
+      };
+    }
 
     if (stitchSourceType === 'local' && stitchLocalPreset?.preset) {
       return {
         kind: 'local',
+        isWorldbook: false,
         name: stitchLocalPreset.name,
         presetObj: stitchLocalPreset.preset,
+        bookData: null,
         otherPresets,
+        worldNames,
       };
     }
 
@@ -3160,9 +3243,12 @@ export function createPresetDock({
       : null;
     return {
       kind: 'library',
+      isWorldbook: false,
       name: stitchSourcePresetName,
       presetObj,
+      bookData: null,
       otherPresets,
+      worldNames,
     };
   }
 
@@ -3186,15 +3272,84 @@ export function createPresetDock({
       stitchUndoSnapshot = null;
     }
 
-    const source = resolveStitchSource(hostState);
+    const source = resolveStitchSource(hostState, doc);
+    if (source.kind === 'worldbook' && source.name && !source.bookData) {
+      ensureStitchWorldbookLoaded(source.name);
+    }
+
     const card = el('div', 'stm-preset-stitch-card');
 
-    // 第 1 行：来源 / 对比预设选择器 + 读取本地 JSON + 一键撤销
+    // 第 0 行：来源类别快速切换（另一份预设 / 从世界书挑条缝入）
+    const kindRow = el('div', 'stm-stitch-kind-row');
+    const presetKindBtn = el(
+      'button',
+      `stm-mini-pill stm-stitch-kind-btn${!source.isWorldbook ? ' is-active' : ''}`,
+      '来自其他预设',
+    );
+    presetKindBtn.type = 'button';
+    presetKindBtn.dataset.stitchKind = 'preset';
+    presetKindBtn.addEventListener('click', () => {
+      if (!source.isWorldbook) return;
+      stitchSourceType = stitchLocalPreset?.preset && source.otherPresets.length === 0 ? 'local' : 'library';
+      stitchSelectedIds.clear();
+      stitchPreviewId = '';
+      if (!stitchGroupNameDirty) stitchGroupNameDraft = '';
+      renderStitchPanelOnly();
+    });
+
+    const wbKindBtn = el(
+      'button',
+      `stm-mini-pill stm-stitch-kind-btn${source.isWorldbook ? ' is-active' : ''}`,
+      source.worldNames.length > 0 ? `来自世界书 (${source.worldNames.length})` : '来自世界书',
+    );
+    wbKindBtn.type = 'button';
+    wbKindBtn.dataset.stitchKind = 'worldbook';
+    wbKindBtn.title = '从任意世界书挑选条目，直接转换为提示词缝入当前预设（适合功能书/文风书/状态栏规则书）';
+    wbKindBtn.addEventListener('click', () => {
+      if (source.isWorldbook) return;
+      stitchSourceType =
+        source.worldNames.length === 0 && stitchLocalWorldbook?.bookData ? 'local_wb' : 'worldbook';
+      stitchSubTab = 'stitch';
+      stitchSelectedIds.clear();
+      stitchPreviewId = '';
+      if (!stitchGroupNameDirty) stitchGroupNameDraft = '';
+      renderStitchPanelOnly();
+    });
+
+    kindRow.append(presetKindBtn, wbKindBtn);
+    card.append(kindRow);
+
+    // 第 1 行：来源选择器 + 读取本地 JSON + 一键撤销
     const srcRow = el('div', 'stm-stitch-source-row');
-    srcRow.append(el('span', 'stm-cell-label stm-stitch-src-label', '来源 / 对比'));
+    srcRow.append(
+      el(
+        'span',
+        'stm-cell-label stm-stitch-src-label',
+        source.isWorldbook ? '来源世界书' : '来源 / 对比',
+      ),
+    );
 
     const srcSelect = el('select', 'stm-api-input stm-compact-input stm-stitch-source-select');
-    if (source.otherPresets.length === 0 && !(stitchLocalPreset?.preset)) {
+    if (source.isWorldbook) {
+      if (source.worldNames.length === 0 && !stitchLocalWorldbook?.bookData) {
+        const emptyOpt = el('option', '', '（暂无已存世界书，可点右侧选本地 JSON）');
+        emptyOpt.value = '';
+        srcSelect.append(emptyOpt);
+      } else {
+        for (const wbName of source.worldNames) {
+          const opt = el('option', '', wbName);
+          opt.value = `wb:${wbName}`;
+          opt.selected = source.kind === 'worldbook' && source.name === wbName;
+          srcSelect.append(opt);
+        }
+        if (stitchLocalWorldbook?.bookData) {
+          const localWbOpt = el('option', '', `[本地世界书] ${stitchLocalWorldbook.name}`);
+          localWbOpt.value = '__local_wb__';
+          localWbOpt.selected = source.kind === 'local_wb';
+          srcSelect.append(localWbOpt);
+        }
+      }
+    } else if (source.otherPresets.length === 0 && !(stitchLocalPreset?.preset)) {
       const emptyOpt = el('option', '', '（暂无其他预设，可点右侧选本地 JSON）');
       emptyOpt.value = '';
       srcSelect.append(emptyOpt);
@@ -3217,11 +3372,17 @@ export function createPresetDock({
       stitchSelectedIds.clear();
       stitchPreviewId = '';
       diffExpandedKey = '';
+      stitchWorldbookError = '';
       if (!stitchGroupNameDirty) {
         stitchGroupNameDraft = '';
       }
       if (val === '__local__' && stitchLocalPreset?.preset) {
         stitchSourceType = 'local';
+      } else if (val === '__local_wb__' && stitchLocalWorldbook?.bookData) {
+        stitchSourceType = 'local_wb';
+      } else if (val.startsWith('wb:')) {
+        stitchSourceType = 'worldbook';
+        stitchSourceWorldbookName = val.slice(3);
       } else if (val.startsWith('lib:')) {
         stitchSourceType = 'library';
         stitchSourcePresetName = val.slice(4);
@@ -3232,7 +3393,7 @@ export function createPresetDock({
 
     const localBtn = el('button', 'stm-preset-mini-btn stm-stitch-local-btn');
     localBtn.type = 'button';
-    localBtn.title = '直接读取电脑/手机里的预设 JSON 进行对比或挑条缝合，不导入预设库';
+    localBtn.title = '直接读取电脑/手机里的预设或世界书 JSON（自动识别格式），不导入酒馆库';
     localBtn.append(createIconNode(doc, 'upload', 'stm-inline-svg'), el('span', '', '本地 JSON'));
     localBtn.addEventListener('click', () => {
       if (!stitchFileInputEl) return;
@@ -3280,14 +3441,41 @@ export function createPresetDock({
 
     card.append(srcRow);
 
-    // 若尚无可用对比来源，提示如何读取本地 JSON
-    if (!source.presetObj || !oai) {
+    // 若来源尚在加载或为空，展示友好提示
+    if (source.isWorldbook) {
+      if (!oai) {
+        card.append(el('div', 'stm-preset-empty is-compact', '当前尚未激活可用预设。'));
+        wrap.append(card);
+        return;
+      }
+      if (source.kind === 'worldbook' && stitchWorldbookLoadingName && !source.bookData) {
+        card.append(
+          el('div', 'stm-preset-empty is-compact', `正在读取世界书「${source.name}」的条目…`),
+        );
+        wrap.append(card);
+        return;
+      }
+      if (!source.bookData) {
+        card.append(
+          el(
+            'div',
+            'stm-preset-empty is-compact',
+            stitchWorldbookError ||
+              (source.worldNames.length === 0
+                ? '当前酒馆还没有世界书。点击右上角「本地 JSON」可直接读取本地世界书文件挑条缝进当前预设。'
+                : '未能读取所选世界书内容，请切换其他世界书或点右上角「本地 JSON」。'),
+          ),
+        );
+        wrap.append(card);
+        return;
+      }
+    } else if (!source.presetObj || !oai) {
       card.append(
         el(
           'div',
           'stm-preset-empty is-compact',
           source.otherPresets.length === 0
-            ? '当前预设库只有 1 套预设。点击右上角「本地 JSON」即可直接选择新版本或他人的预设文件进行对比与缝合。'
+            ? '当前预设库只有 1 套预设。点击右上角「本地 JSON」或切到上方「来自世界书」即可直接挑条缝合。'
             : '未能读取所选来源预设的内容，请尝试重新选择或改选本地 JSON 文件。',
         ),
       );
@@ -3295,15 +3483,24 @@ export function createPresetDock({
       return;
     }
 
-    const sourceData = readPresetEntriesForStitch(source.presetObj, { isLiveHost: false });
-    const diffRes = diffPresets(oai, source.presetObj, { currentIsLiveHost: true });
+    const sourceData = source.isWorldbook
+      ? readWorldbookEntriesForStitch(source.bookData, { depthMode: stitchWbDepthMode })
+      : readPresetEntriesForStitch(source.presetObj, { isLiveHost: false });
+    const diffRes = source.isWorldbook
+      ? null
+      : diffPresets(oai, source.presetObj, { currentIsLiveHost: true });
+    if (source.isWorldbook) {
+      stitchSubTab = 'stitch';
+    }
 
-    // 第 2 行：两段式功能页签（挑条缝合 / 新旧对比）
+    // 第 2 行：功能页签（预设来源展示「挑条缝合 / 新旧对比」；世界书来源直达「从世界书挑条缝入」）
     const tabRow = el('div', 'stm-stitch-tab-row');
     const stitchTabBtn = el(
       'button',
       `stm-mini-pill stm-stitch-tab-btn${stitchSubTab === 'stitch' ? ' is-active' : ''}`,
-      `挑条缝合 (${sourceData.entries.filter(e => !e.isMarker).length})`,
+      source.isWorldbook
+        ? `世界书挑条缝入 (${sourceData.entries.length})`
+        : `挑条缝合 (${sourceData.entries.filter(e => !e.isMarker).length})`,
     );
     stitchTabBtn.type = 'button';
     stitchTabBtn.dataset.stitchTab = 'stitch';
@@ -3312,21 +3509,31 @@ export function createPresetDock({
       stitchSubTab = 'stitch';
       renderStitchPanelOnly();
     });
+    tabRow.append(stitchTabBtn);
 
-    const diffTabBtn = el(
-      'button',
-      `stm-mini-pill stm-stitch-tab-btn${stitchSubTab === 'diff' ? ' is-active' : ''}`,
-      diffRes.changedCount > 0 ? `新旧对比 (${diffRes.changedCount} 处差异)` : '新旧对比 (完全一致)',
-    );
-    diffTabBtn.type = 'button';
-    diffTabBtn.dataset.stitchTab = 'diff';
-    diffTabBtn.addEventListener('click', () => {
-      if (stitchSubTab === 'diff') return;
-      stitchSubTab = 'diff';
-      renderStitchPanelOnly();
-    });
-
-    tabRow.append(stitchTabBtn, diffTabBtn);
+    if (!source.isWorldbook && diffRes) {
+      const diffTabBtn = el(
+        'button',
+        `stm-mini-pill stm-stitch-tab-btn${stitchSubTab === 'diff' ? ' is-active' : ''}`,
+        diffRes.changedCount > 0 ? `新旧对比 (${diffRes.changedCount} 处差异)` : '新旧对比 (完全一致)',
+      );
+      diffTabBtn.type = 'button';
+      diffTabBtn.dataset.stitchTab = 'diff';
+      diffTabBtn.addEventListener('click', () => {
+        if (stitchSubTab === 'diff') return;
+        stitchSubTab = 'diff';
+        renderStitchPanelOnly();
+      });
+      tabRow.append(diffTabBtn);
+    } else if (source.isWorldbook) {
+      tabRow.append(
+        el(
+          'span',
+          'stm-preset-batch-hint',
+          '勾选条目即可直接转成预设提示词缝入，支持分组与一键撤销',
+        ),
+      );
+    }
     card.append(tabRow);
 
     if (stitchSubTab === 'stitch') {
@@ -3373,7 +3580,8 @@ export function createPresetDock({
           return (
             entry.name.toLowerCase().includes(q) ||
             entry.content.toLowerCase().includes(q) ||
-            entry.groupName.toLowerCase().includes(q)
+            entry.groupName.toLowerCase().includes(q) ||
+            (Array.isArray(entry.wbKeys) && entry.wbKeys.some(k => k.toLowerCase().includes(q)))
           );
         });
       };
@@ -3502,6 +3710,25 @@ export function createPresetDock({
         });
         optRow1.append(enableSelect);
 
+        if (source.isWorldbook) {
+          const depthSelect = el('select', 'stm-api-input stm-compact-input stm-stitch-opt-select');
+          for (const [val, text] of [
+            ['preserve', '注入：保留原 @D 深度'],
+            ['relative', '注入：全部按预设顺序'],
+          ]) {
+            const opt = el('option', '', text);
+            opt.value = val;
+            opt.selected = stitchWbDepthMode === val;
+            depthSelect.append(opt);
+          }
+          depthSelect.addEventListener('change', () => {
+            lastControlInteractAt = Date.now();
+            stitchWbDepthMode = depthSelect.value;
+            renderStitchPanelOnly();
+          });
+          optRow1.append(depthSelect);
+        }
+
         const optRow2 = el('div', 'stm-stitch-opt-row is-group-row');
         const grpLabel = el('label', 'stm-stitch-group-check-label');
         const grpChk = el('input');
@@ -3515,7 +3742,7 @@ export function createPresetDock({
         grpLabel.append(grpChk, el('span', '', '自动归入新分组'));
         optRow2.append(grpLabel);
 
-        const defaultGroupLabel = `缝合 · ${source.name}`.slice(0, 48);
+        const defaultGroupLabel = `${source.isWorldbook ? '世界书' : '缝合'} · ${source.name}`.slice(0, 48);
         if (stitchCreateGroup) {
           const grpInput = el('input', 'stm-api-input stm-compact-input stm-stitch-group-input');
           grpInput.type = 'text';
@@ -3551,14 +3778,24 @@ export function createPresetDock({
           const activeFallbackPreset = activePresetName
             ? readStoredPresetByName(activePresetName, { pm: hostState.presetManager })
             : null;
-          const res = stitchPromptEntriesIntoCurrent(oai, picked, {
-            placement: stitchPlacement,
-            afterIdentifier: stitchPlacement === 'after' ? stitchAfterId : '',
-            enableMode: stitchEnableMode,
-            createGroup: stitchCreateGroup,
-            groupName: targetGroupName,
-            fallbackPreset: activeFallbackPreset,
-          });
+          const res = source.isWorldbook
+            ? stitchWorldbookEntriesIntoCurrent(oai, picked, {
+                placement: stitchPlacement,
+                afterIdentifier: stitchPlacement === 'after' ? stitchAfterId : '',
+                enableMode: stitchEnableMode,
+                depthMode: stitchWbDepthMode,
+                createGroup: stitchCreateGroup,
+                groupName: targetGroupName,
+                fallbackPreset: activeFallbackPreset,
+              })
+            : stitchPromptEntriesIntoCurrent(oai, picked, {
+                placement: stitchPlacement,
+                afterIdentifier: stitchPlacement === 'after' ? stitchAfterId : '',
+                enableMode: stitchEnableMode,
+                createGroup: stitchCreateGroup,
+                groupName: targetGroupName,
+                fallbackPreset: activeFallbackPreset,
+              });
 
           if (res.ok) {
             if (snap?.payload) {
@@ -3652,6 +3889,20 @@ export function createPresetDock({
             infoBtn.append(statusDot, nameSpan);
             if (entry.groupName) {
               infoBtn.append(el('span', 'stm-preset-badge is-subtle', entry.groupName));
+            }
+            if (entry.isWorldbookEntry) {
+              const triggerText = entry.wbConstant
+                ? '蓝灯常驻'
+                : entry.wbKeys?.length
+                  ? `绿灯 · ${entry.wbKeys[0].slice(0, 12)}`
+                  : '绿灯关键词';
+              infoBtn.append(
+                el(
+                  'span',
+                  `stm-preset-badge is-subtle${entry.wbConstant ? ' is-wb-blue' : ' is-wb-green'}`,
+                  triggerText,
+                ),
+              );
             }
             infoBtn.append(
               el(
@@ -4292,7 +4543,7 @@ export function createPresetDock({
     );
     stitchToggleBtn.type = 'button';
     stitchToggleBtn.setAttribute('aria-expanded', String(stitchPanelOpen));
-    stitchToggleBtn.title = '同预设新旧对比，或从其他预设/本地 JSON 挑选条目缝入当前预设';
+    stitchToggleBtn.title = '同预设新旧对比，或从其他预设、世界书与本地 JSON 挑选条目缝入当前预设';
     stitchToggleBtn.append(
       createIconNode(doc, 'branch', 'stm-inline-svg'),
       el('span', '', stitchPanelOpen ? '收起缝合 ▴' : '对比 / 缝合'),
@@ -4822,9 +5073,34 @@ export function createPresetDock({
       if (!file) return;
       try {
         const text = await file.text();
+        let parsedRaw = null;
+        try {
+          parsedRaw = JSON.parse(text);
+        } catch {
+          parsedRaw = null;
+        }
+        if (isWorldbookJsonShape(parsedRaw)) {
+          const wbRes = parseLocalWorldbookJsonForStitch(text, file.name);
+          if (!wbRes.ok) {
+            toastMessage(wbRes.error || '无法读取该世界书文件', 'warning');
+            return;
+          }
+          stitchLocalWorldbook = { name: wbRes.name, bookData: wbRes.bookData };
+          stitchSourceType = 'local_wb';
+          stitchSubTab = 'stitch';
+          stitchSelectedIds.clear();
+          stitchPreviewId = '';
+          diffExpandedKey = '';
+          if (!stitchGroupNameDirty) {
+            stitchGroupNameDraft = '';
+          }
+          toastMessage(`已载入本地世界书「${wbRes.name}」（仅用于挑条缝入预设，未导入世界书库）`, 'success');
+          if (isOpen) renderStitchPanelOnly();
+          return;
+        }
         const res = parseLocalPresetJsonForStitch(text, file.name);
         if (!res.ok) {
-          toastMessage(res.error || '无法读取该预设文件', 'warning');
+          toastMessage(res.error || '无法读取该预设或世界书文件', 'warning');
           return;
         }
         stitchLocalPreset = { name: res.name, preset: res.preset };
@@ -4838,7 +5114,7 @@ export function createPresetDock({
         toastMessage(`已载入本地预设「${res.name}」（仅用于对比与缝合，未导入预设库）`, 'success');
         if (isOpen) renderStitchPanelOnly();
       } catch {
-        toastMessage('读取本地预设文件失败', 'warning');
+        toastMessage('读取本地 JSON 文件失败', 'warning');
       }
     });
 
@@ -5008,6 +5284,9 @@ export function createPresetDock({
     vaultBatchMode = false;
     vaultSelectedPresets.clear();
     confirmVaultBatchDelete = false;
+    stitchWorldbookCache.clear();
+    stitchWorldbookLoadingName = '';
+    stitchWorldbookError = '';
     if (dockEl) dockEl.hidden = true;
     onOpenStateChange?.(false);
   }

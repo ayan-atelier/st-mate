@@ -8,8 +8,8 @@
  * 5. 人话蓝绿灯切换、中英文逗号关键词解析、条目增删改搜与 300ms 锁死 `{ bookName, dataSnapshot }` 防串书自动落盘队列。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.109';
-import { saveExportBlob } from '../core/file-saver.js?v=0.9.109';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.110';
+import { saveExportBlob } from '../core/file-saver.js?v=0.9.110';
 import {
   captureCurrentPresetSnapshot,
   getEntityBindingKey,
@@ -19,7 +19,7 @@ import {
   saveHostPreset,
   syncHostPromptManagerAndSettings,
   togglePromptEntryEnabled,
-} from './preset-backend.js?v=0.9.109';
+} from './preset-backend.js?v=0.9.110';
 
 export const WORLD_INFO_AUTO_SAVE_MS = 300;
 export const CHAR_PROFILE_AUTO_SAVE_MS = 350;
@@ -4274,6 +4274,343 @@ export function batchDeleteWorldInfoBookEntries(bookData, uids = []) {
     }
   }
   return { ok: true, deletedUids, deletedCount: deletedUids.length };
+}
+
+function buildWorldEntryDedupSignature(entry) {
+  const title = String(entry?.comment ?? '').trim();
+  const body = String(entry?.content ?? '').replace(/\r\n/g, '\n').trim();
+  return `${title}\u0000${body}`;
+}
+
+/**
+ * 纯逻辑：将选中的多条世界书条目深拷贝合并进目标世界书数据中。
+ * - 自动分配无冲突新 UID 与递增 displayIndex，100% 保留关键词、蓝绿灯、深度、递归、概率等全部原生字段；
+ * - 可选自动跳过「标题 + 正文」与目标书完全一致的重复条目；
+ * - 可选自动归入目标书内指定名称的条目分组（若同名分组已存在则直接并入）。
+ */
+export function mergeEntriesIntoWorldInfoBook(
+  targetBookData,
+  sourceEntries = [],
+  { skipDuplicates = true, targetGroupName = '' } = {},
+) {
+  if (!targetBookData || typeof targetBookData !== 'object') {
+    return {
+      ok: false,
+      reason: 'invalid_target',
+      addedCount: 0,
+      skippedCount: 0,
+      addedUids: [],
+      transferredSourceUids: [],
+      group: null,
+    };
+  }
+  if (!targetBookData.entries || typeof targetBookData.entries !== 'object' || Array.isArray(targetBookData.entries)) {
+    const map = {};
+    if (Array.isArray(targetBookData.entries)) {
+      targetBookData.entries.forEach((e, i) => {
+        if (e && typeof e === 'object') map[String(e.uid ?? i)] = e;
+      });
+    }
+    targetBookData.entries = map;
+  }
+
+  const existingValues = Object.values(targetBookData.entries).filter(
+    e => e && typeof e === 'object',
+  );
+  const existingSignatures = new Set(existingValues.map(buildWorldEntryDedupSignature));
+  let maxDisplayIndex = -1;
+  for (const e of existingValues) {
+    const di = Number(e.displayIndex);
+    if (Number.isFinite(di) && di > maxDisplayIndex) {
+      maxDisplayIndex = di;
+    }
+  }
+
+  const addedUids = [];
+  const transferredSourceUids = [];
+  let skippedCount = 0;
+
+  for (const rawEntry of Array.isArray(sourceEntries) ? sourceEntries : []) {
+    if (!rawEntry || typeof rawEntry !== 'object') continue;
+    const sig = buildWorldEntryDedupSignature(rawEntry);
+    if (skipDuplicates && existingSignatures.has(sig)) {
+      skippedCount += 1;
+      continue;
+    }
+    const newUid = allocateFreeWorldEntryUid(targetBookData);
+    const cloned = structuredClone(rawEntry);
+    cloned.uid = newUid;
+    maxDisplayIndex += 1;
+    cloned.displayIndex = maxDisplayIndex;
+    targetBookData.entries[newUid] = cloned;
+    existingSignatures.add(sig);
+    addedUids.push(newUid);
+    if (rawEntry.uid !== undefined && rawEntry.uid !== null) {
+      transferredSourceUids.push(rawEntry.uid);
+    }
+  }
+
+  let group = null;
+  const cleanGroupName = String(targetGroupName || '').trim().slice(0, 60);
+  if (cleanGroupName && addedUids.length > 0) {
+    const existingState = readWorldInfoEntryGroups(targetBookData);
+    const matched =
+      existingState.source === 'stm'
+        ? existingState.groups.find(
+            g => String(g.name || '').trim().toLowerCase() === cleanGroupName.toLowerCase(),
+          )
+        : null;
+    if (matched) {
+      batchAssignWorldInfoEntriesToGroup(targetBookData, addedUids, matched.id);
+      group = { id: matched.id, name: matched.name };
+    } else {
+      const createdGrp = createWorldInfoEntryGroup(targetBookData, cleanGroupName, {
+        initialUids: addedUids,
+      });
+      if (createdGrp?.ok) {
+        group = createdGrp.group;
+      }
+    }
+  }
+
+  return {
+    ok: addedUids.length > 0,
+    reason: addedUids.length > 0 ? '' : skippedCount > 0 ? 'all_duplicates' : 'empty_selection',
+    addedCount: addedUids.length,
+    skippedCount,
+    addedUids,
+    transferredSourceUids,
+    group,
+  };
+}
+
+/**
+ * 原子化跨世界书批量缝合 / 搬运条目：
+ * - 支持「复制 (copy)」或「剪切挪移 (move)」至任意已有世界书，或现场新建一本目标世界书；
+ * - 严格先保存目标世界书成功落盘，再在 move 模式下从来源书删除并落盘，杜绝中途异常丢条目；
+ * - 返回完整 undoToken 供用户一键无损撤回两本书到搬运前状态。
+ */
+export async function transferWorldInfoEntriesBetweenBooks({
+  sourceBookName = '',
+  sourceBookData = null,
+  targetBookName = '',
+  createNewTarget = false,
+  selectedUids = [],
+  mode = 'copy', // 'copy' | 'move'
+  skipDuplicates = true,
+  targetGroupName = '',
+  getContext,
+  worldInfoModule = null,
+  fetchImpl = globalThis.fetch,
+  doc = globalThis.document,
+} = {}) {
+  const srcName = String(sourceBookName || '').trim();
+  const cleanMode = mode === 'move' ? 'move' : 'copy';
+  if (!srcName || !sourceBookData || typeof sourceBookData !== 'object') {
+    return { ok: false, reason: 'invalid_source', message: '来源世界书数据不可用' };
+  }
+
+  const uidSet = new Set((Array.isArray(selectedUids) ? selectedUids : []).map(u => String(u ?? '')));
+  if (uidSet.size === 0) {
+    return { ok: false, reason: 'empty_selection', message: '请先勾选要搬运的条目' };
+  }
+
+  // 按来源书当前呈现顺序收集选中的原始条目（保留顺序）
+  const rawEntriesObj =
+    sourceBookData.entries && typeof sourceBookData.entries === 'object' ? sourceBookData.entries : {};
+  const orderedSourceItems = Object.entries(rawEntriesObj)
+    .filter(([, e]) => e && typeof e === 'object')
+    .sort(([, a], [, b]) => {
+      const da = Number.isFinite(Number(a.displayIndex)) ? Number(a.displayIndex) : Number.MAX_SAFE_INTEGER;
+      const db = Number.isFinite(Number(b.displayIndex)) ? Number(b.displayIndex) : Number.MAX_SAFE_INTEGER;
+      if (da !== db) return da - db;
+      return (Number(a.uid) || 0) - (Number(b.uid) || 0);
+    });
+
+  const pickedEntries = [];
+  const pickedUidPairs = [];
+  for (const [k, entry] of orderedSourceItems) {
+    const uidKey = String(entry.uid ?? k);
+    if (uidSet.has(uidKey) || uidSet.has(String(k))) {
+      pickedEntries.push(entry);
+      pickedUidPairs.push(entry.uid ?? k);
+    }
+  }
+
+  if (pickedEntries.length === 0) {
+    return { ok: false, reason: 'empty_selection', message: '未找到选中的世界书条目' };
+  }
+
+  const cleanTargetInput = String(targetBookName || '').trim();
+  if (!createNewTarget && !cleanTargetInput) {
+    return { ok: false, reason: 'missing_target', message: '请先选择目标世界书' };
+  }
+  if (!createNewTarget && cleanTargetInput === srcName) {
+    return { ok: false, reason: 'same_book', message: '目标世界书不能与当前来源世界书相同' };
+  }
+
+  const sourceSnapshot = structuredClone(sourceBookData);
+  let finalTargetName = cleanTargetInput;
+  let targetData = null;
+  let targetSnapshot = null;
+  let createdNewBook = false;
+
+  if (createNewTarget) {
+    const created = await createHostWorldBook(cleanTargetInput || `${srcName} · 分册`, {
+      createStarterEntry: false,
+      getContext,
+      worldInfoModule,
+      fetchImpl,
+      doc,
+    });
+    if (!created?.ok || !created.bookName) {
+      return { ok: false, reason: 'create_target_failed', message: '新建目标世界书失败，请稍后重试' };
+    }
+    finalTargetName = created.bookName;
+    createdNewBook = true;
+    targetData = { entries: {} };
+    targetSnapshot = null;
+  } else {
+    targetData = await loadHostWorldBook(finalTargetName, {
+      getContext,
+      worldInfoModule,
+      fetchImpl,
+      doc,
+    });
+    if (!targetData || typeof targetData !== 'object') {
+      return { ok: false, reason: 'target_not_found', message: `未能读取目标世界书「${finalTargetName}」` };
+    }
+    targetSnapshot = structuredClone(targetData);
+  }
+
+  const mergeRes = mergeEntriesIntoWorldInfoBook(targetData, pickedEntries, {
+    skipDuplicates: Boolean(skipDuplicates),
+    targetGroupName,
+  });
+
+  if (!mergeRes.ok || mergeRes.addedCount === 0) {
+    if (createdNewBook) {
+      try {
+        await deleteHostWorldBook(finalTargetName, { getContext, worldInfoModule, fetchImpl, doc });
+      } catch {
+        // ignore rollback cleanup failure
+      }
+    }
+    return {
+      ok: false,
+      reason: mergeRes.reason || 'all_duplicates',
+      skippedCount: mergeRes.skippedCount || 0,
+      message:
+        mergeRes.skippedCount > 0
+          ? `目标世界书「${finalTargetName}」中已存在相同的 ${mergeRes.skippedCount} 条条目（如需强制复制可取消勾选「跳过重复」）`
+          : '没有可搬运的条目',
+    };
+  }
+
+  // 第一步：先持久化保存目标世界书（若失败直接中止，来源书零改动！）
+  await saveHostWorldBook(finalTargetName, targetData, {
+    getContext,
+    worldInfoModule,
+    fetchImpl,
+    doc,
+  });
+
+  // 第二步：仅在剪切挪移模式且目标书已成功落盘后，才从来源书移除已搬运条目并落盘
+  let removedFromSourceCount = 0;
+  if (cleanMode === 'move') {
+    const uidsToRemove =
+      mergeRes.transferredSourceUids.length > 0 ? mergeRes.transferredSourceUids : pickedUidPairs;
+    const delRes = batchDeleteWorldInfoBookEntries(sourceBookData, uidsToRemove);
+    removedFromSourceCount = delRes.deletedCount || 0;
+    await saveHostWorldBook(srcName, sourceBookData, {
+      getContext,
+      worldInfoModule,
+      fetchImpl,
+      doc,
+    });
+  }
+
+  return {
+    ok: true,
+    mode: cleanMode,
+    sourceBookName: srcName,
+    targetBookName: finalTargetName,
+    createdNewBook,
+    addedCount: mergeRes.addedCount,
+    skippedCount: mergeRes.skippedCount,
+    removedFromSourceCount,
+    addedUids: mergeRes.addedUids,
+    group: mergeRes.group,
+    targetData,
+    undoToken: {
+      sourceBookName: srcName,
+      sourceSnapshot,
+      targetBookName: finalTargetName,
+      targetSnapshot,
+      targetWasNew: createdNewBook,
+      mode: cleanMode,
+      addedCount: mergeRes.addedCount,
+    },
+  };
+}
+
+/**
+ * 一键无损撤销最近一次跨世界书缝合/搬运（同时恢复来源书与目标书到搬运前快照）。
+ */
+export async function undoWorldInfoTransfer(
+  undoToken,
+  {
+    getContext,
+    worldInfoModule = null,
+    fetchImpl = globalThis.fetch,
+    doc = globalThis.document,
+  } = {},
+) {
+  if (!undoToken || !undoToken.sourceBookName || !undoToken.sourceSnapshot) {
+    return { ok: false, reason: 'invalid_token' };
+  }
+
+  const restoredSource = structuredClone(undoToken.sourceSnapshot);
+  await saveHostWorldBook(undoToken.sourceBookName, restoredSource, {
+    getContext,
+    worldInfoModule,
+    fetchImpl,
+    doc,
+  });
+
+  if (undoToken.targetWasNew) {
+    try {
+      await deleteHostWorldBook(undoToken.targetBookName, {
+        getContext,
+        worldInfoModule,
+        fetchImpl,
+        doc,
+      });
+    } catch {
+      // fallback: leave empty if delete unavailable
+      await saveHostWorldBook(undoToken.targetBookName, { entries: {} }, {
+        getContext,
+        worldInfoModule,
+        fetchImpl,
+        doc,
+      }).catch(() => {});
+    }
+  } else if (undoToken.targetSnapshot) {
+    await saveHostWorldBook(undoToken.targetBookName, structuredClone(undoToken.targetSnapshot), {
+      getContext,
+      worldInfoModule,
+      fetchImpl,
+      doc,
+    });
+  }
+
+  return {
+    ok: true,
+    sourceBookName: undoToken.sourceBookName,
+    targetBookName: undoToken.targetBookName,
+    targetWasNew: Boolean(undoToken.targetWasNew),
+    restoredSourceData: restoredSource,
+  };
 }
 
 // =============================================================================

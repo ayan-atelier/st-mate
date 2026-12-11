@@ -18,7 +18,7 @@ import {
   sanitizePresetForImport,
   togglePromptEntryEnabled,
   updatePromptEntryFields,
-} from './preset-backend.js?v=0.9.109';
+} from './preset-backend.js?v=0.9.110';
 
 const DIFF_LINE_LCS_CELL_LIMIT = 240000;
 const DIFF_CONTEXT_LINES = 2;
@@ -653,4 +653,197 @@ export function applyDiffItemToCurrent(
   }
 
   return { ok: false, reason: 'no_change' };
+}
+
+/**
+ * 判断解析后的 JSON 对象是否为酒馆世界书格式（含 entries 对象或数组，且不含预设 prompts 数组）。
+ */
+export function isWorldbookJsonShape(obj) {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return false;
+  if (Array.isArray(obj.prompts)) return false;
+  return Boolean(obj.entries && typeof obj.entries === 'object');
+}
+
+/**
+ * 解析本地上传的世界书 .json 文件文本（只读入内存供挑条缝合，绝不写入宿主世界书库）。
+ */
+export function parseLocalWorldbookJsonForStitch(rawText, fallbackFileName = '本地世界书') {
+  try {
+    const parsed = JSON.parse(String(rawText || ''));
+    if (!isWorldbookJsonShape(parsed)) {
+      return { ok: false, error: '不是有效的酒馆世界书 JSON 文件' };
+    }
+    const cleanName = String(fallbackFileName || '本地世界书')
+      .replace(/\.json$/i, '')
+      .trim() || '本地世界书';
+    return {
+      ok: true,
+      name: cleanName,
+      bookData: parsed,
+    };
+  } catch {
+    return { ok: false, error: '无法解析世界书 JSON 文件格式' };
+  }
+}
+
+function mapWorldbookRoleToPresetRole(rawRole) {
+  const num = Number(rawRole);
+  if (num === 1) return { role: 'user', roleBadge: 'USER' };
+  if (num === 2) return { role: 'assistant', roleBadge: 'AI' };
+  return { role: 'system', roleBadge: 'SYS' };
+}
+
+/**
+ * 将单条酒馆世界书条目规范转换为预设挑条缝合所需的条目结构。
+ * - depthMode === 'preserve'：原本为 @D（position === 4）的条目保留注入深度与顺序，其余转为相对顺序；
+ * - depthMode === 'relative'：全部转为按预设顺序发送（injectionPosition = 0）。
+ */
+export function convertWorldbookEntryToStitchEntry(
+  entry,
+  { depthMode = 'preserve', fallbackIndex = 0, groupId = '', groupName = '' } = {},
+) {
+  const src = entry && typeof entry === 'object' ? entry : {};
+  const uid = src.uid ?? fallbackIndex;
+  const keys = Array.isArray(src.key)
+    ? src.key.map(k => String(k ?? '').trim()).filter(Boolean)
+    : [];
+  const rawComment = String(src.comment ?? '').trim();
+  const displayName =
+    rawComment || (keys.length > 0 ? `关键词：${keys[0]}` : `世界书条目 #${fallbackIndex + 1}`);
+  const { role, roleBadge } = mapWorldbookRoleToPresetRole(src.role);
+  const wbPosition = Number.isFinite(Number(src.position)) ? Number(src.position) : 0;
+  const preserveAtDepth = depthMode !== 'relative' && wbPosition === 4;
+  const injectionDepth = Number.isFinite(Number(src.depth)) ? Number(src.depth) : 4;
+  const injectionOrder = Number.isFinite(Number(src.order)) ? Number(src.order) : 100;
+
+  return {
+    identifier: `wb_uid_${String(uid)}`,
+    uid,
+    name: displayName.slice(0, 120),
+    role,
+    roleBadge,
+    enabled: !Boolean(src.disable),
+    content: typeof src.content === 'string' ? src.content : '',
+    isMarker: false,
+    marker: false,
+    injectionPosition: preserveAtDepth ? 1 : 0,
+    injection_position: preserveAtDepth ? 1 : 0,
+    injectionDepth,
+    injection_depth: injectionDepth,
+    injectionOrder,
+    injection_order: injectionOrder,
+    forbidOverrides: false,
+    groupId: String(groupId || ''),
+    groupName: String(groupName || ''),
+    isWorldbookEntry: true,
+    wbConstant: Boolean(src.constant),
+    wbKeys: keys,
+    wbPosition,
+  };
+}
+
+/**
+ * 提取任意世界书数据对象中的规范条目清单，供「预设挑条缝合」直接勾选与预览。
+ */
+export function readWorldbookEntriesForStitch(bookData, { depthMode = 'preserve' } = {}) {
+  const rawEntries = bookData?.entries;
+  if (!rawEntries || typeof rawEntries !== 'object') {
+    return { entries: [], enabledCount: 0, totalCount: 0 };
+  }
+
+  const rawList = Array.isArray(rawEntries)
+    ? rawEntries.map((item, idx) => ({ key: String(idx), entry: item }))
+    : Object.entries(rawEntries).map(([key, item]) => ({ key, entry: item }));
+
+  const valid = rawList.filter(x => x.entry && typeof x.entry === 'object');
+  valid.sort((a, b) => {
+    const da = Number.isFinite(Number(a.entry.displayIndex))
+      ? Number(a.entry.displayIndex)
+      : Number.MAX_SAFE_INTEGER;
+    const db = Number.isFinite(Number(b.entry.displayIndex))
+      ? Number(b.entry.displayIndex)
+      : Number.MAX_SAFE_INTEGER;
+    if (da !== db) return da - db;
+    const oa = Number.isFinite(Number(a.entry.order)) ? Number(a.entry.order) : 100;
+    const ob = Number.isFinite(Number(b.entry.order)) ? Number(b.entry.order) : 100;
+    if (oa !== ob) return oa - ob;
+    const ua = Number(a.entry.uid ?? a.key);
+    const ub = Number(b.entry.uid ?? b.key);
+    if (Number.isFinite(ua) && Number.isFinite(ub) && ua !== ub) return ua - ub;
+    return String(a.key).localeCompare(String(b.key));
+  });
+
+  const stmGroups = bookData?.extensions?.stmEntryGroups;
+  const groupNameById = new Map(
+    (Array.isArray(stmGroups?.groups) ? stmGroups.groups : []).map(g => [
+      String(g?.id || ''),
+      String(g?.name || ''),
+    ]),
+  );
+  const entryGroupMap =
+    stmGroups?.entries && typeof stmGroups.entries === 'object' ? stmGroups.entries : {};
+
+  let enabledCount = 0;
+  const entries = valid.map((item, idx) => {
+    const uidStr = String(item.entry.uid ?? item.key);
+    const gid = String(entryGroupMap[uidStr]?.groupId || entryGroupMap[item.key]?.groupId || '');
+    const gname = gid ? groupNameById.get(gid) || '' : '';
+    const converted = convertWorldbookEntryToStitchEntry(item.entry, {
+      depthMode,
+      fallbackIndex: idx,
+      groupId: gid,
+      groupName: gname,
+    });
+    if (converted.enabled) enabledCount += 1;
+    return converted;
+  });
+
+  return {
+    entries,
+    enabledCount,
+    totalCount: entries.length,
+  };
+}
+
+/**
+ * 将选中的多条世界书条目直接转换为提示词条目并安全缝合进当前预设。
+ * 兼容传入原始世界书条目对象或已转换的缝合条目对象，完整复用分组与锚点继承逻辑。
+ */
+export function stitchWorldbookEntriesIntoCurrent(
+  currentOai,
+  worldbookEntries = [],
+  {
+    placement = 'end',
+    afterIdentifier = '',
+    enableMode = 'enable', // 从世界书缝进预设时默认启用，也支持 'keep' | 'disable'
+    depthMode = 'preserve', // 'preserve' | 'relative'
+    createGroup = false,
+    groupName = '',
+    fallbackPreset = null,
+    promptManager = undefined,
+  } = {},
+) {
+  const normalized = (Array.isArray(worldbookEntries) ? worldbookEntries : [])
+    .filter(item => item && typeof item === 'object')
+    .map((item, idx) => {
+      if (item.isWorldbookEntry) {
+        const preserveAtDepth = depthMode !== 'relative' && Number(item.wbPosition) === 4;
+        return {
+          ...item,
+          injectionPosition: preserveAtDepth ? 1 : 0,
+          injection_position: preserveAtDepth ? 1 : 0,
+        };
+      }
+      return convertWorldbookEntryToStitchEntry(item, { depthMode, fallbackIndex: idx });
+    });
+
+  return stitchPromptEntriesIntoCurrent(currentOai, normalized, {
+    placement,
+    afterIdentifier,
+    enableMode,
+    createGroup,
+    groupName,
+    fallbackPreset,
+    promptManager,
+  });
 }
