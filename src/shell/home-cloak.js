@@ -6,13 +6,13 @@
  * - 性能铁律：仅监听 #chat 直接子节点（严禁 subtree:true 监听流式正文），不广播全局 resize 事件。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.104';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.105';
 import {
   isQuietRoomActive,
   isQuietRoomSidebarOpen,
   toggleQuietRoomSidebar,
-} from '../core/compat-bridges.js?v=0.9.104';
-import { svgMarkup } from '../core/icons.js?v=0.9.104';
+} from '../core/compat-bridges.js?v=0.9.105';
+import { svgMarkup } from '../core/icons.js?v=0.9.105';
 
 /**
  * 识别酒馆删除角色卡、群聊或最后一份存档后塞入的 `SAFETY_CHAT` 安全占位页
@@ -96,9 +96,19 @@ export function createHomeCloak({ getContext, store, onOpenSettings, onToggleShe
   let bodyObserver = null;
   let chatObserver = null;
   let observedChatEl = null;
+  let bookshelfCheckBoundDoc = null;
   let rafId = 0;
   let cloaked = false;
   const originalLabels = new WeakMap();
+
+  const onBookshelfComposerToggle = evt => {
+    const t = evt?.target;
+    if (!t || t.id !== 'jd-bookshelf-hide-composer-check') return;
+    const nextVal = Boolean(t.checked);
+    if (Boolean(store.get()?.hideHomeComposer !== false) !== nextVal) {
+      store.update({ hideHomeComposer: nextVal });
+    }
+  };
 
   function isBookshelfMountedOnHome() {
     const doc = globalThis.document;
@@ -350,8 +360,15 @@ export function createHomeCloak({ getContext, store, onOpenSettings, onToggleShe
     const shouldCloak = Boolean(
       settings.shellEnabled && settings.modules?.bookshelf !== false && isBookshelfMountedOnHome(),
     );
-    const shouldHideComposer = Boolean(shouldCloak && settings.hideHomeComposer !== false);
-    const shouldShowComposer = Boolean(shouldCloak && settings.hideHomeComposer === false);
+    // 若玩家此前仅在「角色书架」扩展设置中关闭了隐藏底栏且从未显式覆盖伴侣开关，自动尊重书架设定
+    const bsHidePref = ctx?.extensionSettings?.yantai_bookshelf?.hideHomeComposer;
+    const rawMateHidePref = ctx?.extensionSettings?.st_mate?.hideHomeComposer;
+    const effectiveHideComposer =
+      rawMateHidePref === undefined && bsHidePref === false
+        ? false
+        : settings.hideHomeComposer !== false;
+    const shouldHideComposer = Boolean(shouldCloak && effectiveHideComposer);
+    const shouldShowComposer = Boolean(shouldCloak && !effectiveHideComposer);
 
     if (cloaked !== shouldCloak) {
       cloaked = shouldCloak;
@@ -377,7 +394,15 @@ export function createHomeCloak({ getContext, store, onOpenSettings, onToggleShe
 
   function attachObservers() {
     const doc = globalThis.document;
-    if (!doc || typeof globalThis.MutationObserver !== 'function') return;
+    if (!doc) return;
+
+    if (bookshelfCheckBoundDoc !== doc && typeof doc.addEventListener === 'function') {
+      bookshelfCheckBoundDoc?.removeEventListener?.('change', onBookshelfComposerToggle, true);
+      doc.addEventListener('change', onBookshelfComposerToggle, true);
+      bookshelfCheckBoundDoc = doc;
+    }
+
+    if (typeof globalThis.MutationObserver !== 'function') return;
 
     if (!bodyObserver) {
       bodyObserver = new globalThis.MutationObserver(schedule);
@@ -464,6 +489,8 @@ export function createHomeCloak({ getContext, store, onOpenSettings, onToggleShe
     bodyObserver = null;
     chatObserver = null;
     observedChatEl = null;
+    bookshelfCheckBoundDoc?.removeEventListener?.('change', onBookshelfComposerToggle, true);
+    bookshelfCheckBoundDoc = null;
     cloaked = false;
     globalThis.document?.body.classList.remove(
       'stm-home-cloak',

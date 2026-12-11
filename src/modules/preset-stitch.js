@@ -18,7 +18,7 @@ import {
   sanitizePresetForImport,
   togglePromptEntryEnabled,
   updatePromptEntryFields,
-} from './preset-backend.js?v=0.9.104';
+} from './preset-backend.js?v=0.9.105';
 
 const DIFF_LINE_LCS_CELL_LIMIT = 240000;
 const DIFF_CONTEXT_LINES = 2;

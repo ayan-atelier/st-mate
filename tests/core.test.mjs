@@ -26691,3 +26691,167 @@ test('v0.9.104: 候场小游戏电脑端支持滚轮与左右箭头切栏 + 自�
     globalThis.document = prevDoc;
   }
 });
+
+test('v0.9.105: 全屏编辑升级原生 dialog 顶层 + 伴侣顶栏对齐 --topBarBlockSize + 首页底栏双开关联动 + 角色档案删卡 + 世界书改名与自定义书本分组', async () => {
+  const fsMod = await import('node:fs');
+  const pathMod = await import('node:path');
+  const { openFullscreenTextEditor } = await import('../src/core/fullscreen-text-modal.js');
+  const { createSettingsStore, normalizeWorldStudio } = await import('../src/core/schema.js');
+  const { createHomeCloak } = await import('../src/shell/home-cloak.js');
+  const {
+    createWorldBookGroup,
+    renameWorldBookGroup,
+    deleteWorldBookGroup,
+    toggleBookInWorldBookGroup,
+    migrateRenamedWorldBookInStudio,
+    renameHostWorldBook,
+  } = await import('../src/modules/char-world-backend.js');
+
+  // 1) 全屏文本编辑器升级原生 <dialog> 顶层渲染，支持 showModal 与 __stmCloseFullscreenEditor
+  const h1 = createMiniDomHarness();
+  let showModalCalls = 0;
+  const origCreate = h1.doc.createElement.bind(h1.doc);
+  h1.doc.createElement = tag => {
+    const node = origCreate(tag);
+    if (String(tag).toLowerCase() === 'dialog') {
+      node.showModal = () => {
+        showModalCalls++;
+        node.open = true;
+      };
+      node.close = () => {
+        node.open = false;
+      };
+    }
+    return node;
+  };
+  let committed = '';
+  const fsModal = openFullscreenTextEditor({
+    doc: h1.doc,
+    title: '情感因果校验',
+    value: '原正文',
+    onCommit: v => {
+      committed = v;
+    },
+  });
+  assert.equal(fsModal.overlay.tagName, 'DIALOG', '全屏编辑器应使用原生 <dialog> 避免被 z-index 或毛玻璃层吞掉');
+  assert.equal(showModalCalls, 1, '支持 showModal 时应调用原生顶层 showModal');
+  fsModal.textarea.value = '新正文';
+  fsModal.overlay.__stmCloseFullscreenEditor();
+  assert.equal(committed, '新正文');
+  assert.equal(h1.doc.getElementById('stm-fs-editor-overlay'), null);
+
+  // 2) style.css 伴侣顶栏对话态对齐真实顶栏高度 var(--stm-topbar-h, 44px)，首页/纯享态才清零
+  const css = fsMod.readFileSync(pathMod.resolve('integrated-suite/st-mate/style.css'), 'utf8');
+  assert.ok(
+    css.includes('body.stm-shell-active:not(.stm-native-topbar):not(.stm-home-cloak):not(.stm-pure-reading)'),
+    '伴侣顶栏对话态应按真实顶栏高度提供 --topBarBlockSize，避免主题底部空出一大格',
+  );
+  assert.ok(css.includes('--topBarBlockSize: var(--stm-topbar-h, 44px) !important;'));
+
+  // 3) 书架「首页隐藏底部输入栏」与伴侣联动：此前仅在书架里关过隐藏底栏时，伴侣自动尊重并显示底栏
+  const h2 = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  globalThis.document = h2.doc;
+  try {
+    h2.doc.body.classList.add('jd-bookshelf-home-active');
+    const chat = h2.doc.createElement('div');
+    chat.id = 'chat';
+    h2.doc.body.append(chat);
+    const ctx2 = {
+      characterId: undefined,
+      groupId: undefined,
+      extensionSettings: {
+        yantai_bookshelf: { hideHomeComposer: false },
+      },
+      saveSettingsDebounced() {},
+    };
+    const store2 = createSettingsStore({ getContext: () => ctx2 });
+    store2.update({ shellEnabled: true });
+    // 清除显式保存的 st_mate.hideHomeComposer 模拟从未改过伴侣该项的老用户
+    delete ctx2.extensionSettings.st_mate.hideHomeComposer;
+    const cloak = createHomeCloak({ getContext: () => ctx2, store: store2 });
+    cloak.refresh();
+    assert.equal(h2.doc.body.classList.contains('stm-hide-home-composer'), false, '书架已关隐藏底栏时伴侣不得强藏底栏');
+    assert.equal(h2.doc.body.classList.contains('stm-show-home-composer'), true);
+    cloak.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+  }
+
+  // 4) 世界书自定义书本分组 CRUD + 归一化
+  let ws = normalizeWorldStudio({});
+  const cRes = createWorldBookGroup(ws, '古风设定');
+  assert.equal(cRes.ok, true);
+  ws = cRes.worldStudio;
+  const gid = cRes.group.id;
+  ws = toggleBookInWorldBookGroup(ws, gid, '大周律例').worldStudio;
+  ws = toggleBookInWorldBookGroup(ws, gid, '江湖门派').worldStudio;
+  assert.deepEqual(ws.bookGroups[0].books, ['大周律例', '江湖门派']);
+  ws = renameWorldBookGroup(ws, gid, '古风总纲').worldStudio;
+  assert.equal(ws.bookGroups[0].name, '古风总纲');
+
+  // 5) 世界书重命名（落盘新书 + 迁移全局/角色主书/附加书/人设/对话绑定 + 删除旧书 + 迁移分组/收藏）
+  const savedBooks = new Map([['大周律例', { entries: { 0: { uid: 0, comment: '总纲', content: '条文' } } }]]);
+  const mergedChars = [];
+  const deletedBooks = [];
+  const mockWiMod = {
+    world_names: ['大周律例', '江湖门派'],
+    selected_world_info: ['大周律例'],
+    world_info: {
+      globalSelect: ['大周律例'],
+      charLore: [{ name: 'charA', extraBooks: ['大周律例'] }],
+    },
+    async loadWorldInfo(name) {
+      return savedBooks.get(name) || null;
+    },
+    async saveWorldInfo(name, data) {
+      savedBooks.set(name, structuredClone(data));
+      if (!this.world_names.includes(name)) this.world_names.push(name);
+    },
+    async deleteWorldInfo(name) {
+      deletedBooks.push(name);
+      savedBooks.delete(name);
+      this.world_names = this.world_names.filter(n => n !== name);
+      return true;
+    },
+    async updateWorldInfoList() {},
+  };
+  const mockCharCtx = {
+    characters: [
+      { name: '裴度', avatar: 'peidu.png', data: { extensions: { world: '大周律例' } } },
+    ],
+    chatMetadata: { world_info: '大周律例' },
+    powerUserSettings: { persona_description_lorebook: '大周律例', persona_descriptions: {} },
+    worldInfo: mockWiMod.world_info,
+    getRequestHeaders: () => ({ 'Content-Type': 'application/json' }),
+    saveSettingsDebounced() {},
+    async saveMetadata() {},
+  };
+  const renRes = await renameHostWorldBook('大周律例', '大周新律', {
+    getContext: () => mockCharCtx,
+    worldInfoModule: mockWiMod,
+    fetchImpl: async (url, init) => {
+      if (String(url).includes('merge-attributes')) {
+        mergedChars.push(JSON.parse(init.body));
+        return { ok: true, status: 200 };
+      }
+      return { ok: true, status: 200 };
+    },
+  });
+  assert.equal(renRes.ok, true);
+  assert.equal(renRes.newName, '大周新律');
+  assert.equal(savedBooks.has('大周新律'), true, '新世界书应完整保存');
+  assert.deepEqual(deletedBooks, ['大周律例'], '旧世界书应在迁移后清理');
+  assert.equal(mockCharCtx.characters[0].data.extensions.world, '大周新律', '角色主世界书应自动迁移');
+  assert.equal(mergedChars.length, 1, '角色主世界书变更应同步写盘');
+  assert.deepEqual(mockWiMod.world_info.charLore[0].extraBooks, ['大周新律'], '角色附加世界书应自动迁移');
+  assert.equal(mockCharCtx.chatMetadata.world_info, '大周新律', '当前对话绑定世界书应自动迁移');
+  assert.equal(mockCharCtx.powerUserSettings.persona_description_lorebook, '大周新律', '人设世界书应自动迁移');
+
+  ws = migrateRenamedWorldBookInStudio({ ...ws, favoriteBooks: ['大周律例'] }, '大周律例', '大周新律');
+  assert.deepEqual(ws.favoriteBooks, ['大周新律']);
+  assert.deepEqual(ws.bookGroups[0].books, ['大周新律', '江湖门派']);
+
+  ws = deleteWorldBookGroup(ws, gid).worldStudio;
+  assert.equal(ws.bookGroups.length, 0);
+});

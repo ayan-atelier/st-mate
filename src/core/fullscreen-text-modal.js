@@ -6,7 +6,7 @@
  * - 兼容中文输入法组合态 (IME composition)、Esc 快捷退出、点击遮罩安全关闭。
  */
 
-import { createIconNode } from './icons.js?v=0.9.104';
+import { createIconNode } from './icons.js?v=0.9.105';
 
 function countChars(text) {
   return [...String(text ?? '')].length;
@@ -33,6 +33,13 @@ export function openFullscreenTextEditor({
 
   const existing = doc.getElementById?.('stm-fs-editor-overlay');
   if (existing) {
+    try {
+      if (typeof existing.close === 'function' && existing.open) {
+        existing.close();
+      }
+    } catch {
+      // ignore
+    }
     existing.remove();
   }
 
@@ -43,11 +50,12 @@ export function openFullscreenTextEditor({
     return node;
   };
 
-  const overlay = el('div', 'stm-fs-editor-overlay');
+  // 使用原生 <dialog>（showModal 顶层渲染），彻底免疫主题 z-index、body transform 与移动端毛玻璃合成层吞显问题
+  const overlay = el('dialog', 'stm-fs-editor-overlay');
   overlay.id = 'stm-fs-editor-overlay';
-  overlay.setAttribute('role', 'dialog');
   overlay.setAttribute('aria-modal', 'true');
   overlay.setAttribute('aria-label', title || '全屏编辑');
+  const openedAt = Date.now();
 
   const sheet = el('div', 'stm-fs-editor-sheet');
 
@@ -117,9 +125,22 @@ export function openFullscreenTextEditor({
     }
     emitInput({ force: true });
     onCommit?.(textarea.value);
+    try {
+      if (typeof overlay.close === 'function' && overlay.open) {
+        overlay.close();
+      }
+    } catch {
+      // ignore
+    }
     overlay.remove();
     onClose?.(textarea.value);
   };
+  overlay.__stmCloseFullscreenEditor = close;
+
+  overlay.addEventListener?.('cancel', evt => {
+    evt.preventDefault?.();
+    close();
+  });
 
   doneBtn.addEventListener('click', evt => {
     evt.preventDefault();
@@ -132,6 +153,7 @@ export function openFullscreenTextEditor({
   overlay.addEventListener?.('pointerdown', evt => evt.stopPropagation());
   overlay.addEventListener('click', evt => {
     evt.stopPropagation();
+    if (Date.now() - openedAt < 240) return;
     if (evt.target === overlay) {
       close();
     }
@@ -142,6 +164,16 @@ export function openFullscreenTextEditor({
   sheet.append(head, textarea);
   overlay.append(sheet);
   doc.body.append(overlay);
+
+  if (typeof overlay.showModal === 'function') {
+    try {
+      overlay.showModal();
+    } catch {
+      overlay.setAttribute?.('open', '');
+    }
+  } else {
+    overlay.setAttribute?.('open', '');
+  }
 
   if (autoFocus) {
     try {

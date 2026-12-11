@@ -262,6 +262,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   worldStudio: Object.freeze({
     favoriteBooks: Object.freeze([]),
     entrySortMode: 'default', // default | order_asc | order_desc | title_asc | enabled_first | position
+    bookGroups: Object.freeze([]),
   }),
   charLibrary: Object.freeze({
     sortMode: 'recent', // recent | added_desc | added_asc | name_asc | fav_first
@@ -869,7 +870,7 @@ export function normalizeMusicStudio(raw = {}) {
 }
 
 /**
- * 归一化「世界书收藏与条目排序」工作台配置。
+ * 归一化「世界书收藏、书本分组与条目排序」工作台配置。
  */
 export function normalizeWorldStudio(raw = {}) {
   const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
@@ -879,9 +880,27 @@ export function normalizeWorldStudio(raw = {}) {
     WORLD_ENTRY_SORT_MODES,
     DEFAULT_SETTINGS.worldStudio.entrySortMode,
   );
+  const bookGroups = [];
+  const seenGroupIds = new Set();
+  if (Array.isArray(src.bookGroups)) {
+    for (const grp of src.bookGroups) {
+      if (!grp || typeof grp !== 'object') continue;
+      const id = String(grp.id || '').trim().slice(0, 64);
+      const name = String(grp.name || '').trim().slice(0, 32);
+      if (!id || !name || seenGroupIds.has(id)) continue;
+      seenGroupIds.add(id);
+      bookGroups.push({
+        id,
+        name,
+        books: cleanStringList(grp.books, 200, 200),
+      });
+      if (bookGroups.length >= 60) break;
+    }
+  }
   return {
     favoriteBooks,
     entrySortMode,
+    bookGroups,
   };
 }
 

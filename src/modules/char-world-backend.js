@@ -8,8 +8,8 @@
  * 5. 人话蓝绿灯切换、中英文逗号关键词解析、条目增删改搜与 300ms 锁死 `{ bookName, dataSnapshot }` 防串书自动落盘队列。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.104';
-import { saveExportBlob } from '../core/file-saver.js?v=0.9.104';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.105';
+import { saveExportBlob } from '../core/file-saver.js?v=0.9.105';
 import {
   captureCurrentPresetSnapshot,
   getEntityBindingKey,
@@ -19,7 +19,7 @@ import {
   saveHostPreset,
   syncHostPromptManagerAndSettings,
   togglePromptEntryEnabled,
-} from './preset-backend.js?v=0.9.104';
+} from './preset-backend.js?v=0.9.105';
 
 export const WORLD_INFO_AUTO_SAVE_MS = 300;
 export const CHAR_PROFILE_AUTO_SAVE_MS = 350;
@@ -2934,6 +2934,192 @@ export async function deleteHostWorldBooks(
   };
 }
 
+/**
+ * 重命名酒馆世界书并自动无损迁移全部关联引用：
+ * 1. 先读取原世界书完整条目数据并以新书名落盘（确保落盘成功再删旧名，绝不丢条目）；
+ * 2. 自动迁移全局启用列表、所有角色主世界书绑定（同步写盘 `/api/characters/merge-attributes`）、
+ *    角色附加世界书 (`world_info.charLore`)、当前对话绑定 (`chat_metadata.world_info`)
+ *    以及人设世界书 (`power_user.persona_description_lorebook` / `persona_descriptions`)；
+ * 3. 删除旧书名文件并刷新宿主世界书列表。
+ */
+export async function renameHostWorldBook(
+  oldBookName,
+  rawNewBookName,
+  {
+    bookData = null,
+    getContext,
+    worldInfoModule = null,
+    fetchImpl = globalThis.fetch,
+    doc = globalThis.document,
+  } = {},
+) {
+  const oldName = String(oldBookName || '').trim();
+  const newName = String(rawNewBookName || '')
+    .trim()
+    .replace(/[\\/:*?"<>|]/g, '_')
+    .slice(0, 120)
+    .trim();
+
+  if (!oldName) {
+    return { ok: false, reason: 'missing_old', error: '未指定要重命名的世界书' };
+  }
+  if (!newName) {
+    return { ok: false, reason: 'empty', error: '新名称不能为空' };
+  }
+  if (oldName === newName) {
+    return { ok: false, reason: 'same', error: '新名称与原名称相同' };
+  }
+  if (oldName.toLowerCase() === newName.toLowerCase()) {
+    return { ok: false, reason: 'same_ci', error: '不能仅修改大小写，请换一个区分度更高的名字' };
+  }
+
+  const ctx = getContext?.();
+  const wiMod =
+    worldInfoModule || cachedHostWorldInfoMod || (await primeHostWorldInfoModule({ doc }));
+  const beforeState = resolveWorldInfoActivationState({ getContext, worldInfoModule: wiMod, doc });
+
+  if (beforeState.worldNames.some(n => n.toLowerCase() === newName.toLowerCase())) {
+    return { ok: false, reason: 'exists', error: `已存在名为「${newName}」的世界书` };
+  }
+
+  // 1. 读取原世界书完整数据（优先使用已加载的最新内存副本）
+  let sourceData = bookData;
+  if (!sourceData || typeof sourceData !== 'object') {
+    sourceData = await loadHostWorldBook(oldName, { getContext, worldInfoModule: wiMod, fetchImpl, doc });
+  }
+  if (!sourceData || typeof sourceData !== 'object') {
+    return { ok: false, reason: 'load_failed', error: `读取世界书「${oldName}」失败，已取消重命名` };
+  }
+
+  // 2. 以新名称保存副本（确保写入成功后再动旧书）
+  const saveOk = await saveHostWorldBook(newName, sourceData, {
+    getContext,
+    worldInfoModule: wiMod,
+    fetchImpl,
+    doc,
+  });
+  if (!saveOk) {
+    return { ok: false, reason: 'save_failed', error: `写入新世界书「${newName}」失败` };
+  }
+
+  // 立即将新名补进宿主内存列表（防止后续全局启用/绑卡时宿主尚未刷新）
+  if (Array.isArray(wiMod?.world_names) && !wiMod.world_names.includes(newName)) {
+    wiMod.world_names.push(newName);
+  }
+
+  // 3. 迁移全部关联引用
+  const wasGlobal = beforeState.globalBooks.includes(oldName);
+  let migratedPrimaryChars = 0;
+  let migratedExtraChars = 0;
+
+  // 3a. 全局启用列表
+  if (wasGlobal) {
+    try {
+      setGlobalWorldBookEnabled(newName, true, { getContext, worldInfoModule: wiMod, doc });
+    } catch {
+      // ignore
+    }
+  }
+
+  // 3b. 角色附加世界书 (world_info.charLore)
+  const wiObj = wiMod?.world_info || ctx?.worldInfo || null;
+  if (Array.isArray(wiObj?.charLore)) {
+    let charLoreChanged = false;
+    for (const cl of wiObj.charLore) {
+      if (!cl || !Array.isArray(cl.extraBooks)) continue;
+      if (cl.extraBooks.includes(oldName)) {
+        cl.extraBooks = [...new Set(cl.extraBooks.map(b => (b === oldName ? newName : b)))];
+        migratedExtraChars++;
+        charLoreChanged = true;
+      }
+    }
+    if (charLoreChanged) {
+      ctx?.saveSettingsDebounced?.();
+    }
+  }
+
+  // 3c. 人设世界书绑定
+  const pu = ctx?.powerUserSettings;
+  if (pu && typeof pu === 'object') {
+    let puChanged = false;
+    if (pu.persona_description_lorebook === oldName) {
+      pu.persona_description_lorebook = newName;
+      puChanged = true;
+    }
+    if (pu.persona_descriptions && typeof pu.persona_descriptions === 'object') {
+      for (const desc of Object.values(pu.persona_descriptions)) {
+        if (desc && typeof desc === 'object' && desc.lorebook === oldName) {
+          desc.lorebook = newName;
+          puChanged = true;
+        }
+      }
+    }
+    if (puChanged) {
+      ctx?.saveSettingsDebounced?.();
+    }
+  }
+
+  // 3d. 当前对话独立绑定世界书 (chat_metadata.world_info)
+  if (ctx?.chatMetadata && typeof ctx.chatMetadata === 'object' && ctx.chatMetadata.world_info === oldName) {
+    ctx.chatMetadata.world_info = newName;
+    try {
+      await ctx.saveMetadata?.();
+    } catch {
+      ctx.saveMetadataDebounced?.();
+    }
+  }
+
+  // 3e. 所有以旧书为主世界书的角色卡（逐个同步更新内存 + 写盘）
+  const chars = Array.isArray(ctx?.characters) ? ctx.characters : [];
+  for (let chid = 0; chid < chars.length; chid++) {
+    const ch = chars[chid];
+    if (!ch || String(ch?.data?.extensions?.world || '').trim() !== oldName) continue;
+    if (!ch.data) ch.data = {};
+    if (!ch.data.extensions) ch.data.extensions = {};
+    ch.data.extensions.world = newName;
+    migratedPrimaryChars++;
+    if (typeof fetchImpl === 'function' && ch.avatar) {
+      try {
+        const headers =
+          typeof ctx?.getRequestHeaders === 'function'
+            ? ctx.getRequestHeaders()
+            : { 'Content-Type': 'application/json' };
+        await fetchImpl(resolveEndpointHref('api/characters/merge-attributes', doc), {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            avatar: ch.avatar,
+            data: { extensions: { world: newName } },
+          }),
+        });
+      } catch {
+        // 内存已更新，忽略单卡离线写盘异常
+      }
+    }
+  }
+
+  // 4. 删除旧世界书（此时全部引用已指向 newName，删旧名绝不会清掉任何有效绑定）
+  const delRes = await deleteHostWorldBooks([oldName], {
+    getContext,
+    worldInfoModule: wiMod,
+    fetchImpl,
+    doc,
+  });
+
+  // 5. 刷新宿主世界书列表
+  await refreshHostWorldInfoList({ getContext, worldInfoModule: wiMod, doc }).catch(() => {});
+
+  return {
+    ok: true,
+    oldName,
+    newName,
+    deletedOld: Boolean(delRes?.deleted?.includes(oldName)),
+    wasGlobal,
+    migratedPrimaryChars,
+    migratedExtraChars,
+  };
+}
+
 export async function deleteHostWorldBook(bookName, options = {}) {
   const res = await deleteHostWorldBooks([bookName], options);
   return {
@@ -3590,7 +3776,7 @@ export function toggleFavoriteWorldBook(worldStudio = {}, bookName = '') {
 }
 
 /**
- * 删除世界书后同步清理收藏夹里的失效书名。
+ * 删除世界书后同步清理收藏夹与自定义书本分组里的失效书名。
  */
 export function cleanupDeletedWorldBookFavorites(worldStudio = {}, deletedNames = []) {
   const delSet = new Set(
@@ -3599,12 +3785,148 @@ export function cleanupDeletedWorldBookFavorites(worldStudio = {}, deletedNames 
       .filter(Boolean),
   );
   const prevFavs = Array.isArray(worldStudio?.favoriteBooks) ? worldStudio.favoriteBooks : [];
-  if (delSet.size === 0 || prevFavs.length === 0) {
-    return { ...worldStudio, favoriteBooks: [...prevFavs] };
+  const prevGroups = Array.isArray(worldStudio?.bookGroups) ? worldStudio.bookGroups : [];
+  if (delSet.size === 0) {
+    return {
+      ...worldStudio,
+      favoriteBooks: [...prevFavs],
+      bookGroups: prevGroups.map(g => ({ ...g, books: [...(g.books || [])] })),
+    };
   }
   return {
     ...worldStudio,
     favoriteBooks: prevFavs.filter(n => !delSet.has(String(n || '').trim())),
+    bookGroups: prevGroups.map(g => ({
+      ...g,
+      books: (Array.isArray(g.books) ? g.books : []).filter(n => !delSet.has(String(n || '').trim())),
+    })),
+  };
+}
+
+/**
+ * 重命名世界书后同步迁移收藏夹与自定义书本分组中的旧书名。
+ */
+export function migrateRenamedWorldBookInStudio(worldStudio = {}, oldName = '', newName = '') {
+  const from = String(oldName || '').trim();
+  const to = String(newName || '').trim();
+  const prevFavs = Array.isArray(worldStudio?.favoriteBooks) ? worldStudio.favoriteBooks : [];
+  const prevGroups = Array.isArray(worldStudio?.bookGroups) ? worldStudio.bookGroups : [];
+  if (!from || !to || from === to) {
+    return {
+      ...worldStudio,
+      favoriteBooks: [...prevFavs],
+      bookGroups: prevGroups.map(g => ({ ...g, books: [...(g.books || [])] })),
+    };
+  }
+  const nextFavs = [...new Set(prevFavs.map(n => (String(n || '').trim() === from ? to : String(n || '').trim())).filter(Boolean))];
+  const nextGroups = prevGroups.map(g => ({
+    ...g,
+    books: [
+      ...new Set(
+        (Array.isArray(g.books) ? g.books : [])
+          .map(n => (String(n || '').trim() === from ? to : String(n || '').trim()))
+          .filter(Boolean),
+      ),
+    ],
+  }));
+  return {
+    ...worldStudio,
+    favoriteBooks: nextFavs,
+    bookGroups: nextGroups,
+  };
+}
+
+/**
+ * 新建世界书自定义书本分组（纯函数）。
+ */
+export function createWorldBookGroup(worldStudio = {}, rawName = '') {
+  const name = String(rawName || '').trim().slice(0, 32);
+  const prevGroups = Array.isArray(worldStudio?.bookGroups) ? worldStudio.bookGroups : [];
+  if (!name) return { ok: false, reason: 'empty', worldStudio };
+  if (prevGroups.some(g => String(g?.name || '').trim().toLowerCase() === name.toLowerCase())) {
+    return { ok: false, reason: 'duplicate', worldStudio };
+  }
+  const id = `wbg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  const group = { id, name, books: [] };
+  return {
+    ok: true,
+    group,
+    worldStudio: {
+      ...worldStudio,
+      bookGroups: [...prevGroups.map(g => ({ ...g, books: [...(g.books || [])] })), group],
+    },
+  };
+}
+
+/**
+ * 重命名世界书自定义书本分组（纯函数）。
+ */
+export function renameWorldBookGroup(worldStudio = {}, groupId = '', rawName = '') {
+  const gid = String(groupId || '').trim();
+  const name = String(rawName || '').trim().slice(0, 32);
+  const prevGroups = Array.isArray(worldStudio?.bookGroups) ? worldStudio.bookGroups : [];
+  if (!gid || !name) return { ok: false, reason: 'empty', worldStudio };
+  if (
+    prevGroups.some(
+      g => g?.id !== gid && String(g?.name || '').trim().toLowerCase() === name.toLowerCase(),
+    )
+  ) {
+    return { ok: false, reason: 'duplicate', worldStudio };
+  }
+  let found = false;
+  const nextGroups = prevGroups.map(g => {
+    if (g?.id === gid) {
+      found = true;
+      return { ...g, name, books: [...(g.books || [])] };
+    }
+    return { ...g, books: [...(g.books || [])] };
+  });
+  return {
+    ok: found,
+    worldStudio: { ...worldStudio, bookGroups: nextGroups },
+  };
+}
+
+/**
+ * 删除世界书自定义书本分组（仅删除分组文件夹，不删除任何世界书）。
+ */
+export function deleteWorldBookGroup(worldStudio = {}, groupId = '') {
+  const gid = String(groupId || '').trim();
+  const prevGroups = Array.isArray(worldStudio?.bookGroups) ? worldStudio.bookGroups : [];
+  const nextGroups = prevGroups
+    .filter(g => g?.id !== gid)
+    .map(g => ({ ...g, books: [...(g.books || [])] }));
+  return {
+    ok: nextGroups.length !== prevGroups.length,
+    worldStudio: { ...worldStudio, bookGroups: nextGroups },
+  };
+}
+
+/**
+ * 将某本世界书加入或移出指定书本分组（纯函数，支持单书属于多个分组）。
+ */
+export function toggleBookInWorldBookGroup(worldStudio = {}, groupId = '', bookName = '') {
+  const gid = String(groupId || '').trim();
+  const cleanBook = String(bookName || '').trim();
+  const prevGroups = Array.isArray(worldStudio?.bookGroups) ? worldStudio.bookGroups : [];
+  if (!gid || !cleanBook) return { ok: false, inGroup: false, worldStudio };
+  let found = false;
+  let inGroup = false;
+  const nextGroups = prevGroups.map(g => {
+    const books = Array.isArray(g?.books) ? g.books.map(b => String(b || '').trim()).filter(Boolean) : [];
+    if (g?.id !== gid) return { ...g, books };
+    found = true;
+    if (books.includes(cleanBook)) {
+      inGroup = false;
+      return { ...g, books: books.filter(b => b !== cleanBook) };
+    }
+    inGroup = true;
+    return { ...g, books: [...books, cleanBook] };
+  });
+  return {
+    ok: found,
+    inGroup,
+    worldStudio: { ...worldStudio, bookGroups: nextGroups },
   };
 }
 
