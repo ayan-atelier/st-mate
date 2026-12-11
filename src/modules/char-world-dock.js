@@ -7,9 +7,9 @@
  * 4. Tab 2「清爽世界书」：四源生效聚合、未启用世界书强预警一键绑定、预设世界书槽位双关自检修复、人话蓝绿灯切换、绿灯空词预警、中英文逗号关键词解析与 300ms 防串书自动落盘。
  */
 
-import { computeDockContentBounds, hasActiveChatSelection } from '../core/env.js?v=0.9.111';
-import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.111';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.111';
+import { computeDockContentBounds, hasActiveChatSelection } from '../core/env.js?v=0.9.112';
+import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=0.9.112';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.112';
 import {
   closeAllNativeDrawers,
   isExternalFloatingOverlayTarget,
@@ -17,7 +17,7 @@ import {
   resolveAssetHref,
   returnToHomeScreen,
   toastMessage,
-} from '../shell/host-actions.js?v=0.9.111';
+} from '../shell/host-actions.js?v=0.9.112';
 import {
   formatSubtleImportTime,
   getBoundPresetForEntity,
@@ -32,7 +32,7 @@ import {
   selectHostPresetByName,
   setBoundPresetForEntity,
   syncHostPromptManagerAndSettings,
-} from './preset-backend.js?v=0.9.111';
+} from './preset-backend.js?v=0.9.112';
 import {
   formatCompanionSyncToastNote,
   getAppearanceBindingForEntity,
@@ -40,10 +40,10 @@ import {
   reapplyBoundAppearanceForEntity,
   resolveEffectiveThemeGroups,
   setBoundThemeForEntity,
-} from './theme-binding.js?v=0.9.111';
-import { importWorldBookFileToHost } from './smart-importer.js?v=0.9.111';
-import { deleteLibraryCharacterCard } from './char-library-backend.js?v=0.9.111';
-import { stitchWorldbookEntriesIntoCurrent } from './preset-stitch.js?v=0.9.111';
+} from './theme-binding.js?v=0.9.112';
+import { importWorldBookFileToHost } from './smart-importer.js?v=0.9.112';
+import { deleteLibraryCharacterCard } from './char-library-backend.js?v=0.9.112';
+import { stitchWorldbookEntriesIntoCurrent } from './preset-stitch.js?v=0.9.112';
 import {
   CHAR_PROFILE_AUTO_SAVE_MS,
   REGEX_PLACEMENT_OPTIONS,
@@ -133,7 +133,7 @@ import {
   updateWorldInfoBookEntry,
   uploadCharacterGalleryFiles,
   writeCharacterCoverGallery,
-} from './char-world-backend.js?v=0.9.111';
+} from './char-world-backend.js?v=0.9.112';
 
 function appendGroupedBindOptions(doc, select, names, groupsState, { formatLabel, isSelected }) {
   const list = Array.isArray(names) ? names : [];

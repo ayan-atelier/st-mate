@@ -6610,7 +6610,9 @@ button.stm-preset-save-btn:disabled {
 
 .stm-preset-rename-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 6px;
   padding: 6px 10px 8px;
   border-top: 1px dashed var(--stm-border);
@@ -6618,8 +6620,15 @@ button.stm-preset-save-btn:disabled {
 }
 
 .stm-preset-rename-bar .stm-api-input {
-  flex: 1 1 0;
+  flex: 1 1 100%;
+  width: 100%;
   min-width: 0;
+}
+
+.stm-preset-rename-bar .stm-compact-btn {
+  flex: 0 0 auto;
+  min-height: 30px;
+  padding: 4px 12px;
 }
 
 .stm-compact-input {
@@ -19767,10 +19776,13 @@ body.stm-turbo-mobile .stm-music-float {
 }
 
 @media screen and (max-width: 580px) {
+  .stm-preset-rename-bar .stm-api-input,
   .stm-cw-rename-book-input,
   .stm-cw-lib-rename-input,
   .stm-cw-lib-group-input,
   .stm-cw-lib-group-rename-input {
+    flex: 1 1 100%;
+    width: 100%;
     font-size: 16px !important;
   }
 }

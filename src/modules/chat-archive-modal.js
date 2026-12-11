@@ -8,8 +8,8 @@
  * 4. 全套 1.5px 纯色细线图标（零彩色 Emoji），100% 跟随伴侣/酒馆 SmartTheme 配色。
  */
 
-import { createIconNode } from '../core/icons.js?v=0.9.111';
-import { openLibraryEntityChat } from './char-library-backend.js?v=0.9.111';
+import { createIconNode } from '../core/icons.js?v=0.9.112';
+import { openLibraryEntityChat } from './char-library-backend.js?v=0.9.112';
 import {
   deleteArchiveChatFile,
   exportArchiveChatFile,
@@ -20,8 +20,8 @@ import {
   sortAndFilterArchiveSaves,
   toggleArchivePin,
   updateArchiveMeta,
-} from './chat-archive-backend.js?v=0.9.111';
-import { toastMessage } from '../shell/host-actions.js?v=0.9.111';
+} from './chat-archive-backend.js?v=0.9.112';
+import { toastMessage } from '../shell/host-actions.js?v=0.9.112';
 
 export function createChatArchiveModal({
   getContext,

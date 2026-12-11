@@ -27566,3 +27566,15 @@ test('v0.9.111: 内置云端字体样式表 LRU 封顶（最多常驻 2 套）�
     globalThis.document = prevDoc;
   }
 });
+
+test('v0.9.112: 预设改名输入框独占整行满宽铺开，确认与取消按钮自然落至次行右侧不再平分挤窄', async () => {
+  const { readFileSync } = await import('node:fs');
+  const css = readFileSync('integrated-suite/st-mate/style.css', 'utf8');
+  const barBlock = css.match(/\.stm-preset-rename-bar\s*\{[^}]*\}/)?.[0] || '';
+  const inputBlock = css.match(/\.stm-preset-rename-bar \.stm-api-input\s*\{[^}]*\}/)?.[0] || '';
+  const btnBlock = css.match(/\.stm-preset-rename-bar \.stm-compact-btn\s*\{[^}]*\}/)?.[0] || '';
+  assert.match(barBlock, /flex-wrap:\s*wrap;/);
+  assert.match(inputBlock, /flex:\s*1 1 100%;/);
+  assert.match(inputBlock, /width:\s*100%;/);
+  assert.match(btnBlock, /flex:\s*0 0 auto;/);
+});
