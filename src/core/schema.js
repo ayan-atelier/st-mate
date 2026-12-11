@@ -50,7 +50,23 @@ export const HOME_ENTRY_MODES = Object.freeze(['bookshelf-bar', 'floating']);
 export const DRAWER_BRIDGE_MODES = Object.freeze(['inline-switch', 'popover']);
 export const BACKDROP_MODES = Object.freeze(['theme', 'character', 'custom']);
 export const PARAGRAPH_INDENTS = Object.freeze(['default', 'flush', 'indent']);
-export const FONT_CHOICES = Object.freeze(['default', 'huiwen', 'serif', 'sans', 'kai', 'custom']);
+export const FONT_CHOICES = Object.freeze([
+  'default',
+  'huiwen',
+  'oldsong',
+  'serif',
+  'fangsong',
+  'kai',
+  'zhenkai',
+  'sans',
+  'xihei',
+  'yuan',
+  'round',
+  'xiaolai',
+  'yozai',
+  'marker',
+  'custom',
+]);
 export const TEXT_DECO_STYLES = Object.freeze(['none', 'marker', 'dashed', 'solid', 'wavy', 'mist']);
 export const EM_ITALIC_MODES = Object.freeze(['default', 'normal', 'italic']);
 export const VERTEX_AUTH_MODES = Object.freeze(['express', 'full']);
@@ -203,7 +219,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
     paragraphIndentEm: 2, // 1 ~ 4 格（步进 0.5，默认 2 格），仅首行设为「缩进」时生效
     hideAvatars: false,
     bookPageFlow: false,
-    fontChoice: 'default', // default | serif | sans | kai | custom
+    fontChoice: 'default', // default | huiwen | oldsong | serif | fangsong | kai | zhenkai | sans | xihei | yuan | round | xiaolai | yozai | marker | custom
     customFontUrl: '',
     customFontLocalName: '', // 导入本地字体文件时记录显示文件名（二进制存在本机 IndexedDB）
     bodyColor: '', // '' 跟随原美化主题，或 '#rrggbb' 覆盖叙述正文颜色

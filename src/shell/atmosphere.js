@@ -6,8 +6,8 @@
  * 3. 动态高优先级覆盖表 (#stm-page-overrides) 驻留于 document.head 末尾，未调项零覆盖，已调项破除主题锁定即刻生效。
  */
 
-import { clarityToBlurPx, createBackdropCache } from '../core/backdrop-cache.js?v=0.9.105';
-import { loadLocalFontFile } from '../core/local-font-store.js?v=0.9.105';
+import { clarityToBlurPx, createBackdropCache } from '../core/backdrop-cache.js?v=0.9.106';
+import { loadLocalFontFile } from '../core/local-font-store.js?v=0.9.106';
 import {
   EM_ITALIC_MODES,
   LOCAL_FONT_SENTINEL,
@@ -16,8 +16,8 @@ import {
   hexLuminance,
   sanitizeHexColor,
   sanitizeSystemFontName,
-} from '../core/schema.js?v=0.9.105';
-import { getCurrentEntityMeta, resolveAssetHref } from './host-actions.js?v=0.9.105';
+} from '../core/schema.js?v=0.9.106';
+import { getCurrentEntityMeta, resolveAssetHref } from './host-actions.js?v=0.9.106';
 
 export const LOW_FREQ_OPTION_IDS = Object.freeze([
   'option_toggle_AN',
@@ -146,8 +146,17 @@ export const BUILTIN_FONT_CDN_ORIGIN = 'https://fontsapi.zeoseven.com';
 // 同时让 iOS / 安卓手机在缺少系统宋体、楷体时也能秒切正版思源宋体与霞鹜文楷）
 export const BUILTIN_FONT_STYLESHEETS = Object.freeze({
   huiwen: 'https://fontsapi.zeoseven.com/256/main/result.css',
+  oldsong: 'https://fontsapi.zeoseven.com/309/main/result.css',
   serif: 'https://fontsapi.zeoseven.com/285/main/result.css',
+  fangsong: 'https://fontsapi.zeoseven.com/7/main/result.css',
   kai: 'https://fontsapi.zeoseven.com/292/main/result.css',
+  zhenkai: 'https://fontsapi.zeoseven.com/2/main/result.css',
+  xihei: 'https://fontsapi.zeoseven.com/19/main/result.css',
+  yuan: 'https://fontsapi.zeoseven.com/184/main/result.css',
+  round: 'https://fontsapi.zeoseven.com/3/main/result.css',
+  xiaolai: 'https://fontsapi.zeoseven.com/281/main/result.css',
+  yozai: 'https://fontsapi.zeoseven.com/192/main/result.css',
+  marker: 'https://fontsapi.zeoseven.com/134/main/result.css',
 });
 
 export const HUIWEN_FONT_FACE_CSS = `@import url("${BUILTIN_FONT_STYLESHEETS.huiwen}");`;
@@ -155,10 +164,22 @@ export const HUIWEN_FONT_FACE_CSS = `@import url("${BUILTIN_FONT_STYLESHEETS.hui
 export const FONT_STACKS = Object.freeze({
   huiwen:
     '"Huiwen-mincho", "汇文明朝体", "StmHuiwenMincho", "Songti SC", "STSong", "Noto Serif CJK", "Noto Serif SC", serif',
+  oldsong:
+    '"KingHwaOldSong", "京华老宋体", "Songti SC", "STSong", "Noto Serif CJK", "Noto Serif SC", serif',
   serif:
     '"Noto Serif CJK", "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", "SimSun", serif',
-  sans: 'system-ui, -apple-system, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", sans-serif',
+  fangsong:
+    '"Zhuque Fangsong (technical preview)", "Zhuque Fangsong", "朱雀仿宋", "FangSong", "STFangsong", "Songti SC", serif',
   kai: '"LXGW WenKai", "霞鹜文楷", "Kaiti SC", "STKaiti", "KaiTi", serif',
+  zhenkai: '"LXGW ZhenKai GB", "LXGW ZhenKai", "霞鹜臻楷", "Kaiti SC", "STKaiti", "KaiTi", serif',
+  sans: 'system-ui, -apple-system, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", sans-serif',
+  xihei:
+    '"LXGW Neo XiHei", "霞鹜新晰黑", "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", sans-serif',
+  yuan: '"LXGW 975 Yuan SC 400W", "LXGW 975 Yuan", "霞鹜 975 圆体", "Yuanti SC", "PingFang SC", sans-serif',
+  round: '"寒蝉全圆体", "ChillRoundF", "Yuanti SC", "PingFang SC", sans-serif',
+  xiaolai: '"Xiaolai", "Xiaolai SC", "小赖字体", "Kaiti SC", "PingFang SC", sans-serif',
+  yozai: '"Yozai", "Yozai Regular", "悠哉字体", "Kaiti SC", "PingFang SC", sans-serif',
+  marker: '"LXGW Marker Gothic", "霞鹜漫黑", "PingFang SC", "Microsoft YaHei", sans-serif',
   custom: '"StmReaderCustomFont", "Noto Serif CJK", "Noto Serif SC", serif',
 });
 

@@ -3,7 +3,7 @@
  * 封装返回首页、打开/关闭原生抽屉、读取当前角色/群聊头像与名称等标准动作。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=0.9.105';
+import { hasActiveChatSelection } from '../core/env.js?v=0.9.106';
 
 let coreModulePromise = null;
 let groupModulePromise = null;
@@ -478,4 +478,253 @@ export function setSwipeGesturesEnabled(enabled, getContext) {
     ctx?.saveSettingsDebounced?.();
   }
   return target;
+}
+
+/**
+ * 为酒馆顶部消息通知（#toast-container .toast）补齐左右滑动秒关手势。
+ * - 不修改酒馆原生 toastr.options，保留原生轻点关闭与按钮交互；
+ * - 横向拖动超过阈值或轻快一划即可顺着滑动方向平滑划走，并立即放开 pointer-events 让下方顶栏零等待可点；
+ * - 卸载或进入安全模式时自动清理全部事件监听与定时器。
+ */
+export function installToastSwipeDismiss({
+  doc = globalThis.document,
+  win = globalThis.window,
+  isEnabled = () => true,
+  dismissDelayMs = 160,
+} = {}) {
+  if (!doc || !win) {
+    return { destroy() {} };
+  }
+
+  let active = null;
+  let suppressClickUntil = 0;
+  let suppressedToast = null;
+  const timers = new Set();
+
+  function scheduleTimer(fn, ms) {
+    const id = win.setTimeout(() => {
+      timers.delete(id);
+      fn();
+    }, ms);
+    timers.add(id);
+    return id;
+  }
+
+  function removeToastNode(toast) {
+    if (!toast) return;
+    let removed = false;
+    try {
+      const jq = win.jQuery;
+      const toastr = win.toastr;
+      if (jq && toastr && typeof toastr.remove === 'function') {
+        const $t = jq(toast);
+        if ($t && $t.length) {
+          $t.stop?.(true, true)?.hide?.();
+          toastr.remove($t);
+          removed = !toast.isConnected;
+        }
+      }
+    } catch {
+      // ignore jQuery/toastr error and fallback to native DOM removal
+    }
+
+    if (toast.isConnected) {
+      const container = toast.closest?.('#toast-container') || toast.parentElement;
+      toast.remove?.();
+      removed = true;
+      if (container && container.id === 'toast-container' && container.children?.length === 0) {
+        container.remove?.();
+      }
+    }
+
+    if (removed) {
+      try {
+        if (typeof win.toastr?.options?.onHidden === 'function') {
+          win.toastr.options.onHidden();
+        }
+      } catch {
+        // ignore host onHidden callback error
+      }
+    }
+  }
+
+  function detachMoveListeners() {
+    win.removeEventListener?.('pointermove', onPointerMove);
+    win.removeEventListener?.('pointerup', onPointerEnd);
+    win.removeEventListener?.('pointercancel', onPointerCancel);
+  }
+
+  function resetToastVisual(toast, animateBack) {
+    if (!toast || !toast.style) return;
+    if (animateBack) {
+      toast.style.transition = 'transform 180ms ease-out, opacity 180ms ease-out';
+      toast.style.transform = '';
+      toast.style.opacity = '';
+      scheduleTimer(() => {
+        if (!toast.dataset || toast.dataset.stmToastDismissing !== '1') {
+          toast.classList?.remove?.('stm-toast-swiping');
+          if (toast.style) {
+            toast.style.transition = '';
+          }
+        }
+      }, 200);
+    } else {
+      toast.classList?.remove?.('stm-toast-swiping');
+      toast.style.transition = '';
+      toast.style.transform = '';
+      toast.style.opacity = '';
+    }
+  }
+
+  function onPointerDown(e) {
+    if (!isEnabled()) return;
+    if (active) return;
+    if (typeof e.button === 'number' && e.button !== 0) return;
+    const toast = e.target?.closest?.('#toast-container .toast');
+    if (!toast || toast.dataset?.stmToastDismissing === '1') return;
+
+    active = {
+      toast,
+      pointerId: e.pointerId,
+      startX: Number(e.clientX) || 0,
+      startY: Number(e.clientY) || 0,
+      lastDx: 0,
+      startTime: Date.now(),
+      swiping: false,
+    };
+    win.addEventListener?.('pointermove', onPointerMove, { passive: true });
+    win.addEventListener?.('pointerup', onPointerEnd);
+    win.addEventListener?.('pointercancel', onPointerCancel);
+  }
+
+  function onPointerMove(e) {
+    if (!active) return;
+    if (active.pointerId !== undefined && e.pointerId !== undefined && e.pointerId !== active.pointerId) {
+      return;
+    }
+    const dx = (Number(e.clientX) || 0) - active.startX;
+    const dy = (Number(e.clientY) || 0) - active.startY;
+    active.lastDx = dx;
+
+    if (!active.swiping) {
+      if (Math.abs(dy) > 14 && Math.abs(dy) > Math.abs(dx)) {
+        detachMoveListeners();
+        active = null;
+        return;
+      }
+      if (Math.abs(dx) >= 12 && Math.abs(dx) > Math.abs(dy) * 1.15) {
+        active.swiping = true;
+        active.toast.classList?.add?.('stm-toast-swiping');
+        if (active.toast.style) {
+          active.toast.style.transition = 'none';
+        }
+      } else {
+        return;
+      }
+    }
+
+    const width = Math.max(180, Number(active.toast.offsetWidth) || 280);
+    const ratio = Math.min(1, Math.abs(dx) / (width * 0.65));
+    if (active.toast.style) {
+      active.toast.style.transform = `translate3d(${Math.round(dx)}px, 0, 0)`;
+      active.toast.style.opacity = String(Math.max(0.18, Number((1 - ratio * 0.85).toFixed(3))));
+    }
+  }
+
+  function finishSwipe(cancelled) {
+    if (!active) return;
+    const state = active;
+    active = null;
+    detachMoveListeners();
+
+    if (!state.swiping) return;
+
+    const { toast, lastDx, startTime } = state;
+    const absDx = Math.abs(lastDx);
+    const elapsed = Math.max(1, Date.now() - startTime);
+    const velocity = absDx / elapsed;
+    const width = Math.max(180, Number(toast.offsetWidth) || 280);
+    const distanceThreshold = Math.min(72, Math.max(44, width * 0.25));
+    const shouldDismiss = !cancelled && (absDx >= distanceThreshold || (absDx >= 28 && velocity >= 0.45));
+
+    suppressClickUntil = Date.now() + 300;
+    suppressedToast = toast;
+
+    if (!shouldDismiss) {
+      resetToastVisual(toast, true);
+      return;
+    }
+
+    if (toast.dataset) {
+      toast.dataset.stmToastDismissing = '1';
+    }
+    const dir = lastDx >= 0 ? 1 : -1;
+    const exitX = dir * Math.max(260, width + 48);
+    if (toast.style) {
+      toast.style.pointerEvents = 'none';
+      toast.style.transition = `transform ${dismissDelayMs}ms ease-out, opacity ${dismissDelayMs}ms ease-out`;
+      toast.style.transform = `translate3d(${exitX}px, 0, 0)`;
+      toast.style.opacity = '0';
+    }
+
+    if (dismissDelayMs <= 0) {
+      removeToastNode(toast);
+    } else {
+      scheduleTimer(() => removeToastNode(toast), dismissDelayMs);
+    }
+  }
+
+  function onPointerEnd(e) {
+    if (!active) return;
+    if (active.pointerId !== undefined && e.pointerId !== undefined && e.pointerId !== active.pointerId) {
+      return;
+    }
+    if (typeof e.clientX === 'number') {
+      active.lastDx = e.clientX - active.startX;
+    }
+    finishSwipe(false);
+  }
+
+  function onPointerCancel(e) {
+    if (!active) return;
+    if (active.pointerId !== undefined && e.pointerId !== undefined && e.pointerId !== active.pointerId) {
+      return;
+    }
+    finishSwipe(true);
+  }
+
+  function onClickCapture(e) {
+    if (!suppressedToast || Date.now() > suppressClickUntil) {
+      suppressedToast = null;
+      return;
+    }
+    const targetToast = e.target?.closest?.('#toast-container .toast');
+    if (targetToast && targetToast === suppressedToast) {
+      e.preventDefault?.();
+      e.stopPropagation?.();
+      e.stopImmediatePropagation?.();
+      suppressedToast = null;
+    }
+  }
+
+  doc.addEventListener?.('pointerdown', onPointerDown, true);
+  doc.addEventListener?.('click', onClickCapture, true);
+
+  return {
+    destroy() {
+      detachMoveListeners();
+      doc.removeEventListener?.('pointerdown', onPointerDown, true);
+      doc.removeEventListener?.('click', onClickCapture, true);
+      for (const id of timers) {
+        win.clearTimeout?.(id);
+      }
+      timers.clear();
+      if (active?.toast) {
+        resetToastVisual(active.toast, false);
+      }
+      active = null;
+      suppressedToast = null;
+      suppressClickUntil = 0;
+    },
+  };
 }

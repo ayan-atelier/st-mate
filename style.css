@@ -19752,3 +19752,15 @@ body.stm-turbo-mobile .stm-music-float {
     font-size: 16px !important;
   }
 }
+
+/* 顶部酒馆通知支持左右滑动秒关：允许纵向穿透滚动、横向平滑拖动 */
+body.stm-active #toast-container .toast {
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  will-change: transform, opacity;
+}
+
+body.stm-active #toast-container .toast.stm-toast-swiping {
+  cursor: grabbing;
+}

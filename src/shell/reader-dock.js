@@ -7,9 +7,9 @@
  * 4. 其它：字体切换 · 隐去头像 · 无框书页 · 右滑重Roll开关（直连酒馆底层 power_user.gestures）
  */
 
-import { computeDockContentBounds, hasActiveChatSelection } from '../core/env.js?v=0.9.105';
-import { svgMarkup } from '../core/icons.js?v=0.9.105';
-import { clearLocalFontFile, saveLocalFontFile } from '../core/local-font-store.js?v=0.9.105';
+import { computeDockContentBounds, hasActiveChatSelection } from '../core/env.js?v=0.9.106';
+import { svgMarkup } from '../core/icons.js?v=0.9.106';
+import { clearLocalFontFile, saveLocalFontFile } from '../core/local-font-store.js?v=0.9.106';
 import {
   LOCAL_FONT_SENTINEL,
   SYSTEM_FONT_PREFIX,
@@ -18,8 +18,8 @@ import {
   parseHexColorInput,
   sanitizeAssetUrl,
   sanitizeHexColor,
-} from '../core/schema.js?v=0.9.105';
-import { warmBuiltinFontPreconnect } from './atmosphere.js?v=0.9.105';
+} from '../core/schema.js?v=0.9.106';
+import { warmBuiltinFontPreconnect } from './atmosphere.js?v=0.9.106';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,
@@ -28,8 +28,8 @@ import {
   setSwipeGesturesEnabled,
   toastMessage,
   uploadBackgroundAsset,
-} from './host-actions.js?v=0.9.105';
-import { openImageCropDialog } from './image-cropper.js?v=0.9.105';
+} from './host-actions.js?v=0.9.106';
+import { openImageCropDialog } from './image-cropper.js?v=0.9.106';
 import {
   bindCurrentAppearanceToEntity,
   collectOtherThemesUsingCompanion,
@@ -58,16 +58,25 @@ import {
   toggleThemeCompanionScript,
   toggleThemeInGroup,
   unbindAppearanceForEntity,
-} from '../modules/theme-binding.js?v=0.9.105';
-import { readSmartGroupsThemeGroups } from '../modules/preset-backend.js?v=0.9.105';
+} from '../modules/theme-binding.js?v=0.9.106';
+import { readSmartGroupsThemeGroups } from '../modules/preset-backend.js?v=0.9.106';
 
 const FONT_OPTIONS = Object.freeze([
-  { id: 'default', shortLabel: '默认', label: '跟随原美化' },
-  { id: 'huiwen', shortLabel: '汇文', label: '汇文明朝' },
-  { id: 'serif', shortLabel: '宋体', label: '书卷宋体' },
-  { id: 'sans', shortLabel: '黑体', label: '清爽黑体' },
-  { id: 'kai', shortLabel: '楷体', label: '温润楷体' },
-  { id: 'custom', shortLabel: '自定义', label: '自定义字体链接' },
+  { id: 'default', shortLabel: '默认', label: '跟随原美化', hint: '使用当前酒馆美化主题自带字体' },
+  { id: 'huiwen', shortLabel: '汇文', label: '汇文明朝', hint: '民国铅字复古明朝，古风与书卷长文皆宜' },
+  { id: 'oldsong', shortLabel: '老宋', label: '京华老宋', hint: '复古旧书铅印老宋体，古风奇幻与厚重叙事出众' },
+  { id: 'serif', shortLabel: '宋体', label: '书卷宋体', hint: '思源宋体，经典端庄的现代出版长文宋体' },
+  { id: 'fangsong', shortLabel: '仿宋', label: '朱雀仿宋', hint: '清秀雅致的开源仿宋体，适合古风、书信与公文感' },
+  { id: 'kai', shortLabel: '楷体', label: '温润楷体', hint: '霞鹜文楷，温润柔和的手写感书卷楷体' },
+  { id: 'zhenkai', shortLabel: '臻楷', label: '霞鹜臻楷', hint: '秀逸传统书法风楷书，古意更浓' },
+  { id: 'sans', shortLabel: '黑体', label: '清爽黑体', hint: '零等待调用系统无衬线黑体，清爽利落' },
+  { id: 'xihei', shortLabel: '晰黑', label: '霞鹜新晰黑', hint: '精致现代无衬线阅读黑体，都市科幻耐看不累眼' },
+  { id: 'yuan', shortLabel: '圆体', label: '霞鹜圆体', hint: '霞鹜 975 圆体，小屏清晰护眼的柔和圆体' },
+  { id: 'round', shortLabel: '全圆', label: '寒蝉全圆', hint: '软萌饱满的全圆字形，轻松日常与甜文很搭' },
+  { id: 'xiaolai', shortLabel: '小赖', label: '小赖手写', hint: '温暖可爱的手写笔记体，校园与手帐感十足' },
+  { id: 'yozai', shortLabel: '悠哉', label: '悠哉手写', hint: '清秀细笔日常手写体，轻柔自然不花哨' },
+  { id: 'marker', shortLabel: '漫黑', label: '霞鹜漫黑', hint: '清朗活泼的手绘漫黑体，适合轻小说与现代对话' },
+  { id: 'custom', shortLabel: '自定义', label: '自定义字体', hint: '支持在线字体链接、导入本地 .ttf/.otf/.woff2 或系统字体名' },
 ]);
 
 export const TEXT_COLOR_SLOTS = Object.freeze([
@@ -3037,6 +3046,7 @@ export function createReaderDock({
           opt.label,
         );
         p.type = 'button';
+        p.title = opt.hint || opt.label;
         p.addEventListener('click', () => {
           commitVibe({ fontChoice: opt.id });
         });

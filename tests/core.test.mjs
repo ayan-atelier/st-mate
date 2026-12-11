@@ -9016,14 +9016,9 @@ test('v0.8.8: 新增「汇文明朝」阅读字体（本地优先 + 双 CDN woff
       .querySelector('.stm-font-pills')
       .querySelectorAll('.stm-dock-chip-btn')
       .map(n => n.textContent);
-    assert.deepEqual(fontPillTexts, [
-      '跟随原美化',
-      '汇文明朝',
-      '书卷宋体',
-      '清爽黑体',
-      '温润楷体',
-      '自定义字体链接',
-    ]);
+    for (const label of ['跟随原美化', '汇文明朝', '书卷宋体', '清爽黑体', '温润楷体', '自定义字体']) {
+      assert.equal(fontPillTexts.includes(label), true, `字体面板应保留「${label}」`);
+    }
 
     // 2. 轻量导入时间格式化与预设重命名/删除联动
     const now2026 = new Date(2026, 10, 22, 18, 0).getTime();
@@ -26854,4 +26849,223 @@ test('v0.9.105: 全屏编辑升级原生 dialog 顶层 + 伴侣顶栏对齐 --to
 
   ws = deleteWorldBookGroup(ws, gid).worldStudio;
   assert.equal(ws.bookGroups.length, 0);
+});
+
+test('v0.9.106: 内置多风格云端字体库扩展与顶部酒馆通知左右滑动秒关手势', async () => {
+  const { FONT_CHOICES, normalizeSettings, createSettingsStore } = await import('../src/core/schema.js');
+  const { BUILTIN_FONT_STYLESHEETS, FONT_STACKS, buildPageOverrideCss, createAtmosphere } =
+    await import('../src/shell/atmosphere.js');
+  const { installToastSwipeDismiss } = await import('../src/shell/host-actions.js');
+  const { createReaderDock } = await import('../src/shell/reader-dock.js');
+
+  // 1) 新增 9 款精选云端按字分片字体：schema 枚举、ZeoSeven 样式表、字体栈与 CSS 生成全部齐备
+  const addedFonts = [
+    ['oldsong', '309', 'KingHwaOldSong', '京华老宋'],
+    ['fangsong', '7', 'Zhuque Fangsong (technical preview)', '朱雀仿宋'],
+    ['zhenkai', '2', 'LXGW ZhenKai GB', '霞鹜臻楷'],
+    ['xihei', '19', 'LXGW Neo XiHei', '霞鹜新晰黑'],
+    ['yuan', '184', 'LXGW 975 Yuan SC 400W', '霞鹜圆体'],
+    ['round', '3', '寒蝉全圆体', '寒蝉全圆'],
+    ['xiaolai', '281', 'Xiaolai', '小赖手写'],
+    ['yozai', '192', 'Yozai', '悠哉手写'],
+    ['marker', '134', 'LXGW Marker Gothic', '霞鹜漫黑'],
+  ];
+
+  for (const [id, zsId, expectedFamily] of addedFonts) {
+    assert.equal(FONT_CHOICES.includes(id), true, `FONT_CHOICES 应包含 ${id}`);
+    assert.equal(
+      BUILTIN_FONT_STYLESHEETS[id],
+      `https://fontsapi.zeoseven.com/${zsId}/main/result.css`,
+      `${id} 应指向校验通过的 ZeoSeven 分片 CSS`,
+    );
+    assert.equal(
+      FONT_STACKS[id].includes(expectedFamily),
+      true,
+      `${id} 字体栈应精确匹配 result.css 声明的 ${expectedFamily}`,
+    );
+    const norm = normalizeSettings({ vibe: { fontChoice: id } });
+    assert.equal(norm.vibe.fontChoice, id);
+    const css = buildPageOverrideCss(norm.vibe, { readerActive: true });
+    assert.equal(css.includes(expectedFamily), true, `正文覆盖样式应输出 ${expectedFamily}`);
+  }
+
+  // 2) 抽屉内展示全部扩展字体按钮，且选中后正确挂载对应分片 <link>
+  const { doc } = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  globalThis.document = doc;
+  try {
+    const sheld = doc.createElement('div');
+    sheld.id = 'sheld';
+    const chat = doc.createElement('div');
+    chat.id = 'chat';
+    sheld.append(chat);
+    doc.body.append(sheld);
+
+    const ctx = {
+      chatId: 'c1',
+      characterId: 0,
+      groupId: null,
+      chat: [{ is_user: false, mes: '开场白' }],
+      characters: [{ name: '阿砚', avatar: 'ayan.png' }],
+      groups: [],
+      extensionSettings: {},
+      saveSettingsDebounced() {},
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    const atmo = createAtmosphere({ getContext: () => ctx, store, isHomeCloaked: () => false });
+    atmo.refresh();
+
+    store.update({ vibe: { fontChoice: 'fangsong' } });
+    atmo.refresh();
+    const fangsongLink = doc.getElementById('stm-builtin-font-fangsong');
+    assert.ok(fangsongLink, '选中朱雀仿宋时应挂载 #stm-builtin-font-fangsong');
+    assert.equal(fangsongLink.href, 'https://fontsapi.zeoseven.com/7/main/result.css');
+
+    const dock = createReaderDock({ getContext: () => ctx, store });
+    dock.open();
+    const dockNode = doc.getElementById('stm-reader-dock');
+    const fontCapBtn = dockNode.querySelector('.stm-wr-capsules').querySelectorAll('.stm-wr-cap')[0];
+    assert.match(fontCapBtn.textContent, /字体·仿宋/);
+    fontCapBtn.click();
+    const labels = dockNode
+      .querySelector('.stm-font-pills')
+      .querySelectorAll('.stm-dock-chip-btn')
+      .map(btn => btn.textContent);
+    for (const [, , , label] of addedFonts) {
+      assert.equal(labels.includes(label), true, `Aa 字体抽屉应包含「${label}」`);
+    }
+    dock.destroy();
+    atmo.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+  }
+
+  // 3) 顶部消息通知左右滑动秒关手势：右滑关闭、左滑关闭、轻拖回弹、点击不干扰、禁用与销毁完全清理
+  const createEventHub = () => {
+    const map = new Map();
+    return {
+      addEventListener(type, fn) {
+        if (!map.has(type)) map.set(type, new Set());
+        map.get(type).add(fn);
+      },
+      removeEventListener(type, fn) {
+        map.get(type)?.delete(fn);
+      },
+      emit(type, evt) {
+        for (const fn of [...(map.get(type) || [])]) {
+          fn(evt);
+        }
+      },
+      listenerCount(type) {
+        return map.get(type)?.size || 0;
+      },
+    };
+  };
+
+  const docHub = createEventHub();
+  const winHub = createEventHub();
+  let onHiddenCalls = 0;
+  const mockWin = {
+    ...winHub,
+    setTimeout: (fn, ms) => globalThis.setTimeout(fn, ms),
+    clearTimeout: id => globalThis.clearTimeout(id),
+    toastr: {
+      options: {
+        onHidden() {
+          onHiddenCalls += 1;
+        },
+      },
+    },
+  };
+
+  const makeToastTree = () => {
+    const container = {
+      id: 'toast-container',
+      children: [],
+      removed: false,
+      remove() {
+        this.removed = true;
+      },
+    };
+    const toast = {
+      id: '',
+      offsetWidth: 280,
+      dataset: {},
+      style: {},
+      isConnected: true,
+      parentElement: container,
+      classes: new Set(['toast', 'toast-info']),
+      classList: {
+        add(c) {
+          toast.classes.add(c);
+        },
+        remove(c) {
+          toast.classes.delete(c);
+        },
+        contains(c) {
+          return toast.classes.has(c);
+        },
+      },
+      closest(sel) {
+        if (sel === '#toast-container .toast') return toast;
+        if (sel === '#toast-container') return container;
+        return null;
+      },
+      remove() {
+        this.isConnected = false;
+        container.children = container.children.filter(c => c !== toast);
+      },
+    };
+    container.children.push(toast);
+    return { container, toast };
+  };
+
+  let swipeEnabled = true;
+  const swipeCtl = installToastSwipeDismiss({
+    doc: docHub,
+    win: mockWin,
+    isEnabled: () => swipeEnabled,
+    dismissDelayMs: 0,
+  });
+
+  // 3a) 右滑超过阈值 -> 立刻穿透点击、划走并移除空容器与触发 onHidden
+  const t1 = makeToastTree();
+  docHub.emit('pointerdown', { button: 0, pointerId: 1, clientX: 100, clientY: 20, target: t1.toast });
+  winHub.emit('pointermove', { pointerId: 1, clientX: 190, clientY: 24 });
+  assert.equal(t1.toast.classList.contains('stm-toast-swiping'), true);
+  assert.match(t1.toast.style.transform, /translate3d\(90px/);
+  winHub.emit('pointerup', { pointerId: 1, clientX: 190, clientY: 24 });
+  assert.equal(t1.toast.style.pointerEvents, 'none', '划走瞬间应放开下方顶栏可点击');
+  assert.equal(t1.toast.isConnected, false, '右滑超阈值应关闭该通知');
+  assert.equal(t1.container.removed, true, '最后一条通知划走后应清理空 #toast-container');
+  assert.equal(onHiddenCalls, 1, '划走后应回调宿主 onHidden');
+
+  // 3b) 左滑同样秒关
+  const t2 = makeToastTree();
+  docHub.emit('pointerdown', { button: 0, pointerId: 2, clientX: 200, clientY: 20, target: t2.toast });
+  winHub.emit('pointermove', { pointerId: 2, clientX: 110, clientY: 22 });
+  winHub.emit('pointerup', { pointerId: 2, clientX: 110, clientY: 22 });
+  assert.equal(t2.toast.isConnected, false, '左滑超阈值应关闭该通知');
+
+  // 3c) 短距离拖动未达阈值 -> 回弹保留
+  const t3 = makeToastTree();
+  docHub.emit('pointerdown', { button: 0, pointerId: 3, clientX: 150, clientY: 20, target: t3.toast });
+  winHub.emit('pointermove', { pointerId: 3, clientX: 168, clientY: 20 });
+  winHub.emit('pointerup', { pointerId: 3, clientX: 168, clientY: 20 });
+  assert.equal(t3.toast.isConnected, true, '轻微拖动应回弹不误关');
+  assert.equal(t3.toast.style.transform, '');
+
+  // 3d) 禁用时（安全模式）不拦截
+  swipeEnabled = false;
+  const t4 = makeToastTree();
+  docHub.emit('pointerdown', { button: 0, pointerId: 4, clientX: 100, clientY: 20, target: t4.toast });
+  winHub.emit('pointermove', { pointerId: 4, clientX: 240, clientY: 20 });
+  winHub.emit('pointerup', { pointerId: 4, clientX: 240, clientY: 20 });
+  assert.equal(t4.toast.isConnected, true, '安全模式或关闭伴侣时不应接管通知滑动');
+
+  // 3e) destroy() 清理全部监听器
+  swipeCtl.destroy();
+  assert.equal(docHub.listenerCount('pointerdown'), 0);
+  assert.equal(docHub.listenerCount('click'), 0);
+  assert.equal(winHub.listenerCount('pointermove'), 0);
 });
