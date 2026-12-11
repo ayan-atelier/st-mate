@@ -6,8 +6,8 @@
  * 3. 动态高优先级覆盖表 (#stm-page-overrides) 驻留于 document.head 末尾，未调项零覆盖，已调项破除主题锁定即刻生效。
  */
 
-import { clarityToBlurPx, createBackdropCache } from '../core/backdrop-cache.js?v=0.9.112';
-import { loadLocalFontFile } from '../core/local-font-store.js?v=0.9.112';
+import { clarityToBlurPx, createBackdropCache } from '../core/backdrop-cache.js?v=1.0.0';
+import { loadLocalFontFile } from '../core/local-font-store.js?v=1.0.0';
 import {
   EM_ITALIC_MODES,
   LOCAL_FONT_SENTINEL,
@@ -16,8 +16,8 @@ import {
   hexLuminance,
   sanitizeHexColor,
   sanitizeSystemFontName,
-} from '../core/schema.js?v=0.9.112';
-import { getCurrentEntityMeta, resolveAssetHref } from './host-actions.js?v=0.9.112';
+} from '../core/schema.js?v=1.0.0';
+import { getCurrentEntityMeta, resolveAssetHref } from './host-actions.js?v=1.0.0';
 
 export const LOW_FREQ_OPTION_IDS = Object.freeze([
   'option_toggle_AN',
@@ -461,8 +461,11 @@ ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text p {
       ? Math.min(4, Math.max(1, Math.round(rawIndentEm * 2) / 2))
       : 2;
     rules.push(`
-${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text p:not(:is(blockquote p, details p, li p, td p, th p)) {
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text p:not(.stm-q-solo):not(:is(blockquote p, details p, li p, td p, th p)) {
   text-indent: ${indentEm}em !important;
+}
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text q {
+  text-indent: 0 !important;
 }
 ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text .stm-br-indent {
   display: inline-block !important;
@@ -886,6 +889,76 @@ export function syncSoftBreakIndentsInRoot(
     }
   }
   return inserted;
+}
+
+/**
+ * 精准判断某个段落 `<p>` 是否为「纯独立对白段」（整段除了 `<q>` 与空白/换行外，没有任何旁白文字节点）。
+ * 解决 CSS `:has(> q:only-child)` 忽略文本节点导致「“小域……”是蒋薇。」等混排句被误判成独立气泡的痛点。
+ */
+export function isStandaloneQuoteParagraph(p) {
+  if (!p) return false;
+  const nodes = p.childNodes ? [...p.childNodes] : p.children ? [...p.children] : [];
+  if (nodes.length === 0) return false;
+  let hasQuote = false;
+  for (const node of nodes) {
+    if (!node) continue;
+    const nodeType = node.nodeType ?? (node.tagName ? 1 : 3);
+    if (nodeType === 3) {
+      const txt = String(node.nodeValue ?? node.textContent ?? '');
+      if (/[^\s\u00A0\u3000]/.test(txt)) return false;
+      continue;
+    }
+    if (nodeType === 1) {
+      const tag = String(node.tagName || '').toUpperCase();
+      if (tag === 'Q') {
+        if (String(node.textContent || '').trim()) hasQuote = true;
+        continue;
+      }
+      if (tag === 'BR' || node.classList?.contains?.('stm-br-indent')) {
+        continue;
+      }
+      return false;
+    }
+  }
+  return hasQuote;
+}
+
+export function stripStandaloneQuoteMarks(rootEl) {
+  if (!rootEl || typeof rootEl.querySelectorAll !== 'function') return;
+  for (const node of [...rootEl.querySelectorAll('p.stm-q-solo')]) {
+    node.classList?.remove?.('stm-q-solo');
+  }
+}
+
+export function syncStandaloneQuoteParagraphsInRoot(rootEl, { active = false } = {}) {
+  if (!rootEl) return 0;
+  if (!active) {
+    stripStandaloneQuoteMarks(rootEl);
+    return 0;
+  }
+  if (typeof rootEl.querySelectorAll !== 'function') return 0;
+  const isSingleMes = Boolean(rootEl.classList?.contains?.('mes'));
+  const mesList = isSingleMes
+    ? [rootEl]
+    : [...rootEl.querySelectorAll('.mes:not(.smallSysMes)')];
+
+  let marked = 0;
+  for (const mesEl of mesList) {
+    if (!mesEl || mesEl.classList?.contains?.('smallSysMes')) continue;
+    const mesText = mesEl.querySelector?.('.mes_text');
+    if (!mesText || typeof mesText.querySelectorAll !== 'function') continue;
+    for (const p of [...mesText.querySelectorAll('p')]) {
+      if (!p || hasSkippedBrIndentAncestor(p, mesText)) continue;
+      const solo = isStandaloneQuoteParagraph(p);
+      if (solo) {
+        if (!p.classList?.contains?.('stm-q-solo')) p.classList?.add?.('stm-q-solo');
+        marked += 1;
+      } else if (p.classList?.contains?.('stm-q-solo')) {
+        p.classList?.remove?.('stm-q-solo');
+      }
+    }
+  }
+  return marked;
 }
 
 export function createAtmosphere({
@@ -1455,10 +1528,11 @@ export function createAtmosphere({
     brIndentTimer = setTimeout(() => {
       brIndentTimer = null;
       const cur = store.get();
-      const activeNow = Boolean(
-        cur?.shellEnabled && cur?.modules?.reader && cur?.vibe?.paragraphIndent === 'indent' && !isHomeCloaked?.(),
+      const inChatReaderNow = Boolean(
+        cur?.shellEnabled && cur?.modules?.reader && !isHomeCloaked?.(),
       );
-      if (!activeNow) {
+      const indentActiveNow = Boolean(inChatReaderNow && cur?.vibe?.paragraphIndent === 'indent');
+      if (!inChatReaderNow) {
         disconnectBrIndentObserver();
         return;
       }
@@ -1467,28 +1541,42 @@ export function createAtmosphere({
       if (brIndentFullScanPending) {
         brIndentFullScanPending = false;
         brIndentPendingMes.clear();
-        syncSoftBreakIndentsInRoot(chatEl, { active: true, doc });
+        syncStandaloneQuoteParagraphsInRoot(chatEl, { active: true });
+        if (indentActiveNow) {
+          syncSoftBreakIndentsInRoot(chatEl, { active: true, doc });
+        }
         return;
       }
       const targets = [...brIndentPendingMes];
       brIndentPendingMes.clear();
       for (const mesEl of targets) {
         if (mesEl?.isConnected) {
-          syncSoftBreakIndentsInRoot(mesEl, { active: true, doc });
+          syncStandaloneQuoteParagraphsInRoot(mesEl, { active: true });
+          if (indentActiveNow) {
+            syncSoftBreakIndentsInRoot(mesEl, { active: true, doc });
+          }
         }
       }
     }, 80);
   }
 
-  function syncBrIndentLifecycle(doc, active) {
+  function syncBrIndentLifecycle(doc, { readerActive = false, indentActive = false } = {}) {
     const chatEl = doc?.getElementById?.('chat');
-    if (!active) {
+    if (!readerActive) {
       disconnectBrIndentObserver();
-      if (chatEl) stripSoftBreakIndents(chatEl);
+      if (chatEl) {
+        stripSoftBreakIndents(chatEl);
+        stripStandaloneQuoteMarks(chatEl);
+      }
       return;
     }
     if (!chatEl) return;
-    syncSoftBreakIndentsInRoot(chatEl, { active: true, doc });
+    syncStandaloneQuoteParagraphsInRoot(chatEl, { active: true });
+    if (indentActive) {
+      syncSoftBreakIndentsInRoot(chatEl, { active: true, doc });
+    } else {
+      stripSoftBreakIndents(chatEl);
+    }
 
     if (typeof globalThis.MutationObserver !== 'function') return;
     if (brIndentObserver && brIndentObservedChat === chatEl) return;
@@ -1585,7 +1673,10 @@ export function createAtmosphere({
       customFontFamilies: activeCustomFontFamilies,
     });
     syncOverrideStyleSheet(doc, overrideCss);
-    syncBrIndentLifecycle(doc, Boolean(inChatReaderActive && vibe.paragraphIndent === 'indent'));
+    syncBrIndentLifecycle(doc, {
+      readerActive: inChatReaderActive,
+      indentActive: Boolean(inChatReaderActive && vibe.paragraphIndent === 'indent'),
+    });
   }
 
   function syncOptionsBtnListener(doc, active) {
@@ -2022,6 +2113,7 @@ export function createAtmosphere({
     syncOptionsBtnListener(globalThis.document, false);
     disconnectBrIndentObserver();
     stripSoftBreakIndents(globalThis.document?.getElementById?.('chat'));
+    stripStandaloneQuoteMarks(globalThis.document?.getElementById?.('chat'));
     customFontAbort?.abort?.();
     customFontAbort = null;
     clearCustomFontNodes(globalThis.document);

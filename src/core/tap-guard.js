@@ -45,6 +45,8 @@ export const INTERACTIVE_ANCESTOR_SELECTOR = [
   '.stm-charlib-backdrop',
   '.stm-charlib-dialog',
   '.stm-archive-dialog',
+  '.stm-theme-studio-dialog',
+  '.stm-theme-preview-bar',
   '.stm-portrait-lightbox',
   '.stm-crop-dialog',
   '.stm-pure-aa-pill',

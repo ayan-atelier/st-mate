@@ -7,9 +7,9 @@
  * 4. 其它：字体切换 · 隐去头像 · 无框书页 · 右滑重Roll开关（直连酒馆底层 power_user.gestures）
  */
 
-import { computeDockContentBounds, hasActiveChatSelection } from '../core/env.js?v=0.9.112';
-import { svgMarkup } from '../core/icons.js?v=0.9.112';
-import { clearLocalFontFile, saveLocalFontFile } from '../core/local-font-store.js?v=0.9.112';
+import { computeDockContentBounds, hasActiveChatSelection } from '../core/env.js?v=1.0.0';
+import { svgMarkup } from '../core/icons.js?v=1.0.0';
+import { clearLocalFontFile, saveLocalFontFile } from '../core/local-font-store.js?v=1.0.0';
 import {
   LOCAL_FONT_SENTINEL,
   SYSTEM_FONT_PREFIX,
@@ -18,8 +18,8 @@ import {
   parseHexColorInput,
   sanitizeAssetUrl,
   sanitizeHexColor,
-} from '../core/schema.js?v=0.9.112';
-import { warmBuiltinFontPreconnect } from './atmosphere.js?v=0.9.112';
+} from '../core/schema.js?v=1.0.0';
+import { warmBuiltinFontPreconnect } from './atmosphere.js?v=1.0.0';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,
@@ -28,8 +28,8 @@ import {
   setSwipeGesturesEnabled,
   toastMessage,
   uploadBackgroundAsset,
-} from './host-actions.js?v=0.9.112';
-import { openImageCropDialog } from './image-cropper.js?v=0.9.112';
+} from './host-actions.js?v=1.0.0';
+import { openImageCropDialog } from './image-cropper.js?v=1.0.0';
 import {
   bindCurrentAppearanceToEntity,
   collectOtherThemesUsingCompanion,
@@ -58,8 +58,8 @@ import {
   toggleThemeCompanionScript,
   toggleThemeInGroup,
   unbindAppearanceForEntity,
-} from '../modules/theme-binding.js?v=0.9.112';
-import { readSmartGroupsThemeGroups } from '../modules/preset-backend.js?v=0.9.112';
+} from '../modules/theme-binding.js?v=1.0.0';
+import { readSmartGroupsThemeGroups } from '../modules/preset-backend.js?v=1.0.0';
 
 const FONT_OPTIONS = Object.freeze([
   { id: 'default', shortLabel: '默认', label: '跟随原美化', hint: '使用当前酒馆美化主题自带字体' },
@@ -372,6 +372,7 @@ export function createReaderDock({
   onPreviewAtmosphere,
   onApplyCustomFont = null,
   onAppearanceChanged = null,
+  onOpenThemeStudio = null,
   onOpenStateChange,
   onToggleAutoScroll = null,
   isAutoScrollActive = null,
@@ -1551,6 +1552,16 @@ export function createReaderDock({
       }
     });
     statusRight.append(syncToggleBtn);
+    if (typeof onOpenThemeStudio === 'function') {
+      const openStudioBtn = el('button', 'stm-theme-mini-btn is-studio', '美化工作台 ›');
+      openStudioBtn.type = 'button';
+      openStudioBtn.title = '打开完整美化管理（装前冲突体检、导入导出改名、让角色写美化）';
+      openStudioBtn.addEventListener('click', () => {
+        close();
+        onOpenThemeStudio();
+      });
+      statusRight.append(openStudioBtn);
+    }
     statusBar.append(statusRight);
     secThemes.append(statusBar);
 

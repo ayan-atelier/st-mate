@@ -7073,6 +7073,7 @@ test('v0.8.0 settings overhaul: SillyTavern 伴侣权威命名 + 双卡顶栏选
     assert.deepEqual(pluginSwitchTitles, [
       '角色卡库',
       '存档管理',
+      '美化管理',
       '界面整理与低频收纳',
       '角色卡展示首页',
       '人设系统',
@@ -27577,4 +27578,660 @@ test('v0.9.112: 预设改名输入框独占整行满宽铺开，确认与取消�
   assert.match(inputBlock, /flex:\s*1 1 100%;/);
   assert.match(inputBlock, /width:\s*100%;/);
   assert.match(btnBlock, /flex:\s*0 0 auto;/);
+});
+
+test('theme-studio: 装前冲突体检器精准识别高风险/注意/安全写法且忽略注释，不误报作用域样式', async () => {
+  const {
+    normalizeColorToRgba,
+    parseThemeJsonFileText,
+    scanThemeConflicts,
+    migrateAppearanceStudioThemeName,
+  } = await import('../src/modules/theme-studio-backend.js');
+
+  // 1. 颜色强制转 rgba 防止酒馆原生 applyThemeColor 崩掉
+  assert.equal(normalizeColorToRgba('#1b1d23'), 'rgba(27, 29, 35, 1)');
+  assert.equal(normalizeColorToRgba('rgb(200, 180, 140)'), 'rgba(200, 180, 140, 1)');
+  assert.equal(normalizeColorToRgba('rgba(20, 22, 28, 0.85)'), 'rgba(20, 22, 28, 0.85)');
+
+  // 2. 误传其他资产类型给出清晰中文提示
+  assert.equal(parseThemeJsonFileText(JSON.stringify({ prompts: [] })).ok, false);
+  assert.equal(parseThemeJsonFileText(JSON.stringify({ spec: 'chara_card_v2', name: 'A' })).ok, false);
+  assert.equal(parseThemeJsonFileText(JSON.stringify({ entries: {} })).ok, false);
+  const okParsed = parseThemeJsonFileText(
+    JSON.stringify({
+      name: '秋夜旧笺',
+      main_text_color: '#eae4dc',
+      blur_tint_color: '#1b1d23',
+      custom_css: '#chat .mes { border-radius: 12px; padding: 14px; border: 1px solid rgba(255,255,255,0.08); }',
+    }),
+  );
+  assert.equal(okParsed.ok, true);
+  assert.equal(okParsed.theme.main_text_color, 'rgba(234, 228, 220, 1)');
+
+  // 3. 安全主题 + 注释掉的危险代码：0 误报 -> safe
+  const safeRes = scanThemeConflicts(
+    {
+      name: '清爽暗纸',
+      main_text_color: 'rgba(232, 228, 222, 1)',
+      chat_tint_color: 'rgba(20, 21, 26, 0.88)',
+      blur_strength: 4,
+      custom_css: `
+        /* #top-bar { display: none !important; } button { border: none !important; } */
+        #chat .mes { border-radius: 12px; margin-bottom: 10px; padding: 14px; }
+        #chat button { background: transparent !important; }
+      `,
+    },
+    { topbarMode: 'rp', isTauri: true, isMobile: true, bookshelfEnabled: true },
+  );
+  assert.equal(safeRes.level, 'safe');
+  assert.equal(safeRes.dangerCount, 0);
+  assert.equal(safeRes.warnCount, 0);
+
+  // 4. 危险冲突组合：隐藏顶栏 + 全局裸标签 !important + 超高 z-index + :has(.openIcon) + TT 直接子代 + 锁字色 + 侧栏 + 重毛玻璃 + @import
+  const badCss = `
+    @import url("https://example.com/font.css");
+    #top-bar { display: none !important; }
+    #top-settings-holder { flex-direction: column; }
+    body:has(.openIcon) #sheld { display: none; }
+    button, input { border: none !important; }
+    #chat > .mes { z-index: 999999; backdrop-filter: blur(18px); }
+    .mes_text { color: #111 !important; backdrop-filter: blur(12px); }
+    .card-a { backdrop-filter: blur(10px); }
+    .card-b { backdrop-filter: blur(10px); }
+  `;
+  const conflictRes = scanThemeConflicts(
+    { name: '重冲突测试', custom_css: badCss, blur_strength: 16 },
+    { topbarMode: 'rp', isTauri: true, isMobile: true, bookshelfEnabled: true },
+  );
+  assert.equal(conflictRes.level, 'conflict');
+  const ids = new Set(conflictRes.findings.map(f => f.id));
+  assert.ok(ids.has('topbar_hidden'));
+  assert.ok(ids.has('sidebar_layout'));
+  assert.ok(ids.has('has_open_icon_hide'));
+  assert.ok(ids.has('bare_global_important'));
+  assert.ok(ids.has('ultra_high_zindex'));
+  assert.ok(ids.has('tt_direct_mes_child'));
+  assert.ok(ids.has('locks_typography'));
+  assert.ok(ids.has('heavy_gpu_effects'));
+  assert.ok(ids.has('external_imports'));
+
+  // 同一个侧栏主题在原版顶栏下自动降级为 info（不误报警）
+  const nativeSidebarRes = scanThemeConflicts(
+    {
+      name: '侧栏风',
+      custom_css: '#top-settings-holder { flex-direction: column; width: 220px; } #chat .mes { padding: 12px; margin: 8px; }',
+    },
+    { topbarMode: 'native', isTauri: false, isMobile: false },
+  );
+  const sideItem = nativeSidebarRes.findings.find(f => f.id === 'sidebar_layout');
+  assert.equal(sideItem?.level, 'info');
+
+  // 5. 主题改名与删除自动迁移分组/收藏/联动/角色绑定
+  const studioInit = {
+    defaultTheme: '旧夜色',
+    themeGroups: [{ id: 'g1', name: '深色', themes: ['旧夜色', '观月札记'] }],
+    favoriteThemes: ['旧夜色'],
+    themeCompanions: { 旧夜色: { scripts: ['s1'], regexIds: ['r1'], background: 'bg.jpg' } },
+    charBindings: { 'char:a.png': { theme: '旧夜色', vibe: null } },
+  };
+  const renamed = migrateAppearanceStudioThemeName(studioInit, '旧夜色', '新夜色');
+  assert.equal(renamed.defaultTheme, '新夜色');
+  assert.deepEqual(renamed.themeGroups[0].themes, ['新夜色', '观月札记']);
+  assert.deepEqual(renamed.favoriteThemes, ['新夜色']);
+  assert.deepEqual(renamed.themeCompanions['新夜色'].scripts, ['s1']);
+  assert.equal(renamed.charBindings['char:a.png'].theme, '新夜色');
+
+  const deleted = migrateAppearanceStudioThemeName(renamed, '新夜色', '');
+  assert.equal(deleted.defaultTheme, '');
+  assert.deepEqual(deleted.themeGroups[0].themes, ['观月札记']);
+  assert.deepEqual(deleted.favoriteThemes, []);
+  assert.equal(deleted.themeCompanions['新夜色'], undefined);
+  assert.equal(deleted.charBindings['char:a.png'], undefined);
+});
+
+test('theme-studio: 角色写美化解析器剥离 <think>、自动转 rgba、净化 #chat>.mes/超高层级，且实时预览可无损还原', async () => {
+  const {
+    buildCharacterThemeWriterSystemPrompt,
+    parseCharacterThemeWriterResponse,
+    captureLiveThemeSnapshot,
+    applyTemporaryThemePreview,
+    restoreLiveThemeSnapshot,
+  } = await import('../src/modules/theme-studio-backend.js');
+
+  const sysPrompt = buildCharacterThemeWriterSystemPrompt({
+    character: {
+      name: '裴度',
+      description: '冷峻克制、偏爱黑金与雨夜氛围的指挥官。',
+      personality: '寡言、敏锐',
+      firstMes: '雨下大了，进来再说。',
+    },
+    userName: '清砚',
+    avatarPalette: ['rgb(32, 36, 48)', 'rgb(198, 166, 118)'],
+  });
+  assert.ok(sysPrompt.includes('裴度'));
+  assert.ok(sysPrompt.includes('#chat > .mes'));
+  assert.ok(sysPrompt.includes('rgb(198, 166, 118)'));
+
+  const aiRaw = `<think>先构思暗夜黑金风</think>
+\`\`\`json
+{
+  "reply": "照你怕刺眼的毛病，把底色压沉了些，对白留了点暖金，先看看合不合眼。",
+  "theme": {
+    "name": "裴度·雨夜墨金",
+    "main_text_color": "#ebe5dc",
+    "quote_text_color": "#e3c18c",
+    "chat_tint_color": "rgba(18, 20, 26, 0.9)",
+    "blur_strength": 4,
+    "custom_css": "@import url('https://bad.example/a.css');\\n#chat > .mes { border-radius: 12px; z-index: 99999; padding: 14px; }"
+  }
+}
+\`\`\``;
+  const parsed = parseCharacterThemeWriterResponse(aiRaw, {
+    fallbackName: '裴度·定制',
+    runtimeEnv: { topbarMode: 'rp', isTauri: true },
+  });
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.hasTheme, true);
+  assert.match(parsed.reply, /暖金/);
+  assert.equal(parsed.theme.name, '裴度·雨夜墨金');
+  assert.equal(parsed.theme.main_text_color, 'rgba(235, 229, 220, 1)');
+  assert.equal(parsed.theme.quote_text_color, 'rgba(227, 193, 140, 1)');
+  assert.equal(parsed.theme.custom_css.includes('#chat > .mes'), false, '应自动转为 #chat .mes');
+  assert.equal(parsed.theme.custom_css.includes('@import'), false, '应自动剥离 @import');
+  assert.equal(parsed.theme.custom_css.includes('99999'), false, '应自动压低超高 z-index');
+  assert.equal(parsed.scan.level, 'safe', '自动净化后体检应为很稳');
+  assert.ok(parsed.autoFixes.length >= 3);
+
+  // 纯文本问答无 JSON 时安全降级
+  const proseOnly = parseCharacterThemeWriterResponse('你想要偏冷一点还是偏暖一点的夜色？');
+  assert.equal(proseOnly.ok, true);
+  assert.equal(proseOnly.hasTheme, false);
+  assert.match(proseOnly.reply, /偏冷/);
+
+  // 实时预览 + 无损一键还原
+  const { doc } = createMiniDomHarness();
+  const customStyle = doc.createElement('style');
+  customStyle.id = 'custom-style';
+  customStyle.textContent = '/* 原主题样式 */';
+  doc.head.append(customStyle);
+  doc.documentElement.style.setProperty('--SmartThemeBodyColor', 'rgba(240, 240, 240, 1)');
+
+  const ctx = { powerUserSettings: { theme: '原主题' } };
+  const snap = captureLiveThemeSnapshot({ getContext: () => ctx, doc });
+  applyTemporaryThemePreview(parsed.theme, { doc });
+  assert.equal(
+    doc.documentElement.style.getPropertyValue('--SmartThemeBodyColor'),
+    'rgba(235, 229, 220, 1)',
+  );
+  assert.ok(customStyle.textContent.includes('#chat .mes'));
+
+  restoreLiveThemeSnapshot(snap, { getContext: () => ctx, doc });
+  assert.equal(
+    doc.documentElement.style.getPropertyValue('--SmartThemeBodyColor'),
+    'rgba(240, 240, 240, 1)',
+  );
+  assert.equal(customStyle.textContent, '/* 原主题样式 */');
+});
+
+test('theme-studio UI: 配套组件通栏「美化管理」卡片直达工作台，支持首页打开、列表体检与角色写美化切页', async () => {
+  const { createSettingsStore } = await import('../src/core/schema.js');
+  const { createSettingsDialog } = await import('../src/shell/settings-dialog.js');
+  const { createThemeStudioModal } = await import('../src/modules/theme-studio-modal.js');
+
+  const { doc } = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  globalThis.document = doc;
+  try {
+    const themeSel = doc.createElement('select');
+    themeSel.id = 'themes';
+    for (const tName of ['观月札记 · 跟随系统 (WWW)', '夜雨暗纸']) {
+      const opt = doc.createElement('option');
+      opt.value = tName;
+      opt.textContent = tName;
+      themeSel.append(opt);
+    }
+    themeSel.value = '观月札记 · 跟随系统 (WWW)';
+    doc.body.append(themeSel);
+
+    const ctx = {
+      characterId: undefined,
+      groupId: null,
+      characters: [{ name: '裴度', avatar: 'peidu.png', description: '指挥官' }],
+      groups: [],
+      powerUserSettings: {
+        theme: '观月札记 · 跟随系统 (WWW)',
+        main_text_color: 'rgba(230, 226, 220, 1)',
+        chat_tint_color: 'rgba(20, 22, 26, 0.9)',
+        custom_css: '#chat .mes { border-radius: 10px; padding: 12px; }',
+      },
+      extensionSettings: {},
+      saveSettingsDebounced() {},
+      getRequestHeaders: () => ({}),
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+
+    const studioModal = createThemeStudioModal({
+      getContext: () => ctx,
+      store,
+      fetchImpl: async () => ({
+        ok: true,
+        json: async () => ({
+          themes: [
+            {
+              name: '观月札记 · 跟随系统 (WWW)',
+              main_text_color: 'rgba(230, 226, 220, 1)',
+              chat_tint_color: 'rgba(20, 22, 26, 0.9)',
+              custom_css: '#chat .mes { border-radius: 10px; padding: 12px; }',
+            },
+            {
+              name: '夜雨暗纸',
+              main_text_color: 'rgba(220, 220, 225, 1)',
+              chat_tint_color: 'rgba(15, 16, 20, 0.92)',
+              custom_css: '#top-bar { display: none !important; }',
+            },
+          ],
+        }),
+      }),
+    });
+
+    const settingsDlg = createSettingsDialog({
+      getContext: () => ctx,
+      store,
+      moduleBridge: { getStatuses: () => ({}), setModuleEnabled: () => {}, setShellEnabled: () => {} },
+      onToggleShell: () => {},
+      onOpenPersonaStudio: () => {},
+      onOpenThemeStudio: () => studioModal.open(),
+    });
+
+    settingsDlg.open('components');
+    const dlgNode = doc.getElementById('stm-settings-dialog');
+    const banner = dlgNode.querySelector('.stm-comp-theme-banner');
+    assert.ok(banner, '配套组件页签中角色卡库/存档管理下方应展示通栏「美化管理」入口卡');
+    assert.ok(
+      banner.querySelector('.stm-comp-theme-cur')?.textContent.includes('观月札记'),
+      '美化管理横卡应展示当前生效主题名',
+    );
+
+    // 点击进入按钮 -> 关闭设置并打开美化管理工作台
+    banner.querySelector('.stm-comp-theme-enter-btn').click();
+    assert.equal(settingsDlg.isOpen(), false);
+    assert.equal(studioModal.isOpen(), true);
+
+    await new Promise(r => setTimeout(r, 20));
+    const tsDlg = doc.getElementById('stm-theme-studio-dialog');
+    assert.ok(tsDlg, '应挂载独立 #stm-theme-studio-dialog');
+    const cards = tsDlg.findAll(n => n.classList.contains('stm-ts-card'));
+    assert.equal(cards.length, 2, '主题库应列出全部 2 套主题');
+
+    // 点击第二套主题的「冲突体检」按钮 -> 展开高风险体检报告
+    const badCard = cards.find(c => c.dataset.themeName === '夜雨暗纸');
+    assert.ok(badCard);
+    const scanBtn = badCard.findAll(n => n.classList.contains('stm-ts-icon-act'))[0];
+    scanBtn.click();
+    const report = tsDlg.querySelector('.stm-ts-scan-report');
+    assert.ok(report && report.classList.contains('is-conflict'), '点击体检按钮应展开高风险冲突报告');
+
+    // 切到「角色写美化」页签，即使在书架首页也能选到角色卡「裴度」
+    const writerTabBtn = tsDlg
+      .findAll(n => n.classList.contains('stm-ts-tab-btn'))
+      .find(b => b.dataset.tsTab === 'writer');
+    writerTabBtn.click();
+    const charOpts = tsDlg
+      .querySelector('.stm-ts-char-select')
+      .findAll(n => n.tagName === 'OPTION')
+      .map(o => o.textContent);
+    assert.ok(charOpts.some(t => t.includes('裴度')), '书架首页下也应能从角色库挑选角色写美化');
+
+    // 验证基调切换 + 7 套风格流派选择条存在且默认选中「随角色」
+    const toneBtns = tsDlg.findAll(n => n.classList.contains('stm-ts-tone-pill'));
+    assert.equal(toneBtns.length, 3, '应提供 随角色/浅色/深色 三档基调');
+    const layoutBtns = tsDlg.findAll(n => n.classList.contains('stm-ts-layout-pill'));
+    assert.equal(layoutBtns.length, 7, '角色写美化应提供 7 套风格流派');
+    assert.equal(layoutBtns[0].dataset.layoutId, 'auto');
+    assert.ok(layoutBtns[0].classList.contains('is-active'), '默认选中「随角色」自由发挥');
+
+    studioModal.destroy();
+    settingsDlg.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test('theme-studio: 5 套版式骨架自动居中电脑版心、对话气泡流含独立对白气泡且支持 0ms 切换与卡片一键解绑角色', async () => {
+  const { createSettingsStore } = await import('../src/core/schema.js');
+  const {
+    THEME_LAYOUT_TEMPLATES,
+    applyLayoutTemplateToTheme,
+    listBoundEntitiesForTheme,
+    scanThemeConflicts,
+    unbindThemeFromEntityKey,
+  } = await import('../src/modules/theme-studio-backend.js');
+
+  const sampleDraft = {
+    name: '池尚早·暗场余烬',
+    main_text_color: 'rgba(229, 224, 214, 1)',
+    quote_text_color: 'rgba(236, 198, 142, 1)',
+    underline_text_color: 'rgba(204, 114, 102, 1)',
+    chat_tint_color: 'rgba(20, 23, 21, 0.88)',
+    bot_mes_blur_tint_color: 'rgba(30, 34, 31, 0.78)',
+    user_mes_blur_tint_color: 'rgba(39, 35, 30, 0.74)',
+    border_color: 'rgba(150, 129, 93, 0.18)',
+    shadow_color: 'rgba(8, 10, 9, 0.42)',
+    custom_css: '#chat .ch_name { letter-spacing: 0.06em; }',
+  };
+
+  for (const tpl of THEME_LAYOUT_TEMPLATES) {
+    const built = applyLayoutTemplateToTheme(sampleDraft, tpl.id);
+    assert.equal(built.chat_width, 100, '保留 100vw 壁纸与书架全宽');
+    assert.ok(
+      built.custom_css.includes('#chat:not(.jd-bookshelf-home) .mes'),
+      `版式 ${tpl.id} 必须注入电脑端居中且豁免书架的阅读版心`,
+    );
+    assert.ok(
+      built.custom_css.includes('body:not(.stm-home-cloak) #form_sheld'),
+      `版式 ${tpl.id} 必须居中对齐输入栏`,
+    );
+    assert.ok(
+      built.custom_css.includes('#chat .ch_name { letter-spacing: 0.06em; }'),
+      `版式 ${tpl.id} 切换时必须无损保留 AI 补充装饰 CSS`,
+    );
+    const scan = scanThemeConflicts(built, { topbarMode: 'rp', isTauri: true, isMobile: true });
+    assert.equal(scan.level, 'safe', `内置版式 ${tpl.id} 体检必须保持 safe 零冲突`);
+  }
+
+  // 对话气泡流必须包含纯独立对白气泡选择器 p.stm-q-solo > q 且强制 text-indent: 0，连续切风格不叠加重复骨架
+  const bubbleBuilt = applyLayoutTemplateToTheme(sampleDraft, 'dialogue_bubbles');
+  assert.ok(bubbleBuilt.custom_css.includes('p.stm-q-solo > q'));
+  assert.ok(bubbleBuilt.custom_css.includes('text-indent: 0;'));
+  const switchedToGrid = applyLayoutTemplateToTheme(bubbleBuilt, 'journal_grid');
+  assert.equal(
+    (switchedToGrid.custom_css.match(/STM_LAYOUT_SKELETON_START/g) || []).length,
+    1,
+    '切换风格时应替换旧骨架而不重复叠加',
+  );
+  assert.equal(switchedToGrid.custom_css.includes('STM_LAYOUT_SKELETON_START:journal_grid'), true);
+  assert.ok(switchedToGrid.custom_css.includes('background-size: 24px 24px'), '奶油手账应带纯 CSS 方格纸纹');
+
+  // 浅色系草稿缺失部分颜色字段时应回退到浅色默认色板，绝不混进暗黑气泡
+  const { parseCharacterThemeWriterResponse } = await import('../src/modules/theme-studio-backend.js');
+  const lightRes = parseCharacterThemeWriterResponse(
+    JSON.stringify({
+      reply: '给你调了一套暖暖的浅纸手账风。',
+      theme: {
+        name: '暖纸手账',
+        chat_tint_color: 'rgba(252, 248, 240, 0.96)',
+        main_text_color: 'rgba(48, 42, 36, 1)',
+        custom_css: '#chat .ch_name { font-weight: 600; }',
+      },
+    }),
+    { layoutId: 'journal_grid', tonePref: 'light' },
+  );
+  assert.equal(lightRes.hasTheme, true);
+  assert.equal(lightRes.scan.stats.tone, 'light');
+  assert.ok(
+    lightRes.theme.user_mes_blur_tint_color.startsWith('rgba(238'),
+    '浅色主题缺省气泡底色应走浅色回退，不能混入黑色',
+  );
+
+  // 验证 isStandaloneQuoteParagraph 精准区分纯对白段与旁白混排段，且首行缩进绝不漏进 <q> 气泡内
+  const { isStandaloneQuoteParagraph, buildPageOverrideCss } = await import('../src/shell/atmosphere.js');
+  assert.equal(
+    isStandaloneQuoteParagraph({
+      childNodes: [{ nodeType: 1, tagName: 'Q', textContent: '“砚砚。”' }],
+    }),
+    true,
+    '纯对白段落应识别为独立气泡',
+  );
+  assert.equal(
+    isStandaloneQuoteParagraph({
+      childNodes: [
+        { nodeType: 1, tagName: 'Q', textContent: '“小域……”' },
+        { nodeType: 3, nodeValue: '是蒋薇。' },
+      ],
+    }),
+    false,
+    '含旁白文字节点的混排段落绝不误判为独立大块气泡',
+  );
+  const indentCss = buildPageOverrideCss(
+    { paragraphIndent: 'indent', paragraphIndentEm: 2 },
+    { readerActive: true },
+  );
+  assert.ok(indentCss.includes('p:not(.stm-q-solo)'), '纯独立气泡段应豁免首行缩进');
+  assert.ok(indentCss.includes('.mes_text q {\n  text-indent: 0 !important;'), '首行缩进绝不继承进气泡内部');
+
+  // 主题卡片上直接展示全部已绑角色并支持一键解绑（含非当前对话的卡）
+  const ctx = {
+    characterId: undefined,
+    groupId: null,
+    characters: [
+      { name: '裴度', avatar: '裴度.png' },
+      { name: '池尚早', avatar: '池尚早.png' },
+    ],
+    groups: [],
+    extensionSettings: {},
+    saveSettingsDebounced() {},
+  };
+  const store = createSettingsStore({ getContext: () => ctx });
+  store.update(
+    {
+      appearanceStudio: {
+        charBindings: {
+          'char:裴度.png': { theme: '池尚早·暗场余烬', vibe: null },
+        },
+      },
+    },
+    { silent: true },
+  );
+
+  const boundList = listBoundEntitiesForTheme(store.get().appearanceStudio, '池尚早·暗场余烬', ctx);
+  assert.equal(boundList.length, 1);
+  assert.equal(boundList[0].label, '裴度');
+
+  const unbindRes = unbindThemeFromEntityKey('char:裴度.png', { getContext: () => ctx, store });
+  assert.equal(unbindRes.ok, true);
+  assert.equal(listBoundEntitiesForTheme(store.get().appearanceStudio, '池尚早·暗场余烬', ctx).length, 0);
+});
+
+test('v1.0.0 theme-studio E2E: 原子改名/安全删除/末套防删 + :where/:is 现代选择器不误报 + 角色写美化收起看实景浮条与关窗自动还原', async () => {
+  const { createSettingsStore } = await import('../src/core/schema.js');
+  const {
+    renameThemeInHost,
+    deleteThemeFromHost,
+    scanThemeConflicts,
+  } = await import('../src/modules/theme-studio-backend.js');
+  const { createThemeStudioModal } = await import('../src/modules/theme-studio-modal.js');
+
+  // 1. 现代 CSS 选择器（:where/:is 括号内逗号、zoomed_avatar、input[type=range]、卡内小组件）不误报，观月札记判 safe
+  const modernCss = `
+    .zoomed_avatar[id] { z-index: 99999; }
+    :where(.drawer-content,.popup) :is(.checkbox_label,label:has(>input[type=checkbox])) { color: inherit !important; }
+    input[type=range] { accent-color: #888 !important; }
+    #chat .mes_text :is(.custom-status-card) { font-size: 13px !important; }
+    #chat > .mes[mesid="0"] { padding-top: 20px; }
+  `;
+  const moonScan = scanThemeConflicts(
+    { name: '观月札记 · 跟随系统 (WWW)', custom_css: modernCss },
+    { topbarMode: 'rp', isTauri: true, isMobile: true },
+  );
+  assert.equal(moonScan.level, 'safe', '官方适配《观月札记》及现代 :where/:is 选择器不得误报 conflict');
+
+  // 2. 原子改名与删除 + 末套防删
+  const { doc } = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  globalThis.document = doc;
+  try {
+    const themeSel = doc.createElement('select');
+    themeSel.id = 'themes';
+    for (const n of ['旧主题', '备选主题']) {
+      const opt = doc.createElement('option');
+      opt.value = n;
+      opt.textContent = n;
+      themeSel.append(opt);
+    }
+    themeSel.value = '旧主题';
+    doc.body.append(themeSel);
+
+    const customStyle = doc.createElement('style');
+    customStyle.id = 'custom-style';
+    customStyle.textContent = '/* 原版样式 */';
+    doc.head.append(customStyle);
+    doc.documentElement.style.setProperty('--SmartThemeBodyColor', 'rgba(230, 230, 230, 1)');
+
+    const apiCalls = [];
+    const mockFetch = async (url, init = {}) => {
+      const u = String(url);
+      apiCalls.push({ url: u, body: init.body ? JSON.parse(init.body) : null });
+      if (u.includes('api/settings/get')) {
+        return {
+          ok: true,
+          json: async () => ({
+            themes: [
+              { name: '旧主题', main_text_color: 'rgba(230, 230, 230, 1)', custom_css: '#chat .mes { padding: 10px; }' },
+              { name: '备选主题', main_text_color: 'rgba(220, 220, 220, 1)', custom_css: '#chat .mes { padding: 8px; }' },
+            ],
+          }),
+        };
+      }
+      if (u.includes('chat-completions/generate')) {
+        return {
+          ok: true,
+          headers: { get: () => 'application/json' },
+          json: async () => ({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    reply: '按你要的暖纸手账调好了一套，先看看。',
+                    theme: {
+                      name: '暖纸试看',
+                      main_text_color: 'rgba(46, 42, 38, 1)',
+                      chat_tint_color: 'rgba(250, 247, 241, 0.94)',
+                      custom_css: '#chat .ch_name { font-weight: 700; }',
+                    },
+                  }),
+                },
+              },
+            ],
+          }),
+        };
+      }
+      return { ok: true, json: async () => ({}) };
+    };
+
+    const ctx = {
+      characterId: 0,
+      groupId: null,
+      characters: [{ name: '裴度', avatar: 'peidu.png', description: '指挥官' }],
+      groups: [],
+      powerUserSettings: { theme: '旧主题', custom_css: '/* 原版样式 */' },
+      chatCompletionSettings: { chat_completion_source: 'openai', openai_model: 'gpt-4o-mini' },
+      extensionSettings: {},
+      saveSettingsDebounced() {},
+      getRequestHeaders: () => ({}),
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.update(
+      {
+        appearanceStudio: {
+          defaultTheme: '旧主题',
+          themeGroups: [{ id: 'g1', name: '常用', themes: ['旧主题'] }],
+          favoriteThemes: ['旧主题'],
+          charBindings: { 'char:peidu.png': { theme: '旧主题', vibe: null } },
+        },
+      },
+      { silent: true },
+    );
+
+    const renRes = await renameThemeInHost('旧主题', '新主题名', {
+      themeObj: { name: '旧主题', main_text_color: 'rgba(230,230,230,1)', custom_css: '/* 原版样式 */' },
+      existingNames: ['旧主题', '备选主题'],
+      getContext: () => ctx,
+      store,
+      fetchImpl: mockFetch,
+      doc,
+    });
+    assert.equal(renRes.ok, true);
+    assert.equal(renRes.name, '新主题名');
+    assert.equal(store.get().appearanceStudio.charBindings['char:peidu.png'].theme, '新主题名');
+    assert.ok(apiCalls.some(c => c.url.includes('api/themes/save') && c.body?.name === '新主题名'));
+    assert.ok(apiCalls.some(c => c.url.includes('api/themes/delete') && c.body?.name === '旧主题'));
+
+    const delRes = await deleteThemeFromHost('新主题名', {
+      fallbackThemes: ['新主题名', '备选主题'],
+      getContext: () => ctx,
+      store,
+      fetchImpl: mockFetch,
+      doc,
+    });
+    assert.equal(delRes.ok, true);
+    assert.equal(delRes.switchedTo, '备选主题');
+
+    const lastDelRes = await deleteThemeFromHost('备选主题', {
+      fallbackThemes: ['备选主题'],
+      getContext: () => ctx,
+      store,
+      fetchImpl: mockFetch,
+      doc,
+    });
+    assert.equal(lastDelRes.ok, false, '应禁止删除最后一套主题');
+
+    // 3. 角色写美化：发请求 -> 实时预览 -> 收起看实景浮条 -> 返回继续调 -> 关窗自动无损还原
+    const modal = createThemeStudioModal({
+      getContext: () => ctx,
+      store,
+      fetchImpl: mockFetch,
+    });
+    modal.open({ tab: 'writer' });
+    const dlg = doc.getElementById('stm-theme-studio-dialog');
+    const quickChip = dlg.findAll(n => n.classList.contains('stm-ts-quick-chip'))[1];
+    quickChip.click();
+    await new Promise(r => setTimeout(r, 40));
+
+    const draftCard = dlg.querySelector('.stm-ts-draft-card');
+    assert.ok(draftCard, '收到模型回复后应渲染美化草稿卡片');
+
+    // 点「实时预览」 -> 页面变更为浅色草稿
+    const previewBtn = draftCard
+      .findAll(n => n.tagName === 'BUTTON')
+      .find(b => b.textContent === '实时预览');
+    assert.ok(previewBtn);
+    previewBtn.click();
+    assert.equal(
+      doc.documentElement.style.getPropertyValue('--SmartThemeBodyColor'),
+      'rgba(46, 42, 38, 1)',
+      '实时预览应立即生效于页面根变量',
+    );
+
+    // 再点「收起看实景」 -> 浮窗隐藏，挂载底部 #stm-theme-preview-bar
+    const peekBtn = dlg
+      .querySelector('.stm-ts-draft-card')
+      .findAll(n => n.tagName === 'BUTTON')
+      .find(b => b.textContent === '收起看实景');
+    assert.ok(peekBtn);
+    peekBtn.click();
+    const peekBar = doc.getElementById('stm-theme-preview-bar');
+    assert.ok(peekBar, '收起看实景后应展示底部预览浮条');
+    assert.equal(modal.isOpen(), true, '实景预览期间 isOpen() 保持为 true 供侧滑返回接管');
+
+    // 点「返回继续调」 -> 浮条销毁，浮窗重开且草稿仍在
+    const backBtn = peekBar
+      .findAll(n => n.tagName === 'BUTTON')
+      .find(b => b.textContent === '返回继续调');
+    backBtn.click();
+    assert.equal(doc.getElementById('stm-theme-preview-bar'), null);
+    assert.ok(dlg.querySelector('.stm-ts-draft-card'));
+
+    // 未保存直接关闭弹窗 -> 100% 自动无损还原原主题色与原 CSS
+    modal.close();
+    assert.equal(
+      doc.documentElement.style.getPropertyValue('--SmartThemeBodyColor'),
+      'rgba(230, 230, 230, 1)',
+      '未保存关窗后必须无损还原预览前的原主题颜色',
+    );
+    assert.equal(customStyle.textContent, '/* 原版样式 */');
+
+    modal.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+  }
 });

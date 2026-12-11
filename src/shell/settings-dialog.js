@@ -16,7 +16,7 @@ import {
   isMoonNoteThemeName,
   listSavedMoonNoteThemes,
   removeSavedMoonNoteThemes,
-} from '../core/companion-kit.js?v=0.9.112';
+} from '../core/companion-kit.js?v=1.0.0';
 import {
   BUILTIN_MINI_GAMES,
   CUSTOM_GAME_AI_PROMPT,
@@ -25,29 +25,29 @@ import {
   loadCustomGameHtml,
   saveCustomGameHtml,
   syncLocalCustomGamesToServer,
-} from '../core/custom-games-store.js?v=0.9.112';
-import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=0.9.112';
-import { saveExportBlob } from '../core/file-saver.js?v=0.9.112';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=0.9.112';
+} from '../core/custom-games-store.js?v=1.0.0';
+import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=1.0.0';
+import { saveExportBlob } from '../core/file-saver.js?v=1.0.0';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=1.0.0';
 import {
   DEFAULT_RP_TOPBAR_RIGHT_ICONS,
   NATIVE_TOPBAR_DRAWER_ITEMS,
   RP_TOPBAR_ICON_ITEMS,
   parseHexColorInput,
-} from '../core/schema.js?v=0.9.112';
+} from '../core/schema.js?v=1.0.0';
 import {
   batchCheckExtensionUpdates,
   batchDeleteExtensions,
   batchSetExtensionsEnabled,
   batchUpdateExtensions,
   discoverThirdPartyExtensions,
-} from '../core/extension-batch-manager.js?v=0.9.112';
-import { copyTextSafely, openDiagnosticCopyFallback } from '../core/suite-guard.js?v=0.9.112';
-import { createVersionManager } from '../core/version-manager.js?v=0.9.112';
-import { discoverOptionsMenuEntries } from './atmosphere.js?v=0.9.112';
-import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=0.9.112';
-import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=0.9.112';
-import { discoverExternalTopbarDrawers } from './topbar.js?v=0.9.112';
+} from '../core/extension-batch-manager.js?v=1.0.0';
+import { copyTextSafely, openDiagnosticCopyFallback } from '../core/suite-guard.js?v=1.0.0';
+import { createVersionManager } from '../core/version-manager.js?v=1.0.0';
+import { discoverOptionsMenuEntries } from './atmosphere.js?v=1.0.0';
+import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=1.0.0';
+import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=1.0.0';
+import { discoverExternalTopbarDrawers } from './topbar.js?v=1.0.0';
 
 const TABS = Object.freeze([
   { id: 'experience', icon: 'spark', label: '体验优化' },
@@ -212,6 +212,7 @@ export function createSettingsDialog({
   onOpenReaderDock = null,
   onOpenCharLibrary = null,
   onOpenChatArchive = null,
+  onOpenThemeStudio = null,
   onOpenGamesFloat = null,
   onCloseGamesFloat = null,
   onOpenMusicFloat = null,
@@ -1360,6 +1361,15 @@ export function createSettingsDialog({
       return;
     }
     toastMessage('存档管理浮窗仅在伴侣开启状态下可用', 'info');
+  }
+
+  function handleOpenThemeStudioFromSettings() {
+    if (typeof onOpenThemeStudio === 'function') {
+      close();
+      onOpenThemeStudio();
+      return;
+    }
+    toastMessage('美化管理工作台仅在伴侣开启状态下可用', 'info');
   }
 
   function handleOpenMusicFromSettings() {
@@ -2662,6 +2672,45 @@ export function createSettingsDialog({
       }),
     );
     container.append(heroGrid);
+
+    // 紧接角色卡库与存档管理下方的通栏直达卡：美化管理
+    const activeThemeLabel = getActiveHostThemeName(getContext) || '';
+    const canOpenThemeStudio = Boolean(current.shellEnabled);
+    const themeBanner = el(
+      'div',
+      `stm-comp-theme-banner${canOpenThemeStudio ? ' is-on' : ' is-off'}`,
+    );
+    const themeLeft = el('div', 'stm-comp-theme-left');
+    const themeHead = el('div', 'stm-comp-theme-head');
+    themeHead.append(
+      createIconNode(doc, 'palette', 'stm-comp-hero-icon'),
+      el('strong', 'stm-switch-title stm-comp-hero-title', '美化管理'),
+    );
+    if (activeThemeLabel) {
+      themeHead.append(el('span', 'stm-comp-theme-cur', `当前：${activeThemeLabel}`));
+    }
+    themeLeft.append(
+      themeHead,
+      el('div', 'stm-comp-theme-sub', '装前冲突体检、分组整理、脚本联动与角色写美化'),
+    );
+    const themeEnterBtn = el(
+      'button',
+      'stm-row-inline-btn stm-comp-theme-enter-btn',
+      canOpenThemeStudio ? '进入 ›' : '已关闭',
+    );
+    themeEnterBtn.type = 'button';
+    themeEnterBtn.disabled = !canOpenThemeStudio;
+    themeEnterBtn.addEventListener('click', evt => {
+      evt.stopPropagation();
+      if (canOpenThemeStudio) handleOpenThemeStudioFromSettings();
+    });
+    themeBanner.addEventListener('click', evt => {
+      const t = evt.target;
+      if (t && typeof t.closest === 'function' && t.closest('button')) return;
+      if (canOpenThemeStudio) handleOpenThemeStudioFromSettings();
+    });
+    themeBanner.append(themeLeft, themeEnterBtn);
+    container.append(themeBanner);
 
     const auxGroup = el('div', 'stm-settings-group');
 

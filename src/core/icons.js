@@ -182,6 +182,9 @@ const PATHS = Object.freeze({
   repeat:
     '<polyline points="16.5 4.5 19.5 7.5 16.5 10.5"/><path d="M4.5 11.5v-1a3 3 0 0 1 3-3h12"/>' +
     '<polyline points="7.5 19.5 4.5 16.5 7.5 13.5"/><path d="M19.5 12.5v1a3 3 0 0 1-3 3h-12"/>',
+  shield:
+    '<path d="M12 3.2L5 6.2v5.4c0 4.6 3 8.1 7 9.4 4-1.3 7-4.8 7-9.4V6.2L12 3.2z"/>' +
+    '<polyline points="9 12 11.2 14.2 15.4 9.8"/>',
 });
 
 export const ICON_NAMES = Object.freeze(Object.keys(PATHS));
