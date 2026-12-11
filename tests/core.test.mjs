@@ -27522,3 +27522,47 @@ test('v0.9.110: 世界书条目挑条缝进预设 + 跨世界书批量缝合/剪
   });
   assert.equal(deletedBookNames.includes('新建记忆分册'), true, '撤销新建书搬运时应清理新建的目标书');
 });
+
+test('v0.9.111: 内置云端字体样式表 LRU 封顶（最多常驻 2 套），连试多款字体自动卸载最旧 <link> 防 iOS 内存撑爆', async () => {
+  const { createSettingsStore } = await import('../src/core/schema.js');
+  const { createAtmosphere } = await import('../src/shell/atmosphere.js');
+
+  const { doc } = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  globalThis.document = doc;
+  try {
+    const sheld = doc.createElement('div');
+    sheld.id = 'sheld';
+    const chat = doc.createElement('div');
+    chat.id = 'chat';
+    sheld.append(chat);
+    doc.body.append(sheld);
+
+    const ctx = {
+      chatId: 'c1',
+      characterId: 0,
+      groupId: null,
+      chat: [{ is_user: false, mes: '开场白' }],
+      characters: [{ name: '阿砚', avatar: 'ayan.png' }],
+      groups: [],
+      extensionSettings: {},
+      saveSettingsDebounced() {},
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    const atmo = createAtmosphere({ getContext: () => ctx, store, isHomeCloaked: () => false });
+
+    // 连续试切 4 款云端字体：始终只保留最近使用的 2 套 <link> 在 <head>，自动卸载最旧字体释放 iOS CoreText 内存
+    for (const fontId of ['huiwen', 'oldsong', 'fangsong', 'xiaolai']) {
+      store.update({ vibe: { fontChoice: fontId } });
+      atmo.refresh();
+    }
+    assert.equal(doc.getElementById('stm-builtin-font-huiwen'), null, '最早试过的汇文应被 LRU 卸载');
+    assert.equal(doc.getElementById('stm-builtin-font-oldsong'), null, '第二早试过的老宋应被 LRU 卸载');
+    assert.ok(doc.getElementById('stm-builtin-font-fangsong'), '倒数第二款仿宋应保留缓存');
+    assert.ok(doc.getElementById('stm-builtin-font-xiaolai'), '当前小赖字体应保持挂载');
+
+    atmo.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});

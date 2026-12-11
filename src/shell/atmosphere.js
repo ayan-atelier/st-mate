@@ -6,8 +6,8 @@
  * 3. 动态高优先级覆盖表 (#stm-page-overrides) 驻留于 document.head 末尾，未调项零覆盖，已调项破除主题锁定即刻生效。
  */
 
-import { clarityToBlurPx, createBackdropCache } from '../core/backdrop-cache.js?v=0.9.110';
-import { loadLocalFontFile } from '../core/local-font-store.js?v=0.9.110';
+import { clarityToBlurPx, createBackdropCache } from '../core/backdrop-cache.js?v=0.9.111';
+import { loadLocalFontFile } from '../core/local-font-store.js?v=0.9.111';
 import {
   EM_ITALIC_MODES,
   LOCAL_FONT_SENTINEL,
@@ -16,8 +16,8 @@ import {
   hexLuminance,
   sanitizeHexColor,
   sanitizeSystemFontName,
-} from '../core/schema.js?v=0.9.110';
-import { getCurrentEntityMeta, resolveAssetHref } from './host-actions.js?v=0.9.110';
+} from '../core/schema.js?v=0.9.111';
+import { getCurrentEntityMeta, resolveAssetHref } from './host-actions.js?v=0.9.111';
 
 export const LOW_FREQ_OPTION_IDS = Object.freeze([
   'option_toggle_AN',
@@ -1055,6 +1055,8 @@ export function createAtmosphere({
     });
   }
 
+  const MAX_MOUNTED_BUILTIN_FONT_LINKS = 2;
+
   function ensureBuiltinFontStylesheet(doc, choiceId) {
     const href = BUILTIN_FONT_STYLESHEETS[choiceId];
     if (!href || !doc?.head) return null;
@@ -1077,7 +1079,18 @@ export function createAtmosphere({
       linkEl.setAttribute?.('referrerpolicy', 'no-referrer');
       linkEl.href = href;
     }
+    // LRU 刷新最近使用顺序并封顶页面同时常驻的云端字体样式表数量（最多保留 2 套）：
+    // 连续试切十余款中文字体时自动卸载最旧 <link>，防止 iOS WKWebView / TT 同时常驻数千条 @font-face 撑爆内存黑屏重载。
+    builtinFontLinks.delete(choiceId);
     builtinFontLinks.set(choiceId, linkEl);
+    while (builtinFontLinks.size > MAX_MOUNTED_BUILTIN_FONT_LINKS) {
+      const oldestKey = builtinFontLinks.keys().next().value;
+      if (!oldestKey || oldestKey === choiceId) break;
+      const oldEl = builtinFontLinks.get(oldestKey);
+      builtinFontLinks.delete(oldestKey);
+      oldEl?.remove?.();
+      doc.getElementById?.(`stm-builtin-font-${oldestKey}`)?.remove?.();
+    }
     return linkEl;
   }
 

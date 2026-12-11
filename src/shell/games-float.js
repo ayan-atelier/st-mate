@@ -13,8 +13,8 @@ import {
   loadCustomGameHtml,
   readCompanionThemeVars,
   syncLocalCustomGamesToServer,
-} from '../core/custom-games-store.js?v=0.9.110';
-import { createIconNode } from '../core/icons.js?v=0.9.110';
+} from '../core/custom-games-store.js?v=0.9.111';
+import { createIconNode } from '../core/icons.js?v=0.9.111';
 
 const STORE_TAB_KEY = 'stm_games_tab_v1';
 const STORE_POS_KEY = 'stm_games_pos_v1';
@@ -501,7 +501,7 @@ export function createGamesFloat({
       const loader =
         typeof loadGamesModule === 'function'
           ? loadGamesModule
-          : () => import('../modules/mini-games.js?v=0.9.110');
+          : () => import('../modules/mini-games.js?v=0.9.111');
       gamesModPromise = Promise.resolve()
         .then(() => loader())
         .then(mod => {
