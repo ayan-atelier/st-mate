@@ -4584,6 +4584,28 @@ body.stm-shell-active.stm-pure-reading .stm-reader-dock {
   gap: 5px;
 }
 
+.stm-font-scope-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid color-mix(in srgb, var(--stm-border) 62%, transparent);
+}
+
+.stm-font-scope-label {
+  font-size: 11px;
+  color: var(--stm-muted);
+  white-space: nowrap;
+}
+
+.stm-font-scope-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
 /* 全屏纯享阅读态右下角极淡呼出微标 */
 .stm-pure-aa-pill {
   position: fixed;

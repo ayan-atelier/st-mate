@@ -7,9 +7,9 @@
  * 4. 其它：字体切换 · 隐去头像 · 无框书页 · 右滑重Roll开关（直连酒馆底层 power_user.gestures）
  */
 
-import { computeDockContentBounds, hasActiveChatSelection } from '../core/env.js?v=0.9.107';
-import { svgMarkup } from '../core/icons.js?v=0.9.107';
-import { clearLocalFontFile, saveLocalFontFile } from '../core/local-font-store.js?v=0.9.107';
+import { computeDockContentBounds, hasActiveChatSelection } from '../core/env.js?v=0.9.108';
+import { svgMarkup } from '../core/icons.js?v=0.9.108';
+import { clearLocalFontFile, saveLocalFontFile } from '../core/local-font-store.js?v=0.9.108';
 import {
   LOCAL_FONT_SENTINEL,
   SYSTEM_FONT_PREFIX,
@@ -18,8 +18,8 @@ import {
   parseHexColorInput,
   sanitizeAssetUrl,
   sanitizeHexColor,
-} from '../core/schema.js?v=0.9.107';
-import { warmBuiltinFontPreconnect } from './atmosphere.js?v=0.9.107';
+} from '../core/schema.js?v=0.9.108';
+import { warmBuiltinFontPreconnect } from './atmosphere.js?v=0.9.108';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,
@@ -28,8 +28,8 @@ import {
   setSwipeGesturesEnabled,
   toastMessage,
   uploadBackgroundAsset,
-} from './host-actions.js?v=0.9.107';
-import { openImageCropDialog } from './image-cropper.js?v=0.9.107';
+} from './host-actions.js?v=0.9.108';
+import { openImageCropDialog } from './image-cropper.js?v=0.9.108';
 import {
   bindCurrentAppearanceToEntity,
   collectOtherThemesUsingCompanion,
@@ -58,8 +58,8 @@ import {
   toggleThemeCompanionScript,
   toggleThemeInGroup,
   unbindAppearanceForEntity,
-} from '../modules/theme-binding.js?v=0.9.107';
-import { readSmartGroupsThemeGroups } from '../modules/preset-backend.js?v=0.9.107';
+} from '../modules/theme-binding.js?v=0.9.108';
+import { readSmartGroupsThemeGroups } from '../modules/preset-backend.js?v=0.9.108';
 
 const FONT_OPTIONS = Object.freeze([
   { id: 'default', shortLabel: '默认', label: '跟随原美化', hint: '使用当前酒馆美化主题自带字体' },
@@ -2066,6 +2066,7 @@ export function createReaderDock({
         hideAvatars: false,
         bookPageFlow: false,
         fontChoice: 'default',
+        fontFollowStatusBar: true,
         bodyColor: '',
         quoteColor: '',
         quoteStyle: 'none',
@@ -3057,6 +3058,42 @@ export function createReaderDock({
       }
       fontBox.append(fontPills);
 
+      const followStatusBar = vibe.fontFollowStatusBar !== false;
+      const scopeRow = el('div', 'stm-font-scope-row');
+      const scopeLabel = el('span', 'stm-font-scope-label', '状态栏字体');
+      scopeLabel.title =
+        '控制 HTML 正则状态栏、折叠面板与卡片是否跟着正文更换字体；选择「保持原样」时仅正文更换字体';
+      const scopePair = el('div', 'stm-font-scope-pair');
+      const followBtn = el(
+        'button',
+        `stm-deco-chip is-compact${followStatusBar ? ' is-active' : ''}`,
+        '跟随正文',
+      );
+      followBtn.type = 'button';
+      followBtn.dataset.fontStatusFollow = '1';
+      followBtn.title = '正文与 HTML 状态栏一起使用所选字体';
+      followBtn.addEventListener('click', () => {
+        if (followStatusBar) return;
+        commitVibe({ fontFollowStatusBar: true });
+      });
+
+      const keepBtn = el(
+        'button',
+        `stm-deco-chip is-compact${!followStatusBar ? ' is-active' : ''}`,
+        '保持原样',
+      );
+      keepBtn.type = 'button';
+      keepBtn.dataset.fontStatusFollow = '0';
+      keepBtn.title = '仅故事正文更换字体，状态栏/卡片/表格/折叠块保留各自原字体';
+      keepBtn.addEventListener('click', () => {
+        if (!followStatusBar) return;
+        commitVibe({ fontFollowStatusBar: false });
+      });
+
+      scopePair.append(followBtn, keepBtn);
+      scopeRow.append(scopeLabel, scopePair);
+      fontBox.append(scopeRow);
+
       if (vibe.fontChoice === 'custom') {
         const isLocalFile = vibe.customFontUrl === LOCAL_FONT_SENTINEL;
         const isSystemFont =
@@ -3152,6 +3189,7 @@ export function createReaderDock({
             await clearLocalFontFile();
             commitVibe({
               fontChoice: 'default',
+        fontFollowStatusBar: true,
               customFontUrl: '',
               customFontLocalName: '',
             });

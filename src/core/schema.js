@@ -220,6 +220,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
     hideAvatars: false,
     bookPageFlow: false,
     fontChoice: 'default', // default | huiwen | oldsong | serif | fangsong | kai | zhenkai | sans | xihei | yuan | round | xiaolai | yozai | marker | custom
+    fontFollowStatusBar: true, // true: 整条消息含 HTML 状态栏跟随字体；false: 仅正文段落换字体，状态栏保持原样
     customFontUrl: '',
     customFontLocalName: '', // 导入本地字体文件时记录显示文件名（二进制存在本机 IndexedDB）
     bodyColor: '', // '' 跟随原美化主题，或 '#rrggbb' 覆盖叙述正文颜色
@@ -691,6 +692,10 @@ export function normalizeVibeSnapshot(rawVibe = {}, { omitLargeDataUrl = false }
     hideAvatars: pickBool(rv.hideAvatars, DEFAULT_SETTINGS.vibe.hideAvatars),
     bookPageFlow: pickBool(rv.bookPageFlow, DEFAULT_SETTINGS.vibe.bookPageFlow),
     fontChoice: pickEnum(rv.fontChoice, FONT_CHOICES, DEFAULT_SETTINGS.vibe.fontChoice),
+    fontFollowStatusBar: pickBool(
+      rv.fontFollowStatusBar,
+      DEFAULT_SETTINGS.vibe.fontFollowStatusBar,
+    ),
     customFontUrl: sanitizeCustomFontRef(rv.customFontUrl),
     customFontLocalName:
       typeof rv.customFontLocalName === 'string'

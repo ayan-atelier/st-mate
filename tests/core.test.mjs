@@ -27134,3 +27134,82 @@ test('v0.9.107: Aa 排版面板展开字体/切换字体与底部开关不再回
     globalThis.document = prevDoc;
   }
 });
+
+test('v0.9.108: Aa 字体抽屉新增「状态栏字体：跟随正文 / 保持原样」选项，关掉时仅正文换字体且 HTML 状态栏避让还原', async () => {
+  const { normalizeSettings, createSettingsStore } = await import('../src/core/schema.js');
+  const { buildPageOverrideCss } = await import('../src/shell/atmosphere.js');
+  const { createReaderDock } = await import('../src/shell/reader-dock.js');
+
+  // 1) schema 默认 true，显式 false 时正确持久化
+  const defNorm = normalizeSettings({ vibe: { fontChoice: 'oldsong' } });
+  assert.equal(defNorm.vibe.fontFollowStatusBar, true);
+  const keepNorm = normalizeSettings({ vibe: { fontChoice: 'oldsong', fontFollowStatusBar: false } });
+  assert.equal(keepNorm.vibe.fontFollowStatusBar, false);
+
+  // 2) CSS 生成对比：跟随模式覆写 --mainFontFamily 并作用全量后代；保持原样模式不覆写 --mainFontFamily 且对状态栏容器零权重还原
+  const followCss = buildPageOverrideCss(defNorm.vibe, { readerActive: true });
+  assert.match(followCss, /--mainFontFamily:\s*"KingHwaOldSong"/);
+  assert.equal(followCss.includes(':where('), false);
+
+  const keepCss = buildPageOverrideCss(keepNorm.vibe, { readerActive: true });
+  assert.equal(keepCss.includes('--mainFontFamily: "KingHwaOldSong"'), false, '保持原样时不得篡改 .mes 上的 --mainFontFamily');
+  assert.match(keepCss, /\.mes_text > :is\(p, blockquote, ul, ol/, '保持原样时正文段落与行内元素仍应应用所选字体');
+  assert.match(
+    keepCss,
+    /:where\([^\n]*\.mes_text :is\(div, section, article, aside, header, footer, nav, details, table, figure, fieldset, form\)\)/,
+    '保持原样时应用零权重 :where() 截断 HTML 状态栏容器的字体继承，既不覆盖状态栏自带字体，又让未设字体的状态栏回到原主题默认字体',
+  );
+
+  // 3) UI 交互：Aa 字体抽屉渲染「状态栏字体：跟随正文 / 保持原样」，切换生效且不回弹滚动
+  const { doc } = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  globalThis.document = doc;
+  try {
+    const ctx = {
+      chatId: 'c1',
+      characterId: 0,
+      groupId: null,
+      chat: [{ is_user: false, mes: '开场白' }],
+      characters: [{ name: '阿砚', avatar: 'ayan.png' }],
+      groups: [],
+      extensionSettings: {},
+      saveSettingsDebounced() {},
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.update({ vibe: { fontChoice: 'oldsong' } });
+    const dock = createReaderDock({ getContext: () => ctx, store });
+    dock.open();
+
+    const dockNode = doc.getElementById('stm-reader-dock');
+    const bodyEl = dockNode.querySelector('.stm-dock-body');
+    const origReplace = bodyEl.replaceChildren.bind(bodyEl);
+    bodyEl.replaceChildren = (...args) => {
+      bodyEl.scrollTop = 0;
+      return origReplace(...args);
+    };
+
+    const fontCapBtn = dockNode.querySelector('.stm-wr-capsules').querySelectorAll('.stm-wr-cap')[0];
+    fontCapBtn.click();
+
+    bodyEl.scrollTop = 230;
+    const scopeBtns = bodyEl.querySelector('.stm-font-scope-pair').querySelectorAll('.stm-deco-chip');
+    const followBtn = scopeBtns.find(b => b.dataset.fontStatusFollow === '1');
+    const keepBtn = scopeBtns.find(b => b.dataset.fontStatusFollow === '0');
+    assert.ok(keepBtn && followBtn, '字体抽屉内应同时展示「跟随正文」与「保持原样」按钮');
+    assert.equal(followBtn.classList.contains('is-active'), true);
+
+    keepBtn.click();
+    assert.equal(store.get().vibe.fontFollowStatusBar, false);
+    assert.equal(bodyEl.scrollTop, 230, '切换状态栏字体选项后不应回弹回顶部');
+    const afterKeepBtns = bodyEl.querySelector('.stm-font-scope-pair').querySelectorAll('.stm-deco-chip');
+    assert.equal(afterKeepBtns.find(b => b.dataset.fontStatusFollow === '0').classList.contains('is-active'), true);
+
+    afterKeepBtns.find(b => b.dataset.fontStatusFollow === '1').click();
+    assert.equal(store.get().vibe.fontFollowStatusBar, true);
+    assert.equal(bodyEl.scrollTop, 230);
+
+    dock.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});

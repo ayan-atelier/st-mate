@@ -6,8 +6,8 @@
  * 3. 动态高优先级覆盖表 (#stm-page-overrides) 驻留于 document.head 末尾，未调项零覆盖，已调项破除主题锁定即刻生效。
  */
 
-import { clarityToBlurPx, createBackdropCache } from '../core/backdrop-cache.js?v=0.9.107';
-import { loadLocalFontFile } from '../core/local-font-store.js?v=0.9.107';
+import { clarityToBlurPx, createBackdropCache } from '../core/backdrop-cache.js?v=0.9.108';
+import { loadLocalFontFile } from '../core/local-font-store.js?v=0.9.108';
 import {
   EM_ITALIC_MODES,
   LOCAL_FONT_SENTINEL,
@@ -16,8 +16,8 @@ import {
   hexLuminance,
   sanitizeHexColor,
   sanitizeSystemFontName,
-} from '../core/schema.js?v=0.9.107';
-import { getCurrentEntityMeta, resolveAssetHref } from './host-actions.js?v=0.9.107';
+} from '../core/schema.js?v=0.9.108';
+import { getCurrentEntityMeta, resolveAssetHref } from './host-actions.js?v=0.9.108';
 
 export const LOW_FREQ_OPTION_IDS = Object.freeze([
   'option_toggle_AN',
@@ -542,7 +542,9 @@ ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text p:not([align]):not([styl
         stack = `${quoted}, ${FONT_STACKS.custom}`;
       }
     }
-    rules.push(`
+    const followStatusBar = vibe.fontFollowStatusBar !== false;
+    if (followStatusBar) {
+      rules.push(`
 ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) {
   --mainFontFamily: ${stack} !important;
   --nt-serif: ${stack} !important;
@@ -552,6 +554,20 @@ ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text,
 ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text :not(:is(pre, code, kbd, samp, .fa, .fas, .far, .fab, .fa-solid, .fa-regular, .fa-brands, i[class*="fa-"])) {
   font-family: ${stack} !important;
 }`);
+    } else {
+      // 仅对正文段落、对白、内心、引用、列表与标题应用自定义字体；
+      // 不覆盖 .mes 上的 --mainFontFamily，并用零权重 :where() 截断 HTML 状态栏/卡片/表格/折叠块的字体继承，
+      // 既让自带 font-family 的状态栏 100% 保留专属字体，也让未显式写字体的状态栏回到原主题默认字体。
+      rules.push(`
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text,
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text > :is(p, blockquote, ul, ol, h1, h2, h3, h4, h5, h6, q, em, strong, b, i, u, s, del, ins, mark, small, sub, sup, a, span):not(:is(.fa, .fas, .far, .fab, .fa-solid, .fa-regular, .fa-brands, i[class*="fa-"], [style*="font-family"])),
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text > :is(p, blockquote, ul, ol, h1, h2, h3, h4, h5, h6) :not(:is(pre, code, kbd, samp, .fa, .fas, .far, .fab, .fa-solid, .fa-regular, .fa-brands, i[class*="fa-"], [style*="font-family"], div, div *, section, section *, article, article *, aside, aside *, header, header *, footer, footer *, nav, nav *, details, details *, summary, summary *, table, table *, figure, figure *, fieldset, fieldset *, form, form *)) {
+  font-family: ${stack} !important;
+}
+:where(${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text :is(div, section, article, aside, header, footer, nav, details, table, figure, fieldset, form)) {
+  font-family: var(--mainFontFamily, system-ui, -apple-system, sans-serif);
+}`);
+    }
   }
 
   if (vibe.hideAvatars) {
