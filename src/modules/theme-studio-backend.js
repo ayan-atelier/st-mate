@@ -10,22 +10,22 @@
 import {
   applySmartThemeVarsImmediate,
   isMoonNoteThemeName,
-} from '../core/companion-kit.js?v=1.0.1';
-import { detectPlatform, parseCssColorRgba } from '../core/env.js?v=1.0.1';
-import { saveExportBlob } from '../core/file-saver.js?v=1.0.1';
-import { normalizeAppearanceStudio } from '../core/schema.js?v=1.0.1';
+} from '../core/companion-kit.js?v=1.0.2';
+import { detectPlatform, parseCssColorRgba } from '../core/env.js?v=1.0.2';
+import { saveExportBlob } from '../core/file-saver.js?v=1.0.2';
+import { normalizeAppearanceStudio } from '../core/schema.js?v=1.0.2';
 import {
   normalizeAssistantMessages,
   removeJsonTrailingCommas,
   stripThinkingBlocks,
-} from './assistant-core.js?v=1.0.1';
-import { importThemeObjectToHost } from './smart-importer.js?v=1.0.1';
+} from './assistant-core.js?v=1.0.2';
+import { importThemeObjectToHost } from './smart-importer.js?v=1.0.2';
 import {
   buildAppearanceEntityKey,
   getHostThemeState,
   selectHostThemeByName,
   setBoundThemeForEntity,
-} from './theme-binding.js?v=1.0.1';
+} from './theme-binding.js?v=1.0.2';
 
 export const THEME_COLOR_KEYS = Object.freeze([
   'main_text_color',

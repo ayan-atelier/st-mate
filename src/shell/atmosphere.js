@@ -6,8 +6,8 @@
  * 3. 动态高优先级覆盖表 (#stm-page-overrides) 驻留于 document.head 末尾，未调项零覆盖，已调项破除主题锁定即刻生效。
  */
 
-import { clarityToBlurPx, createBackdropCache } from '../core/backdrop-cache.js?v=1.0.1';
-import { loadLocalFontFile } from '../core/local-font-store.js?v=1.0.1';
+import { clarityToBlurPx, createBackdropCache } from '../core/backdrop-cache.js?v=1.0.2';
+import { loadLocalFontFile } from '../core/local-font-store.js?v=1.0.2';
 import {
   EM_ITALIC_MODES,
   LOCAL_FONT_SENTINEL,
@@ -16,8 +16,8 @@ import {
   hexLuminance,
   sanitizeHexColor,
   sanitizeSystemFontName,
-} from '../core/schema.js?v=1.0.1';
-import { getCurrentEntityMeta, resolveAssetHref } from './host-actions.js?v=1.0.1';
+} from '../core/schema.js?v=1.0.2';
+import { getCurrentEntityMeta, resolveAssetHref } from './host-actions.js?v=1.0.2';
 
 export const LOW_FREQ_OPTION_IDS = Object.freeze([
   'option_toggle_AN',
@@ -416,9 +416,101 @@ ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text {
 }`);
   }
 
-  // 手机窄屏与电脑宽屏各自独立套用边距，严格排除首页净空态与角色书架容器
-  if (vibe.paddingX > 0) {
+  // 铺满屏幕模式（穿透当前美化加在 #sheld / #chat / .mes / .mes_block / .mes_text / 正文段落上的窄版心与多层左右留白）
+  if (vibe.fullWidth) {
+    const mobileInset = vibe.paddingX > 0 ? vibe.paddingX : 8;
+    const desktopInset = (vibe.desktopPaddingX || 0) > 0 ? vibe.desktopPaddingX : 20;
     rules.push(`
+html body.stm-shell-active:not(.stm-home-cloak):not(.movingUI):not(.waifuMode) #sheld#sheld {
+  width: 100% !important;
+  max-width: 100vw !important;
+  padding-left: 0 !important;
+  padding-right: 0 !important;
+  margin-left: 0 !important;
+  margin-right: 0 !important;
+  box-sizing: border-box !important;
+}
+@media screen and (max-width: 1000px) {
+  html body.stm-shell-active:not(.stm-home-cloak):not(.waifuMode) #sheld#sheld {
+    width: 100% !important;
+    max-width: 100vw !important;
+    padding-left: 0 !important;
+    padding-right: 0 !important;
+    margin-left: 0 !important;
+    margin-right: 0 !important;
+    box-sizing: border-box !important;
+  }
+}
+${CHAT_OVERRIDE_SCOPE} {
+  --nt-inset: 0px !important;
+  --nt-mobile-inset: 0px !important;
+  --mes-right-spacing: 0px !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  margin-left: 0 !important;
+  margin-right: 0 !important;
+  box-sizing: border-box !important;
+}
+@media screen and (max-width: 768px) {
+  ${CHAT_OVERRIDE_SCOPE} {
+    padding-left: ${mobileInset}px !important;
+    padding-right: ${mobileInset}px !important;
+  }
+}
+@media screen and (min-width: 769px) {
+  ${CHAT_OVERRIDE_SCOPE} {
+    padding-left: ${desktopInset}px !important;
+    padding-right: ${desktopInset}px !important;
+  }
+}
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) {
+  width: 100% !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  margin-left: 0 !important;
+  margin-right: 0 !important;
+  padding-left: 0 !important;
+  padding-right: 0 !important;
+  box-sizing: border-box !important;
+}
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) > .mesAvatarWrapper {
+  margin-right: 8px !important;
+  flex-shrink: 0 !important;
+}
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) > .mes_block {
+  width: 100% !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  flex: 1 1 auto !important;
+  margin-left: 0 !important;
+  margin-right: 0 !important;
+  padding-left: 0 !important;
+  padding-right: 0 !important;
+  box-sizing: border-box !important;
+}
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text {
+  width: 100% !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  margin-left: 0 !important;
+  margin-right: 0 !important;
+  padding-left: 0 !important;
+  padding-right: 0 !important;
+  box-sizing: border-box !important;
+}
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text > p {
+  max-width: 100% !important;
+  margin-left: 0 !important;
+  margin-right: 0 !important;
+  padding-left: 0 !important;
+  padding-right: 0 !important;
+  box-sizing: border-box !important;
+}`);
+  } else {
+    // 手机窄屏与电脑宽屏各自独立套用边距，严格排除首页净空态与角色书架容器
+    if (vibe.paddingX > 0) {
+      const tightMobile = vibe.paddingX <= 8;
+      rules.push(`
 @media screen and (max-width: 768px) {
   ${CHAT_OVERRIDE_SCOPE} {
     --nt-inset: 0px !important;
@@ -426,12 +518,46 @@ ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text {
     padding-left: ${vibe.paddingX}px !important;
     padding-right: ${vibe.paddingX}px !important;
     box-sizing: border-box !important;
+  }${
+    tightMobile
+      ? `
+  html body.stm-shell-active:not(.stm-home-cloak):not(.waifuMode) #sheld#sheld {
+    width: 100% !important;
+    max-width: 100vw !important;
+    padding-left: 0 !important;
+    padding-right: 0 !important;
+    margin-left: 0 !important;
+    margin-right: 0 !important;
+  }
+  ${CHAT_OVERRIDE_SCOPE} {
+    --mes-right-spacing: 0px !important;
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+  ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes),
+  ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) > .mes_block,
+  ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text,
+  ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text > p {
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+    margin-left: 0 !important;
+    margin-right: 0 !important;
+    padding-left: 0 !important;
+    padding-right: 0 !important;
+    box-sizing: border-box !important;
+  }
+  ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) > .mesAvatarWrapper {
+    margin-right: 8px !important;
+    flex-shrink: 0 !important;
+  }`
+      : ''
   }
 }`);
-  }
+    }
 
-  if ((vibe.desktopPaddingX || 0) > 0) {
-    rules.push(`
+    if ((vibe.desktopPaddingX || 0) > 0) {
+      rules.push(`
 @media screen and (min-width: 769px) {
   ${CHAT_OVERRIDE_SCOPE} {
     --nt-inset: 0px !important;
@@ -440,6 +566,7 @@ ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text {
     box-sizing: border-box !important;
   }
 }`);
+    }
   }
 
   if (vibe.lineHeight > 0) {
@@ -489,6 +616,7 @@ ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text p {
     vibe.fontSizePx > 0 ||
     vibe.paddingX > 0 ||
     (vibe.desktopPaddingX || 0) > 0 ||
+    Boolean(vibe.fullWidth) ||
     vibe.lineHeight > 0 ||
     vibe.paragraphIndent !== 'default';
   if (hasTypographyAdjustment) {

@@ -219,6 +219,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
     paragraphIndentEm: 2, // 1 ~ 4 格（步进 0.5，默认 2 格），仅首行设为「缩进」时生效
     hideAvatars: false,
     bookPageFlow: false,
+    fullWidth: false, // true 时穿透当前美化的窄版心与多层左右留白，让正文铺满整个屏幕
     fontChoice: 'default', // default | huiwen | oldsong | serif | fangsong | kai | zhenkai | sans | xihei | yuan | round | xiaolai | yozai | marker | custom
     fontFollowStatusBar: true, // true: 整条消息含 HTML 状态栏跟随字体；false: 仅正文段落换字体，状态栏保持原样
     customFontUrl: '',
@@ -691,6 +692,7 @@ export function normalizeVibeSnapshot(rawVibe = {}, { omitLargeDataUrl = false }
     paragraphIndentEm: derivedParagraphIndentEm,
     hideAvatars: pickBool(rv.hideAvatars, DEFAULT_SETTINGS.vibe.hideAvatars),
     bookPageFlow: pickBool(rv.bookPageFlow, DEFAULT_SETTINGS.vibe.bookPageFlow),
+    fullWidth: pickBool(rv.fullWidth, DEFAULT_SETTINGS.vibe.fullWidth),
     fontChoice: pickEnum(rv.fontChoice, FONT_CHOICES, DEFAULT_SETTINGS.vibe.fontChoice),
     fontFollowStatusBar: pickBool(
       rv.fontFollowStatusBar,

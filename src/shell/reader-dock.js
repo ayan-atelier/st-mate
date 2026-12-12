@@ -7,9 +7,9 @@
  * 4. 其它：字体切换 · 隐去头像 · 无框书页 · 右滑重Roll开关（直连酒馆底层 power_user.gestures）
  */
 
-import { computeDockContentBounds, hasActiveChatSelection } from '../core/env.js?v=1.0.1';
-import { svgMarkup } from '../core/icons.js?v=1.0.1';
-import { clearLocalFontFile, saveLocalFontFile } from '../core/local-font-store.js?v=1.0.1';
+import { computeDockContentBounds, hasActiveChatSelection } from '../core/env.js?v=1.0.2';
+import { svgMarkup } from '../core/icons.js?v=1.0.2';
+import { clearLocalFontFile, saveLocalFontFile } from '../core/local-font-store.js?v=1.0.2';
 import {
   LOCAL_FONT_SENTINEL,
   SYSTEM_FONT_PREFIX,
@@ -18,8 +18,8 @@ import {
   parseHexColorInput,
   sanitizeAssetUrl,
   sanitizeHexColor,
-} from '../core/schema.js?v=1.0.1';
-import { warmBuiltinFontPreconnect } from './atmosphere.js?v=1.0.1';
+} from '../core/schema.js?v=1.0.2';
+import { warmBuiltinFontPreconnect } from './atmosphere.js?v=1.0.2';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,
@@ -28,8 +28,8 @@ import {
   setSwipeGesturesEnabled,
   toastMessage,
   uploadBackgroundAsset,
-} from './host-actions.js?v=1.0.1';
-import { openImageCropDialog } from './image-cropper.js?v=1.0.1';
+} from './host-actions.js?v=1.0.2';
+import { openImageCropDialog } from './image-cropper.js?v=1.0.2';
 import {
   bindCurrentAppearanceToEntity,
   collectOtherThemesUsingCompanion,
@@ -58,8 +58,8 @@ import {
   toggleThemeCompanionScript,
   toggleThemeInGroup,
   unbindAppearanceForEntity,
-} from '../modules/theme-binding.js?v=1.0.1';
-import { readSmartGroupsThemeGroups } from '../modules/preset-backend.js?v=1.0.1';
+} from '../modules/theme-binding.js?v=1.0.2';
+import { readSmartGroupsThemeGroups } from '../modules/preset-backend.js?v=1.0.2';
 
 const FONT_OPTIONS = Object.freeze([
   { id: 'default', shortLabel: '默认', label: '跟随原美化', hint: '使用当前酒馆美化主题自带字体' },
@@ -2076,6 +2076,7 @@ export function createReaderDock({
         paragraphIndentEm: 2,
         hideAvatars: false,
         bookPageFlow: false,
+        fullWidth: false,
         fontChoice: 'default',
         fontFollowStatusBar: true,
         bodyColor: '',
@@ -2137,14 +2138,22 @@ export function createReaderDock({
         max: padMax,
         step: padStep,
         value: curPadVal,
-        formatBadge: n => (n <= 0 ? '默认' : `${n}`),
+        formatBadge: n => (n <= 0 ? (vibe.fullWidth ? '满屏' : '默认') : `${n}`),
         onStepLeft: () => {
           const cur = store.get().vibe[padKey] || 0;
-          commitVibe({ [padKey]: Math.max(0, cur - padStep * 2) });
+          const next =
+            cur <= 0
+              ? isMobileWidth
+                ? 4
+                : 12
+              : cur <= padStep
+                ? 0
+                : Math.max(padStep, cur - padStep * 2);
+          commitVibe({ [padKey]: next });
         },
         onStepRight: () => {
           const cur = store.get().vibe[padKey] || 0;
-          commitVibe({ [padKey]: Math.min(padMax, cur === 0 ? padStep * 4 : cur + padStep * 2) });
+          commitVibe({ [padKey]: Math.min(padMax, cur === 0 ? (isMobileWidth ? 12 : 24) : cur + padStep * 2) });
         },
         onInput: n => scheduleLiveVibe({ [padKey]: n }),
       }),
@@ -3007,6 +3016,17 @@ export function createReaderDock({
       commitVibe({ bookPageFlow: !vibe.bookPageFlow });
     });
 
+    const fullWidthBtn = el(
+      'button',
+      `stm-wr-cap${vibe.fullWidth ? ' is-active' : ''}`,
+      '铺满屏幕',
+    );
+    fullWidthBtn.type = 'button';
+    fullWidthBtn.title = '穿透当前美化主题自带的窄版心与多层左右留白，让正文铺满整个屏幕（配合上方「边距」可微调贴边留白）';
+    fullWidthBtn.addEventListener('click', () => {
+      commitVibe({ fullWidth: !vibe.fullWidth });
+    });
+
     const gesturesOn = getSwipeGesturesEnabled(getContext);
     const gestureBtn = el(
       'button',
@@ -3024,7 +3044,7 @@ export function createReaderDock({
       renderBodyPreservingScroll();
     });
 
-    capsGrid.append(fontBtn, hideAvatarBtn, bookFlowBtn, gestureBtn);
+    capsGrid.append(fontBtn, hideAvatarBtn, bookFlowBtn, fullWidthBtn, gestureBtn);
     if (typeof onToggleAutoScroll === 'function') {
       const autoScrollOn = Boolean(isAutoScrollActive?.());
       const autoScrollBtn = el(

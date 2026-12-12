@@ -28310,3 +28310,95 @@ test('moduleBridge.handleControlUpdatedEvent: 启动首轮对齐服从伴侣默�
   assert.deepEqual(suspendedRes.adopted, []);
   assert.equal(store.get().modules.memory, false, '原生挂起态不应覆盖伴侣偏好');
 });
+
+test('v1.0.2 Aa 铺满屏幕开关与窄边距穿透: 全链路破除美化多层左右留白 + 小−不再卡死 0 + 严守首页书架与 TT 虚拟容器兼容', async () => {
+  const { createReaderDock } = await import('../src/shell/reader-dock.js');
+
+  // 1. 默认关闭 fullWidth 时零样式输出
+  assert.equal(DEFAULT_SETTINGS.vibe.fullWidth, false);
+  assert.equal(buildPageOverrideCss(DEFAULT_SETTINGS.vibe, { readerActive: true, backdropLive: false }), '');
+
+  // 2. 开启 fullWidth 时：默认手机 8px / 电脑 20px，穿透 #sheld / #chat / .mes / .mes_block / .mes_text / > p，且无裸 #chat#chat 和 #chat > .mes
+  const fullCss = buildPageOverrideCss(
+    { ...DEFAULT_SETTINGS.vibe, fullWidth: true },
+    { readerActive: true, backdropLive: false },
+  );
+  assert.ok(fullCss.includes('#sheld#sheld'));
+  assert.ok(fullCss.includes('padding-left: 8px !important;'));
+  assert.ok(fullCss.includes('padding-left: 20px !important;'));
+  assert.ok(fullCss.includes('.mes:not(.smallSysMes) .mes_text > p'));
+  assert.equal(/html body #chat#chat/.test(fullCss), false, '铺满屏幕严禁生成未排除首页的裸 #chat#chat');
+  assert.equal(
+    /#chat[^>\n]*>\s*\.mes(?![a-zA-Z0-9_-])/.test(fullCss),
+    false,
+    '铺满屏幕不得使用 #chat > .mes 直接子代选择器，需兼容 TT 虚拟容器',
+  );
+
+  // 3. fullWidth + 自定义小边距 2px：遵循用户精确边距
+  const fullCustomCss = buildPageOverrideCss(
+    { ...DEFAULT_SETTINGS.vibe, fullWidth: true, paddingX: 2, desktopPaddingX: 12 },
+    { readerActive: true, backdropLive: false },
+  );
+  assert.ok(fullCustomCss.includes('padding-left: 2px !important;'));
+  assert.ok(fullCustomCss.includes('padding-left: 12px !important;'));
+
+  // 4. 仅手机端将边距拉窄到 <= 8px（即使未点铺满屏幕）同样穿透 .mes/.mes_block/.mes_text 主题留白
+  const tightMobileCss = buildPageOverrideCss(
+    { ...DEFAULT_SETTINGS.vibe, fullWidth: false, paddingX: 4 },
+    { readerActive: true, backdropLive: false },
+  );
+  assert.ok(tightMobileCss.includes('padding-left: 4px !important;'));
+  assert.ok(tightMobileCss.includes('.mes:not(.smallSysMes) .mes_text > p'));
+
+  // 5. Aa 抽屉交互：点「铺满屏幕」开启、默认态点边距「小−」不再卡死 0 而是跳至 4px、点「重置」恢复 false
+  const prevDoc = globalThis.document;
+  const prevInnerWidth = globalThis.innerWidth;
+  const { doc } = createMiniDomHarness();
+  globalThis.document = doc;
+  globalThis.innerWidth = 390;
+  try {
+    const ctx = {
+      extensionSettings: { st_mate: {} },
+      characters: [{ avatar: 'ying.png', name: '应忱' }],
+      characterId: 0,
+      groupId: null,
+      powerUserSettings: { gestures: false },
+      saveSettingsDebounced() {},
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+    const dock = createReaderDock({
+      root: { document: doc },
+      getContext: () => ctx,
+      store,
+      onVibeChanged() {},
+    });
+    dock.open();
+    const dockEl = doc.getElementById('stm-reader-dock');
+    assert.ok(dockEl, 'Aa 抽屉应成功打开');
+
+    // 点「铺满屏幕」
+    const fullBtn = dockEl.findAll(n => n.tagName === 'BUTTON').find(b => b.textContent === '铺满屏幕');
+    assert.ok(fullBtn, 'Aa 抽屉应包含「铺满屏幕」按钮');
+    fullBtn.click();
+    assert.equal(store.get().vibe.fullWidth, true, '点击「铺满屏幕」应置 vibe.fullWidth = true');
+
+    // 默认边距 0 下点「小−」应直接跳至 4px 而非停留在 0
+    const minusPadBtn = dockEl.findAll(n => n.tagName === 'BUTTON').find(b => b.textContent === '小−');
+    assert.ok(minusPadBtn, 'Aa 抽屉应包含边距「小−」按钮');
+    minusPadBtn.click();
+    assert.equal(store.get().vibe.paddingX, 4, '手机端默认边距点「小−」应立即收紧至 4px');
+
+    // 点「重置」应同步还原 fullWidth 与 paddingX
+    const resetBtn = dockEl.findAll(n => n.tagName === 'BUTTON').find(b => b.textContent === '重置');
+    assert.ok(resetBtn);
+    resetBtn.click();
+    assert.equal(store.get().vibe.fullWidth, false);
+    assert.equal(store.get().vibe.paddingX, 0);
+
+    dock.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.innerWidth = prevInnerWidth;
+  }
+});
