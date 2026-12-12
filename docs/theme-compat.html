@@ -27,7 +27,7 @@
           <svg class="icon" viewBox="0 0 24 24"><path d="M12 3.5l1.8 5.2 5.2 1.8-5.2 1.8L12 17.5l-1.8-5.2-5.2-1.8 5.2-1.8L12 3.5z"/></svg>
         </span>
         <span>砚台 · SillyTavern 伴侣</span>
-        <span class="brand-ver">v1.0.0</span>
+        <span class="brand-ver">v1.0.3</span>
       </a>
       <nav class="header-nav" aria-label="站点导航">
         <a class="nav-link" href="./index.html">使用手册</a>
@@ -190,9 +190,10 @@
 
       <!-- 规则 7 -->
       <section class="doc-section" id="rule-companion">
-        <h2>7. 带配套脚本 / 全局正则的成套美化</h2>
+        <h2>7. 带配套脚本 / 全局正则的成套美化 &amp; 装前自查</h2>
         <ul>
-          <li><strong>推荐组合方式</strong>：一套标准酒馆主题 JSON（承载配色与 CSS）+ 轻量的《酒馆助手》全局脚本 / 全局正则（承载小组件或展示排版）。你可以在发布帖里告诉使用 <strong>SillyTavern 伴侣</strong> 的玩家：在 <strong>顶栏 Aa → 主题管理</strong> 里点击该主题右侧的<strong>链条图标</strong>，把配套脚本和全局正则绑在一起，以后换美化或切角色卡就能自动成套开关，再也不用手动去勾开关了。</li>
+          <li><strong>推荐组合方式</strong>：一套标准酒馆主题 JSON（承载配色与 CSS）+ 轻量的《酒馆助手》全局脚本 / 全局正则（承载小组件或展示排版）。你可以在发布帖里告诉使用 <strong>SillyTavern 伴侣</strong> 的玩家：在 <strong>伴侣设置 → 配套组件 → 美化管理</strong>（或顶栏 <code>Aa</code> → 主题管理）里点击该主题右侧的<strong>链条图标</strong>，把配套脚本和全局正则绑在一起，以后换美化或切角色卡就能自动成套开关，再也不用手动去勾开关了。</li>
+          <li><strong>作者发布前一键体检</strong>：写完或改完美化 <code>.json</code> 后，可以直接拖进伴侣的 <strong>美化管理 → 导入美化</strong>，0 Token 毫秒级跑一遍冲突体检单，第一时间查出有没有遗漏的裸标签 <code>!important</code>、<code>#chat &gt; .mes</code> 或超高层级。</li>
           <li><strong>关于「整壳接管型」重脚本</strong>：如果脚本把酒馆原版顶栏、底栏、输入框和整页布局全盘删改重画，它本质上已经是一个完整 UI 壳子，与伴侣的顶栏/排版接管属于同层框架，通常建议与玩家说明二选一使用会更稳定。</li>
         </ul>
       </section>
