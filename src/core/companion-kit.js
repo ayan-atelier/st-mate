@@ -16,6 +16,8 @@ export const MOON_NOTE_THEME_NIGHT_NAME = '观月札记 · 静夜 (WWW)';
 export const MOON_NOTE_ORIGINAL_INPUT_HINT = '☾ 月色会记得，我们在此相遇 ☽';
 export const MOON_NOTE_DEFAULT_INPUT_HINT = '故事还在继续…';
 const MOON_NOTE_ORIGINAL_HINT_RE = /(--nt-hint\s*:\s*)"☾ 月色会记得，我们在此相遇 ☽"\s*;/;
+const MOON_NOTE_COMMENTED_DARK_COVER_RE =
+  /\/\*\s*\r?\n(\s*--nt-cover-dark\s*:\s*url\([^)]*月相风格头图-深色\.png[^)]*\)\s*;\s*\r?\n\s*--nt-cover-edge-dark\s*:\s*#191918\s*;)\s*\r?\n\s*\*\//;
 
 export const MOON_NOTE_THEME_META = Object.freeze({
   title: '观月札记',
@@ -107,6 +109,8 @@ export function buildMoonNoteThemeVariant(
   let css = String(baseTheme.custom_css || '');
   // 使用作者预留的模块02用户定制变量将默认长提示简化为「故事还在继续…」，避免手机窄屏截断，玩家仍可在自定义 CSS 自由修改
   css = css.replace(MOON_NOTE_ORIGINAL_HINT_RE, `$1"${MOON_NOTE_DEFAULT_INPUT_HINT}";`);
+  // 启用作者官方预留的深色月亮头图（仅作用于 --nt-cover-dark / --nt-cover-edge-dark，浅昼与跟随系统日间仍保留原浅色月亮）
+  css = css.replace(MOON_NOTE_COMMENTED_DARK_COVER_RE, '$1');
   const lightBlockRe =
     /(\/\*\s*固定浅色\s*\*\/\s*\r?\n)(?:\/\*\s*\r?\n)?(html:root\s*\{[\s\S]*?--nt-user-background-shade:0;\s*\r?\n\})(?:\s*\r?\n\*\/)?/;
   const darkBlockRe =
@@ -1660,8 +1664,10 @@ export function syncActiveCompanionThemeOnBoot({ getContext, doc = globalThis.do
     return true;
   }
 
-  // 若用户当前启用的是伴侣内置《观月札记》且 --nt-hint 仍为原超长默认句，启动时无损精简为「故事还在继续…」；
-  // 若用户曾自行修改过 --nt-hint，则完全尊重用户自定义，不做任何覆盖
+  // 若用户当前启用的是伴侣内置《观月札记》，启动时无损校准两处作者官方可选项：
+  // 1) 将默认超长 --nt-hint 精简为「故事还在继续…」；
+  // 2) 解开作者官方深色月亮头图注释（--nt-cover-dark / --nt-cover-edge-dark），让静夜与跟随系统深色态不再显示白月亮；
+  // 若用户曾自行修改过提示语或自定义头图 URL，则正则不命中，100% 尊重用户自定义
   const isBuiltInMoonNote =
     activeName === MOON_NOTE_THEME_AUTO_NAME ||
     activeName === MOON_NOTE_THEME_DAY_NAME ||
@@ -1672,11 +1678,17 @@ export function syncActiveCompanionThemeOnBoot({ getContext, doc = globalThis.do
     const customStyleEl = doc?.getElementById?.('custom-style') || null;
     const customCssBox = doc?.getElementById?.('customCSS') || null;
     const rawCss = String(pu?.custom_css || customStyleEl?.textContent || '');
-    if (MOON_NOTE_ORIGINAL_HINT_RE.test(rawCss)) {
-      const nextCss = rawCss.replace(
+    let nextCss = rawCss;
+    if (MOON_NOTE_ORIGINAL_HINT_RE.test(nextCss)) {
+      nextCss = nextCss.replace(
         MOON_NOTE_ORIGINAL_HINT_RE,
         `$1"${MOON_NOTE_DEFAULT_INPUT_HINT}";`,
       );
+    }
+    if (MOON_NOTE_COMMENTED_DARK_COVER_RE.test(nextCss)) {
+      nextCss = nextCss.replace(MOON_NOTE_COMMENTED_DARK_COVER_RE, '$1');
+    }
+    if (nextCss !== rawCss) {
       if (pu && typeof pu === 'object') {
         pu.custom_css = nextCss;
       }

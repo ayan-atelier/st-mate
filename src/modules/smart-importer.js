@@ -12,7 +12,7 @@
  *    - 酒馆助手脚本 (TavernHelper 全局脚本 JSON)
  */
 
-import { applySmartThemeVarsImmediate } from '../core/companion-kit.js?v=1.0.6';
+import { applySmartThemeVarsImmediate } from '../core/companion-kit.js?v=1.0.7';
 import { hasActiveChatSelection } from '../core/env.js?v=1.0.6';
 import {
   cleanWorldBookName,

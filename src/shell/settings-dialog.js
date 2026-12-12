@@ -8,7 +8,7 @@
  * 5. 全套 1.5px 纯色细线 SVG 图标（零彩色 Emoji），100% 跟随当前酒馆 SmartTheme 主题配色。
  */
 
-import { getActiveHostThemeName } from '../core/companion-kit.js?v=1.0.6';
+import { getActiveHostThemeName } from '../core/companion-kit.js?v=1.0.7';
 import {
   applyCompanionConfigBackup,
   buildCompanionConfigBackup,

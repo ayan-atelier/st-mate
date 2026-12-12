@@ -10,7 +10,7 @@
 import {
   applySmartThemeVarsImmediate,
   isMoonNoteThemeName,
-} from '../core/companion-kit.js?v=1.0.6';
+} from '../core/companion-kit.js?v=1.0.7';
 import { detectPlatform, parseCssColorRgba } from '../core/env.js?v=1.0.6';
 import { saveExportBlob } from '../core/file-saver.js?v=1.0.6';
 import { normalizeAppearanceStudio } from '../core/schema.js?v=1.0.6';
@@ -19,7 +19,7 @@ import {
   removeJsonTrailingCommas,
   stripThinkingBlocks,
 } from './assistant-core.js?v=1.0.6';
-import { importThemeObjectToHost } from './smart-importer.js?v=1.0.6';
+import { importThemeObjectToHost } from './smart-importer.js?v=1.0.7';
 import {
   buildAppearanceEntityKey,
   getHostThemeState,

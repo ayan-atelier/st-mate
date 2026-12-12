@@ -72,17 +72,17 @@ import {
   primeHostWorldInfoModule,
   refreshHostWorldInfoList,
 } from './src/modules/char-world-backend.js?v=1.0.6';
-import { createCharWorldDock } from './src/modules/char-world-dock.js?v=1.0.6';
+import { createCharWorldDock } from './src/modules/char-world-dock.js?v=1.0.7';
 import { createCharLibraryModal } from './src/modules/char-library-modal.js?v=1.0.6';
 import { createChatArchiveModal } from './src/modules/chat-archive-modal.js?v=1.0.6';
-import { createThemeStudioModal } from './src/modules/theme-studio-modal.js?v=1.0.6';
-import { createSmartImporterController } from './src/modules/smart-importer.js?v=1.0.6';
-import { syncActiveCompanionThemeOnBoot } from './src/core/companion-kit.js?v=1.0.6';
-import { createSettingsDialog } from './src/shell/settings-dialog.js?v=1.0.6';
+import { createThemeStudioModal } from './src/modules/theme-studio-modal.js?v=1.0.7';
+import { createSmartImporterController } from './src/modules/smart-importer.js?v=1.0.7';
+import { syncActiveCompanionThemeOnBoot } from './src/core/companion-kit.js?v=1.0.7';
+import { createSettingsDialog } from './src/shell/settings-dialog.js?v=1.0.7';
 import { createWelcomeGuide } from './src/shell/welcome-guide.js?v=1.0.6';
 
-const STM_VERSION = '1.0.6';
-const STM_ASSET_REV = '1.0.6';
+const STM_VERSION = '1.0.7';
+const STM_ASSET_REV = '1.0.7';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，

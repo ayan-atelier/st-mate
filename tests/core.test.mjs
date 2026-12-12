@@ -29331,3 +29331,82 @@ test('v1.0.6 原生正则无损整理: 四区折叠与实时计数 + 搜索/仅�
     globalThis.document = prevDoc;
   }
 });
+
+test('v1.0.7 内置《观月札记》静夜与跟随系统深色自动启用官方黑夜月亮头图 + 老用户启动无损热修', async () => {
+  const { buildMoonNoteThemeVariant, syncActiveCompanionThemeOnBoot } = await import(
+    '../src/core/companion-kit.js'
+  );
+  const moonRaw = JSON.parse(
+    fs.readFileSync(new URL('../assets/themes/观月札记V1.1.3.json', import.meta.url), 'utf8'),
+  );
+
+  // 1. 原版归档 JSON 保持原汁原味，生成变体时自动解开深色月亮头图注释
+  const darkCoverRe = /--nt-cover-dark\s*:\s*url\([^)]*月相风格头图-深色\.png[^)]*\)\s*;/;
+  const commentedDarkRe = /\/\*\s*\r?\n\s*--nt-cover-dark\s*:\s*url\([^)]*月相风格头图-深色\.png/;
+  assert.match(moonRaw.custom_css, commentedDarkRe, '原版归档 JSON 保持原作者原貌');
+
+  for (const modeId of ['night', 'auto', 'day']) {
+    const variant = buildMoonNoteThemeVariant(moonRaw, modeId);
+    assert.match(
+      variant.custom_css,
+      darkCoverRe,
+      `观月札记 ${modeId} 变体应启用官方深色月亮头图`,
+    );
+    assert.equal(
+      commentedDarkRe.test(variant.custom_css),
+      false,
+      `观月札记 ${modeId} 变体不得再将官方深色月亮头图包裹在注释里`,
+    );
+    assert.match(variant.custom_css, /--nt-cover-edge-dark\s*:\s*#191918\s*;/);
+    // 浅色头图保持原样，确保浅昼与跟随系统日间仍是浅色月亮
+    assert.match(variant.custom_css, /--nt-cover-light\s*:\s*url\([^)]*月相风格头图\.png"\)\s*;/);
+  }
+
+  // 2. 已启用旧版内置《观月札记 · 静夜 (WWW)》的老用户：启动热修自动解开深色月亮头图，且幂等不覆写用户自定义头图
+  const prevDoc = globalThis.document;
+  const { doc } = createMiniDomHarness();
+  globalThis.document = doc;
+  try {
+    const customStyle = doc.createElement('style');
+    customStyle.id = 'custom-style';
+    const customBox = doc.createElement('textarea');
+    customBox.id = 'customCSS';
+    doc.head.append(customStyle);
+    doc.body.append(customBox);
+
+    const oldNightCss = String(moonRaw.custom_css || '').replace(
+      /(--nt-hint\s*:\s*)"☾ 月色会记得，我们在此相遇 ☽"\s*;/,
+      '$1"故事还在继续…";',
+    );
+    let saved = 0;
+    const ctx = {
+      powerUserSettings: {
+        theme: '观月札记 · 静夜 (WWW)',
+        custom_css: oldNightCss,
+      },
+      saveSettingsDebounced() {
+        saved += 1;
+      },
+    };
+    customStyle.textContent = oldNightCss;
+    customBox.value = oldNightCss;
+
+    assert.equal(syncActiveCompanionThemeOnBoot({ getContext: () => ctx, doc }), true);
+    assert.equal(saved, 1);
+    assert.equal(commentedDarkRe.test(ctx.powerUserSettings.custom_css), false);
+    assert.match(ctx.powerUserSettings.custom_css, darkCoverRe);
+    assert.equal(customStyle.textContent, ctx.powerUserSettings.custom_css);
+    assert.equal(customBox.value, ctx.powerUserSettings.custom_css);
+
+    // 幂等：再次启动返回 false 不重复保存
+    assert.equal(syncActiveCompanionThemeOnBoot({ getContext: () => ctx, doc }), false);
+    assert.equal(saved, 1);
+
+    // 尊重自定义头图：用户改过自定义链接时不触碰
+    ctx.powerUserSettings.custom_css =
+      '/* 观月札记V1.1.3 */\n:root {\n/*\n--nt-cover-dark:url("https://example.com/my-custom.png");\n--nt-cover-edge-dark:#000;\n*/\n}';
+    assert.equal(syncActiveCompanionThemeOnBoot({ getContext: () => ctx, doc }), false);
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});

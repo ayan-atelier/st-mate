@@ -41,7 +41,7 @@ import {
   resolveEffectiveThemeGroups,
   setBoundThemeForEntity,
 } from './theme-binding.js?v=1.0.6';
-import { importWorldBookFileToHost } from './smart-importer.js?v=1.0.6';
+import { importWorldBookFileToHost } from './smart-importer.js?v=1.0.7';
 import { deleteLibraryCharacterCard } from './char-library-backend.js?v=1.0.6';
 import { stitchWorldbookEntriesIntoCurrent } from './preset-stitch.js?v=1.0.6';
 import {
