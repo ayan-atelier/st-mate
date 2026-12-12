@@ -29410,3 +29410,356 @@ test('v1.0.7 内置《观月札记》静夜与跟随系统深色自动启用官�
     globalThis.document = prevDoc;
   }
 });
+
+test('v1.0.8 限制发给 AI 的上下文楼层: 纯计算 + 原生隐藏/恢复 + 单对话覆盖与自动执行 + 三横菜单与配置备份全链路', async () => {
+  const {
+    getContextLimitChatKey,
+    resolveEffectiveContextLimit,
+    computeFloorHidePlan,
+    applyContextFloorHidePlan,
+    unhideAllChatFloors,
+    createContextFloorLimitController,
+  } = await import('../src/shell/context-floor-limit.js');
+  const { buildCompanionConfigBackup, applyCompanionConfigBackup } = await import(
+    '../src/core/config-backup.js'
+  );
+
+  // 1. 纯计算：25 楼保留最近 20 楼 + 保护第 0 楼 -> 隐藏 1..4（共 4 楼），不动保留区内手动隐藏的第 18 楼
+  const sampleChat = Array.from({ length: 25 }, (_, i) => ({
+    name: i % 2 === 0 ? '角色' : '玩家',
+    is_user: i % 2 === 1,
+    is_system: i === 18,
+    mes: `第 ${i} 楼`,
+  }));
+  const planKeep0 = computeFloorHidePlan(sampleChat, { keepLast: 20, keepFirstFloor: true });
+  assert.deepEqual(planKeep0.toHideIndices, [1, 2, 3, 4]);
+  const planNoKeep0 = computeFloorHidePlan(sampleChat, { keepLast: 20, keepFirstFloor: false });
+  assert.deepEqual(planNoKeep0.toHideIndices, [0, 1, 2, 3, 4]);
+
+  // 2. DOM + Host E2E：应用隐藏、保留系统提示条、恢复全部可见、自动执行与单对话独立规则
+  const prevDoc = globalThis.document;
+  const { doc } = createMiniDomHarness();
+  globalThis.document = doc;
+  try {
+    const chatEl = doc.createElement('div');
+    chatEl.id = 'chat';
+    for (let i = 0; i < 12; i += 1) {
+      const m = doc.createElement('div');
+      m.className = 'mes';
+      m.setAttribute('mesid', String(i));
+      m.setAttribute('is_system', 'false');
+      chatEl.append(m);
+    }
+    doc.body.append(chatEl);
+
+    let saveChatCalls = 0;
+    const chatArr = Array.from({ length: 12 }, (_, i) => ({
+      name: i === 2 ? '系统' : '角色',
+      is_user: i % 2 === 1,
+      is_system: i === 2,
+      ...(i === 2 ? { extra: { uses_system_ui: true } } : {}),
+      mes: `楼层 ${i}`,
+    }));
+    const ctx = {
+      characterId: 0,
+      chatId: 'branch_main',
+      characters: [{ name: '裴度', avatar: 'peidu.png' }],
+      chat: chatArr,
+      extensionSettings: { st_mate: {} },
+      saveSettingsDebounced() {},
+      async saveChat() {
+        saveChatCalls += 1;
+      },
+    };
+    const chatKey = getContextLimitChatKey(ctx);
+    assert.equal(chatKey, 'char:peidu.png:branch_main');
+
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+    assert.equal(store.get().contextFloorLimit.enabled, false, '新用户默认关闭不触碰任何历史楼层');
+
+    const ctrl = createContextFloorLimitController({
+      root: { document: doc },
+      getContext: () => ctx,
+      store,
+      notify: () => {},
+    });
+
+    // 关闭态 enforceIfActive 零触碰
+    const noopRes = await ctrl.enforceIfActive();
+    assert.equal(noopRes.changed, false);
+    assert.equal(saveChatCalls, 0);
+
+    // 打开弹窗 -> 在「仅本对话」开启、点 10 楼、点立即隐藏旧楼
+    ctrl.open();
+    const dlg = doc.getElementById('stm-context-limit-dialog');
+    assert.ok(dlg, '应打开限制发给 AI 楼层配置窗');
+    const enableCb = dlg.querySelector('.stm-cfl-enable-input');
+    enableCb.checked = true;
+    enableCb.dispatchEvent({ type: 'change', target: enableCb });
+    const btn10 = dlg
+      .findAll(n => n.classList.contains('stm-cfl-preset-btn'))
+      .find(b => b.dataset.keepLast === '10');
+    btn10.click();
+    assert.equal(
+      resolveEffectiveContextLimit(store.get().contextFloorLimit, chatKey).keepLast,
+      10,
+    );
+    assert.equal(
+      resolveEffectiveContextLimit(store.get().contextFloorLimit, chatKey).isChatOverride,
+      true,
+    );
+
+    // 12 楼保留最近 10 楼（2..11）+ 第 0 楼 -> 仅隐藏第 1 楼！
+    await applyContextFloorHidePlan({
+      getContext: () => ctx,
+      doc,
+      rule: resolveEffectiveContextLimit(store.get().contextFloorLimit, chatKey),
+    });
+    assert.equal(chatArr[0].is_system, false, '第 0 楼开场白保持对 AI 可见');
+    assert.equal(chatArr[1].is_system, true, '超限第 1 楼自动设为原生隐藏');
+    assert.equal(
+      chatEl.querySelectorAll('.mes')[1].getAttribute('is_system'),
+      'true',
+      '同步更新 DOM is_system="true"',
+    );
+    assert.equal(saveChatCalls, 1, '合并为单次 saveChat 保存');
+
+    // 模拟发新消息追加第 12 楼 -> enforceIfActive 自动隐藏第 2 楼以外的新超限楼（第 2 楼已隐藏，再加第 13 楼隐藏第 3 楼）
+    chatArr.push(
+      { name: '玩家', is_user: true, is_system: false, mes: '新发 12' },
+      { name: '角色', is_user: false, is_system: false, mes: '新回 13' },
+    );
+    const autoRes = await ctrl.enforceIfActive();
+    assert.equal(autoRes.changed, true);
+    assert.equal(chatArr[3].is_system, true, '新消息超限时自动隐藏第 3 楼');
+    assert.equal(chatArr[4].is_system, false, '保留最近 10 楼（4..13）保持可见');
+
+    // 一键恢复全部可见（跳过 extra.uses_system_ui === true 的第 2 楼纯系统提示）
+    const unhideRes = await unhideAllChatFloors({ getContext: () => ctx, doc });
+    assert.equal(unhideRes.changed, true);
+    assert.equal(unhideRes.restoredCount, 2, '恢复第 1 与第 3 楼，保留系统提示条目');
+    assert.equal(chatArr[1].is_system, false);
+    assert.equal(chatArr[2].is_system, true, '纯系统 UI 提示条目不被误恢复');
+    assert.equal(chatArr[3].is_system, false);
+
+    // 配置备份/恢复完整保留 contextFloorLimit 与 chatOverrides
+    const backup = buildCompanionConfigBackup({ store, getContext: () => ctx, stmVersion: '1.0.8' });
+    assert.equal(backup.stMate.contextFloorLimit.chatOverrides[chatKey].keepLast, 10);
+    const ctx2 = { extensionSettings: { st_mate: {} }, saveSettingsDebounced() {} };
+    const store2 = createSettingsStore({ getContext: () => ctx2 });
+    store2.hydrate();
+    applyCompanionConfigBackup(JSON.stringify(backup), { store: store2, getContext: () => ctx2 });
+    assert.equal(store2.get().contextFloorLimit.chatOverrides[chatKey].keepLast, 10);
+
+    // 验证「☰ 三横」菜单挂载「限制发给 AI 楼层」入口与点击唤醒
+    const optionsBox = doc.createElement('div');
+    optionsBox.id = 'options';
+    const optionsContent = doc.createElement('div');
+    optionsContent.className = 'options-content';
+    const selectChatOpt = doc.createElement('a');
+    selectChatOpt.id = 'option_select_chat';
+    optionsContent.append(selectChatOpt);
+    optionsBox.append(optionsContent);
+    doc.body.append(optionsBox);
+
+    let limitOpenedCount = 0;
+    const atmo = createAtmosphere({
+      getContext: () => ctx,
+      store,
+      isHomeCloaked: () => false,
+      onOpenContextLimit: () => {
+        limitOpenedCount += 1;
+      },
+    });
+    atmo.refresh();
+    const limitOpt = doc.getElementById('stm-option-context-limit');
+    assert.ok(limitOpt, '三横菜单应挂载「限制发给 AI 楼层」快捷项');
+    limitOpt.click();
+    assert.equal(limitOpenedCount, 1);
+
+    // 设置中心「体验优化」页签展示「限制发给 AI 楼层（自动藏旧楼）」行
+    const sDlg = createSettingsDialog({
+      getContext: () => ctx,
+      store,
+      stmVersion: '1.0.8',
+      onOpenContextLimit: () => {
+        limitOpenedCount += 1;
+      },
+    });
+    sDlg.open('experience');
+    const sEl = doc.getElementById('stm-settings-dialog');
+    const cflRow = sEl
+      .findAll(n => n.classList.contains('stm-switch-card'))
+      .find(r => (r.querySelector('.stm-switch-title')?.textContent || '').includes('限制发给 AI 楼层'));
+    assert.ok(cflRow, '体验优化页签应展示「限制发给 AI 楼层（自动藏旧楼）」设置行');
+
+    sDlg.destroy();
+    atmo.destroy();
+    assert.equal(doc.getElementById('stm-option-context-limit'), null, '销毁后彻底清理三横菜单项');
+    ctrl.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test('v1.0.8 酒馆助手脚本批量管理: 全局/预设/局部三区原子启停、自动放行父夹、新建/归入文件夹、导出与二次确认删除', async () => {
+  const {
+    readTavernHelperScopeScripts,
+    batchToggleTavernHelperScripts,
+    batchDeleteTavernHelperScripts,
+    batchMoveTavernHelperScriptsToFolder,
+    collectTavernHelperScriptsForExport,
+  } = await import('../src/core/script-batch-manager.js');
+
+  const scriptStore = {
+    global: [
+      { type: 'script', id: 'g_1', name: '双马尾增强', enabled: true, content: 'void 0;', info: '常用美化' },
+      { type: 'script', id: 'g_2', name: '段落评论', enabled: false, content: 'void 0;', info: '' },
+      {
+        type: 'folder',
+        id: 'fld_theme',
+        name: '主题配套',
+        enabled: false,
+        icon: 'fa-solid fa-folder',
+        color: '#88a8d8',
+        scripts: [
+          { type: 'script', id: 'g_3', name: '观月动效', enabled: false, content: 'void 0;', info: '' },
+        ],
+      },
+    ],
+    preset: [
+      { type: 'script', id: 'p_1', name: '预设悬浮球', enabled: true, content: 'void 0;', info: '' },
+    ],
+    character: [
+      { type: 'script', id: 'c_1', name: '角色变量面板', enabled: true, content: 'void 0;', info: '' },
+    ],
+  };
+
+  let writeCalls = 0;
+  const mockTh = {
+    getScriptTrees({ type }) {
+      return structuredClone(scriptStore[type] || []);
+    },
+    updateScriptTreesWith(updater, { type }) {
+      writeCalls += 1;
+      const next = updater(structuredClone(scriptStore[type] || []));
+      scriptStore[type] = structuredClone(next);
+      return next;
+    },
+  };
+
+  // 1. 后端读取与原子操作验证
+  const gSnap = readTavernHelperScopeScripts('global', { root: { TavernHelper: mockTh } });
+  assert.equal(gSnap.available, true);
+  assert.equal(gSnap.totalCount, 3);
+  assert.equal(gSnap.enabledCount, 1);
+  assert.equal(gSnap.folders.length, 1);
+
+  // 批量启用 g_2 和停用文件夹内的 g_3 -> 仅 1 次原子写入，且父文件夹 fld_theme 自动放行启用！
+  writeCalls = 0;
+  const enRes = batchToggleTavernHelperScripts('global', ['g_2', 'g_3'], true, {
+    root: { TavernHelper: mockTh },
+  });
+  assert.equal(enRes.ok, true);
+  assert.equal(enRes.affectedCount, 2);
+  assert.equal(writeCalls, 1, '批量启用必须合并为单次原子写回');
+  assert.equal(scriptStore.global[2].enabled, true, '启用停用文件夹内的脚本应自动放行父文件夹');
+  assert.equal(scriptStore.global[2].scripts[0].enabled, true);
+  // 严格校验未向任何节点写入非法多余字段
+  assert.deepEqual(
+    Object.keys(scriptStore.global[1]).sort(),
+    ['content', 'enabled', 'id', 'info', 'name', 'type'],
+  );
+
+  // 批量归入新建文件夹
+  const mvRes = batchMoveTavernHelperScriptsToFolder('global', ['g_1', 'g_2'], '', {
+    root: { TavernHelper: mockTh },
+    newFolderName: '日常常用',
+  });
+  assert.equal(mvRes.ok, true);
+  assert.equal(mvRes.movedCount, 2);
+  assert.equal(mvRes.targetName, '日常常用');
+  assert.equal(
+    readTavernHelperScopeScripts('global', { root: { TavernHelper: mockTh } }).folders.length,
+    2,
+  );
+
+  // 导出勾选脚本
+  const expList = collectTavernHelperScriptsForExport('global', ['g_1', 'g_3'], {
+    root: { TavernHelper: mockTh },
+  });
+  assert.equal(expList.length, 2);
+  assert.deepEqual(
+    expList.map(x => x.id).sort(),
+    ['g_1', 'g_3'],
+  );
+
+  // 批量删除（保留文件夹容器）
+  const delRes = batchDeleteTavernHelperScripts('global', ['g_3'], {
+    root: { TavernHelper: mockTh },
+  });
+  assert.equal(delRes.ok, true);
+  assert.equal(delRes.deletedCount, 1);
+  assert.equal(scriptStore.global[0].type, 'folder', '删除文件夹内脚本不得破坏文件夹容器');
+  assert.equal(scriptStore.global[0].scripts.length, 0);
+
+  // 2. 设置中心 UI 双页签「酒馆扩展 | 酒馆助手脚本」交互验证
+  const prevDoc = globalThis.document;
+  const prevTh = globalThis.TavernHelper;
+  const { doc } = createMiniDomHarness();
+  globalThis.document = doc;
+  globalThis.TavernHelper = mockTh;
+  try {
+    const ctx = {
+      characterId: 0,
+      characters: [{ name: '测试角色', avatar: 'test.png' }],
+      extensionSettings: { st_mate: {} },
+      saveSettingsDebounced() {},
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+
+    const sDlg = createSettingsDialog({
+      getContext: () => ctx,
+      store,
+      stmVersion: '1.0.8',
+    });
+    sDlg.open('scripts');
+    const sEl = doc.getElementById('stm-settings-dialog');
+    assert.ok(sEl.querySelector('.stm-batchmgr-tabs'), '批量管理页顶部应渲染双页签切换条');
+    assert.equal(sEl.querySelectorAll('.stm-scrmgr-scope-btn').length, 3, '应展示全局/预设/局部三个作用域页签');
+
+    // 全选当前全局脚本（g_1, g_2）-> 点「批量停用」
+    sEl.querySelector('.stm-scrmgr-select-all-btn').click();
+    sEl.querySelector('.stm-scrmgr-batch-disable-btn').click();
+    const afterGlobal = readTavernHelperScopeScripts('global', { root: { TavernHelper: mockTh } });
+    assert.equal(afterGlobal.enabledCount, 0, '点击批量停用后全局脚本应全部停用');
+
+    // 切到预设脚本 -> 验证列表展示 p_1
+    const presetTab = sEl
+      .findAll(n => n.classList.contains('stm-scrmgr-scope-btn'))
+      .find(b => b.dataset.scriptScope === 'preset');
+    presetTab.click();
+    assert.equal(sEl.querySelectorAll('.stm-scrmgr-row').length, 1);
+    assert.equal(sEl.querySelector('.stm-scrmgr-row').dataset.scriptId, 'p_1');
+
+    // 点「批量删除」出现二次确认 -> 点「确认删除」后删除 p_1
+    sEl.querySelector('.stm-scrmgr-select-all-btn').click();
+    sEl.querySelector('.stm-scrmgr-batch-delete-btn').click();
+    const confirmDel = sEl.querySelector('.stm-scrmgr-confirm-del-btn');
+    assert.ok(confirmDel, '批量删除脚本应展示内联二次确认');
+    confirmDel.click();
+    assert.equal(scriptStore.preset.length, 0);
+
+    // 卸载 TavernHelper 后展示友好未安装提示
+    delete globalThis.TavernHelper;
+    sDlg.open('scripts');
+    assert.ok(sEl.querySelector('.stm-scrmgr-unavailable'), '未安装酒馆助手时应给出清晰友好提示');
+    sDlg.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    if (prevTh === undefined) delete globalThis.TavernHelper;
+    else globalThis.TavernHelper = prevTh;
+  }
+});

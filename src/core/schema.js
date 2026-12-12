@@ -202,6 +202,13 @@ export const DEFAULT_SETTINGS = Object.freeze({
     keepFloors: 0, // 0 = 智能自适应（手机端保留 24 楼防卡闪退，电脑端宽裕保留 60 楼零限制感）；8 ~ 200 = 手动指定固定楼层数
     loadStepFloors: 20, // 到顶回看时每次向前展开几楼（5 ~ 100，默认 20 楼）
   }),
+  contextFloorLimit: Object.freeze({
+    enabled: false, // 默认关闭：不开启绝不触碰任何历史楼层；开启后自动隐藏超出保留数的旧楼（不发给 AI，省 Token）
+    keepLast: 20, // 保留最近 N 楼发给 AI（1 ~ 500，默认 20）
+    keepFirstFloor: true, // 默认开启：始终保留第 0 楼（开场白与 0 楼卡片状态栏）
+    autoEnforce: true, // 发新消息/回复完自动隐藏超限旧楼
+    chatOverrides: Object.freeze({}), // { [chatKey]: { enabled, keepLast, keepFirstFloor } }
+  }),
   vibe: Object.freeze({
     backdropMode: 'theme', // theme (原版) | character (角色图) | custom (自定义)
     backdropBrightness: 42,
@@ -1136,6 +1143,42 @@ function normalizeRegexGroups(rawGroups) {
   return out;
 }
 
+/**
+ * 归一化「限制发给 AI 的上下文楼层」全局默认与单对话独立覆盖配置。
+ */
+export function normalizeContextFloorLimit(raw = {}) {
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const enabled = pickBool(src.enabled, DEFAULT_SETTINGS.contextFloorLimit.enabled);
+  const keepLast = clampInt(src.keepLast, 1, 500, DEFAULT_SETTINGS.contextFloorLimit.keepLast);
+  const keepFirstFloor = pickBool(
+    src.keepFirstFloor,
+    DEFAULT_SETTINGS.contextFloorLimit.keepFirstFloor,
+  );
+  const autoEnforce = pickBool(src.autoEnforce, DEFAULT_SETTINGS.contextFloorLimit.autoEnforce);
+  const chatOverrides = {};
+  if (src.chatOverrides && typeof src.chatOverrides === 'object' && !Array.isArray(src.chatOverrides)) {
+    let count = 0;
+    for (const [rawKey, rawVal] of Object.entries(src.chatOverrides)) {
+      if (count >= 300) break;
+      const key = String(rawKey || '').trim().slice(0, 320);
+      if (!key || !rawVal || typeof rawVal !== 'object' || Array.isArray(rawVal)) continue;
+      chatOverrides[key] = {
+        enabled: pickBool(rawVal.enabled, false),
+        keepLast: clampInt(rawVal.keepLast, 1, 500, keepLast),
+        keepFirstFloor: pickBool(rawVal.keepFirstFloor, keepFirstFloor),
+      };
+      count += 1;
+    }
+  }
+  return {
+    enabled,
+    keepLast,
+    keepFirstFloor,
+    autoEnforce,
+    chatOverrides,
+  };
+}
+
 export function normalizeSettings(raw = {}) {
   const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const rawModules = src.modules && typeof src.modules === 'object' ? src.modules : {};
@@ -1363,6 +1406,7 @@ export function normalizeSettings(raw = {}) {
         DEFAULT_SETTINGS.turboConfig.loadStepFloors,
       ),
     },
+    contextFloorLimit: normalizeContextFloorLimit(src.contextFloorLimit),
     vibe: normalizedVibe,
     tidy: {
       enabled: pickBool(rawTidy.enabled, DEFAULT_SETTINGS.tidy.enabled),
@@ -1454,6 +1498,9 @@ export function createSettingsStore({ getContext }) {
       turboConfig: patch?.turboConfig
         ? { ...cache.turboConfig, ...patch.turboConfig }
         : cache.turboConfig,
+      contextFloorLimit: patch?.contextFloorLimit
+        ? { ...cache.contextFloorLimit, ...patch.contextFloorLimit }
+        : cache.contextFloorLimit,
       uiTheme: patch?.uiTheme ? { ...cache.uiTheme, ...patch.uiTheme } : cache.uiTheme,
       vibe: { ...cache.vibe, ...(patch?.vibe || {}) },
       tidy: { ...cache.tidy, ...(patch?.tidy || {}) },

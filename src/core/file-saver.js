@@ -9,9 +9,9 @@
  *      （PNG 角色卡展示完整原图供长按存相册，JSON 提供只读预览与一键复制全文），确保任何 TT 版本 100% 导得出。
  */
 
-import { detectPlatform } from './env.js?v=1.0.6';
-import { createIconNode } from './icons.js?v=1.0.6';
-import { toastMessage } from '../shell/host-actions.js?v=1.0.6';
+import { detectPlatform } from './env.js?v=1.0.8';
+import { createIconNode } from './icons.js?v=1.0.8';
+import { toastMessage } from '../shell/host-actions.js?v=1.0.8';
 
 const FALLBACK_DIALOG_ID = 'stm-export-fallback-dialog';
 const FALLBACK_TEXTAREA_PREVIEW_LIMIT = 4000;

@@ -6,9 +6,9 @@
  * 3. 支持原位展开预览/修改/删除、手写新建条目，以及 JSON 导出备份与导入分享。
  */
 
-import { saveExportBlob } from '../core/file-saver.js?v=1.0.6';
-import { createIconNode } from '../core/icons.js?v=1.0.6';
-import { toastMessage } from '../shell/host-actions.js?v=1.0.6';
+import { saveExportBlob } from '../core/file-saver.js?v=1.0.8';
+import { createIconNode } from '../core/icons.js?v=1.0.8';
+import { toastMessage } from '../shell/host-actions.js?v=1.0.8';
 import {
   buildEntryLibraryExportPayload,
   deleteEntryLibraryItem,
@@ -17,7 +17,7 @@ import {
   readEntryLibraryItems,
   updateEntryLibraryItem,
   upsertEntryLibraryItem,
-} from './entry-library-backend.js?v=1.0.6';
+} from './entry-library-backend.js?v=1.0.8';
 
 export function createEntryLibraryPanel({
   doc = globalThis.document,

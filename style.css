@@ -22572,3 +22572,234 @@ body.stm-shell-active #regex_container [data-stm-rx-head="1"] > .stm-rx-count:em
     max-width: 150px;
   }
 }
+
+/* =========================================================================
+ * v1.0.8 限制发给 AI 的上下文楼层弹窗 (.stm-cfl-*) & 酒馆助手脚本批量管理 (.stm-scrmgr-*)
+ * ========================================================================= */
+.stm-cfl-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 3180;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(8, 10, 14, 0.56);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+
+.stm-cfl-panel {
+  position: relative;
+  margin: 0 !important;
+  width: min(440px, calc(100vw - 24px));
+  max-height: min(86dvh, 660px);
+  display: flex;
+  flex-direction: column;
+  border-radius: 16px;
+  border: 1px solid var(--stm-border);
+  background: var(--stm-surface);
+  color: var(--stm-ink);
+  box-shadow: 0 20px 52px rgba(0, 0, 0, 0.42);
+  overflow: hidden;
+}
+
+.stm-cfl-head-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.stm-cfl-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px 14px;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.stm-cfl-intro {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--stm-muted);
+}
+
+.stm-cfl-stat-card {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--stm-border);
+  background: color-mix(in srgb, var(--stm-accent) 9%, var(--stm-surface));
+}
+
+.stm-cfl-stat-main {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--stm-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.stm-cfl-stat-sub {
+  font-size: 11.5px;
+  color: var(--stm-muted);
+}
+
+.stm-cfl-scope-tabs {
+  margin-top: 0;
+}
+
+.stm-cfl-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 11px;
+  border-radius: 11px;
+  border: 1px solid var(--stm-border);
+  background: var(--stm-card-bg);
+}
+
+.stm-cfl-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.stm-cfl-row-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.stm-cfl-row-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--stm-ink);
+  line-height: 1.35;
+}
+
+.stm-cfl-row-desc {
+  font-size: 11px;
+  color: var(--stm-muted);
+  line-height: 1.4;
+}
+
+.stm-cfl-inline-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--stm-accent) 10%, transparent);
+  font-size: 11.5px;
+  color: var(--stm-muted);
+}
+
+.stm-cfl-num-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--stm-border);
+}
+
+.stm-cfl-presets-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.stm-cfl-custom-input {
+  width: 78px !important;
+  flex: 0 0 78px;
+  padding: 0 8px !important;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.stm-cfl-preview {
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px dashed var(--stm-border);
+  font-size: 11.5px;
+  color: var(--stm-muted);
+  line-height: 1.45;
+}
+
+.stm-cfl-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.stm-batchmgr-tabs {
+  margin: 0 0 8px;
+}
+
+.stm-scrmgr-scopes {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.stm-scrmgr-scope-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.stm-scrmgr-scope-count {
+  font-size: 11px;
+  opacity: 0.78;
+  font-variant-numeric: tabular-nums;
+}
+
+.stm-scrmgr-folder-select {
+  height: 28px;
+  padding: 0 8px;
+  font-size: 11.5px;
+  max-width: 168px;
+}
+
+.stm-scrmgr-move-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.stm-scrmgr-move-select {
+  width: 100%;
+  height: 32px;
+  font-size: 12px;
+}
+
+@media screen and (max-width: 520px) {
+  .stm-cfl-panel {
+    width: calc(100vw - 18px);
+    max-height: 88dvh;
+  }
+
+  .stm-cfl-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .stm-cfl-actions .stm-pill-btn {
+    width: 100%;
+    justify-content: center;
+  }
+}

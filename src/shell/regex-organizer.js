@@ -8,8 +8,8 @@
  * 4. 检测到第三方正则折叠扩展（如 RegexGlobalScriptsCollapser）时自动避让全局折叠不套娃；关闭开关或退出伴侣 100% 还原原生面板。
  */
 
-import { createIconNode, svgMarkup } from '../core/icons.js?v=1.0.6';
-import { applyGlobalRegexStates } from '../modules/theme-binding.js?v=1.0.6';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=1.0.8';
+import { applyGlobalRegexStates } from '../modules/theme-binding.js?v=1.0.8';
 
 export const REGEX_SECTION_SPECS = Object.freeze([
   { key: 'presets', blockId: 'regex_presets_block', listId: '', isPresetSelect: true },

@@ -14,51 +14,52 @@ import {
   syncCompanionUiTheme,
   syncSurfaceOpacityGuard,
   syncTauriSafeAreaGuard,
-} from './src/core/env.js?v=1.0.6';
+} from './src/core/env.js?v=1.0.8';
 import {
   closeExportFallbackDialog,
   isExportFallbackDialogOpen,
-} from './src/core/file-saver.js?v=1.0.6';
-import { STM_SCHEMA_VERSION, createSettingsStore } from './src/core/schema.js?v=1.0.6';
-import { CONTROL_REGISTRY_KEY, STM_RUNTIME_KEY, createModuleBridge, ensureControlRegistry } from './src/core/registry.js?v=1.0.6';
-import { createSuiteCoordinator, isSafeModeRequested } from './src/core/suite-guard.js?v=1.0.6';
+} from './src/core/file-saver.js?v=1.0.8';
+import { STM_SCHEMA_VERSION, createSettingsStore } from './src/core/schema.js?v=1.0.8';
+import { CONTROL_REGISTRY_KEY, STM_RUNTIME_KEY, createModuleBridge, ensureControlRegistry } from './src/core/registry.js?v=1.0.8';
+import { createSuiteCoordinator, isSafeModeRequested } from './src/core/suite-guard.js?v=1.0.8';
 import {
   closeAllNativeDrawers,
   formatStartupToastText,
   getOpenNativeDrawerIds,
   installToastSwipeDismiss,
   toastMessage,
-} from './src/shell/host-actions.js?v=1.0.6';
-import { createDrawerBridge } from './src/shell/drawer-bridge.js?v=1.0.6';
-import { createExtensionsTidy } from './src/shell/extensions-tidy.js?v=1.0.6';
-import { createRegexOrganizer } from './src/shell/regex-organizer.js?v=1.0.6';
-import { createChatVision } from './src/shell/chat-vision.js?v=1.0.6';
-import { createComposerExpand } from './src/shell/composer-expand.js?v=1.0.6';
-import { createFloorActions } from './src/shell/floor-actions.js?v=1.0.6';
-import { createFloatCapsule } from './src/shell/float-capsule.js?v=1.0.6';
-import { createGamesFloat } from './src/shell/games-float.js?v=1.0.6';
-import { createMusicEngine } from './src/core/music-engine.js?v=1.0.6';
-import { createMusicFloat } from './src/shell/music-float.js?v=1.0.6';
-import { createTopbar } from './src/shell/topbar.js?v=1.0.6';
-import { createHomeCloak } from './src/shell/home-cloak.js?v=1.0.6';
-import { createTapImmersive } from './src/shell/tap-immersive.js?v=1.0.6';
-import { createAtmosphere } from './src/shell/atmosphere.js?v=1.0.6';
-import { createPerfEngine } from './src/shell/perf-engine.js?v=1.0.6';
-import { createReaderDock } from './src/shell/reader-dock.js?v=1.0.6';
-import { createReadingTools } from './src/shell/reading-tools.js?v=1.0.6';
-import { readSecretsMap } from './src/modules/api-backend.js?v=1.0.6';
+} from './src/shell/host-actions.js?v=1.0.8';
+import { createDrawerBridge } from './src/shell/drawer-bridge.js?v=1.0.8';
+import { createExtensionsTidy } from './src/shell/extensions-tidy.js?v=1.0.8';
+import { createRegexOrganizer } from './src/shell/regex-organizer.js?v=1.0.8';
+import { createChatVision } from './src/shell/chat-vision.js?v=1.0.8';
+import { createComposerExpand } from './src/shell/composer-expand.js?v=1.0.8';
+import { createFloorActions } from './src/shell/floor-actions.js?v=1.0.8';
+import { createFloatCapsule } from './src/shell/float-capsule.js?v=1.0.8';
+import { createGamesFloat } from './src/shell/games-float.js?v=1.0.8';
+import { createMusicEngine } from './src/core/music-engine.js?v=1.0.8';
+import { createMusicFloat } from './src/shell/music-float.js?v=1.0.8';
+import { createTopbar } from './src/shell/topbar.js?v=1.0.8';
+import { createHomeCloak } from './src/shell/home-cloak.js?v=1.0.8';
+import { createTapImmersive } from './src/shell/tap-immersive.js?v=1.0.8';
+import { createAtmosphere } from './src/shell/atmosphere.js?v=1.0.8';
+import { createPerfEngine } from './src/shell/perf-engine.js?v=1.0.8';
+import { createReaderDock } from './src/shell/reader-dock.js?v=1.0.8';
+import { createReadingTools } from './src/shell/reading-tools.js?v=1.0.8';
+import { createContextFloorLimitController } from './src/shell/context-floor-limit.js?v=1.0.8';
+import { readSecretsMap } from './src/modules/api-backend.js?v=1.0.8';
 import {
   requestAssistantCompletion,
   resolveAssistantRuntimeChannel,
-} from './src/modules/assistant-core.js?v=1.0.6';
-import { createApiDock } from './src/modules/api-dock.js?v=1.0.6';
+} from './src/modules/assistant-core.js?v=1.0.8';
+import { createApiDock } from './src/modules/api-dock.js?v=1.0.8';
 import {
   createActiveChatPresetSyncScheduler,
   evaluateChatChangedPresetSync,
   getEntityBindingKey,
   primeHostOpenAiModule,
   syncPresetForActiveChat,
-} from './src/modules/preset-backend.js?v=1.0.6';
+} from './src/modules/preset-backend.js?v=1.0.8';
 import {
   createActiveChatAppearanceSyncScheduler,
   createAppearanceBaselineTracker,
@@ -66,23 +67,23 @@ import {
   getHostThemeState,
   syncAppearanceForActiveChat,
   syncThemeCompanionsForActiveTheme,
-} from './src/modules/theme-binding.js?v=1.0.6';
-import { createPresetDock } from './src/modules/preset-dock.js?v=1.0.6';
+} from './src/modules/theme-binding.js?v=1.0.8';
+import { createPresetDock } from './src/modules/preset-dock.js?v=1.0.8';
 import {
   primeHostWorldInfoModule,
   refreshHostWorldInfoList,
-} from './src/modules/char-world-backend.js?v=1.0.6';
-import { createCharWorldDock } from './src/modules/char-world-dock.js?v=1.0.7';
-import { createCharLibraryModal } from './src/modules/char-library-modal.js?v=1.0.6';
-import { createChatArchiveModal } from './src/modules/chat-archive-modal.js?v=1.0.6';
-import { createThemeStudioModal } from './src/modules/theme-studio-modal.js?v=1.0.7';
-import { createSmartImporterController } from './src/modules/smart-importer.js?v=1.0.7';
-import { syncActiveCompanionThemeOnBoot } from './src/core/companion-kit.js?v=1.0.7';
-import { createSettingsDialog } from './src/shell/settings-dialog.js?v=1.0.7';
-import { createWelcomeGuide } from './src/shell/welcome-guide.js?v=1.0.6';
+} from './src/modules/char-world-backend.js?v=1.0.8';
+import { createCharWorldDock } from './src/modules/char-world-dock.js?v=1.0.8';
+import { createCharLibraryModal } from './src/modules/char-library-modal.js?v=1.0.8';
+import { createChatArchiveModal } from './src/modules/chat-archive-modal.js?v=1.0.8';
+import { createThemeStudioModal } from './src/modules/theme-studio-modal.js?v=1.0.8';
+import { createSmartImporterController } from './src/modules/smart-importer.js?v=1.0.8';
+import { syncActiveCompanionThemeOnBoot } from './src/core/companion-kit.js?v=1.0.8';
+import { createSettingsDialog } from './src/shell/settings-dialog.js?v=1.0.8';
+import { createWelcomeGuide } from './src/shell/welcome-guide.js?v=1.0.8';
 
-const STM_VERSION = '1.0.7';
-const STM_ASSET_REV = '1.0.7';
+const STM_VERSION = '1.0.8';
+const STM_ASSET_REV = '1.0.8';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，
@@ -140,6 +141,7 @@ function createStMateRuntime() {
   let atmosphere = null;
   let perfEngine = null;
   let readingTools = null;
+  let contextFloorLimit = null;
   let readerDock = null;
   let apiDock = null;
   let presetDock = null;
@@ -284,6 +286,7 @@ function createStMateRuntime() {
       presetDock?.close();
       charWorldDock?.close();
       charLibraryModal?.close();
+      contextFloorLimit?.close();
       floorActions?.closeMenu();
       floatCapsule?.close();
       gamesFloat?.close();
@@ -339,6 +342,7 @@ function createStMateRuntime() {
     charWorldDock?.refresh();
     charLibraryModal?.refresh();
     chatArchiveModal?.refresh();
+    contextFloorLimit?.refresh();
     settingsDialog?.installFallbackEntries();
     settingsDialog?.renderIfOpen();
   }
@@ -567,6 +571,14 @@ function createStMateRuntime() {
               presetDock?.close();
               charWorldDock?.close();
               readerDock?.toggle();
+            } else if (cmd === 'limit' || cmd === 'floors') {
+              readerDock?.close();
+              apiDock?.close();
+              presetDock?.close();
+              charWorldDock?.close();
+              contextFloorLimit?.open();
+            } else if (cmd === 'scripts' || cmd === 'script') {
+              settingsDialog?.open('scripts');
             } else if (cmd === 'theme' || cmd === 'themes') {
               apiDock?.close();
               presetDock?.close();
@@ -638,6 +650,7 @@ function createStMateRuntime() {
         tapImmersive?.exit();
       }
       readingTools?.handleChatChanged?.();
+      contextFloorLimit?.handleChatChanged?.();
       floorActions?.closeMenu();
       void charWorldDock?.handleChatChanged?.();
       composerExpand?.handleChatChanged?.();
@@ -678,6 +691,14 @@ function createStMateRuntime() {
       chatVision?.setGenerating?.(false);
       gamesFloat?.setGenerating?.(false);
       perfEngine?.handleGenerationEnded?.();
+    });
+
+    subscribe(types.MESSAGE_SENT || 'message_sent', () => {
+      void contextFloorLimit?.enforceIfActive?.({ silent: true });
+    });
+
+    subscribe(types.MESSAGE_RECEIVED || 'message_received', () => {
+      void contextFloorLimit?.enforceIfActive?.({ silent: true });
     });
 
     subscribe(types.SETTINGS_UPDATED, () => {
@@ -851,11 +872,27 @@ function createStMateRuntime() {
       },
     });
 
+    contextFloorLimit = createContextFloorLimitController({
+      root: globalThis,
+      getContext,
+      store,
+      notify: toastMessage,
+      onOpenStateChange: opened => {
+        if (opened) {
+          syncUiThemeAndSurface();
+        } else {
+          lastDockDismissedAt = Date.now();
+        }
+        ttOverlayBackGuard?.sync();
+      },
+    });
+
     atmosphere = createAtmosphere({
       getContext,
       store,
       isHomeCloaked: () => homeCloak.isHomeCloaked(),
       onOpenCatalog: () => readingTools?.openCatalog(),
+      onOpenContextLimit: () => contextFloorLimit?.open(),
     });
 
     readerDock = createReaderDock({
@@ -1134,6 +1171,9 @@ function createStMateRuntime() {
       onOpenCharLibrary: () => {
         charLibraryModal?.open();
       },
+      onOpenContextLimit: () => {
+        contextFloorLimit?.open();
+      },
       onOpenChatArchive: () => {
         chatArchiveModal?.open();
       },
@@ -1342,6 +1382,7 @@ function createStMateRuntime() {
           Boolean(settingsDialog?.isOpen?.()) ||
           Boolean(readerDock?.isOpen?.()) ||
           Boolean(readingTools?.isCatalogOpen?.()) ||
+          Boolean(contextFloorLimit?.isOpen?.()) ||
           Boolean(apiDock?.isOpen?.()) ||
           Boolean(presetDock?.isOpen?.()) ||
           Boolean(charWorldDock?.isOpen?.()) ||
@@ -1397,6 +1438,10 @@ function createStMateRuntime() {
           }
           if (readingTools?.isCatalogOpen?.()) {
             readingTools.closeCatalog();
+            return true;
+          }
+          if (contextFloorLimit?.isOpen?.()) {
+            contextFloorLimit.close();
             return true;
           }
           if (apiDock?.isOpen?.()) {
@@ -1599,6 +1644,7 @@ function createStMateRuntime() {
     apiDock?.destroy();
     readerDock?.destroy();
     readingTools?.destroy();
+    contextFloorLimit?.destroy();
     atmosphere?.destroy();
     perfEngine?.destroy();
     topbar?.destroy();
@@ -1627,6 +1673,7 @@ function createStMateRuntime() {
     apiDock = null;
     readerDock = null;
     readingTools = null;
+    contextFloorLimit = null;
     atmosphere = null;
     perfEngine = null;
     topbar = null;
@@ -1664,6 +1711,7 @@ function createStMateRuntime() {
     openChatArchive: options => chatArchiveModal?.open(options),
     openThemeStudio: options => themeStudioModal?.open(options),
     openCatalog: () => readingTools?.openCatalog(),
+    openContextLimit: options => contextFloorLimit?.open(options),
     toggleAutoScroll: () => readingTools?.toggleAutoScroll(),
     toggleGamesFloat: () => gamesFloat?.toggle(),
     toggleMusicFloat: () => musicFloat?.toggle(),

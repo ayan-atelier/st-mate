@@ -12,8 +12,8 @@
  *    - 酒馆助手脚本 (TavernHelper 全局脚本 JSON)
  */
 
-import { applySmartThemeVarsImmediate } from '../core/companion-kit.js?v=1.0.7';
-import { hasActiveChatSelection } from '../core/env.js?v=1.0.6';
+import { applySmartThemeVarsImmediate } from '../core/companion-kit.js?v=1.0.8';
+import { hasActiveChatSelection } from '../core/env.js?v=1.0.8';
 import {
   cleanWorldBookName,
   primeHostCoreModule,
@@ -21,9 +21,9 @@ import {
   primeHostWorldInfoModule,
   refreshHostWorldInfoList,
   sanitizeHostWorldBookName,
-} from './char-world-backend.js?v=1.0.6';
-import { importPresetItems } from './preset-backend.js?v=1.0.6';
-import { toastMessage } from '../shell/host-actions.js?v=1.0.6';
+} from './char-world-backend.js?v=1.0.8';
+import { importPresetItems } from './preset-backend.js?v=1.0.8';
+import { toastMessage } from '../shell/host-actions.js?v=1.0.8';
 
 const PNG_SIGNATURE = [137, 80, 78, 71, 13, 10, 26, 10];
 

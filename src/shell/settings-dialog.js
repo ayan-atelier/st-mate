@@ -8,11 +8,11 @@
  * 5. 全套 1.5px 纯色细线 SVG 图标（零彩色 Emoji），100% 跟随当前酒馆 SmartTheme 主题配色。
  */
 
-import { getActiveHostThemeName } from '../core/companion-kit.js?v=1.0.7';
+import { getActiveHostThemeName } from '../core/companion-kit.js?v=1.0.8';
 import {
   applyCompanionConfigBackup,
   buildCompanionConfigBackup,
-} from '../core/config-backup.js?v=1.0.6';
+} from '../core/config-backup.js?v=1.0.8';
 import {
   BUILTIN_MINI_GAMES,
   CUSTOM_GAME_AI_PROMPT,
@@ -21,29 +21,38 @@ import {
   loadCustomGameHtml,
   saveCustomGameHtml,
   syncLocalCustomGamesToServer,
-} from '../core/custom-games-store.js?v=1.0.6';
-import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=1.0.6';
-import { saveExportBlob } from '../core/file-saver.js?v=1.0.6';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=1.0.6';
+} from '../core/custom-games-store.js?v=1.0.8';
+import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=1.0.8';
+import { saveExportBlob } from '../core/file-saver.js?v=1.0.8';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=1.0.8';
 import {
   DEFAULT_RP_TOPBAR_RIGHT_ICONS,
   NATIVE_TOPBAR_DRAWER_ITEMS,
   RP_TOPBAR_ICON_ITEMS,
   parseHexColorInput,
-} from '../core/schema.js?v=1.0.6';
+} from '../core/schema.js?v=1.0.8';
 import {
   batchCheckExtensionUpdates,
   batchDeleteExtensions,
   batchSetExtensionsEnabled,
   batchUpdateExtensions,
   discoverThirdPartyExtensions,
-} from '../core/extension-batch-manager.js?v=1.0.6';
-import { copyTextSafely, openDiagnosticCopyFallback } from '../core/suite-guard.js?v=1.0.6';
-import { createVersionManager } from '../core/version-manager.js?v=1.0.6';
-import { discoverOptionsMenuEntries } from './atmosphere.js?v=1.0.6';
-import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=1.0.6';
-import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=1.0.6';
-import { discoverExternalTopbarDrawers } from './topbar.js?v=1.0.6';
+} from '../core/extension-batch-manager.js?v=1.0.8';
+import {
+  TAVERN_HELPER_SCRIPT_SCOPES,
+  batchDeleteTavernHelperScripts,
+  batchMoveTavernHelperScriptsToFolder,
+  batchToggleTavernHelperScripts,
+  collectTavernHelperScriptsForExport,
+  readTavernHelperScopeScripts,
+} from '../core/script-batch-manager.js?v=1.0.8';
+import { getContextLimitChatKey, resolveEffectiveContextLimit } from './context-floor-limit.js?v=1.0.8';
+import { copyTextSafely, openDiagnosticCopyFallback } from '../core/suite-guard.js?v=1.0.8';
+import { createVersionManager } from '../core/version-manager.js?v=1.0.8';
+import { discoverOptionsMenuEntries } from './atmosphere.js?v=1.0.8';
+import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=1.0.8';
+import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=1.0.8';
+import { discoverExternalTopbarDrawers } from './topbar.js?v=1.0.8';
 
 const TABS = Object.freeze([
   { id: 'experience', icon: 'spark', label: '体验优化' },
@@ -224,6 +233,7 @@ export function createSettingsDialog({
   onCloseGamesFloat = null,
   onOpenMusicFloat = null,
   onPauseMusic = null,
+  onOpenContextLimit = null,
   onOpenStateChange,
   onAfterOpenNativeDrawer,
   onConfigImported = null,
@@ -257,6 +267,7 @@ export function createSettingsDialog({
     pendingTarget: null,
     appliedInfo: null,
   };
+  let batchMgrTab = 'extensions'; // 'extensions' | 'scripts'
   const extMgrUi = {
     loaded: false,
     loading: false,
@@ -270,6 +281,19 @@ export function createSettingsDialog({
     error: '',
     confirmDelete: false,
     reloadNeeded: false,
+  };
+  const scriptMgrUi = {
+    scope: 'global', // 'global' | 'preset' | 'character'
+    query: '',
+    filter: 'all', // 'all' | 'enabled' | 'disabled'
+    folderFilter: 'all', // 'all' | '__root__' | folderId
+    selected: new Set(),
+    confirmDelete: false,
+    moveBoxOpen: false,
+    moveTarget: '__new__',
+    newFolderName: '',
+    notice: '',
+    error: '',
   };
 
   function getVersionManager() {
@@ -2574,6 +2598,17 @@ export function createSettingsDialog({
       floatCapsuleRow.append(stepFold);
     }
 
+    const cflCfg = current.contextFloorLimit || {};
+    const activeChatKey = getContextLimitChatKey(getContext?.());
+    const effectiveCfl = resolveEffectiveContextLimit(cflCfg, activeChatKey);
+    const cflBadge = effectiveCfl.enabled
+      ? effectiveCfl.isChatOverride
+        ? `本对话 ${effectiveCfl.keepLast} 楼`
+        : `保留 ${effectiveCfl.keepLast} 楼`
+      : effectiveCfl.isChatOverride
+        ? '本对话已豁免'
+        : '';
+
     expGroup.append(
       floatCapsuleRow,
       makeSwitchRow({
@@ -2587,6 +2622,22 @@ export function createSettingsDialog({
         },
       }),
       makeTurboEngineCard(current),
+      makeSwitchRow({
+        helpKey: 'context_floor_limit',
+        icon: 'eyeoff',
+        title: '限制发给 AI 楼层（自动藏旧楼）',
+        desc: '与上方「流畅渲染引擎」（只管画面防卡顿、不影响 AI 记忆）不同：开启此项后会限制发给 AI 的上下文层数，超出保留楼数的旧楼自动设为酒馆原生隐藏以省 Token（默认保护第 0 楼开场白，绝不删存档）。点右侧「设置」或从底栏「☰ 三横 → 限制发给 AI 楼层」可按单对话独立调整、立即整理或一键恢复全部可见。',
+        badgeText: cflBadge,
+        actionLabel: typeof onOpenContextLimit === 'function' ? '设置' : '',
+        onAction: () => {
+          close();
+          onOpenContextLimit?.();
+        },
+        checked: Boolean(cflCfg.enabled),
+        onChange: val => {
+          updateStoreFromDialog({ contextFloorLimit: { enabled: val } });
+        },
+      }),
     );
     container.append(expGroup);
   }
@@ -3060,7 +3111,7 @@ export function createSettingsDialog({
         drawerId: 'extensions-settings-button',
         icon: 'grid',
         title: '扩展程序、正则、酒馆助手',
-        desc: '打开酒馆扩展管理抽屉（已按「正则 -> 酒馆助手 -> 快速回复 -> 第三方插件」置顶排好）。若玩前端美化角色卡，请确保已安装《酒馆助手》；点右侧「批量管理」可一次更新或卸载多个扩展并合并刷新。',
+        desc: '打开酒馆扩展管理抽屉（已按「正则 -> 酒馆助手 -> 快速回复 -> 第三方插件」置顶排好）。若玩前端美化角色卡，请确保已安装《酒馆助手》；点右侧「批量管理」可一次批量管理第三方扩展与《酒馆助手》全局/预设/局部脚本。',
         trailingActionNode: extRowTrailingBtn,
       }),
       makeNativeShortcutRow(doc, {
@@ -3113,8 +3164,8 @@ export function createSettingsDialog({
     const extBatchHead = el('div', 'stm-switch-head');
     extBatchHead.append(
       createIconNode(doc, 'layers', 'stm-row-icon'),
-      el('strong', 'stm-switch-title', '扩展批量管理'),
-      makeHelpTriggerButton(extBatchHelpKey, '扩展批量管理'),
+      el('strong', 'stm-switch-title', '扩展与脚本批量管理'),
+      makeHelpTriggerButton(extBatchHelpKey, '扩展与脚本批量管理'),
     );
     extBatchBar.append(extBatchHead, el('span', 'stm-shortcut-arrow', '›'));
     extBatchBar.addEventListener('click', evt => {
@@ -3134,7 +3185,7 @@ export function createSettingsDialog({
         el(
           'div',
           'stm-switch-help-pop',
-          '一键批量检查更新、批量更新、批量启停与批量卸载第三方扩展（绝不触碰酒馆系统内置扩展）。全部执行完毕后由你统一刷新一次酒馆即可生效，告别删一个重载一次的折磨。',
+          '一键批量检查更新、批量更新、批量启停与批量卸载第三方扩展（绝不触碰酒馆系统内置扩展），并内置《酒馆助手》全局/预设/局部脚本批量启停、归入文件夹、导出与删除，全部单次原子保存不连环重载。',
         ),
       );
     }
@@ -3629,18 +3680,63 @@ export function createSettingsDialog({
 
     const refreshBtn = el('button', 'stm-pill-btn stm-extmgr-refresh-btn');
     refreshBtn.type = 'button';
-    refreshBtn.disabled = extMgrUi.loading || isBusy;
-    refreshBtn.title = '重新扫描已安装的第三方扩展';
+    refreshBtn.disabled = batchMgrTab === 'extensions' ? extMgrUi.loading || isBusy : false;
+    refreshBtn.title =
+      batchMgrTab === 'scripts' ? '重新读取酒馆助手脚本列表' : '重新扫描已安装的第三方扩展';
     refreshBtn.append(
       createIconNode(doc, 'refresh', 'stm-inline-svg'),
-      el('span', '', extMgrUi.loading ? '扫描中…' : '刷新'),
+      el('span', '', batchMgrTab === 'extensions' && extMgrUi.loading ? '扫描中…' : '刷新'),
     );
     refreshBtn.addEventListener('click', () => {
+      if (batchMgrTab === 'scripts') {
+        scriptMgrUi.notice = '';
+        scriptMgrUi.error = '';
+        render();
+        return;
+      }
       void ensureExtMgrLoaded({ force: true });
     });
 
-    navRow.append(backBtn, el('strong', 'stm-subview-title', '扩展批量管理'), refreshBtn);
+    navRow.append(backBtn, el('strong', 'stm-subview-title', '扩展与脚本批量管理'), refreshBtn);
     container.append(navRow);
+
+    // 双页签切换：酒馆扩展 | 酒馆助手脚本
+    const modeTabs = el('div', 'stm-tidy-subtabs stm-batchmgr-tabs');
+    modeTabs.setAttribute('role', 'tablist');
+    for (const [tabKey, label] of [
+      ['extensions', '酒馆扩展'],
+      ['scripts', '酒馆助手脚本'],
+    ]) {
+      const active = batchMgrTab === tabKey;
+      const tBtn = el(
+        'button',
+        `stm-tidy-subtab stm-batchmgr-tab-btn${active ? ' is-active' : ''}`,
+        label,
+      );
+      tBtn.type = 'button';
+      tBtn.dataset.batchTab = tabKey;
+      tBtn.setAttribute('role', 'tab');
+      tBtn.setAttribute('aria-selected', String(active));
+      tBtn.disabled = isBusy;
+      tBtn.addEventListener('click', () => {
+        if (batchMgrTab === tabKey) return;
+        batchMgrTab = tabKey;
+        extMgrUi.confirmDelete = false;
+        scriptMgrUi.confirmDelete = false;
+        scriptMgrUi.moveBoxOpen = false;
+        if (tabKey === 'extensions' && !extMgrUi.loaded) {
+          void ensureExtMgrLoaded();
+        }
+        render();
+      });
+      modeTabs.append(tBtn);
+    }
+    container.append(modeTabs);
+
+    if (batchMgrTab === 'scripts') {
+      renderScriptsBatchSection(container);
+      return;
+    }
 
     const reloadSlot = el('div', 'stm-extmgr-reload-slot');
     const bannerSlot = el('div', 'stm-extmgr-banner-slot');
@@ -4157,6 +4253,529 @@ export function createSettingsDialog({
     renderExtDynamicParts();
   }
 
+  function renderScriptsBatchSection(container) {
+    const scopeSnapshots = {};
+    for (const sc of TAVERN_HELPER_SCRIPT_SCOPES) {
+      scopeSnapshots[sc.id] = readTavernHelperScopeScripts(sc.id, {
+        root: globalThis,
+        getContext,
+      });
+    }
+
+    const globalSnap = scopeSnapshots.global;
+    if (!globalSnap.available) {
+      container.append(
+        el(
+          'div',
+          'stm-extmgr-empty stm-scrmgr-unavailable',
+          '未检测到已启用的《酒馆助手 (JS-Slash-Runner)》，安装并启用后即可在此批量管理全局、预设与局部脚本。',
+        ),
+      );
+      return;
+    }
+
+    // 1. 作用域切换条（全局脚本 / 预设脚本 / 局部脚本）
+    const scopeTabs = el('div', 'stm-scrmgr-scopes');
+    for (const sc of TAVERN_HELPER_SCRIPT_SCOPES) {
+      const snap = scopeSnapshots[sc.id];
+      const active = scriptMgrUi.scope === sc.id;
+      const btn = el(
+        'button',
+        `stm-pill-btn stm-scrmgr-scope-btn${active ? ' is-active' : ''}`,
+      );
+      btn.type = 'button';
+      btn.dataset.scriptScope = sc.id;
+      const countLabel =
+        snap.unavailableReason === 'no_character'
+          ? '未进卡'
+          : `${snap.enabledCount}/${snap.totalCount}`;
+      btn.append(
+        el('span', '', sc.label),
+        el('span', 'stm-scrmgr-scope-count', countLabel),
+      );
+      btn.addEventListener('click', () => {
+        if (scriptMgrUi.scope === sc.id) return;
+        scriptMgrUi.scope = sc.id;
+        scriptMgrUi.selected.clear();
+        scriptMgrUi.folderFilter = 'all';
+        scriptMgrUi.confirmDelete = false;
+        scriptMgrUi.moveBoxOpen = false;
+        scriptMgrUi.notice = '';
+        scriptMgrUi.error = '';
+        render();
+      });
+      scopeTabs.append(btn);
+    }
+    container.append(scopeTabs);
+
+    const bannerSlot = el('div', 'stm-extmgr-banner-slot');
+    const searchRow = el('div', 'stm-extmgr-search-row');
+    const searchInput = el('input', 'stm-api-input stm-compact-input stm-scrmgr-search-input');
+    searchInput.type = 'search';
+    searchInput.placeholder = '搜索脚本名称、文件夹或简介…';
+    searchInput.value = scriptMgrUi.query;
+    searchInput.addEventListener('input', () => {
+      scriptMgrUi.query = searchInput.value;
+      renderScriptDynamicParts();
+    });
+    searchRow.append(searchInput);
+
+    const toolbarSlot = el('div', 'stm-extmgr-toolbar-slot');
+    const actionSlot = el('div', 'stm-extmgr-confirm-slot');
+    const listSlot = el('div', 'stm-extmgr-list-slot');
+    container.append(bannerSlot, searchRow, toolbarSlot, actionSlot, listSlot);
+
+    const refreshScopeTabBadges = () => {
+      for (const sc of TAVERN_HELPER_SCRIPT_SCOPES) {
+        const fresh = readTavernHelperScopeScripts(sc.id, { root: globalThis, getContext });
+        scopeSnapshots[sc.id] = fresh;
+        const btn = scopeTabs.querySelector?.(`[data-script-scope="${sc.id}"]`) ||
+          [...(scopeTabs.children || [])].find(n => n?.dataset?.scriptScope === sc.id);
+        const badge = btn?.querySelector?.('.stm-scrmgr-scope-count');
+        if (badge) {
+          badge.textContent =
+            fresh.unavailableReason === 'no_character'
+              ? '未进卡'
+              : `${fresh.enabledCount}/${fresh.totalCount}`;
+        }
+      }
+    };
+
+    const renderScriptDynamicParts = ({ reloadFromHost = false } = {}) => {
+      if (reloadFromHost) {
+        refreshScopeTabBadges();
+      }
+      const snap = scopeSnapshots[scriptMgrUi.scope] || readTavernHelperScopeScripts(scriptMgrUi.scope, {
+        root: globalThis,
+        getContext,
+      });
+      const validIds = new Set(snap.scripts.map(s => s.id));
+      for (const id of [...scriptMgrUi.selected]) {
+        if (!validIds.has(id)) scriptMgrUi.selected.delete(id);
+      }
+      if (
+        scriptMgrUi.folderFilter !== 'all' &&
+        scriptMgrUi.folderFilter !== '__root__' &&
+        !snap.folders.some(f => f.id === scriptMgrUi.folderFilter)
+      ) {
+        scriptMgrUi.folderFilter = 'all';
+      }
+
+      const q = String(scriptMgrUi.query || '').trim().toLowerCase();
+      const filtered = snap.scripts.filter(item => {
+        if (scriptMgrUi.filter === 'enabled' && !item.effectiveEnabled) return false;
+        if (scriptMgrUi.filter === 'disabled' && item.effectiveEnabled) return false;
+        if (scriptMgrUi.folderFilter === '__root__' && item.folderId) return false;
+        if (
+          scriptMgrUi.folderFilter !== 'all' &&
+          scriptMgrUi.folderFilter !== '__root__' &&
+          item.folderId !== scriptMgrUi.folderFilter
+        ) {
+          return false;
+        }
+        if (q) {
+          const hay = `${item.name} ${item.folderName} ${item.info}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+
+      const selectedItems = snap.scripts.filter(s => scriptMgrUi.selected.has(s.id));
+      const selCount = selectedItems.length;
+      const disabledCount = snap.totalCount - snap.enabledCount;
+
+      // 2. 通知栏
+      bannerSlot.replaceChildren();
+      if (scriptMgrUi.error) {
+        bannerSlot.append(el('div', 'stm-extmgr-banner is-error', scriptMgrUi.error));
+      } else if (scriptMgrUi.notice) {
+        bannerSlot.append(el('div', 'stm-extmgr-banner', scriptMgrUi.notice));
+      }
+
+      // 3. 筛选与批量工具条
+      toolbarSlot.replaceChildren();
+      const filterRow = el('div', 'stm-extmgr-filter-row');
+      for (const [fid, label] of [
+        ['all', `全部 (${snap.totalCount})`],
+        ['enabled', `已启用 (${snap.enabledCount})`],
+        ['disabled', `已停用 (${disabledCount})`],
+      ]) {
+        const fBtn = el(
+          'button',
+          `stm-pill-btn stm-scrmgr-filter-btn${scriptMgrUi.filter === fid ? ' is-active' : ''}`,
+          label,
+        );
+        fBtn.type = 'button';
+        fBtn.dataset.scriptFilter = fid;
+        fBtn.addEventListener('click', () => {
+          scriptMgrUi.filter = fid;
+          renderScriptDynamicParts();
+        });
+        filterRow.append(fBtn);
+      }
+
+      if (snap.folders.length > 0) {
+        const folderSel = el('select', 'stm-api-select stm-scrmgr-folder-select');
+        folderSel.setAttribute('aria-label', '按文件夹筛选');
+        const addOpt = (val, text) => {
+          const o = el('option', '', text);
+          o.value = val;
+          o.selected = scriptMgrUi.folderFilter === val;
+          folderSel.append(o);
+        };
+        addOpt('all', '全部文件夹');
+        addOpt('__root__', '未归文件夹');
+        for (const f of snap.folders) {
+          addOpt(f.id, `${f.name} (${f.scriptCount})`);
+        }
+        folderSel.value = scriptMgrUi.folderFilter;
+        folderSel.addEventListener('change', () => {
+          scriptMgrUi.folderFilter = folderSel.value;
+          renderScriptDynamicParts();
+        });
+        filterRow.append(folderSel);
+      }
+      toolbarSlot.append(filterRow);
+
+      const batchBar = el('div', 'stm-extmgr-batch-bar');
+      const batchLeft = el('div', 'stm-extmgr-batch-group');
+      const allFilteredSelected =
+        filtered.length > 0 && filtered.every(s => scriptMgrUi.selected.has(s.id));
+      const selectAllBtn = el(
+        'button',
+        'stm-pill-btn stm-scrmgr-select-all-btn',
+        allFilteredSelected ? '取消全选' : `全选当前 (${filtered.length})`,
+      );
+      selectAllBtn.type = 'button';
+      selectAllBtn.disabled = filtered.length === 0;
+      selectAllBtn.addEventListener('click', () => {
+        scriptMgrUi.confirmDelete = false;
+        if (allFilteredSelected) {
+          for (const s of filtered) scriptMgrUi.selected.delete(s.id);
+        } else {
+          for (const s of filtered) scriptMgrUi.selected.add(s.id);
+        }
+        renderScriptDynamicParts();
+      });
+      batchLeft.append(selectAllBtn);
+      if (selCount > 0) {
+        batchLeft.append(el('span', 'stm-extmgr-sel-count', `已选 ${selCount} 个`));
+      }
+
+      const batchRight = el('div', 'stm-extmgr-batch-group');
+      const enableBtn = el('button', 'stm-pill-btn is-primary stm-scrmgr-batch-enable-btn', '批量启用');
+      enableBtn.type = 'button';
+      enableBtn.disabled = !snap.writable || selCount === 0;
+      enableBtn.addEventListener('click', () => {
+        scriptMgrUi.confirmDelete = false;
+        scriptMgrUi.moveBoxOpen = false;
+        const res = batchToggleTavernHelperScripts(
+          scriptMgrUi.scope,
+          [...scriptMgrUi.selected],
+          true,
+          { root: globalThis },
+        );
+        if (!res.ok) {
+          scriptMgrUi.error = '批量启用脚本失败，请检查酒馆助手状态。';
+        } else {
+          scriptMgrUi.error = '';
+          scriptMgrUi.notice =
+            res.affectedCount > 0
+              ? `已单次原子启用 ${res.affectedCount} 个脚本。`
+              : '所选脚本均已处于启用状态。';
+          toastMessage(scriptMgrUi.notice, res.affectedCount > 0 ? 'success' : 'info');
+        }
+        renderScriptDynamicParts({ reloadFromHost: true });
+      });
+
+      const disableBtn = el('button', 'stm-pill-btn stm-scrmgr-batch-disable-btn', '批量停用');
+      disableBtn.type = 'button';
+      disableBtn.disabled = !snap.writable || selCount === 0;
+      disableBtn.addEventListener('click', () => {
+        scriptMgrUi.confirmDelete = false;
+        scriptMgrUi.moveBoxOpen = false;
+        const res = batchToggleTavernHelperScripts(
+          scriptMgrUi.scope,
+          [...scriptMgrUi.selected],
+          false,
+          { root: globalThis },
+        );
+        if (!res.ok) {
+          scriptMgrUi.error = '批量停用脚本失败，请检查酒馆助手状态。';
+        } else {
+          scriptMgrUi.error = '';
+          scriptMgrUi.notice =
+            res.affectedCount > 0
+              ? `已单次原子停用 ${res.affectedCount} 个脚本。`
+              : '所选脚本均已处于停用状态。';
+          toastMessage(scriptMgrUi.notice, res.affectedCount > 0 ? 'success' : 'info');
+        }
+        renderScriptDynamicParts({ reloadFromHost: true });
+      });
+
+      const moveBtn = el(
+        'button',
+        `stm-pill-btn stm-scrmgr-batch-move-btn${scriptMgrUi.moveBoxOpen ? ' is-active' : ''}`,
+        '归入文件夹',
+      );
+      moveBtn.type = 'button';
+      moveBtn.disabled = !snap.writable || selCount === 0;
+      moveBtn.addEventListener('click', () => {
+        scriptMgrUi.confirmDelete = false;
+        scriptMgrUi.moveBoxOpen = !scriptMgrUi.moveBoxOpen;
+        if (scriptMgrUi.moveBoxOpen) {
+          scriptMgrUi.moveTarget = snap.folders.length > 0 ? snap.folders[0].id : '__new__';
+        }
+        renderScriptDynamicParts();
+      });
+
+      const exportBtn = el('button', 'stm-pill-btn stm-scrmgr-batch-export-btn', '批量导出');
+      exportBtn.type = 'button';
+      exportBtn.disabled = selCount === 0;
+      exportBtn.addEventListener('click', () => {
+        const list = collectTavernHelperScriptsForExport(
+          scriptMgrUi.scope,
+          [...scriptMgrUi.selected],
+          { root: globalThis },
+        );
+        if (list.length === 0) return;
+        const payload = list.length === 1 ? list[0] : list;
+        const filename = `tavern-helper-${scriptMgrUi.scope}-scripts-${list.length}.json`;
+        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+        void saveExportBlob(blob, filename, {
+          doc: globalThis.document,
+          root: globalThis,
+          fallbackTitle: '导出酒馆助手脚本',
+        });
+        scriptMgrUi.notice = `已导出 ${list.length} 个脚本至 ${filename}`;
+        renderScriptDynamicParts();
+      });
+
+      const delBtn = el('button', 'stm-pill-btn is-danger stm-scrmgr-batch-delete-btn', '批量删除');
+      delBtn.type = 'button';
+      delBtn.disabled = !snap.writable || selCount === 0;
+      delBtn.addEventListener('click', () => {
+        scriptMgrUi.moveBoxOpen = false;
+        scriptMgrUi.confirmDelete = !scriptMgrUi.confirmDelete;
+        renderScriptDynamicParts();
+      });
+
+      batchRight.append(enableBtn, disableBtn, moveBtn, exportBtn, delBtn);
+      batchBar.append(batchLeft, batchRight);
+      toolbarSlot.append(batchBar);
+
+      // 4. 内联归入文件夹 / 删除二次确认
+      actionSlot.replaceChildren();
+      if (scriptMgrUi.moveBoxOpen && selCount > 0) {
+        const moveBox = el('div', 'stm-extmgr-confirm-box stm-scrmgr-move-box');
+        moveBox.append(
+          el('div', 'stm-extmgr-confirm-title', `将已选的 ${selCount} 个脚本归入文件夹`),
+        );
+        const moveCtrl = el('div', 'stm-scrmgr-move-row');
+        const targetSel = el('select', 'stm-api-select stm-scrmgr-move-select');
+        const appendTargetOpt = (val, text) => {
+          const o = el('option', '', text);
+          o.value = val;
+          o.selected = scriptMgrUi.moveTarget === val;
+          targetSel.append(o);
+        };
+        for (const f of snap.folders) {
+          appendTargetOpt(f.id, `文件夹：${f.name}`);
+        }
+        appendTargetOpt('__new__', '+ 新建文件夹…');
+        appendTargetOpt('__root__', '移出到根目录（不归文件夹）');
+        targetSel.value = scriptMgrUi.moveTarget;
+        targetSel.addEventListener('change', () => {
+          scriptMgrUi.moveTarget = targetSel.value;
+          renderScriptDynamicParts();
+        });
+        moveCtrl.append(targetSel);
+
+        let newNameInput = null;
+        if (scriptMgrUi.moveTarget === '__new__') {
+          newNameInput = el('input', 'stm-api-input stm-compact-input stm-scrmgr-new-folder-input');
+          newNameInput.type = 'text';
+          newNameInput.placeholder = '输入新文件夹名（如：美化配套 / 状态栏）';
+          newNameInput.maxLength = 32;
+          newNameInput.value = scriptMgrUi.newFolderName;
+          newNameInput.addEventListener('input', () => {
+            scriptMgrUi.newFolderName = newNameInput.value;
+          });
+          moveCtrl.append(newNameInput);
+        }
+        moveBox.append(moveCtrl);
+
+        const moveActions = el('div', 'stm-extmgr-confirm-actions');
+        const okMoveBtn = el(
+          'button',
+          'stm-pill-btn is-primary stm-scrmgr-confirm-move-btn',
+          `确认归入 (${selCount})`,
+        );
+        okMoveBtn.type = 'button';
+        okMoveBtn.addEventListener('click', () => {
+          const isNew = scriptMgrUi.moveTarget === '__new__';
+          if (isNew && !String(scriptMgrUi.newFolderName || '').trim()) {
+            toastMessage('请先输入新文件夹名称', 'warning');
+            return;
+          }
+          const res = batchMoveTavernHelperScriptsToFolder(
+            scriptMgrUi.scope,
+            [...scriptMgrUi.selected],
+            isNew ? '' : scriptMgrUi.moveTarget,
+            {
+              root: globalThis,
+              newFolderName: isNew ? scriptMgrUi.newFolderName : '',
+            },
+          );
+          if (!res.ok) {
+            scriptMgrUi.error = '移动脚本失败，请重试。';
+          } else {
+            scriptMgrUi.error = '';
+            scriptMgrUi.moveBoxOpen = false;
+            scriptMgrUi.newFolderName = '';
+            scriptMgrUi.selected.clear();
+            scriptMgrUi.notice = `已将 ${res.movedCount} 个脚本移入「${res.targetName}」。`;
+            toastMessage(scriptMgrUi.notice, 'success');
+          }
+          renderScriptDynamicParts({ reloadFromHost: true });
+        });
+        const cancelMoveBtn = el('button', 'stm-pill-btn', '取消');
+        cancelMoveBtn.type = 'button';
+        cancelMoveBtn.addEventListener('click', () => {
+          scriptMgrUi.moveBoxOpen = false;
+          renderScriptDynamicParts();
+        });
+        moveActions.append(okMoveBtn, cancelMoveBtn);
+        moveBox.append(moveActions);
+        actionSlot.append(moveBox);
+      } else if (scriptMgrUi.confirmDelete && selCount > 0) {
+        const box = el('div', 'stm-extmgr-confirm-box');
+        box.append(
+          el('div', 'stm-extmgr-confirm-title', `确认永久删除这 ${selCount} 个酒馆助手脚本？`),
+          el('div', 'stm-extmgr-confirm-list', selectedItems.map(s => s.name).join('、')),
+        );
+        const actions = el('div', 'stm-extmgr-confirm-actions');
+        const confirmBtn = el(
+          'button',
+          'stm-pill-btn is-danger stm-scrmgr-confirm-del-btn',
+          `确认删除 (${selCount})`,
+        );
+        confirmBtn.type = 'button';
+        confirmBtn.addEventListener('click', () => {
+          const res = batchDeleteTavernHelperScripts(
+            scriptMgrUi.scope,
+            [...scriptMgrUi.selected],
+            { root: globalThis },
+          );
+          scriptMgrUi.confirmDelete = false;
+          if (!res.ok) {
+            scriptMgrUi.error = '批量删除脚本失败，请检查酒馆助手状态。';
+          } else {
+            scriptMgrUi.error = '';
+            scriptMgrUi.selected.clear();
+            scriptMgrUi.notice = `已单次原子删除 ${res.deletedCount} 个脚本。`;
+            toastMessage(scriptMgrUi.notice, 'success');
+          }
+          renderScriptDynamicParts({ reloadFromHost: true });
+        });
+        const cancelBtn = el('button', 'stm-pill-btn', '取消');
+        cancelBtn.type = 'button';
+        cancelBtn.addEventListener('click', () => {
+          scriptMgrUi.confirmDelete = false;
+          renderScriptDynamicParts();
+        });
+        actions.append(confirmBtn, cancelBtn);
+        box.append(actions);
+        actionSlot.append(box);
+      }
+
+      // 5. 脚本清单
+      listSlot.replaceChildren();
+      if (snap.unavailableReason === 'no_character') {
+        listSlot.append(
+          el(
+            'div',
+            'stm-extmgr-empty',
+            '当前未进入角色卡对话，进入任意角色聊天后即可在此批量管理该角色的局部脚本。',
+          ),
+        );
+        return;
+      }
+      if (snap.scripts.length === 0) {
+        const label =
+          TAVERN_HELPER_SCRIPT_SCOPES.find(s => s.id === scriptMgrUi.scope)?.label || '当前分区';
+        listSlot.append(el('div', 'stm-extmgr-empty', `「${label}」暂无酒馆助手脚本。`));
+        return;
+      }
+      if (filtered.length === 0) {
+        listSlot.append(el('div', 'stm-extmgr-empty', '没有符合当前筛选条件的脚本。'));
+        return;
+      }
+
+      const listEl = el('div', 'stm-extmgr-list');
+      for (const item of filtered) {
+        const checked = scriptMgrUi.selected.has(item.id);
+        const row = el(
+          'label',
+          `stm-extmgr-row stm-scrmgr-row${checked ? ' is-selected' : ''}${item.effectiveEnabled ? '' : ' is-disabled'}`,
+        );
+        row.dataset.scriptId = item.id;
+
+        const cb = el('input', 'stm-extmgr-check');
+        cb.type = 'checkbox';
+        cb.checked = checked;
+        cb.addEventListener('change', () => {
+          scriptMgrUi.confirmDelete = false;
+          if (cb.checked) scriptMgrUi.selected.add(item.id);
+          else scriptMgrUi.selected.delete(item.id);
+          renderScriptDynamicParts();
+        });
+
+        const info = el('div', 'stm-extmgr-row-info');
+        const head = el('div', 'stm-extmgr-row-head');
+        head.append(el('strong', 'stm-extmgr-row-name', item.name));
+        if (item.folderName) {
+          head.append(
+            el(
+              'span',
+              `stm-extmgr-tag${item.folderEnabled ? '' : ' is-off'}`,
+              item.folderEnabled ? item.folderName : `${item.folderName} (夹已关)`,
+            ),
+          );
+        }
+        head.append(
+          el(
+            'span',
+            `stm-extmgr-tag ${item.effectiveEnabled ? 'is-on' : 'is-off'}`,
+            item.effectiveEnabled ? '已启用' : '已停用',
+          ),
+        );
+        if (item.buttonCount > 0) {
+          head.append(el('span', 'stm-extmgr-tag', `${item.buttonCount} 按钮`));
+        }
+        info.append(head);
+
+        if (item.info) {
+          info.append(el('div', 'stm-extmgr-row-sub', item.info));
+        }
+
+        row.append(cb, info);
+        listEl.append(row);
+      }
+      listSlot.append(listEl);
+
+      listSlot.append(
+        el(
+          'p',
+          'stm-ver-foot-hint',
+          '通过《酒馆助手》官方脚本树接口单次原子写入：批量启用位于停用文件夹内的脚本时会自动放行父文件夹，批量删除绝不破坏文件夹容器。',
+        ),
+      );
+    };
+
+    renderScriptDynamicParts();
+  }
+
   function renderGamesSubView(container, current) {
     const doc = globalThis.document;
     const cfg = current.gamesConfig || { hiddenBuiltins: [], customGames: [] };
@@ -4543,7 +5162,12 @@ export function createSettingsDialog({
     } else if (tabId === 'extensions') {
       activeTab = 'settings';
       activeSubView = 'extensions';
+      batchMgrTab = 'extensions';
       void ensureExtMgrLoaded();
+    } else if (tabId === 'scripts') {
+      activeTab = 'settings';
+      activeSubView = 'extensions';
+      batchMgrTab = 'scripts';
     } else if (tabId === 'reading' || tabId === 'modules') {
       activeTab = 'experience';
     } else if (tabId === 'companions' || tabId === 'plugins' || tabId === 'components') {

@@ -6,8 +6,8 @@
  * 3. 动态高优先级覆盖表 (#stm-page-overrides) 驻留于 document.head 末尾，未调项零覆盖，已调项破除主题锁定即刻生效。
  */
 
-import { clarityToBlurPx, createBackdropCache } from '../core/backdrop-cache.js?v=1.0.6';
-import { loadLocalFontFile } from '../core/local-font-store.js?v=1.0.6';
+import { clarityToBlurPx, createBackdropCache } from '../core/backdrop-cache.js?v=1.0.8';
+import { loadLocalFontFile } from '../core/local-font-store.js?v=1.0.8';
 import {
   EM_ITALIC_MODES,
   LOCAL_FONT_SENTINEL,
@@ -16,8 +16,8 @@ import {
   hexLuminance,
   sanitizeHexColor,
   sanitizeSystemFontName,
-} from '../core/schema.js?v=1.0.6';
-import { getCurrentEntityMeta, resolveAssetHref } from './host-actions.js?v=1.0.6';
+} from '../core/schema.js?v=1.0.8';
+import { getCurrentEntityMeta, resolveAssetHref } from './host-actions.js?v=1.0.8';
 
 export const LOW_FREQ_OPTION_IDS = Object.freeze([
   'option_toggle_AN',
@@ -1094,6 +1094,7 @@ export function createAtmosphere({
   store,
   isHomeCloaked,
   onOpenCatalog = null,
+  onOpenContextLimit = null,
   loadLocalFont = loadLocalFontFile,
 }) {
   const backdropCache = createBackdropCache({ root: globalThis });
@@ -1128,6 +1129,7 @@ export function createAtmosphere({
   let menuExtraPanel = null;
   let menuDividerEl = null;
   let catalogOptionItem = null;
+  let contextLimitOptionItem = null;
   let boundOptionsBtn = null;
   const onOptionsBtnClick = () => {
     applyOptionsMenuFold();
@@ -1857,6 +1859,7 @@ export function createAtmosphere({
           node !== menuExtraWrap &&
           node !== menuDividerEl &&
           node !== catalogOptionItem &&
+          node !== contextLimitOptionItem &&
           node.parentNode === container
         ) {
           container.appendChild(node);
@@ -1875,6 +1878,15 @@ export function createAtmosphere({
     catalogOptionItem?.remove?.();
     catalogOptionItem = null;
     doc?.getElementById?.('stm-option-catalog')?.remove?.();
+  }
+
+  function removeContextLimitOptionItem(doc = globalThis.document) {
+    if (contextLimitOptionItem) {
+      movedMenuNodes.delete(contextLimitOptionItem);
+    }
+    contextLimitOptionItem?.remove?.();
+    contextLimitOptionItem = null;
+    doc?.getElementById?.('stm-option-context-limit')?.remove?.();
   }
 
   function isNodeAttached(node) {
@@ -1955,6 +1967,77 @@ export function createAtmosphere({
     }
   }
 
+  function ensureContextLimitOptionItem(doc, container, shellEnabled) {
+    if (!shellEnabled || typeof onOpenContextLimit !== 'function' || !container) {
+      removeContextLimitOptionItem(doc);
+      return null;
+    }
+    if (!contextLimitOptionItem || !isNodeAttached(contextLimitOptionItem)) {
+      doc.getElementById?.('stm-option-context-limit')?.remove?.();
+      contextLimitOptionItem = doc.createElement('a');
+      contextLimitOptionItem.id = 'stm-option-context-limit';
+      contextLimitOptionItem.className = 'interactable stm-option-context-limit-item';
+      contextLimitOptionItem.tabIndex = 0;
+      contextLimitOptionItem.setAttribute('role', 'button');
+      const iconEl = doc.createElement('i');
+      iconEl.className = 'fa-lg fa-solid fa-eye-slash';
+      iconEl.setAttribute('aria-hidden', 'true');
+      const labelSpan = doc.createElement('span');
+      labelSpan.textContent = '限制发给 AI 楼层';
+      contextLimitOptionItem.append(iconEl, labelSpan);
+      const triggerOpen = event => {
+        event.preventDefault();
+        event.stopPropagation();
+        const optionsPanel = doc.getElementById?.('options');
+        if (optionsPanel?.style) {
+          optionsPanel.style.display = 'none';
+        }
+        onOpenContextLimit();
+      };
+      contextLimitOptionItem.addEventListener('click', triggerOpen);
+      contextLimitOptionItem.addEventListener('keydown', event => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          triggerOpen(event);
+        }
+      });
+    }
+    return contextLimitOptionItem;
+  }
+
+  function syncContextLimitOptionItem(doc, container, shellEnabled) {
+    const item = ensureContextLimitOptionItem(doc, container, shellEnabled);
+    if (!item) return;
+    if (menuExtraPanel && item.parentNode === menuExtraPanel) {
+      return;
+    }
+
+    const anchorEl =
+      (catalogOptionItem && catalogOptionItem.parentNode === container && !menuExtraPanel?.contains?.(catalogOptionItem)
+        ? catalogOptionItem
+        : null) || doc.getElementById?.('option_select_chat');
+
+    if (anchorEl && anchorEl.parentNode === container && !menuExtraPanel?.contains?.(anchorEl)) {
+      const nextSib = anchorEl.nextSibling || null;
+      if (nextSib !== item) {
+        if (typeof container.insertBefore === 'function') {
+          container.insertBefore(item, nextSib);
+        } else {
+          container.appendChild(item);
+        }
+      }
+    } else if (menuExtraWrap && menuExtraWrap.parentNode === container) {
+      if (item.nextSibling !== menuExtraWrap) {
+        if (typeof container.insertBefore === 'function') {
+          container.insertBefore(item, menuExtraWrap);
+        } else {
+          container.appendChild(item);
+        }
+      }
+    } else if (item.parentNode !== container) {
+      container.appendChild(item);
+    }
+  }
+
   function restoreSingleMovedOption(node, placeholder, container) {
     if (placeholder && placeholder.isConnected && typeof placeholder.replaceWith === 'function') {
       placeholder.replaceWith(node);
@@ -1994,7 +2077,11 @@ export function createAtmosphere({
   function applyOptionsMenuOptimize(doc, container) {
     if (!originalOptionOrder && container.children) {
       originalOptionOrder = [...container.children].filter(
-        n => n !== menuExtraWrap && n !== menuDividerEl && n !== catalogOptionItem,
+        n =>
+          n !== menuExtraWrap &&
+          n !== menuDividerEl &&
+          n !== catalogOptionItem &&
+          n !== contextLimitOptionItem,
       );
     }
 
@@ -2114,6 +2201,7 @@ export function createAtmosphere({
     if (!tidyActive) {
       restoreOptionsMenu();
       syncCatalogOptionItem(doc, container, Boolean(current.shellEnabled));
+      syncContextLimitOptionItem(doc, container, Boolean(current.shellEnabled));
       return;
     }
 
@@ -2122,14 +2210,22 @@ export function createAtmosphere({
     // 1. 先记录初始顺序，避免折叠抽走节点后再快照漏项
     if (!originalOptionOrder && container.children) {
       originalOptionOrder = [...container.children].filter(
-        n => n !== menuExtraWrap && n !== menuDividerEl && n !== catalogOptionItem,
+        n =>
+          n !== menuExtraWrap &&
+          n !== menuDividerEl &&
+          n !== catalogOptionItem &&
+          n !== contextLimitOptionItem,
       );
     }
 
-    // 1.5 确保「楼层目录」先就位，使其同样支持在「三横菜单」列表中按需收纳/外露
+    // 1.5 确保「楼层目录」「限制发给 AI 楼层」先就位，使其同样支持在「三横菜单」列表中按需收纳/外露
     const catalogNode = ensureCatalogOptionItem(doc, container, Boolean(current.shellEnabled));
     if (catalogNode && !catalogNode.parentNode) {
       container.appendChild(catalogNode);
+    }
+    const ctxLimitNode = ensureContextLimitOptionItem(doc, container, Boolean(current.shellEnabled));
+    if (ctxLimitNode && !ctxLimitNode.parentNode) {
+      container.appendChild(ctxLimitNode);
     }
 
     // 2. 低频项及用户自定义项动态收纳进底部「更多原生工具」（支持随时单条外露/收回）
@@ -2195,6 +2291,7 @@ export function createAtmosphere({
             if (
               !marker &&
               item !== catalogOptionItem &&
+              item !== contextLimitOptionItem &&
               typeof doc.createComment === 'function' &&
               typeof item.before === 'function'
             ) {
@@ -2222,6 +2319,7 @@ export function createAtmosphere({
     }
 
     syncCatalogOptionItem(doc, container, Boolean(current.shellEnabled));
+    syncContextLimitOptionItem(doc, container, Boolean(current.shellEnabled));
   }
 
   function invalidateCurrentEntityBackdrop() {
@@ -2253,6 +2351,7 @@ export function createAtmosphere({
 
     restoreOptionsMenu();
     removeCatalogOptionItem(globalThis.document);
+    removeContextLimitOptionItem(globalThis.document);
     backdropCache.destroy();
     backdropEl?.remove();
     backdropEl = null;

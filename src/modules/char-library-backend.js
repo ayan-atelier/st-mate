@@ -8,7 +8,7 @@
  * 3. 纯逻辑无 DOM 依赖，便于单测验证循环保护、删目录安全上移、排序筛选与只读卡片预览提取。
  */
 
-import { parseCharacterAddedAt, primeHostCoreModule } from './char-world-backend.js?v=1.0.6';
+import { parseCharacterAddedAt, primeHostCoreModule } from './char-world-backend.js?v=1.0.8';
 
 export const BOOKSHELF_SETTINGS_KEY = 'jingdu_bookshelf';
 export const CHAR_LIBRARY_NO_TAGS = '__NO_TAGS__';
