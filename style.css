@@ -1185,8 +1185,13 @@ body.stm-turbo-active #chat > .mes {
   contain: style;
 }
 
-body.stm-turbo-active #form_sheld {
-  contain: style;
+/* 严禁对 #form_sheld 挂 contain: style —— 部分安卓浏览器 / WebView（Blink TextAutosizer）会把带 contain 的输入栏
+   判成独立文本放大簇，导致小字号缩放美化（如 font_scale: 0.81）下的 #send_textarea 打字字体被强行放大近 2 倍；
+   同步显式禁用输入栏文本自动放大，绝不触碰主题自身 font-size */
+body.stm-shell-active #form_sheld,
+body.stm-shell-active #send_textarea {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
 }
 
 body.stm-turbo-active #chat > .mes.stm-mes-hibernate:not(.last_mes):not(.selected):not(:has(textarea)) {

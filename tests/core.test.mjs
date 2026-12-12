@@ -28844,3 +28844,17 @@ test('v1.0.3 收尾优化: 配置一键备份迁移（零密钥）+ 美化管理
     globalThis.document = prevDoc;
   }
 });
+
+test('v1.0.4 安卓 WebView 防输入框字体放大: 严禁给 #form_sheld 挂 contain 触发 Blink Font Boosting，并禁用底栏文本自动放大', () => {
+  const cssText = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  assert.equal(
+    /body\.stm-turbo-active\s+#form_sheld\s*\{[^}]*contain\s*:/i.test(cssText),
+    false,
+    '不得在 #form_sheld 上设置 contain，避免安卓 WebView 误触发 TextAutosizer 将 #send_textarea 字体放大',
+  );
+  assert.match(
+    cssText,
+    /body\.stm-shell-active\s+#form_sheld,\s*body\.stm-shell-active\s+#send_textarea\s*\{[^}]*text-size-adjust\s*:\s*100%/i,
+    '底栏与聊天输入框应声明 text-size-adjust: 100% 阻断安卓浏览器强制字体放大',
+  );
+});
