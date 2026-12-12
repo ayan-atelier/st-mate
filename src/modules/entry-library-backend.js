@@ -6,7 +6,7 @@
  * 3. 提供重复检测、编辑更新、安全删除与 JSON 备份导入/导出。
  */
 
-import { normalizeEntryLibraryItem } from '../core/schema.js?v=1.0.3';
+import { normalizeEntryLibraryItem } from '../core/schema.js?v=1.0.6';
 
 export const ENTRY_LIBRARY_CHANGED_EVENT = 'stm:entry-library-changed';
 

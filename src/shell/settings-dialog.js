@@ -8,11 +8,11 @@
  * 5. 全套 1.5px 纯色细线 SVG 图标（零彩色 Emoji），100% 跟随当前酒馆 SmartTheme 主题配色。
  */
 
-import { getActiveHostThemeName } from '../core/companion-kit.js?v=1.0.3';
+import { getActiveHostThemeName } from '../core/companion-kit.js?v=1.0.6';
 import {
   applyCompanionConfigBackup,
   buildCompanionConfigBackup,
-} from '../core/config-backup.js?v=1.0.3';
+} from '../core/config-backup.js?v=1.0.6';
 import {
   BUILTIN_MINI_GAMES,
   CUSTOM_GAME_AI_PROMPT,
@@ -21,29 +21,29 @@ import {
   loadCustomGameHtml,
   saveCustomGameHtml,
   syncLocalCustomGamesToServer,
-} from '../core/custom-games-store.js?v=1.0.3';
-import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=1.0.3';
-import { saveExportBlob } from '../core/file-saver.js?v=1.0.3';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=1.0.3';
+} from '../core/custom-games-store.js?v=1.0.6';
+import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=1.0.6';
+import { saveExportBlob } from '../core/file-saver.js?v=1.0.6';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=1.0.6';
 import {
   DEFAULT_RP_TOPBAR_RIGHT_ICONS,
   NATIVE_TOPBAR_DRAWER_ITEMS,
   RP_TOPBAR_ICON_ITEMS,
   parseHexColorInput,
-} from '../core/schema.js?v=1.0.3';
+} from '../core/schema.js?v=1.0.6';
 import {
   batchCheckExtensionUpdates,
   batchDeleteExtensions,
   batchSetExtensionsEnabled,
   batchUpdateExtensions,
   discoverThirdPartyExtensions,
-} from '../core/extension-batch-manager.js?v=1.0.3';
-import { copyTextSafely, openDiagnosticCopyFallback } from '../core/suite-guard.js?v=1.0.3';
-import { createVersionManager } from '../core/version-manager.js?v=1.0.3';
-import { discoverOptionsMenuEntries } from './atmosphere.js?v=1.0.3';
-import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=1.0.3';
-import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=1.0.3';
-import { discoverExternalTopbarDrawers } from './topbar.js?v=1.0.5';
+} from '../core/extension-batch-manager.js?v=1.0.6';
+import { copyTextSafely, openDiagnosticCopyFallback } from '../core/suite-guard.js?v=1.0.6';
+import { createVersionManager } from '../core/version-manager.js?v=1.0.6';
+import { discoverOptionsMenuEntries } from './atmosphere.js?v=1.0.6';
+import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=1.0.6';
+import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=1.0.6';
+import { discoverExternalTopbarDrawers } from './topbar.js?v=1.0.6';
 
 const TABS = Object.freeze([
   { id: 'experience', icon: 'spark', label: '体验优化' },
@@ -1543,6 +1543,16 @@ export function createSettingsDialog({
         checked: tidyState.foldUserSettings !== false,
         onChange: val => {
           updateStoreFromDialog({ tidy: { foldUserSettings: val } });
+        },
+      }),
+      makeSwitchRow({
+        helpKey: 'tidy_sub_regex_organizer',
+        icon: 'layers',
+        title: '正则分区折叠与全局正则分类',
+        desc: '为酒馆「正则」里的正则预设、全局、预设、局部四个区块加上一键折叠与已开计数，顶部支持名称搜索与仅看已开；全局正则支持自定义分类分组与整组一键全开/全关（不动原生顺序，关闭即原样还原）。',
+        checked: tidyState.organizeRegex !== false,
+        onChange: val => {
+          updateStoreFromDialog({ tidy: { organizeRegex: val } });
         },
       }),
     );

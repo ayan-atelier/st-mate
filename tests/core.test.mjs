@@ -28929,3 +28929,405 @@ test('v1.0.5 Top Info Bar (#extensionTopBar) 兼容: 自动识别流式前置信
     '全屏纯享阅读态应干净收起 Top Info Bar',
   );
 });
+
+test('v1.0.6 原生正则无损整理: 四区折叠与实时计数 + 搜索/仅看已开 + 全局正则自定义分类与本组全开/全关 + 配置备份 + 第三方避让 + 100% 还原', async () => {
+  const {
+    createRegexGroup,
+    renameRegexGroup,
+    deleteRegexGroup,
+    toggleRegexInGroup,
+    resolveRegexGroupsState,
+    hasExternalRegexCollapser,
+    hasExternalGlobalRegexGrouper,
+    createRegexOrganizer,
+  } = await import('../src/shell/regex-organizer.js');
+  const { buildCompanionConfigBackup, applyCompanionConfigBackup } = await import(
+    '../src/core/config-backup.js'
+  );
+
+  // 1. 纯逻辑单测：新建 / 重名校验 / 分配 / 改名 / 解析计数 / 删除 + schema 归一化
+  const c1 = createRegexGroup([], '美化配套');
+  assert.equal(c1.ok, true);
+  assert.equal(c1.groups.length, 1);
+  const cDup = createRegexGroup(c1.groups, '  美化配套 ');
+  assert.equal(cDup.ok, false);
+  assert.equal(cDup.reason, 'duplicate');
+  const t1 = toggleRegexInGroup(c1.groups, c1.group.id, 'rx_g1');
+  assert.equal(t1.ok, true);
+  assert.equal(t1.added, true);
+  const resolved = resolveRegexGroupsState(t1.groups, [
+    { id: 'rx_g1', name: '状态栏卡片', enabled: true },
+    { id: 'rx_g2', name: '清理思考标签', enabled: false },
+  ]);
+  assert.equal(resolved.groups[0].enabledCount, 1);
+  assert.equal(resolved.groups[0].totalCount, 1);
+  assert.equal(resolved.uncategorized.length, 1);
+  assert.equal(resolved.uncategorized[0].id, 'rx_g2');
+  const ren1 = renameRegexGroup(t1.groups, c1.group.id, '外观美化');
+  assert.equal(ren1.ok, true);
+  assert.equal(ren1.groups[0].name, '外观美化');
+  const del1 = deleteRegexGroup(ren1.groups, c1.group.id);
+  assert.equal(del1.ok, true);
+  assert.equal(del1.groups.length, 0);
+
+  const normalized = normalizeSettings({
+    tidy: {
+      organizeRegex: true,
+      regexFoldedSections: ['global', 'scoped', 'invalid_key', 'global'],
+      regexGroups: [
+        { id: 'grp_a', name: '美化配套', members: ['rx_g1', 'rx_g1', 'rx_g2'] },
+        { id: 'grp_b', name: '美化配套', members: ['rx_g3'] },
+      ],
+    },
+  });
+  assert.equal(normalized.tidy.organizeRegex, true);
+  assert.deepEqual(normalized.tidy.regexFoldedSections, ['global', 'scoped']);
+  assert.equal(normalized.tidy.regexGroups.length, 1, '同名分类自动去重');
+  assert.deepEqual(normalized.tidy.regexGroups[0].members, ['rx_g1', 'rx_g2']);
+
+  // 2. 搭建真实酒馆 #regex_container DOM 结构（与 dropdown.html 1:1 对齐）
+  const prevDoc = globalThis.document;
+  const { doc } = createMiniDomHarness();
+  globalThis.document = doc;
+  try {
+    const rmExt = doc.createElement('div');
+    rmExt.id = 'rm_extensions_block';
+    const regexContainer = doc.createElement('div');
+    regexContainer.id = 'regex_container';
+    const regexSettings = doc.createElement('div');
+    regexSettings.className = 'regex_settings';
+    const drawer = doc.createElement('div');
+    drawer.className = 'inline-drawer';
+    const drawerContent = doc.createElement('div');
+    drawerContent.className = 'inline-drawer-content';
+
+    // 正则预设区块
+    const presetsBlock = doc.createElement('div');
+    presetsBlock.id = 'regex_presets_block';
+    const presetsHead = doc.createElement('div');
+    presetsHead.className = 'flex-container alignItemsBaseline';
+    const presetsTitle = doc.createElement('strong');
+    presetsTitle.textContent = '正则预设';
+    presetsHead.append(presetsTitle);
+    const presetsSelect = doc.createElement('select');
+    presetsSelect.id = 'regex_presets';
+    for (const label of ['（无）', '日常轻量', '跑团全开']) {
+      const opt = doc.createElement('option');
+      opt.value = label;
+      opt.textContent = label;
+      presetsSelect.append(opt);
+    }
+    presetsBlock.append(presetsHead, presetsSelect);
+
+    const makeRegexRow = (id, name, disabled) => {
+      const row = doc.createElement('div');
+      row.id = id;
+      row.className = 'regex-script-label flex-container flexnowrap';
+      const nameEl = doc.createElement('span');
+      nameEl.className = 'regex_script_name';
+      nameEl.textContent = name;
+      const cb = doc.createElement('input');
+      cb.type = 'checkbox';
+      cb.className = 'disable_regex';
+      cb.checked = Boolean(disabled);
+      row.append(nameEl, cb);
+      return { row, cb };
+    };
+
+    // 全局脚本区块（3 条：2 开 1 关）
+    const globalBlock = doc.createElement('div');
+    globalBlock.id = 'global_scripts_block';
+    const globalHead = doc.createElement('div');
+    const globalTitle = doc.createElement('strong');
+    globalTitle.textContent = '全局脚本';
+    globalHead.append(globalTitle);
+    const savedGlobal = doc.createElement('div');
+    savedGlobal.id = 'saved_regex_scripts';
+    savedGlobal.className = 'flex-container regex-script-container flexFlowColumn';
+    const g1 = makeRegexRow('rx_g1', '观月状态栏渲染', false);
+    const g2 = makeRegexRow('rx_g2', '观月边框美化', true);
+    const g3 = makeRegexRow('rx_g3', '去除思考标签', false);
+    savedGlobal.append(g1.row, g2.row, g3.row);
+    globalBlock.append(globalHead, savedGlobal);
+
+    // 预设脚本区块（带右侧原生开关 #toggle_preset_regex）
+    const presetBlock = doc.createElement('div');
+    presetBlock.id = 'preset_scripts_block';
+    const presetHead = doc.createElement('div');
+    presetHead.className = 'flex-container alignItemsBaseline';
+    const presetTitle = doc.createElement('strong');
+    presetTitle.className = 'flex1';
+    presetTitle.textContent = '预设脚本';
+    const togglePresetLabel = doc.createElement('label');
+    togglePresetLabel.id = 'toggle_preset_regex';
+    const togglePresetInput = doc.createElement('input');
+    togglePresetInput.id = 'regex_preset_toggle';
+    togglePresetInput.type = 'checkbox';
+    togglePresetInput.checked = true;
+    togglePresetLabel.append(togglePresetInput);
+    presetHead.append(presetTitle, togglePresetLabel);
+    const savedPreset = doc.createElement('div');
+    savedPreset.id = 'saved_preset_scripts';
+    const p1 = makeRegexRow('rx_p1', '预设内心话斜体', false);
+    savedPreset.append(p1.row);
+    presetBlock.append(presetHead, savedPreset);
+
+    // 局部脚本区块
+    const scopedBlock = doc.createElement('div');
+    scopedBlock.id = 'scoped_scripts_block';
+    const scopedHead = doc.createElement('div');
+    scopedHead.className = 'flex-container alignItemsBaseline';
+    const scopedTitle = doc.createElement('strong');
+    scopedTitle.className = 'flex1';
+    scopedTitle.textContent = '局部脚本';
+    scopedHead.append(scopedTitle);
+    const savedScoped = doc.createElement('div');
+    savedScoped.id = 'saved_scoped_scripts';
+    const s1 = makeRegexRow('rx_s1', '角色专属立绘开关', true);
+    savedScoped.append(s1.row);
+    scopedBlock.append(scopedHead, savedScoped);
+
+    drawerContent.append(presetsBlock, globalBlock, presetBlock, scopedBlock);
+    drawer.append(drawerContent);
+    regexSettings.append(drawer);
+    regexContainer.append(regexSettings);
+    rmExt.append(regexContainer);
+    doc.body.append(rmExt);
+
+    let saveCalls = 0;
+    let reloadCalls = 0;
+    const ctx = {
+      characterId: 0,
+      chatId: 'chat_1',
+      extensionSettings: {
+        st_mate: {},
+        regex: [
+          { id: 'rx_g1', scriptName: '观月状态栏渲染', disabled: false },
+          { id: 'rx_g2', scriptName: '观月边框美化', disabled: true },
+          { id: 'rx_g3', scriptName: '去除思考标签', disabled: false },
+        ],
+      },
+      saveSettingsDebounced() {
+        saveCalls += 1;
+      },
+      reloadCurrentChat() {
+        reloadCalls += 1;
+      },
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+
+    const toasts = [];
+    const organizer = createRegexOrganizer({
+      root: { document: doc },
+      getContext: () => ctx,
+      store,
+      notify: (msg, type) => toasts.push({ msg, type }),
+    });
+    organizer.sync();
+
+    // 验证顶部工具栏与四区计数徽章
+    assert.ok(drawerContent.querySelector('.stm-rx-toolbar'), '应挂载正则顶部筛选条');
+    assert.equal(presetsHead.querySelector('.stm-rx-count')?.textContent, '2 套');
+    assert.equal(globalHead.querySelector('.stm-rx-count')?.textContent, '2/3');
+    assert.equal(presetHead.querySelector('.stm-rx-count')?.textContent, '1/1');
+    assert.equal(scopedHead.querySelector('.stm-rx-count')?.textContent, '0/1');
+
+    // 点击全局标题折叠 -> 持久化到 tidy.regexFoldedSections
+    globalHead.click();
+    assert.equal(globalBlock.dataset.stmRxFolded, '1', '点击全局标题应折叠');
+    assert.deepEqual(store.get().tidy.regexFoldedSections, ['global']);
+
+    // 点击预设标题右侧原生总开关 #toggle_preset_regex -> 绝不误触发折叠！
+    togglePresetInput.dispatchEvent({ type: 'click', target: togglePresetInput });
+    assert.equal(presetBlock.dataset.stmRxFolded, '0', '点击原生右侧开关不得误折叠预设区');
+
+    // 点击「全收」-> 四区全折叠；再点「全展」-> 四区全展开
+    const foldAllBtn = drawerContent.querySelector('.stm-rx-fold-all-btn');
+    assert.equal(foldAllBtn.textContent, '全收');
+    foldAllBtn.click();
+    assert.equal(store.get().tidy.regexFoldedSections.length, 4);
+    assert.equal(foldAllBtn.textContent, '全展');
+    assert.equal(globalBlock.dataset.stmRxFolded, '1');
+    assert.equal(presetBlock.dataset.stmRxFolded, '1');
+
+    // 在折叠态下搜索「状态栏」-> 命中区自动临时展开（forceOpen=1），且绝不搬动原生 .regex-script-label 节点
+    const searchInput = drawerContent.querySelector('.stm-rx-search-input');
+    searchInput.value = '状态栏';
+    searchInput.dispatchEvent({ type: 'input', target: searchInput });
+    assert.equal(globalBlock.dataset.stmRxForceOpen, '1', '搜索命中折叠区应自动临时展开');
+    assert.equal(presetBlock.dataset.stmRxForceOpen, undefined, '未命中的折叠区保持收起');
+    assert.equal(g1.row.dataset.stmRxHidden, undefined);
+    assert.equal(g2.row.dataset.stmRxHidden, '1');
+    assert.equal(g3.row.dataset.stmRxHidden, '1');
+    assert.equal(g1.row.parentNode, savedGlobal, '严禁搬动或包裹酒馆原生正则条目 DOM');
+    assert.equal(g2.row.parentNode, savedGlobal);
+
+    // 清空搜索 + 全展
+    drawerContent.querySelector('.stm-rx-search-clear').click();
+    assert.equal(globalBlock.dataset.stmRxForceOpen, undefined, '清空搜索后恢复原有折叠态');
+    foldAllBtn.click();
+    assert.equal(store.get().tidy.regexFoldedSections.length, 0);
+
+    // 验证「仅看已开」
+    const enabledOnlyBtn = drawerContent.querySelector('.stm-rx-enabled-only-btn');
+    enabledOnlyBtn.click();
+    assert.equal(g1.row.dataset.stmRxHidden, undefined);
+    assert.equal(g2.row.dataset.stmRxHidden, '1', '仅看已开应隐藏已禁用条目');
+    assert.equal(s1.row.dataset.stmRxHidden, '1');
+    enabledOnlyBtn.click();
+    assert.equal(g2.row.dataset.stmRxHidden, undefined);
+
+    // 3. 全局正则自定义分类：点「新建分类」-> 回车创建 -> 勾选分配 g1/g2 -> 本组全开 / 本组全关
+    globalBlock.querySelector('.stm-rx-pill-add').click();
+    const createInput = globalBlock.querySelector('.stm-rx-mgr-input');
+    assert.ok(createInput, '点击新建分类应展开分类输入行');
+    createInput.value = '美化配套';
+    doc.activeElement = createInput; // 模拟焦点仍在输入框按回车
+    createInput.dispatchEvent({ type: 'keydown', key: 'Enter', target: createInput });
+    assert.equal(store.get().tidy.regexGroups.length, 1);
+    assert.equal(store.get().tidy.regexGroups[0].name, '美化配套');
+    assert.ok(globalBlock.querySelector('.stm-rx-assign-box'), '新建分类回车后应立即打开勾选分配抽屉');
+
+    // 勾选 g1 和 g2 归入「美化配套」
+    const chipG1 = globalBlock
+      .findAll(n => n.classList.contains('stm-rx-assign-chip'))
+      .find(b => b.dataset.scriptId === 'rx_g1');
+    const chipG2 = globalBlock
+      .findAll(n => n.classList.contains('stm-rx-assign-chip'))
+      .find(b => b.dataset.scriptId === 'rx_g2');
+    assert.ok(chipG1 && chipG2);
+    chipG1.click();
+    const chipG2Fresh = globalBlock
+      .findAll(n => n.classList.contains('stm-rx-assign-chip'))
+      .find(b => b.dataset.scriptId === 'rx_g2');
+    chipG2Fresh.click();
+
+    // 仅展示「美化配套」组内 2 条，g3 被无损隐藏
+    assert.equal(g1.row.dataset.stmRxHidden, undefined);
+    assert.equal(g2.row.dataset.stmRxHidden, undefined);
+    assert.equal(g3.row.dataset.stmRxHidden, '1', '选中自定义分类时未入组条目应无损隐藏');
+    assert.equal(globalBlock.querySelector('.stm-rx-group-stat')?.textContent, '美化配套 · 已开 1/2');
+
+    // 点击「本组全开」-> 仅 1 次原子保存、同步 checkbox、g1/g2 全启用
+    saveCalls = 0;
+    globalBlock.querySelector('.stm-rx-group-enable-all').click();
+    assert.equal(ctx.extensionSettings.regex[0].disabled, false);
+    assert.equal(ctx.extensionSettings.regex[1].disabled, false);
+    assert.equal(g2.cb.checked, false, '本组全开应无感同步原生禁用复选框为未勾选');
+    assert.equal(saveCalls, 1, '本组全开应合并为单次保存');
+    assert.equal(globalBlock.querySelector('.stm-rx-group-stat')?.textContent, '美化配套 · 已开 2/2');
+    assert.equal(globalHead.querySelector('.stm-rx-count')?.textContent, '3/3');
+
+    // 点击「本组全关」-> 仅关闭 g1/g2，组外 g3 保持开启不受影响！
+    saveCalls = 0;
+    globalBlock.querySelector('.stm-rx-group-disable-all').click();
+    assert.equal(ctx.extensionSettings.regex[0].disabled, true);
+    assert.equal(ctx.extensionSettings.regex[1].disabled, true);
+    assert.equal(ctx.extensionSettings.regex[2].disabled, false, '本组全关不得误伤组外全局正则');
+    assert.equal(g1.cb.checked, true);
+    assert.equal(g2.cb.checked, true);
+    assert.equal(g3.cb.checked, false);
+    assert.equal(saveCalls, 1);
+    assert.equal(globalBlock.querySelector('.stm-rx-group-stat')?.textContent, '美化配套 · 已开 0/2');
+    assert.equal(globalHead.querySelector('.stm-rx-count')?.textContent, '1/3');
+
+    // 4. 配置一键备份/导入完整保留正则分组与折叠态
+    store.update({ tidy: { regexFoldedSections: ['presets'] } });
+    const backup = buildCompanionConfigBackup({ store, getContext: () => ctx, stmVersion: '1.0.6' });
+    assert.deepEqual(backup.stMate.tidy.regexFoldedSections, ['presets']);
+    assert.equal(backup.stMate.tidy.regexGroups.length, 1);
+    assert.equal(backup.stMate.tidy.regexGroups[0].members.length, 2);
+
+    const ctx2 = { extensionSettings: { st_mate: {} }, saveSettingsDebounced() {} };
+    const store2 = createSettingsStore({ getContext: () => ctx2 });
+    store2.hydrate();
+    const restored = applyCompanionConfigBackup(JSON.stringify(backup), {
+      store: store2,
+      getContext: () => ctx2,
+    });
+    assert.equal(restored.ok, true);
+    assert.deepEqual(store2.get().tidy.regexFoldedSections, ['presets']);
+    assert.deepEqual(store2.get().tidy.regexGroups[0].members, ['rx_g1', 'rx_g2']);
+
+    // 5. 管理分组：两步确认安全删类（正则本身不受任何影响）
+    globalBlock.querySelector('.stm-rx-pill-mgr').click();
+    const delBtn = globalBlock
+      .findAll(n => n.classList.contains('stm-rx-act-btn'))
+      .find(b => b.textContent === '删除');
+    assert.ok(delBtn);
+    delBtn.click();
+    const confirmDelBtn = globalBlock
+      .findAll(n => n.classList.contains('stm-rx-act-btn'))
+      .find(b => b.textContent === '确认删类');
+    assert.ok(confirmDelBtn, '删除分类应有二次确认防误点');
+    confirmDelBtn.click();
+    assert.equal(store.get().tidy.regexGroups.length, 0);
+    assert.equal(ctx.extensionSettings.regex.length, 3, '删类绝不删除原生正则条目');
+
+    // 6. 第三方插件自动避让检测
+    const extLink = doc.createElement('link');
+    extLink.setAttribute('href', '/scripts/extensions/third-party/RegexGlobalScriptsCollapser/style.css');
+    doc.head.append(extLink);
+    assert.equal(hasExternalRegexCollapser(doc), true);
+    organizer.sync();
+    assert.equal(globalHead.dataset.stmRxHead, undefined, '检测到 RegexGlobalScriptsCollapser 时自动避让全局折叠');
+    assert.equal(presetHead.dataset.stmRxHead, '1', '预设与局部折叠仍正常工作');
+    extLink.remove();
+
+    const baibaiGroups = doc.createElement('div');
+    baibaiGroups.className = 'bai-bai-regex-groups';
+    globalBlock.append(baibaiGroups);
+    assert.equal(hasExternalGlobalRegexGrouper(doc), true);
+    organizer.sync();
+    assert.equal(globalBlock.querySelector('.stm-rx-group-tray'), null, '检测到柏宝箱正则分组时自动礼让不套娃');
+    baibaiGroups.remove();
+    organizer.sync();
+    assert.ok(globalBlock.querySelector('.stm-rx-group-tray'));
+
+    // 7. 设置面板「界面整理与低频收纳 → 设置」内可关闭开关并 100% 还原原生 DOM
+    const sDlg = createSettingsDialog({
+      getContext: () => ctx,
+      store,
+      stmVersion: '1.0.6',
+    });
+    sDlg.open('tidy');
+    const sEl = doc.getElementById('stm-settings-dialog');
+    const rxSwitchRow = sEl
+      .findAll(n => n.classList.contains('stm-switch-card'))
+      .find(r => (r.querySelector('.stm-switch-title')?.textContent || '').includes('正则分区折叠与全局正则分类'));
+    assert.ok(rxSwitchRow, '界面整理设置页应展示「正则分区折叠与全局正则分类」开关');
+    const rxCheckbox = rxSwitchRow.querySelector('input');
+    assert.equal(rxCheckbox.checked, true);
+    rxCheckbox.checked = false;
+    rxCheckbox.dispatchEvent({ type: 'change', target: rxCheckbox });
+    assert.equal(store.get().tidy.organizeRegex, false);
+    organizer.sync();
+
+    assert.equal(drawerContent.querySelector('.stm-rx-toolbar'), null, '关闭后彻底移除顶部工具栏');
+    assert.equal(globalBlock.querySelector('.stm-rx-group-tray'), null, '关闭后彻底移除分类托盘');
+    assert.equal(globalHead.querySelector('.stm-rx-caret'), null, '关闭后彻底移除折叠箭头');
+    assert.equal(globalHead.dataset.stmRxHead, undefined);
+    assert.equal(globalBlock.dataset.stmRxSection, undefined);
+    assert.equal(g1.row.dataset.stmRxHidden, undefined);
+
+    sDlg.destroy();
+    organizer.destroy();
+
+    // 8. 移动端 CSS 权重防被覆盖断言
+    const cssText = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+    assert.match(
+      cssText,
+      /body\.stm-shell-active\s+#rm_extensions_block\s+#regex_container\s+\.regex-script-label\[data-stm-rx-hidden="1"\]/,
+      '隐藏正则行规则须包含 #rm_extensions_block 以高权重覆盖移动端 display: flex',
+    );
+    assert.match(
+      cssText,
+      /body\.stm-shell-active\s+#rm_extensions_block\s+#regex_container\s+\[data-stm-rx-section\]\[data-stm-rx-folded="1"\]/,
+      '折叠规则须包含 #rm_extensions_block 以覆盖移动端高权重 flex 规则',
+    );
+    assert.ok(reloadCalls >= 0);
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});

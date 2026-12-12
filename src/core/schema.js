@@ -242,6 +242,9 @@ export const DEFAULT_SETTINGS = Object.freeze({
     foldOptionsMenu: true,
     tidyExtensionsPanel: true,
     foldUserSettings: true,
+    organizeRegex: true,
+    regexFoldedSections: Object.freeze([]),
+    regexGroups: Object.freeze([]),
     foldedOptions: Object.freeze([]),
     pinnedOptions: Object.freeze([]),
     hiddenWandEntries: Object.freeze([]),
@@ -1096,6 +1099,43 @@ export function normalizeAppearanceStudio(raw = {}) {
   };
 }
 
+const VALID_REGEX_SECTION_KEYS = Object.freeze(['presets', 'global', 'preset', 'scoped']);
+
+function normalizeRegexGroups(rawGroups) {
+  if (!Array.isArray(rawGroups)) return [];
+  const out = [];
+  const seenIds = new Set();
+  const seenNames = new Set();
+  for (let i = 0; i < rawGroups.length && out.length < 40; i += 1) {
+    const item = rawGroups[i];
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const name = String(item.name || '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 24);
+    if (!name) continue;
+    const lower = name.toLowerCase();
+    if (seenNames.has(lower)) continue;
+    let id = String(item.id || '').trim().slice(0, 64);
+    if (!id || seenIds.has(id)) {
+      let idx = i + 1;
+      id = `rxg_${idx}`;
+      while (seenIds.has(id)) {
+        idx += 1;
+        id = `rxg_${idx}`;
+      }
+    }
+    seenIds.add(id);
+    seenNames.add(lower);
+    out.push({
+      id,
+      name,
+      members: cleanStringList(item.members, 500, 160),
+    });
+  }
+  return out;
+}
+
 export function normalizeSettings(raw = {}) {
   const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const rawModules = src.modules && typeof src.modules === 'object' ? src.modules : {};
@@ -1115,6 +1155,16 @@ export function normalizeSettings(raw = {}) {
   const hiddenWandEntries = cleanStringList(rawTidy.hiddenWandEntries, 80, 120);
   const pinnedExtensions = cleanStringList(rawTidy.pinnedExtensions, 80, 120);
   const foldedExtensions = cleanStringList(rawTidy.foldedExtensions, 120, 120);
+  const regexFoldedSections = Array.isArray(rawTidy.regexFoldedSections)
+    ? [
+        ...new Set(
+          rawTidy.regexFoldedSections
+            .filter(k => typeof k === 'string' && VALID_REGEX_SECTION_KEYS.includes(k.trim()))
+            .map(k => k.trim()),
+        ),
+      ]
+    : [];
+  const regexGroups = normalizeRegexGroups(rawTidy.regexGroups);
 
   const normalizedVibe = normalizeVibeSnapshot(rawVibe);
 
@@ -1320,6 +1370,9 @@ export function normalizeSettings(raw = {}) {
       foldOptionsMenu: pickBool(rawTidy.foldOptionsMenu, DEFAULT_SETTINGS.tidy.foldOptionsMenu),
       tidyExtensionsPanel: pickBool(rawTidy.tidyExtensionsPanel, DEFAULT_SETTINGS.tidy.tidyExtensionsPanel),
       foldUserSettings: pickBool(rawTidy.foldUserSettings, DEFAULT_SETTINGS.tidy.foldUserSettings),
+      organizeRegex: pickBool(rawTidy.organizeRegex, DEFAULT_SETTINGS.tidy.organizeRegex),
+      regexFoldedSections,
+      regexGroups,
       foldedOptions,
       pinnedOptions,
       hiddenWandEntries,

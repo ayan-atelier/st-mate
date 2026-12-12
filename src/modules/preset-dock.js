@@ -7,18 +7,18 @@
  * 4. 核心参数调节（上下文快捷档位自动解锁高上限 / 最大回复 / 温度）+ 提示词条目开关、上下微调与内联编辑，350ms 防抖自动落盘。
  */
 
-import { computeDockContentBounds } from '../core/env.js?v=1.0.3';
-import { saveExportBlob } from '../core/file-saver.js?v=1.0.3';
-import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=1.0.3';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=1.0.3';
+import { computeDockContentBounds } from '../core/env.js?v=1.0.6';
+import { saveExportBlob } from '../core/file-saver.js?v=1.0.6';
+import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=1.0.6';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=1.0.6';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,
   isExternalFloatingOverlayTarget,
   openNativeDrawer,
   toastMessage,
-} from '../shell/host-actions.js?v=1.0.3';
-import { createPresetAssistantPanel } from './preset-assistant.js?v=1.0.3';
+} from '../shell/host-actions.js?v=1.0.6';
+import { createPresetAssistantPanel } from './preset-assistant.js?v=1.0.6';
 import {
   CONTEXT_QUICK_TIERS,
   MAX_TOKENS_QUICK_TIERS,
@@ -74,7 +74,7 @@ import {
   togglePromptEntryEnabled,
   toggleTtPresetGroupFavorite,
   updatePromptEntryFields,
-} from './preset-backend.js?v=1.0.3';
+} from './preset-backend.js?v=1.0.6';
 import {
   applyDiffItemToCurrent,
   computeLineDiff,
@@ -86,11 +86,11 @@ import {
   readWorldbookEntriesForStitch,
   stitchPromptEntriesIntoCurrent,
   stitchWorldbookEntriesIntoCurrent,
-} from './preset-stitch.js?v=1.0.3';
+} from './preset-stitch.js?v=1.0.6';
 import {
   loadHostWorldBook,
   resolveWorldInfoActivationState,
-} from './char-world-backend.js?v=1.0.3';
+} from './char-world-backend.js?v=1.0.6';
 import {
   ENTRY_LIBRARY_CHANGED_EVENT,
   buildPresetLibraryDraft,
@@ -99,8 +99,8 @@ import {
   readEntryLibraryItems,
   toPresetEntryInit,
   upsertEntryLibraryItem,
-} from './entry-library-backend.js?v=1.0.3';
-import { createEntryLibraryPanel } from './entry-library-panel.js?v=1.0.3';
+} from './entry-library-backend.js?v=1.0.6';
+import { createEntryLibraryPanel } from './entry-library-panel.js?v=1.0.6';
 
 const AUTO_SAVE_DEBOUNCE_MS = 350;
 

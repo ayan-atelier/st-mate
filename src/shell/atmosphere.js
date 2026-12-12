@@ -6,8 +6,8 @@
  * 3. 动态高优先级覆盖表 (#stm-page-overrides) 驻留于 document.head 末尾，未调项零覆盖，已调项破除主题锁定即刻生效。
  */
 
-import { clarityToBlurPx, createBackdropCache } from '../core/backdrop-cache.js?v=1.0.3';
-import { loadLocalFontFile } from '../core/local-font-store.js?v=1.0.3';
+import { clarityToBlurPx, createBackdropCache } from '../core/backdrop-cache.js?v=1.0.6';
+import { loadLocalFontFile } from '../core/local-font-store.js?v=1.0.6';
 import {
   EM_ITALIC_MODES,
   LOCAL_FONT_SENTINEL,
@@ -16,8 +16,8 @@ import {
   hexLuminance,
   sanitizeHexColor,
   sanitizeSystemFontName,
-} from '../core/schema.js?v=1.0.3';
-import { getCurrentEntityMeta, resolveAssetHref } from './host-actions.js?v=1.0.3';
+} from '../core/schema.js?v=1.0.6';
+import { getCurrentEntityMeta, resolveAssetHref } from './host-actions.js?v=1.0.6';
 
 export const LOW_FREQ_OPTION_IDS = Object.freeze([
   'option_toggle_AN',

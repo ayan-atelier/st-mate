@@ -6,7 +6,7 @@
  * 3. 导入时全量经由 normalizeSettings() 校验归一化，保留当前设备的 suiteProvisioned / suiteSync 状态，绝不破坏宿主环境。
  */
 
-import { STM_SCHEMA_VERSION, normalizeSettings } from './schema.js?v=1.0.3';
+import { STM_SCHEMA_VERSION, normalizeSettings } from './schema.js?v=1.0.6';
 
 export const CONFIG_BACKUP_FORMAT = 'st-mate-config-backup-v1';
 

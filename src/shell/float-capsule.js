@@ -11,9 +11,9 @@
  *    - 页面上若有角色卡或外部脚本挂出的小型 position:fixed 野生悬浮球（如大梁邸报卷轴球、柏宝书、千千结、两三事等），按住它直接拖到伴侣圆球上松手即可「吞入收纳」（亦支持在收纳面板内一键吸纳或点选收纳，全局跨角色卡自动记忆，随时可点「放出」还原）。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=1.0.3';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=1.0.3';
-import { toastMessage } from './host-actions.js?v=1.0.3';
+import { hasActiveChatSelection } from '../core/env.js?v=1.0.6';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=1.0.6';
+import { toastMessage } from './host-actions.js?v=1.0.6';
 
 export const DEFAULT_STEP_FLOORS = 5;
 export const DOUBLE_TAP_WINDOW_MS = 750;
