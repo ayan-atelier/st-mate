@@ -14,50 +14,50 @@ import {
   syncCompanionUiTheme,
   syncSurfaceOpacityGuard,
   syncTauriSafeAreaGuard,
-} from './src/core/env.js?v=1.0.0';
+} from './src/core/env.js?v=1.0.1';
 import {
   closeExportFallbackDialog,
   isExportFallbackDialogOpen,
-} from './src/core/file-saver.js?v=1.0.0';
-import { STM_SCHEMA_VERSION, createSettingsStore } from './src/core/schema.js?v=1.0.0';
-import { CONTROL_REGISTRY_KEY, STM_RUNTIME_KEY, createModuleBridge, ensureControlRegistry } from './src/core/registry.js?v=1.0.0';
-import { createSuiteCoordinator, isSafeModeRequested } from './src/core/suite-guard.js?v=1.0.0';
+} from './src/core/file-saver.js?v=1.0.1';
+import { STM_SCHEMA_VERSION, createSettingsStore } from './src/core/schema.js?v=1.0.1';
+import { CONTROL_REGISTRY_KEY, STM_RUNTIME_KEY, createModuleBridge, ensureControlRegistry } from './src/core/registry.js?v=1.0.1';
+import { createSuiteCoordinator, isSafeModeRequested } from './src/core/suite-guard.js?v=1.0.1';
 import {
   closeAllNativeDrawers,
   formatStartupToastText,
   getOpenNativeDrawerIds,
   installToastSwipeDismiss,
   toastMessage,
-} from './src/shell/host-actions.js?v=1.0.0';
-import { createDrawerBridge } from './src/shell/drawer-bridge.js?v=1.0.0';
-import { createExtensionsTidy } from './src/shell/extensions-tidy.js?v=1.0.0';
-import { createChatVision } from './src/shell/chat-vision.js?v=1.0.0';
-import { createComposerExpand } from './src/shell/composer-expand.js?v=1.0.0';
-import { createFloorActions } from './src/shell/floor-actions.js?v=1.0.0';
-import { createFloatCapsule } from './src/shell/float-capsule.js?v=1.0.0';
-import { createGamesFloat } from './src/shell/games-float.js?v=1.0.0';
-import { createMusicEngine } from './src/core/music-engine.js?v=1.0.0';
-import { createMusicFloat } from './src/shell/music-float.js?v=1.0.0';
-import { createTopbar } from './src/shell/topbar.js?v=1.0.0';
-import { createHomeCloak } from './src/shell/home-cloak.js?v=1.0.0';
-import { createTapImmersive } from './src/shell/tap-immersive.js?v=1.0.0';
-import { createAtmosphere } from './src/shell/atmosphere.js?v=1.0.0';
-import { createPerfEngine } from './src/shell/perf-engine.js?v=1.0.0';
-import { createReaderDock } from './src/shell/reader-dock.js?v=1.0.0';
-import { createReadingTools } from './src/shell/reading-tools.js?v=1.0.0';
-import { readSecretsMap } from './src/modules/api-backend.js?v=1.0.0';
+} from './src/shell/host-actions.js?v=1.0.1';
+import { createDrawerBridge } from './src/shell/drawer-bridge.js?v=1.0.1';
+import { createExtensionsTidy } from './src/shell/extensions-tidy.js?v=1.0.1';
+import { createChatVision } from './src/shell/chat-vision.js?v=1.0.1';
+import { createComposerExpand } from './src/shell/composer-expand.js?v=1.0.1';
+import { createFloorActions } from './src/shell/floor-actions.js?v=1.0.1';
+import { createFloatCapsule } from './src/shell/float-capsule.js?v=1.0.1';
+import { createGamesFloat } from './src/shell/games-float.js?v=1.0.1';
+import { createMusicEngine } from './src/core/music-engine.js?v=1.0.1';
+import { createMusicFloat } from './src/shell/music-float.js?v=1.0.1';
+import { createTopbar } from './src/shell/topbar.js?v=1.0.1';
+import { createHomeCloak } from './src/shell/home-cloak.js?v=1.0.1';
+import { createTapImmersive } from './src/shell/tap-immersive.js?v=1.0.1';
+import { createAtmosphere } from './src/shell/atmosphere.js?v=1.0.1';
+import { createPerfEngine } from './src/shell/perf-engine.js?v=1.0.1';
+import { createReaderDock } from './src/shell/reader-dock.js?v=1.0.1';
+import { createReadingTools } from './src/shell/reading-tools.js?v=1.0.1';
+import { readSecretsMap } from './src/modules/api-backend.js?v=1.0.1';
 import {
   requestAssistantCompletion,
   resolveAssistantRuntimeChannel,
-} from './src/modules/assistant-core.js?v=1.0.0';
-import { createApiDock } from './src/modules/api-dock.js?v=1.0.0';
+} from './src/modules/assistant-core.js?v=1.0.1';
+import { createApiDock } from './src/modules/api-dock.js?v=1.0.1';
 import {
   createActiveChatPresetSyncScheduler,
   evaluateChatChangedPresetSync,
   getEntityBindingKey,
   primeHostOpenAiModule,
   syncPresetForActiveChat,
-} from './src/modules/preset-backend.js?v=1.0.0';
+} from './src/modules/preset-backend.js?v=1.0.1';
 import {
   createActiveChatAppearanceSyncScheduler,
   createAppearanceBaselineTracker,
@@ -65,23 +65,23 @@ import {
   getHostThemeState,
   syncAppearanceForActiveChat,
   syncThemeCompanionsForActiveTheme,
-} from './src/modules/theme-binding.js?v=1.0.0';
-import { createPresetDock } from './src/modules/preset-dock.js?v=1.0.0';
+} from './src/modules/theme-binding.js?v=1.0.1';
+import { createPresetDock } from './src/modules/preset-dock.js?v=1.0.1';
 import {
   primeHostWorldInfoModule,
   refreshHostWorldInfoList,
-} from './src/modules/char-world-backend.js?v=1.0.0';
-import { createCharWorldDock } from './src/modules/char-world-dock.js?v=1.0.0';
-import { createCharLibraryModal } from './src/modules/char-library-modal.js?v=1.0.0';
-import { createChatArchiveModal } from './src/modules/chat-archive-modal.js?v=1.0.0';
-import { createThemeStudioModal } from './src/modules/theme-studio-modal.js?v=1.0.0';
-import { createSmartImporterController } from './src/modules/smart-importer.js?v=1.0.0';
-import { syncActiveCompanionThemeOnBoot } from './src/core/companion-kit.js?v=1.0.0';
-import { createSettingsDialog } from './src/shell/settings-dialog.js?v=1.0.0';
-import { createWelcomeGuide } from './src/shell/welcome-guide.js?v=1.0.0';
+} from './src/modules/char-world-backend.js?v=1.0.1';
+import { createCharWorldDock } from './src/modules/char-world-dock.js?v=1.0.1';
+import { createCharLibraryModal } from './src/modules/char-library-modal.js?v=1.0.1';
+import { createChatArchiveModal } from './src/modules/chat-archive-modal.js?v=1.0.1';
+import { createThemeStudioModal } from './src/modules/theme-studio-modal.js?v=1.0.1';
+import { createSmartImporterController } from './src/modules/smart-importer.js?v=1.0.1';
+import { syncActiveCompanionThemeOnBoot } from './src/core/companion-kit.js?v=1.0.1';
+import { createSettingsDialog } from './src/shell/settings-dialog.js?v=1.0.1';
+import { createWelcomeGuide } from './src/shell/welcome-guide.js?v=1.0.1';
 
-const STM_VERSION = '1.0.0';
-const STM_ASSET_REV = '1.0.0';
+const STM_VERSION = '1.0.1';
+const STM_ASSET_REV = '1.0.1';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，
@@ -462,6 +462,18 @@ function createStMateRuntime() {
         await toggleShell(Boolean(val));
         return Boolean(val);
       },
+      async setModuleEnabled(moduleKey, val) {
+        if (!['bookshelf', 'persona', 'echoes', 'memory', 'ghostpen'].includes(moduleKey)) {
+          return false;
+        }
+        const next = Boolean(val);
+        store.update({ modules: { [moduleKey]: next } });
+        await moduleBridge.syncModuleEnabled(moduleKey, next);
+        settingsDialog?.renderIfOpen();
+        homeCloak?.schedule();
+        topbar?.refresh();
+        return next;
+      },
     };
     registry.modules.set('st-mate', controlHandle);
     globalThis.dispatchEvent?.(new CustomEvent('yantai:control:updated'));
@@ -703,33 +715,13 @@ function createStMateRuntime() {
       subscribe(evt, () => scheduleRefreshAll({ skipExtensionReorder: true, lightweight: true }));
     }
 
-    const onControlUpdated = () => {
-      const current = store.get();
-      if (current.shellEnabled) {
-        for (const key of ['bookshelf', 'persona', 'echoes', 'memory']) {
-          const desired = Boolean(current.modules?.[key]);
-          const registryId =
-            key === 'bookshelf'
-              ? 'yantai-bookshelf'
-              : key === 'persona'
-                ? 'yantai-persona-studio'
-                : key === 'echoes'
-                  ? 'yantai-echoes'
-                  : 'yantai-memory';
-          const handle = moduleBridge.getRegisteredHandle(registryId);
-          if (handle && typeof handle.inspect === 'function' && typeof handle.setEnabled === 'function') {
-            try {
-              if (handle.inspect()?.enabled !== desired) {
-                void moduleBridge.syncModuleEnabled(key, desired);
-              }
-            } catch {
-              // ignore transient inspect errors
-            }
-          }
-        }
-      }
+    const onControlUpdated = evt => {
+      const syncResult = moduleBridge.handleControlUpdatedEvent(evt);
       settingsDialog?.renderIfOpen();
       homeCloak?.schedule();
+      if (syncResult?.adopted?.length) {
+        topbar?.refresh();
+      }
     };
     const onDocThemeSelectChange = evt => {
       if (!enabled) return;

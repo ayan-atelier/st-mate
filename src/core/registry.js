@@ -4,7 +4,7 @@
  * 杜绝双份 DOM 挂载、重复事件监听与顶栏控制权打架。
  */
 
-import { retireRedundantLegacyPlugins } from './suite-guard.js?v=1.0.0';
+import { retireRedundantLegacyPlugins } from './suite-guard.js?v=1.0.1';
 
 export const CONTROL_REGISTRY_KEY = Symbol.for('yantai.control.registry.v1');
 export const STM_RUNTIME_KEY = Symbol.for('yantai.st_mate.runtime.v1');
@@ -99,8 +99,19 @@ export function ensureControlRegistry(root = globalThis) {
   return registry;
 }
 
+const MANAGED_SUBMODULE_KEYS = Object.freeze(['bookshelf', 'persona', 'echoes', 'memory']);
+const REGISTRY_ID_TO_MODULE_KEY = Object.freeze({
+  'yantai-bookshelf': 'bookshelf',
+  'yantai-persona-studio': 'persona',
+  'yantai-echoes': 'echoes',
+  'yantai-memory': 'memory',
+  'yantai-ghostpen': 'ghostpen',
+});
+
 export function createModuleBridge({ root = globalThis, getContext, store }) {
   const registry = ensureControlRegistry(root);
+  const syncedHandles = new WeakSet();
+  const syncingKeys = new Set();
 
   function getRegisteredHandle(registryId) {
     return registry.modules.get(registryId) || null;
@@ -119,6 +130,7 @@ export function createModuleBridge({ root = globalThis, getContext, store }) {
     const targetState = Boolean(enabled);
     const handle = getRegisteredHandle(desc.registryId);
     if (handle && typeof handle.setEnabled === 'function') {
+      syncedHandles.add(handle);
       let alreadyAligned = false;
       if (typeof handle.inspect === 'function') {
         try {
@@ -128,7 +140,12 @@ export function createModuleBridge({ root = globalThis, getContext, store }) {
         }
       }
       if (!alreadyAligned) {
-        await handle.setEnabled(targetState);
+        syncingKeys.add(moduleKey);
+        try {
+          await handle.setEnabled(targetState);
+        } finally {
+          syncingKeys.delete(moduleKey);
+        }
       }
       return true;
     }
@@ -265,9 +282,71 @@ export function createModuleBridge({ root = globalThis, getContext, store }) {
       return;
     }
     yieldLegacyInterfaceTopbar();
-    for (const key of ['bookshelf', 'persona', 'echoes', 'memory']) {
+    for (const key of MANAGED_SUBMODULE_KEYS) {
       await syncModuleEnabled(key, current.modules[key]);
     }
+  }
+
+  /**
+   * 处理子插件派发的 yantai:control:updated 事件：
+   * 1. 子插件首次注册挂载（未在 syncedHandles 中登记）时，按伴侣配置强制对齐开关（尊重默认关闭项）；
+   * 2. 已完成首轮对齐的子插件在伴侣非主动同步期间自身开关发生变化（或事件携带 source: 'user'），
+   *    代表用户在子插件原面板或酒馆扩展页手动点了开启/关闭（例如叙事记忆的「立即开启叙事记忆」），
+   *    此时双向采纳用户操作同步写入伴侣 store，绝不再把刚打开的面板强行弹回关闭。
+   */
+  function handleControlUpdatedEvent(evt) {
+    const current = store.get();
+    const adopted = [];
+    const enforced = [];
+    if (!current.shellEnabled) {
+      return { adopted, enforced };
+    }
+
+    const detail = evt?.detail;
+    if (detail && typeof detail === 'object' && detail.source === 'user' && typeof detail.enabled === 'boolean') {
+      const explicitKey =
+        (typeof detail.moduleKey === 'string' && detail.moduleKey) ||
+        REGISTRY_ID_TO_MODULE_KEY[detail.id] ||
+        '';
+      if (explicitKey && MANAGED_SUBMODULE_KEYS.includes(explicitKey)) {
+        const desc = MODULE_DESCRIPTORS.find(item => item.key === explicitKey);
+        const handle = desc ? getRegisteredHandle(desc.registryId) : null;
+        if (handle) syncedHandles.add(handle);
+        if (Boolean(current.modules?.[explicitKey]) !== detail.enabled) {
+          store.update({ modules: { [explicitKey]: detail.enabled } });
+          adopted.push(explicitKey);
+        }
+        return { adopted, enforced };
+      }
+    }
+
+    for (const key of MANAGED_SUBMODULE_KEYS) {
+      if (syncingKeys.has(key)) continue;
+      const desc = MODULE_DESCRIPTORS.find(item => item.key === key);
+      const handle = desc ? getRegisteredHandle(desc.registryId) : null;
+      if (!handle || typeof handle.inspect !== 'function' || typeof handle.setEnabled !== 'function') {
+        continue;
+      }
+      let actualEnabled;
+      try {
+        actualEnabled = Boolean(handle.inspect()?.enabled);
+      } catch {
+        continue;
+      }
+      const desired = Boolean(store.get().modules?.[key]);
+      if (!syncedHandles.has(handle)) {
+        syncedHandles.add(handle);
+        if (actualEnabled !== desired) {
+          enforced.push(key);
+          void syncModuleEnabled(key, desired);
+        }
+      } else if (actualEnabled !== desired) {
+        store.update({ modules: { [key]: actualEnabled } });
+        adopted.push(key);
+      }
+    }
+
+    return { adopted, enforced };
   }
 
   return {
@@ -278,5 +357,6 @@ export function createModuleBridge({ root = globalThis, getContext, store }) {
     yieldLegacyInterfaceTopbar,
     inspectAll,
     applyAllFromStore,
+    handleControlUpdatedEvent,
   };
 }

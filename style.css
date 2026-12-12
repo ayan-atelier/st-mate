@@ -578,6 +578,11 @@ html body.stm-shell-active.stm-home-cloak #chat#chat {
 
 html body.stm-shell-active.stm-home-cloak #chat#chat.jd-bookshelf-home {
   padding-top: 0 !important;
+  min-height: 0 !important;
+  overflow-y: auto !important;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+  touch-action: manipulation;
 }
 
 @media screen and (max-width: 1000px) {

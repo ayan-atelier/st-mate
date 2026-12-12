@@ -6915,10 +6915,10 @@ test('v0.8.0 settings overhaul: SillyTavern 伴侣权威命名 + 双卡顶栏选
 
     const diskExtensions = new Map([
       ['third-party/st-mate', { type: 'local', version: '0.8.0' }],
-      ['third-party/yantai-bookshelf', { type: 'local', version: '1.5.10', isUpToDate: false }],
+      ['third-party/yantai-bookshelf', { type: 'local', version: '1.5.14', isUpToDate: false }],
       ['third-party/yantai-persona-studio', { type: 'local', version: '1.2.5', isUpToDate: true }],
       ['third-party/yantai-echoes', { type: 'local', version: '1.1.0', isUpToDate: true }],
-      ['third-party/yantai-memory', { type: 'local', version: '0.4.3', isUpToDate: true }],
+      ['third-party/yantai-memory', { type: 'local', version: '0.4.4', isUpToDate: true }],
     ]);
     const installCalls = [];
     const versionCalls = [];
@@ -6995,7 +6995,7 @@ test('v0.8.0 settings overhaul: SillyTavern 伴侣权威命名 + 双卡顶栏选
     let memoryPanelOpened = false;
     moduleBridge.registry.modules.set('yantai-memory', {
       id: 'yantai-memory',
-      version: '0.4.3',
+      version: '0.4.4',
       inspect: () => ({ enabled: store.get().modules.memory }),
       setEnabled: async () => true,
       open: () => {
@@ -19754,7 +19754,11 @@ test('v0.9.57: API 测活移入配置连接底部加二次确认防公益站误�
 
   // 1. 角色书架水位线不低于 1.5.9，且伴侣角色档案换封面时同步持久化 avatarStamps
   const bsMeta = COMPANION_PLUGINS.find(c => c.moduleKey === 'bookshelf');
-  assert.ok(bsMeta?.minVersion && ['1.5.9', '1.5.10'].includes(bsMeta.minVersion), '配套角色书架最低版本水位线应不低于 1.5.9');
+  const bsParts = String(bsMeta?.minVersion || '0.0.0').split('.').map(Number);
+  assert.ok(
+    bsParts[0] > 1 || (bsParts[0] === 1 && (bsParts[1] > 5 || (bsParts[1] === 5 && bsParts[2] >= 9))),
+    '配套角色书架最低版本水位线应不低于 1.5.9',
+  );
 
   const coverCtx = {
     extensionSettings: { jingdu_bookshelf: { crops: {}, galleries: {} } },
@@ -21355,7 +21359,11 @@ test('v0.9.68 bookshelf directOpenLatest toggle in settings subview & yantai-boo
   const { COMPANION_PLUGINS } = await import('../src/core/suite-guard.js');
 
   const bsMeta = COMPANION_PLUGINS.find(c => c.moduleKey === 'bookshelf');
-  assert.equal(bsMeta?.minVersion, '1.5.10', '配套角色书架最低版本水位线应同步升至 1.5.10');
+  const bsTuple = String(bsMeta?.minVersion || '0.0.0').split('.').map(Number);
+  assert.ok(
+    bsTuple[0] > 1 || (bsTuple[0] === 1 && (bsTuple[1] > 5 || (bsTuple[1] === 5 && bsTuple[2] >= 10))),
+    '配套角色书架最低版本水位线应不低于 1.5.10',
+  );
 
   const prevDoc = globalThis.document;
   const prevWin = globalThis.window;
@@ -28234,4 +28242,71 @@ test('v1.0.0 theme-studio E2E: 原子改名/安全删除/末套防删 + :where/:
   } finally {
     globalThis.document = prevDoc;
   }
+});
+
+test('moduleBridge.handleControlUpdatedEvent: 启动首轮对齐服从伴侣默认关闭，已对齐后子插件面板内手动开启双向采纳绝不弹回关闭', async () => {
+  const mockRoot = {};
+  const ctx = {
+    extensionSettings: {
+      st_mate: {
+        shellEnabled: true,
+        modules: { bookshelf: true, persona: true, echoes: false, memory: false },
+      },
+    },
+    saveSettingsDebounced() {},
+  };
+  const store = createSettingsStore({ getContext: () => ctx });
+  store.hydrate();
+  const bridge = createModuleBridge({ root: mockRoot, getContext: () => ctx, store });
+
+  // 模拟独立叙事记忆插件启动注册：默认内部状态为 true，尚未经过伴侣对齐
+  let memEnabled = true;
+  let memSetCalls = [];
+  const memoryHandle = {
+    id: 'yantai-memory',
+    version: '0.4.3',
+    inspect: () => ({ installed: true, enabled: memEnabled, health: 'ok' }),
+    async setEnabled(val) {
+      memSetCalls.push(Boolean(val));
+      memEnabled = Boolean(val);
+      // 模拟老版 v0.4.3 setEnabled 内部派发无 detail 的 yantai:control:updated
+      bridge.handleControlUpdatedEvent({ detail: null });
+      return memEnabled;
+    },
+  };
+  bridge.registry.modules.set('yantai-memory', memoryHandle);
+
+  // 1. 首次挂载事件：尚未登记在 syncedHandles 中 -> 应按伴侣默认 modules.memory=false 强制对齐关闭
+  const bootRes = bridge.handleControlUpdatedEvent({ detail: null });
+  assert.deepEqual(bootRes.enforced, ['memory']);
+  assert.deepEqual(bootRes.adopted, []);
+  await Promise.resolve();
+  assert.equal(memEnabled, false, '首轮挂载应按伴侣默认配置保持叙事记忆关闭');
+  assert.equal(store.get().modules.memory, false);
+
+  // 2. 用户在旧版 v0.4.3 叙事记忆面板里点「立即开启叙事记忆」（无 detail）-> 伴侣应双向采纳而不是再把它关掉！
+  memSetCalls = [];
+  memEnabled = true;
+  const userOldRes = bridge.handleControlUpdatedEvent({ detail: null });
+  assert.deepEqual(userOldRes.adopted, ['memory'], '已对齐后用户手动开启应双向采纳');
+  assert.deepEqual(userOldRes.enforced, [], '绝不可反手强制关闭刚开启的叙事记忆');
+  assert.equal(memEnabled, true);
+  assert.equal(memSetCalls.length, 0);
+  assert.equal(store.get().modules.memory, true, '伴侣 store.modules.memory 应同步变为 true');
+
+  // 3. 新版 v0.4.4 / 书架扩展勾选框携带 detail.source === 'user' -> 同样双向采纳
+  const userDetailRes = bridge.handleControlUpdatedEvent({
+    detail: { id: 'yantai-memory', moduleKey: 'memory', enabled: false, source: 'user' },
+  });
+  assert.deepEqual(userDetailRes.adopted, ['memory']);
+  assert.equal(store.get().modules.memory, false);
+
+  // 4. 伴侣处于原生挂起态 (shellEnabled=false) 时不改写伴侣保存的模块配置
+  store.update({ shellEnabled: false });
+  memEnabled = true;
+  const suspendedRes = bridge.handleControlUpdatedEvent({
+    detail: { id: 'yantai-memory', moduleKey: 'memory', enabled: true, source: 'user' },
+  });
+  assert.deepEqual(suspendedRes.adopted, []);
+  assert.equal(store.get().modules.memory, false, '原生挂起态不应覆盖伴侣偏好');
 });

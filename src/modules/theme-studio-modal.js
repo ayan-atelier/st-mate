@@ -8,16 +8,16 @@
  * 4. 搜索框与输入框挂载在列表容器之外，中文输入法打字绝不失焦；全套 1.5px 纯色细线图标（零彩色 Emoji）。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=1.0.0';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=1.0.0';
-import { normalizeAppearanceStudio } from '../core/schema.js?v=1.0.0';
-import { toastMessage } from '../shell/host-actions.js?v=1.0.0';
-import { readSecretsMap } from './api-backend.js?v=1.0.0';
+import { hasActiveChatSelection } from '../core/env.js?v=1.0.1';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=1.0.1';
+import { normalizeAppearanceStudio } from '../core/schema.js?v=1.0.1';
+import { toastMessage } from '../shell/host-actions.js?v=1.0.1';
+import { readSecretsMap } from './api-backend.js?v=1.0.1';
 import {
   requestAssistantCompletion,
   resolveAssistantRuntimeChannel,
-} from './assistant-core.js?v=1.0.0';
-import { readSmartGroupsThemeGroups } from './preset-backend.js?v=1.0.0';
+} from './assistant-core.js?v=1.0.1';
+import { readSmartGroupsThemeGroups } from './preset-backend.js?v=1.0.1';
 import {
   createThemeGroup,
   deleteThemeGroup,
@@ -40,7 +40,7 @@ import {
   toggleThemeCompanionRegex,
   toggleThemeCompanionScript,
   toggleThemeInGroup,
-} from './theme-binding.js?v=1.0.0';
+} from './theme-binding.js?v=1.0.1';
 import {
   CHARACTER_THEME_QUICK_PROMPTS,
   DEFAULT_THEME_LAYOUT_ID,
@@ -69,7 +69,7 @@ import {
   saveThemeToHost,
   scanThemeConflicts,
   unbindThemeFromEntityKey,
-} from './theme-studio-backend.js?v=1.0.0';
+} from './theme-studio-backend.js?v=1.0.1';
 
 function formatByteLabel(bytes = 0) {
   const n = Number(bytes) || 0;
