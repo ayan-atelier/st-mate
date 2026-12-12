@@ -4878,8 +4878,8 @@ test('dock focus & cross-module integration: 四大 Dock 防吞焦点、lastDock
       .map(n => n.querySelector('.stm-switch-title')?.textContent);
     assert.deepEqual(
       takeoverTitles,
-      ['预设', 'API', '角色卡', '世界书'],
-      '原生与设置页完整呈现 4 大核心面板原版直达与开关',
+      ['预设', 'API', '世界书', '人设', '角色卡'],
+      '原生面板完整呈现按酒馆顶栏原序排列的 5 大核心面板原版直达与开关',
     );
     settingsDialog.close();
 
@@ -5846,8 +5846,8 @@ test('suite UI declutter v0.7.4: 设置微透分组与常用置顶、预设馆�
     assert.ok(pDock.querySelector('.stm-preset-detail-zone'), '下半区明确划分为「当前预设内容」工作区');
     assert.equal(
       pDock.findAll(n => n.classList.contains('stm-vault-tab')).length,
-      2,
-      '常用预设与预设仓库采用专属深色高对比胶囊 .stm-vault-tab',
+      3,
+      '常用预设、预设仓库与条目库采用专属深色高对比胶囊 .stm-vault-tab',
     );
     assert.equal(
       pDock.findAll(n => n.classList.contains('stm-preset-item-actions')).length,
@@ -7076,7 +7076,6 @@ test('v0.8.0 settings overhaul: SillyTavern 伴侣权威命名 + 双卡顶栏选
       '美化管理',
       '界面整理与低频收纳',
       '角色卡展示首页',
-      '人设系统',
       '记忆插件',
       '替笔（AI 扮演 User）',
       '重Roll回看加强',
@@ -7084,15 +7083,7 @@ test('v0.8.0 settings overhaul: SillyTavern 伴侣权威命名 + 双卡顶栏选
       '背景音乐',
     ]);
 
-    // 验证「人设系统 -> 进入」与「记忆插件 -> 设置」内联按钮
-    const inlineBtns = dlg.findAll(n => n.classList.contains('stm-row-inline-btn'));
-    const enterPersonaBtn = inlineBtns.find(b => b.textContent === '进入');
-    assert.ok(enterPersonaBtn, '人设系统开启时展示「进入」按钮');
-    enterPersonaBtn.click();
-    assert.equal(personaEntered, 1, '点「进入」直达人设工作台');
-    assert.equal(settingsDialog.isOpen(), false);
-
-    settingsDialog.open('components');
+    // 验证「记忆插件 -> 设置」内联按钮与原生面板「人设」归位
     const memSetBtn = dlg
       .findAll(n => n.classList.contains('stm-switch-card'))
       .find(c => collectText(c).includes('记忆插件'))
@@ -7100,6 +7091,12 @@ test('v0.8.0 settings overhaul: SillyTavern 伴侣权威命名 + 双卡顶栏选
     assert.ok(memSetBtn && memSetBtn.textContent === '设置');
     memSetBtn.click();
     assert.equal(memoryPanelOpened, true, '点记忆插件「设置」直接打开记忆面板');
+
+    settingsDialog.open('native');
+    const nativeCoreTitles = dlg
+      .findAll(n => n.classList.contains('stm-takeover-row'))
+      .map(n => n.querySelector('.stm-switch-title')?.textContent);
+    assert.deepEqual(nativeCoreTitles, ['预设', 'API', '世界书', '人设', '角色卡']);
 
     // 3. 在「配套组件」进入「界面整理与低频收纳 -> 设置」二级页，验证魔法棒入口隐藏与恢复
     settingsDialog.open('components');
@@ -7140,18 +7137,18 @@ test('v0.8.0 settings overhaul: SillyTavern 伴侣权威命名 + 双卡顶栏选
     assert.equal(coordinator.getTavernHelperStatus().status, 'ready', '一键安装后酒馆助手状态变为 ready');
     assert.equal(dlg.querySelector('.stm-helper-install-btn'), null, '装好后自动收起安装提示按钮');
 
-    // 验证 4 行「左点进入原版 · 右切开关」：点击「预设 · 进入原版」打开原生抽屉且不关掉 presets 开关！
+    // 验证 5 行「左点进入原版 · 右切开关」（按酒馆顶栏原序：预设 / API / 世界书 / 人设 / 角色卡）：点击「预设 · 进入原版」打开原生抽屉且不关掉 presets 开关！
     const takeoverRows = dlg.findAll(n => n.classList.contains('stm-takeover-row'));
-    assert.equal(takeoverRows.length, 4);
+    assert.equal(takeoverRows.length, 5);
     takeoverRows[0].querySelector('.stm-native-jump-zone').click();
     assert.equal(aiDr.content.classList.contains('openDrawer'), true, '点左侧区域直接打开酒馆原生预设抽屉');
     assert.equal(store.get().modules.presets, true, '点进入原版绝不误关伴侣预设馆开关');
     aiDr.toggle.click();
 
-    // 验证单独关掉「世界书」开关：角色卡仍走伴侣档案页，而点世界书页签直达原生世界书抽屉！
+    // 验证单独关掉「世界书」开关（索引 2）：角色卡仍走伴侣档案页，而点世界书页签直达原生世界书抽屉！
     settingsDialog.open('native');
     const wbToggle = dlg
-      .findAll(n => n.classList.contains('stm-takeover-row'))[3]
+      .findAll(n => n.classList.contains('stm-takeover-row'))[2]
       .querySelector('.stm-switch-input');
     wbToggle.checked = false;
     wbToggle.dispatchEvent({ type: 'change' });
@@ -10820,7 +10817,27 @@ test('pre-launch polish: 观月札记还原原版与清爽卡片 + 新版双页�
     assert.equal(upApplied.version, '0.9.8');
     assert.equal(upApplied.branch, 'main');
 
-    // 验证设置中心原生页：观月札记卡片精简展示 + 版本与更新二级页打开与检查
+    // 验证美化管理内内置《观月札记》精选卡片精简展示 + 设置页版本与更新二级页打开与检查
+    const { createThemeStudioModal } = await import('../src/modules/theme-studio-modal.js');
+    const tsModal = createThemeStudioModal({
+      getContext: () => ctx,
+      store,
+      fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({ themes: [] }) }),
+    });
+    tsModal.open({ tab: 'library' });
+    await new Promise(r => setTimeout(r, 20));
+    const tsDlg = doc.getElementById('stm-theme-studio-dialog');
+    const moonCardText = collectText(tsDlg.querySelector('.stm-ts-moon-card'));
+    assert.ok(moonCardText.includes('观月札记') && !moonCardText.includes('V1.1.3'), '卡片标题不再显示版本号');
+    assert.ok(moonCardText.includes('作者：WWW') && moonCardText.includes('简雅舒朗，日夜皆宜') && !moonCardText.includes('已获授权') && !moonCardText.includes('CC-BY-NC-SA-4.0') && !moonCardText.includes('原作者'));
+    assert.ok(moonCardText.includes('静夜 · 当前'), '当前已启用静夜模式时展示当前态标记');
+    ctx.powerUserSettings.theme = 'Default';
+    tsModal.open({ tab: 'library' });
+    await new Promise(r => setTimeout(r, 20));
+    const moonCardTextDefault = collectText(doc.getElementById('stm-theme-studio-dialog').querySelector('.stm-ts-moon-card'));
+    assert.ok(moonCardTextDefault.includes('静夜 · 推荐'), '未启用观月静夜时展示推荐徽章');
+    tsModal.destroy();
+
     const settingsDialog = createSettingsDialog({
       getContext: () => ctx,
       store,
@@ -10829,16 +10846,8 @@ test('pre-launch polish: 观月札记还原原版与清爽卡片 + 新版双页�
       stmVersion: '0.9.7',
       onToggleShell: async () => {},
     });
-    settingsDialog.open('native');
-    const dlg = doc.getElementById('stm-settings-dialog');
-    const moonTrigger = dlg.querySelector('.stm-companion-theme-btn');
-    moonTrigger.click();
-    const moonCardText = collectText(dlg.querySelector('.stm-theme-picker-pop'));
-    assert.ok(moonCardText.includes('观月札记') && !moonCardText.includes('V1.1.3'), '卡片标题不再显示版本号');
-    assert.ok(moonCardText.includes('作者：WWW · 已获授权') && !moonCardText.includes('CC-BY-NC-SA-4.0') && !moonCardText.includes('原作者'));
-    assert.ok(moonCardText.includes('推荐'), '静夜模式展示推荐徽章');
-
     settingsDialog.open('settings');
+    const dlg = doc.getElementById('stm-settings-dialog');
     const verBar = dlg.querySelector('.stm-version-entry-bar');
     assert.ok(verBar, '设置页展示版本与更新入口');
     verBar.click();
@@ -15897,20 +15906,23 @@ test('v0.9.37 Moon Note theme desync fix & safe removal: 启用观月札记不�
       [MOON_NOTE_THEME_DAY_NAME, MOON_NOTE_THEME_NIGHT_NAME],
     );
 
-    // 验证「原生与设置」弹窗展示「切换观月札记」与二次确认「移除已存观月札记」按钮
+    // 验证「美化管理」弹窗展示内置《观月札记》精选卡片与二次确认移除按钮
     const store = createSettingsStore({ getContext: () => ctx });
     store.hydrate();
-    const dlg = createSettingsDialog({ getContext: () => ctx, store, stmVersion: '0.9.37' });
-    dlg.open('native');
-    const dlgEl = doc.getElementById('stm-settings-dialog');
-    const openPickerBtn = dlgEl.querySelector('.stm-companion-theme-btn');
-    assert.ok(openPickerBtn);
-    openPickerBtn.click();
-    const rmBtn = dlgEl.querySelector('.stm-moon-note-remove-btn');
-    assert.ok(rmBtn, '主题库存在观月札记时应在展开栏展示安全移除按钮');
-    rmBtn.click();
-    assert.ok(dlgEl.querySelector('.stm-moon-note-remove-confirm'), '点击移除后先进入二次确认防误点');
-    dlg.destroy();
+    const { createThemeStudioModal } = await import('../src/modules/theme-studio-modal.js');
+    const tsModal = createThemeStudioModal({
+      getContext: () => ctx,
+      store,
+      fetchImpl: mockFetch,
+    });
+    tsModal.open({ tab: 'library' });
+    await new Promise(r => setTimeout(r, 20));
+    const tsEl = doc.getElementById('stm-theme-studio-dialog');
+    const dismissBtn = tsEl.querySelector('.stm-ts-moon-dismiss');
+    assert.ok(dismissBtn, '美化管理顶部观月精选卡应提供移除入口');
+    dismissBtn.click();
+    assert.ok(tsEl.querySelector('.stm-moon-note-remove-confirm'), '主题库存在观月札记时点击移除应展示二次确认删已存观月按钮');
+    tsModal.destroy();
 
     // 调用 removeSavedMoonNoteThemes：严格仅删除观月札记（含 404 幽灵项），绝不删「我的心头好美化」，并自动切回原美化
     const rmRes = await removeSavedMoonNoteThemes({
@@ -16066,11 +16078,11 @@ test('v0.9.37 preset batch organize & batch delete: 预设批量整理支持多�
       '批量收进仓库应一次性归档全部勾选预设',
     );
 
-    // 切至「预设仓库」页签，勾选「旧测试预设A」「旧测试预设B」执行二次确认批量删除
+    // 切至「预设库」页签，勾选「旧测试预设A」「旧测试预设B」执行二次确认批量删除
     const archiveTabBtn = dockEl
       .querySelectorAll('.stm-vault-tab')
-      .find(b => [b.textContent, ...(b.children || []).map(c => c.textContent)].join('').includes('预设仓库'));
-    assert.ok(archiveTabBtn, '应能找到「预设仓库」页签按钮');
+      .find(b => [b.textContent, ...(b.children || []).map(c => c.textContent)].join('').includes('预设库'));
+    assert.ok(archiveTabBtn, '应能找到「预设库」页签按钮');
     archiveTabBtn.click();
     const pickByName = targetName => {
       const btn = dockEl
@@ -25678,7 +25690,6 @@ test('v0.9.93-0.9.94: 主题联动绑定酒馆原生背景图与自动还原 + �
         [
           '界面整理与低频收纳',
           '角色卡展示首页',
-          '人设系统',
           '记忆插件',
           '替笔（AI 扮演 User）',
           '重Roll回看加强',
@@ -28400,5 +28411,436 @@ test('v1.0.2 Aa 铺满屏幕开关与窄边距穿透: 全链路破除美化多�
   } finally {
     globalThis.document = prevDoc;
     globalThis.innerWidth = prevInnerWidth;
+  }
+});
+
+test('v1.0.3 通用条目库（预设 × 世界书双向收藏与四向混缝 + 预设三页签 + 世界书顶栏重排与窄条折叠）', async () => {
+  const {
+    buildPresetLibraryDraft,
+    buildWorldLibraryDraft,
+    upsertEntryLibraryItem,
+    toPresetEntryInit,
+    toWorldEntryInit,
+    applyExtraWorldEntryFields,
+    formatLibraryItemMeta,
+    buildEntryLibraryExportPayload,
+    importEntryLibraryPayload,
+    readEntryLibraryItems,
+  } = await import('../src/modules/entry-library-backend.js');
+  const { createPresetDock } = await import('../src/modules/preset-dock.js');
+  const { createCharWorldDock } = await import('../src/modules/char-world-dock.js');
+  const { createWorldInfoBookEntry } = await import('../src/modules/char-world-backend.js');
+
+  // 1. 后端纯逻辑：收藏预设条目 & 世界书条目 + 去重更新 + 简明出处小字（不含「来自」）+ 四向混缝转换
+  const ctxStore = { extensionSettings: { st_mate: {} }, saveSettingsDebounced() {} };
+  const store = createSettingsStore({ getContext: () => ctxStore });
+  store.hydrate();
+
+  const pDraft = buildPresetLibraryDraft(
+    {
+      identifier: 'p_style',
+      name: '清稿润笔',
+      content: '去除机械腔，保持克制白描。',
+      role: 'system',
+      injection_position: 1,
+      injection_depth: 3,
+      injection_order: 88,
+      marker: false,
+    },
+    '书砚预设 · V1.2',
+  );
+  assert.ok(pDraft);
+  assert.equal(buildPresetLibraryDraft({ marker: true, name: '系统槽' }, 'A'), null, '系统占位槽不可收藏进条目库');
+
+  const wDraft = buildWorldLibraryDraft(
+    {
+      uid: 7,
+      comment: 'S01 恶主气口',
+      content: '冷清克制，少用感叹号。',
+      constant: false,
+      selective: true,
+      key: ['裴度', '书房'],
+      keysecondary: ['深夜'],
+      position: 4,
+      depth: 2,
+      order: 66,
+      role: 2,
+      probability: 90,
+      excludeRecursion: true,
+      preventRecursion: true,
+    },
+    '裴度 | 全剧目设定集',
+  );
+  assert.ok(wDraft);
+
+  const r1 = upsertEntryLibraryItem(store, pDraft);
+  assert.equal(r1.ok, true);
+  assert.equal(r1.action, 'added');
+  const r1Dup = upsertEntryLibraryItem(store, { ...pDraft, content: '去除机械腔与套话。' });
+  assert.equal(r1Dup.action, 'updated', '同出处同名条目再次保存应原地更新不产生重复');
+  const r2 = upsertEntryLibraryItem(store, wDraft);
+  assert.equal(r2.action, 'added');
+  assert.equal(readEntryLibraryItems(store).length, 2);
+
+  // 简明小字副标题：无「来自」，直出原预设名/世界书名
+  const pMeta = formatLibraryItemMeta(r1Dup.item);
+  assert.ok(pMeta.includes('书砚预设 · V1.2'));
+  assert.ok(pMeta.includes('@D3'));
+  assert.equal(pMeta.includes('来自'), false, '小字副标题应简洁无「来自」前缀');
+  const wMeta = formatLibraryItemMeta(r2.item);
+  assert.ok(wMeta.includes('裴度 | 全剧目设定集'));
+  assert.ok(wMeta.includes('绿灯 2词'));
+  assert.ok(wMeta.includes('@D2'));
+
+  // 书混预：保留 @D2 与 assistant 角色槽
+  const w2p = toPresetEntryInit(r2.item);
+  assert.equal(w2p.name, 'S01 恶主气口');
+  assert.equal(w2p.role, 'assistant');
+  assert.equal(w2p.injection_position, 1);
+  assert.equal(w2p.injection_depth, 2);
+
+  // 预混书：自动蓝灯一直生效 + 保留 @D3 深度
+  const p2w = toWorldEntryInit(r1Dup.item);
+  assert.equal(p2w.comment, '清稿润笔');
+  assert.equal(p2w.constant, true);
+  assert.equal(p2w.position, 4);
+  assert.equal(p2w.depth, 3);
+
+  // 书混书：保留双递归与次要词
+  const w2w = toWorldEntryInit(r2.item);
+  const targetBook = { entries: {} };
+  const createdWi = createWorldInfoBookEntry(targetBook, w2w);
+  applyExtraWorldEntryFields(createdWi, w2w);
+  assert.deepEqual(createdWi.key, ['裴度', '书房']);
+  assert.deepEqual(createdWi.keysecondary, ['深夜']);
+  assert.equal(createdWi.excludeRecursion, true);
+  assert.equal(createdWi.preventRecursion, true);
+  assert.equal(createdWi.probability, 90);
+
+  // 导出再导入去重校验
+  const exported = buildEntryLibraryExportPayload(readEntryLibraryItems(store));
+  const impAgain = importEntryLibraryPayload(store, JSON.stringify(exported));
+  assert.equal(impAgain.ok, true);
+  assert.equal(impAgain.added, 0);
+  assert.equal(impAgain.skipped, 2);
+
+  // 2. 预设页 UI：三页签（常用预设 | 预设仓库 | 条目库）+ 点开「条目库」左右两列切换 + 书混预塞入与一键撤销
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const { doc } = createMiniDomHarness();
+  globalThis.document = doc;
+  globalThis.window = {
+    document: doc,
+    innerWidth: 390,
+    innerHeight: 844,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  try {
+    const oaiSettings = {
+      preset_settings_openai: '测试主预设',
+      prompts: [
+        {
+          identifier: 'custom_1',
+          name: '现有文风',
+          content: '原正文',
+          role: 'system',
+          enabled: true,
+          system_prompt: false,
+          marker: false,
+          injection_position: 0,
+          injection_depth: 4,
+          injection_order: 100,
+        },
+      ],
+      prompt_order: [
+        {
+          character_id: 100001,
+          order: [{ identifier: 'custom_1', enabled: true }],
+        },
+      ],
+    };
+    const hostCtx = {
+      extensionSettings: ctxStore.extensionSettings,
+      mainApi: 'openai',
+      chatCompletionSettings: oaiSettings,
+      characters: [
+        {
+          avatar: 'pei.png',
+          name: '裴度',
+          data: {
+            extensions: { world: '裴度设定集' },
+            character_book: { name: '裴度设定集', entries: [{ id: 0, keys: ['裴度'], content: '设定' }] },
+          },
+        },
+      ],
+      characterId: 0,
+      groupId: null,
+      chat: [],
+      getPresetManager: () => ({
+        getSelectedPresetName: () => '测试主预设',
+        getPresetList: () => ({
+          presets: [{ prompts: oaiSettings.prompts, prompt_order: oaiSettings.prompt_order }],
+          preset_names: { 测试主预设: 0 },
+        }),
+        async savePreset() {},
+      }),
+      getWorldInfoNames: () => ['裴度设定集'],
+      async loadWorldInfo() {
+        return {
+          entries: {
+            0: {
+              uid: 0,
+              comment: '原有设定',
+              content: '世界书旧正文',
+              key: ['裴度'],
+              keysecondary: [],
+              constant: true,
+              selective: true,
+              position: 1,
+              depth: 4,
+              order: 100,
+              role: 0,
+              disable: false,
+            },
+          },
+        };
+      },
+      async saveWorldInfo() {},
+      saveSettingsDebounced() {},
+    };
+
+    const pDock = createPresetDock({ getContext: () => hostCtx, store });
+    pDock.open();
+    const pDockEl = doc.getElementById('stm-preset-dock');
+    assert.ok(pDockEl);
+    const libTabBtn = pDockEl
+      .findAll(n => n.classList?.contains?.('stm-vault-tab'))
+      .find(b => b.classList.contains('stm-vault-tab-library'));
+    assert.ok(libTabBtn, '预设页顶栏三页签应包含「条目库」');
+    libTabBtn.click();
+
+    // 切到右侧「世界书条目」列并点击「+ 塞进预设」实现书混预
+    const kindTabs = pDockEl.findAll(n => n.classList?.contains?.('stm-el-kind-tab'));
+    assert.equal(kindTabs.length, 2, '条目库内应为左右两列切换（预设条目 | 世界书条目）');
+    kindTabs[1].click();
+    const insertToPresetBtn = pDockEl.findAll(n => n.classList?.contains?.('stm-el-insert-btn'))[0];
+    assert.ok(insertToPresetBtn);
+    insertToPresetBtn.click();
+    await new Promise(r => setTimeout(r, 20));
+    assert.ok(
+      oaiSettings.prompts.some(p => p.name === 'S01 恶主气口' && p.injection_position === 1 && p.injection_depth === 2),
+      '从条目库右侧世界书条目一键塞进预设应保留 @D2 深度',
+    );
+    // 一键撤销
+    const undoPresetBtn = pDockEl.querySelector('.stm-el-undo-btn');
+    assert.ok(undoPresetBtn, '塞入后应展示一键撤销条');
+    undoPresetBtn.click();
+    await new Promise(r => setTimeout(r, 20));
+    assert.equal(
+      oaiSettings.prompts.some(p => p.name === 'S01 恶主气口'),
+      false,
+      '点击撤销后应移除刚塞入的预设条目',
+    );
+    pDock.destroy();
+
+    // 3. 世界书页 UI：全局单行工具栏位于「当前对话」上方 + 窄条条目库位于「当前对话」下方 + 预混书塞入世界书
+    const cwDock = createCharWorldDock({ getContext: () => hostCtx, store });
+    cwDock.open('world');
+    await new Promise(r => setTimeout(r, 30));
+    const cwDockEl = doc.getElementById('stm-char-world-dock');
+    assert.ok(cwDockEl);
+    const barHead = cwDockEl.querySelector('.stm-cw-world-bar-head');
+    assert.ok(barHead);
+    assert.ok(
+      barHead.children[0].classList.contains('stm-cw-world-global-bar'),
+      '世界书页全局操作栏（全部/导入/导出/改名/新建/重导）应排在「当前对话」标题行上方',
+    );
+    assert.ok(barHead.children[1].classList.contains('stm-cw-world-title-row'));
+
+    const slimBar = cwDockEl.querySelector('.stm-el-slim-bar');
+    assert.ok(slimBar, '世界书页「当前对话」与条目区之间应展示窄条条目库入口');
+    slimBar.click();
+    const cwKindTabs = cwDockEl.findAll(n => n.classList?.contains?.('stm-el-kind-tab'));
+    assert.equal(cwKindTabs.length, 2);
+    // 切到左侧「预设条目」列实现预混书
+    cwKindTabs[0].click();
+    const insertToBookBtn = cwDockEl.findAll(n => n.classList?.contains?.('stm-el-insert-btn'))[0];
+    assert.ok(insertToBookBtn && !insertToBookBtn.disabled);
+    insertToBookBtn.click();
+    await new Promise(r => setTimeout(r, 30));
+    const wiUndoBtn = cwDockEl.querySelector('.stm-el-undo-btn');
+    assert.ok(wiUndoBtn, '世界书页预混书塞入后同样应展示一键撤销条（经由 activeHostEl 挂载到新 DOM）');
+    cwDock.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});
+
+test('v1.0.3 收尾优化: 配置一键备份迁移（零密钥）+ 美化管理观月精选卡可移除恢复 + 无分组自动隐藏全部行', async () => {
+  const { buildCompanionConfigBackup, applyCompanionConfigBackup } = await import(
+    '../src/core/config-backup.js'
+  );
+  const { createThemeStudioModal } = await import('../src/modules/theme-studio-modal.js');
+  const { createSettingsDialog } = await import('../src/shell/settings-dialog.js');
+  const { createModuleBridge, ensureControlRegistry } = await import('../src/core/registry.js');
+
+  // 1. 配置一键备份导出 & 跨酒馆导入（含条目库、主题分组、书架外观，且不泄漏密钥/不覆盖新设备 suiteSync）
+  const ctxA = {
+    extensionSettings: {
+      st_mate: {
+        topbarMode: 'native',
+        vibe: { fontSizePx: 18, fullWidth: true },
+        entryLibrary: {
+          items: [{ id: 'el_1', kind: 'preset', title: '文风条目', content: '白描克制', sourceName: '书砚预设' }],
+        },
+        appearanceStudio: {
+          themeGroups: [{ id: 'g1', name: '深色精选', themes: ['AO3'] }],
+        },
+        apiStudio: {
+          stations: [
+            { id: 'st1', name: '主力站', endpoint: 'https://api.example.com/v1', apiKey: 'sk-LEAK-TEST' },
+          ],
+        },
+        suiteProvisioned: ['yantai-bookshelf'],
+        suiteSync: { lastCheckedVersion: '1.0.3', lastCheckedAt: 9999 },
+      },
+      jingdu_bookshelf: {
+        enabled: true,
+        appearance: { mobileCols: 3, cardRadius: 10 },
+        pinned: ['char:pei.png'],
+      },
+    },
+    saveSettingsDebounced() {},
+  };
+  const storeA = createSettingsStore({ getContext: () => ctxA });
+  storeA.hydrate();
+
+  const backup = buildCompanionConfigBackup({ store: storeA, getContext: () => ctxA, stmVersion: '1.0.3' });
+  assert.equal(backup.format, 'st-mate-config-backup-v1');
+  assert.equal(backup.stMate.apiStudio.stations[0].apiKey, undefined, '导出的备份绝不得包含任何明文 API 密钥');
+  assert.equal(backup.stMate.vibe.fullWidth, true);
+  assert.equal(backup.stMate.entryLibrary.items.length, 1);
+  assert.equal(backup.bookshelf.appearance.mobileCols, 3);
+
+  const ctxB = {
+    extensionSettings: {
+      st_mate: {
+        suiteProvisioned: ['yantai-memory'],
+        suiteSync: { lastCheckedVersion: '1.0.0', lastCheckedAt: 1234 },
+      },
+    },
+    saveSettingsDebounced() {},
+  };
+  const storeB = createSettingsStore({ getContext: () => ctxB });
+  storeB.hydrate();
+  const applied = applyCompanionConfigBackup(JSON.stringify(backup), { store: storeB, getContext: () => ctxB });
+  assert.equal(applied.ok, true);
+  assert.equal(storeB.get().topbarMode, 'native');
+  assert.equal(storeB.get().vibe.fullWidth, true);
+  assert.equal(storeB.get().entryLibrary.items[0].title, '文风条目');
+  assert.equal(storeB.get().appearanceStudio.themeGroups[0].name, '深色精选');
+  assert.deepEqual(storeB.get().suiteProvisioned, ['yantai-memory'], '导入备份不得覆盖本机已巡检状态');
+  assert.equal(ctxB.extensionSettings.jingdu_bookshelf.appearance.mobileCols, 3);
+
+  // 2. 美化管理无分组无收藏时自动隐藏「全部 (N)」筛选行 + 观月精选卡可隐藏并在管理分组恢复
+  const prevDoc = globalThis.document;
+  const { doc } = createMiniDomHarness();
+  globalThis.document = doc;
+  try {
+    const sel = doc.createElement('select');
+    sel.id = 'themes';
+    for (const t of ['AO3', 'Azure']) {
+      const opt = doc.createElement('option');
+      opt.value = t;
+      opt.textContent = t;
+      sel.appendChild(opt);
+    }
+    sel.value = 'AO3';
+    doc.body.appendChild(sel);
+
+    const ctxClean = {
+      extensionSettings: { st_mate: {} },
+      powerUserSettings: { theme: 'AO3' },
+      characters: [],
+      saveSettingsDebounced() {},
+    };
+    const storeClean = createSettingsStore({ getContext: () => ctxClean });
+    storeClean.hydrate();
+
+    const tsModal = createThemeStudioModal({
+      getContext: () => ctxClean,
+      store: storeClean,
+      fetchImpl: async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({ themes: [{ name: 'AO3', custom_css: '' }, { name: 'Azure', custom_css: '' }] }),
+      }),
+    });
+    tsModal.open({ tab: 'library' });
+    await new Promise(r => setTimeout(r, 25));
+    const tsEl = doc.getElementById('stm-theme-studio-dialog');
+    assert.equal(
+      tsEl.querySelector('.stm-ts-filters').hidden,
+      true,
+      '用户无分组无收藏无联动时应自动隐藏多余的「全部 (N)」筛选行',
+    );
+    assert.ok(tsEl.querySelector('.stm-ts-moon-card'), '默认应展示内置《观月札记》醒目推荐卡');
+
+    // 点击移除 -> 仅隐藏卡片
+    tsEl.querySelector('.stm-ts-moon-dismiss').click();
+    const hideOnly = tsEl.findAll(n => n.tagName === 'BUTTON').find(b => b.textContent === '仅隐藏卡片');
+    assert.ok(hideOnly);
+    hideOnly.click();
+    assert.equal(tsEl.querySelector('.stm-ts-moon-card'), null, '点击仅隐藏卡片后应立即隐藏观月推荐卡');
+    assert.equal(storeClean.get().appearanceStudio.hideMoonNoteFeatured, true);
+
+    // 打开管理分组 -> 点恢复内置《观月札记》推荐卡片
+    tsEl.querySelector('.stm-ts-grpmgr-btn').click();
+    const restoreBtn = tsEl
+      .findAll(n => n.tagName === 'BUTTON')
+      .find(b => b.textContent.includes('恢复内置《观月札记》'));
+    assert.ok(restoreBtn);
+    restoreBtn.click();
+    assert.ok(tsEl.querySelector('.stm-ts-moon-card'), '点击恢复后应重新显示观月推荐卡');
+    tsModal.destroy();
+
+    // 3. 设置页展示「配置备份与迁移」导出/导入双钮；原生面板 5 行核心面板统一显示「进入原版 ›」且通过真实 registryId 命中人设馆 openNative()
+    let personaNativeOpened = 0;
+    const realRoot = {};
+    const realBridge = createModuleBridge({ root: realRoot, getContext: () => ctxClean, store: storeClean });
+    ensureControlRegistry(realRoot).modules.set('yantai-persona-studio', {
+      id: 'yantai-persona-studio',
+      openNative() {
+        personaNativeOpened += 1;
+      },
+    });
+    assert.ok(realBridge.getRegisteredHandle('yantai-persona-studio'), '按 registryId 可取到人设馆句柄');
+    assert.ok(realBridge.getRegisteredHandle('persona'), '按 moduleKey 别名也可兼容取到人设馆句柄');
+    const sDlg = createSettingsDialog({
+      getContext: () => ctxClean,
+      store: storeClean,
+      moduleBridge: realBridge,
+      stmVersion: '1.0.3',
+    });
+    sDlg.open('settings');
+    const sEl = doc.getElementById('stm-settings-dialog');
+    assert.ok(sEl.querySelector('.stm-config-export-btn'), '设置页应展示配置导出按钮');
+    assert.ok(sEl.querySelector('.stm-config-import-btn'), '设置页应展示配置导入按钮');
+
+    sDlg.open('native');
+    const nativeRows = sEl.findAll(n => n.classList.contains('stm-takeover-row'));
+    assert.equal(nativeRows.length, 5);
+    assert.deepEqual(
+      nativeRows.map(r => r.querySelector('.stm-native-enter-hint')?.textContent),
+      ['进入原版 ›', '进入原版 ›', '进入原版 ›', '进入原版 ›', '进入原版 ›'],
+      '核心面板 5 行左侧统一展示「进入原版 ›」',
+    );
+    nativeRows[3].querySelector('.stm-native-jump-zone').click();
+    assert.equal(personaNativeOpened, 1, '开启人设接管时点击「人设 · 进入原版 ›」应调用人设馆 openNative() 直达原版');
+    sDlg.destroy();
+  } finally {
+    globalThis.document = prevDoc;
   }
 });

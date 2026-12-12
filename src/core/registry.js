@@ -4,7 +4,7 @@
  * 杜绝双份 DOM 挂载、重复事件监听与顶栏控制权打架。
  */
 
-import { retireRedundantLegacyPlugins } from './suite-guard.js?v=1.0.2';
+import { retireRedundantLegacyPlugins } from './suite-guard.js?v=1.0.3';
 
 export const CONTROL_REGISTRY_KEY = Symbol.for('yantai.control.registry.v1');
 export const STM_RUNTIME_KEY = Symbol.for('yantai.st_mate.runtime.v1');
@@ -113,8 +113,11 @@ export function createModuleBridge({ root = globalThis, getContext, store }) {
   const syncedHandles = new WeakSet();
   const syncingKeys = new Set();
 
-  function getRegisteredHandle(registryId) {
-    return registry.modules.get(registryId) || null;
+  function getRegisteredHandle(registryIdOrKey) {
+    const direct = registry.modules.get(registryIdOrKey);
+    if (direct) return direct;
+    const desc = MODULE_DESCRIPTORS.find(item => item.key === registryIdOrKey);
+    return desc ? registry.modules.get(desc.registryId) || null : null;
   }
 
   /**

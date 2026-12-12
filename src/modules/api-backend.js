@@ -12,7 +12,7 @@ import {
   normalizeApiStation,
   resolveDefaultSecretKey,
   sanitizeEndpointUrl,
-} from '../core/schema.js?v=1.0.2';
+} from '../core/schema.js?v=1.0.3';
 
 export const PRIMARY_SOURCE_IDS = Object.freeze([
   'custom',

@@ -7,9 +7,9 @@
  * 4. Tab 2「清爽世界书」：四源生效聚合、未启用世界书强预警一键绑定、预设世界书槽位双关自检修复、人话蓝绿灯切换、绿灯空词预警、中英文逗号关键词解析与 300ms 防串书自动落盘。
  */
 
-import { computeDockContentBounds, hasActiveChatSelection } from '../core/env.js?v=1.0.2';
-import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=1.0.2';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=1.0.2';
+import { computeDockContentBounds, hasActiveChatSelection } from '../core/env.js?v=1.0.3';
+import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=1.0.3';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=1.0.3';
 import {
   closeAllNativeDrawers,
   isExternalFloatingOverlayTarget,
@@ -17,7 +17,7 @@ import {
   resolveAssetHref,
   returnToHomeScreen,
   toastMessage,
-} from '../shell/host-actions.js?v=1.0.2';
+} from '../shell/host-actions.js?v=1.0.3';
 import {
   formatSubtleImportTime,
   getBoundPresetForEntity,
@@ -32,7 +32,7 @@ import {
   selectHostPresetByName,
   setBoundPresetForEntity,
   syncHostPromptManagerAndSettings,
-} from './preset-backend.js?v=1.0.2';
+} from './preset-backend.js?v=1.0.3';
 import {
   formatCompanionSyncToastNote,
   getAppearanceBindingForEntity,
@@ -40,10 +40,21 @@ import {
   reapplyBoundAppearanceForEntity,
   resolveEffectiveThemeGroups,
   setBoundThemeForEntity,
-} from './theme-binding.js?v=1.0.2';
-import { importWorldBookFileToHost } from './smart-importer.js?v=1.0.2';
-import { deleteLibraryCharacterCard } from './char-library-backend.js?v=1.0.2';
-import { stitchWorldbookEntriesIntoCurrent } from './preset-stitch.js?v=1.0.2';
+} from './theme-binding.js?v=1.0.3';
+import { importWorldBookFileToHost } from './smart-importer.js?v=1.0.3';
+import { deleteLibraryCharacterCard } from './char-library-backend.js?v=1.0.3';
+import { stitchWorldbookEntriesIntoCurrent } from './preset-stitch.js?v=1.0.3';
+import {
+  ENTRY_LIBRARY_CHANGED_EVENT,
+  applyExtraWorldEntryFields,
+  buildWorldLibraryDraft,
+  findMatchingLibraryItem,
+  getEntryLibraryCounts,
+  readEntryLibraryItems,
+  toWorldEntryInit,
+  upsertEntryLibraryItem,
+} from './entry-library-backend.js?v=1.0.3';
+import { createEntryLibraryPanel } from './entry-library-panel.js?v=1.0.3';
 import {
   CHAR_PROFILE_AUTO_SAVE_MS,
   REGEX_PLACEMENT_OPTIONS,
@@ -133,7 +144,7 @@ import {
   updateWorldInfoBookEntry,
   uploadCharacterGalleryFiles,
   writeCharacterCoverGallery,
-} from './char-world-backend.js?v=1.0.2';
+} from './char-world-backend.js?v=1.0.3';
 
 function appendGroupedBindOptions(doc, select, names, groupsState, { formatLabel, isSelected }) {
   const list = Array.isArray(names) ? names : [];
@@ -300,6 +311,10 @@ export function createCharWorldDock({
   let loadingBookName = '';
   let loadSeq = 0;
   let libraryOpen = false;
+  let entryLibraryOpen = false;
+  let worldEntryLibraryPanel = null;
+  let worldEntryLibBadgeEl = null;
+  let worldEntryLibHostEl = null;
   let libraryQuery = '';
   let libraryOnlyFav = false;
   let libraryScrollTop = 0;
@@ -5908,6 +5923,40 @@ export function createCharWorldDock({
         footRow.append(el('span', 'stm-cw-muted-note', `条目 UID #${item.uid} · 修改后 0.3 秒自动落盘生效`));
 
         const footActions = el('div', 'stm-wi-editor-foot-actions');
+        const getFreshWorldEntry = () =>
+          (loadedBookData?.entries && loadedBookData.entries[item.uid]) || item;
+        const checkWorldSaved = () => {
+          const draft = buildWorldLibraryDraft(getFreshWorldEntry(), bookName);
+          return draft ? findMatchingLibraryItem(readEntryLibraryItems(store), draft) : null;
+        };
+        const initialLibHit = checkWorldSaved();
+        const saveLibBtn = el(
+          'button',
+          `stm-cw-mini-btn stm-el-save-btn${initialLibHit ? ' is-saved' : ''}`,
+        );
+        saveLibBtn.type = 'button';
+        saveLibBtn.title = initialLibHit
+          ? '已收藏在条目库（再次点击可同步最新修改内容）'
+          : '将此世界书条目存进通用条目库，随时塞进任意世界书或预设';
+        const saveLibText = el('span', '', initialLibHit ? '已存条目库' : '存进条目库');
+        saveLibBtn.append(createIconNode(doc, 'star', 'stm-inline-svg'), saveLibText);
+        saveLibBtn.addEventListener('click', () => {
+          const draft = buildWorldLibraryDraft(getFreshWorldEntry(), bookName);
+          if (!draft) return;
+          const res = upsertEntryLibraryItem(store, draft, { doc });
+          if (res.ok) {
+            saveLibBtn.classList.add('is-saved');
+            saveLibText.textContent = '已存条目库';
+            saveLibBtn.title = '已收藏在条目库（再次点击可同步最新修改内容）';
+            toastMessage(
+              res.action === 'updated'
+                ? `已更新条目库中的「${draft.title}」`
+                : `已存进条目库：${draft.title}`,
+              'success',
+            );
+          }
+        });
+
         const dupBtn = el('button', 'stm-cw-mini-btn stm-wi-entry-dup-btn');
         dupBtn.type = 'button';
         dupBtn.title = '完整复制当前条目为新条目（保留关键词、触发方式、位置与正文）';
@@ -5954,7 +6003,7 @@ export function createCharWorldDock({
           worldAutoSaver.schedule(bookName, loadedBookData);
           renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
         });
-        footActions.append(dupBtn, delBtn);
+        footActions.append(saveLibBtn, dupBtn, delBtn);
         footRow.append(footActions);
         editor.append(footRow);
 
@@ -6641,10 +6690,10 @@ export function createCharWorldDock({
         `stm-cw-mini-btn stm-cw-reimport-btn${reimportBookOpen ? ' is-accent' : ''}`,
       );
       reimportBtn.type = 'button';
-      reimportBtn.title = `从角色卡内嵌数据强制重导覆盖「${embeddedInfo.bookName}」（解决酒馆同名世界书跳过导入导致新条目丢失）`;
+      reimportBtn.title = `重导卡内书：从角色卡内嵌数据强制重导覆盖「${embeddedInfo.bookName}」（解决酒馆同名世界书跳过导入导致新条目丢失）`;
       reimportBtn.append(
         createIconNode(doc, 'refresh', 'stm-inline-svg'),
-        el('span', '', '重导卡内书'),
+        el('span', '', '重导'),
       );
       reimportBtn.addEventListener('click', () => {
         reimportBookOpen = !reimportBookOpen;
@@ -6664,9 +6713,10 @@ export function createCharWorldDock({
       openNativeDrawer('WI-SP-button', { getContext });
     });
 
+    headRight.classList.add('stm-cw-world-global-bar');
     const titleRow = el('div', 'stm-cw-world-title-row');
     titleRow.append(headLeft, nativeWiBtn);
-    barHead.append(titleRow, headRight);
+    barHead.append(headRight, titleRow);
     topCard.append(barHead);
 
     // 生效世界书胶囊栏（自动换行展示完整长书名；全局开启书自带快捷 × 关闭按钮） + 快速跳选任意书下拉框
@@ -7937,6 +7987,96 @@ export function createCharWorldDock({
 
     container.append(topCard);
 
+    // 2.5 紧凑「条目库」折叠条（位于「当前对话」与下方条目列表之间；不点开仅占窄窄一行，点开原位限高展开支持预混书/书混书）
+    const elCounts = getEntryLibraryCounts(store);
+    const elSlimCard = el('div', `stm-el-slim-card${entryLibraryOpen ? ' is-open' : ''}`);
+    const elSlimBar = el('button', 'stm-el-slim-bar');
+    elSlimBar.type = 'button';
+    elSlimBar.setAttribute('aria-expanded', String(entryLibraryOpen));
+    elSlimBar.title = entryLibraryOpen ? '收起条目库' : '展开预设与世界书通用条目库，一键塞进当前世界书';
+    const elSlimLeft = el('span', 'stm-el-slim-left');
+    const elSlimTitle = el('span', 'stm-el-slim-title', `条目库 (${elCounts.total})`);
+    worldEntryLibBadgeEl = elSlimTitle;
+    elSlimLeft.append(
+      createIconNode(doc, 'star', 'stm-inline-svg'),
+      elSlimTitle,
+      el('span', 'stm-el-slim-hint', '预设 · 世界书通用'),
+    );
+    const elSlimRight = el('span', 'stm-el-slim-right');
+    elSlimRight.append(
+      el('span', '', entryLibraryOpen ? '收起' : '展开'),
+      createIconNode(doc, 'chevron', `stm-el-slim-chevron${entryLibraryOpen ? ' is-open' : ''}`),
+    );
+    elSlimBar.append(elSlimLeft, elSlimRight);
+    elSlimBar.addEventListener('click', () => {
+      entryLibraryOpen = !entryLibraryOpen;
+      renderBodyPreservingScroll();
+    });
+    elSlimCard.append(elSlimBar);
+
+    if (entryLibraryOpen) {
+      if (!worldEntryLibraryPanel) {
+        worldEntryLibraryPanel = createEntryLibraryPanel({
+          doc,
+          store,
+          targetMode: 'world',
+          getTargetLabel: () => (selectedWorldBook ? `世界书「${selectedWorldBook}」` : '当前世界书'),
+          canInsert: () => Boolean(selectedWorldBook && loadedBookName === selectedWorldBook && loadedBookData),
+          cannotInsertReason: () => '请先选择或新建一本世界书再塞入条目',
+          onInsertItems: async items => {
+            if (!selectedWorldBook || loadedBookName !== selectedWorldBook || !loadedBookData) {
+              return { ok: false };
+            }
+            const insertedUids = [];
+            for (const item of items) {
+              const init = toWorldEntryInit(item);
+              if (!init) continue;
+              const created = createWorldInfoBookEntry(loadedBookData, init);
+              if (created) {
+                applyExtraWorldEntryFields(created, init);
+                insertedUids.push(created.uid);
+              }
+            }
+            if (insertedUids.length === 0) return { ok: false };
+            worldAutoSaver.schedule(selectedWorldBook, loadedBookData);
+            toastMessage(
+              insertedUids.length === 1
+                ? `已塞进「${selectedWorldBook}」：${items[0].title}`
+                : `已批量塞进「${selectedWorldBook}」（共 ${insertedUids.length} 条）`,
+              'success',
+            );
+            renderBodyPreservingScroll();
+            return { ok: true, undoToken: { bookName: selectedWorldBook, uids: insertedUids } };
+          },
+          onUndoLastInsert: async token => {
+            if (!token || !Array.isArray(token.uids) || token.uids.length === 0) return;
+            if (!loadedBookData || loadedBookName !== token.bookName) {
+              toastMessage('已切换至其他世界书，无法直接撤销', 'info');
+              return;
+            }
+            let removed = 0;
+            for (const uid of token.uids) {
+              if (deleteWorldInfoBookEntry(loadedBookData, uid)) {
+                removed += 1;
+              }
+            }
+            if (removed > 0) {
+              worldAutoSaver.schedule(loadedBookName, loadedBookData);
+              toastMessage(`已撤销刚塞入的 ${removed} 条世界书条目`, 'info');
+              renderBodyPreservingScroll();
+            }
+          },
+        });
+      }
+      const elHost = el('div', 'stm-el-host stm-el-host-world');
+      worldEntryLibHostEl = elHost;
+      worldEntryLibraryPanel.renderInto(elHost);
+      elSlimCard.append(elHost);
+    } else {
+      worldEntryLibHostEl = null;
+    }
+    container.append(elSlimCard);
+
     // 3. 若当前没有任何选中书（即无任何生效世界书且尚未手动点选某本书），展示清爽空态引导
     if (!selectedWorldBook) {
       const emptyGuide = el('div', 'stm-cw-empty-card');
@@ -8418,12 +8558,23 @@ export function createCharWorldDock({
         close();
       };
 
+      const onEntryLibraryChanged = () => {
+        const counts = getEntryLibraryCounts(store);
+        if (worldEntryLibBadgeEl) {
+          worldEntryLibBadgeEl.textContent = `条目库 (${counts.total})`;
+        }
+        if (isOpen && activeTab === 'world' && entryLibraryOpen && worldEntryLibHostEl?.isConnected) {
+          worldEntryLibraryPanel?.renderInto(worldEntryLibHostEl);
+        }
+      };
+      doc.addEventListener(ENTRY_LIBRARY_CHANGED_EVENT, onEntryLibraryChanged);
       doc.addEventListener('pointerdown', onDocPointerDown, true);
       doc.addEventListener('pointerup', onDocPointerUp, true);
       doc.addEventListener('pointercancel', onDocPointerUp, true);
       doc.addEventListener('keydown', onDocKeyDown, true);
       globalThis.addEventListener?.('resize', scheduleSheldBounds, { passive: true });
       cleanups.push(
+        () => doc.removeEventListener(ENTRY_LIBRARY_CHANGED_EVENT, onEntryLibraryChanged),
         () => doc.removeEventListener('pointerdown', onDocPointerDown, true),
         () => doc.removeEventListener('pointerup', onDocPointerUp, true),
         () => doc.removeEventListener('pointercancel', onDocPointerUp, true),

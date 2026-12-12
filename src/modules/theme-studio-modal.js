@@ -8,16 +8,23 @@
  * 4. 搜索框与输入框挂载在列表容器之外，中文输入法打字绝不失焦；全套 1.5px 纯色细线图标（零彩色 Emoji）。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=1.0.2';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=1.0.2';
-import { normalizeAppearanceStudio } from '../core/schema.js?v=1.0.2';
-import { toastMessage } from '../shell/host-actions.js?v=1.0.2';
-import { readSecretsMap } from './api-backend.js?v=1.0.2';
+import {
+  MOON_NOTE_THEME_META,
+  MOON_NOTE_THEME_MODES,
+  applyMoonNoteTheme,
+  listSavedMoonNoteThemes,
+  removeSavedMoonNoteThemes,
+} from '../core/companion-kit.js?v=1.0.3';
+import { hasActiveChatSelection } from '../core/env.js?v=1.0.3';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=1.0.3';
+import { normalizeAppearanceStudio } from '../core/schema.js?v=1.0.3';
+import { toastMessage } from '../shell/host-actions.js?v=1.0.3';
+import { readSecretsMap } from './api-backend.js?v=1.0.3';
 import {
   requestAssistantCompletion,
   resolveAssistantRuntimeChannel,
-} from './assistant-core.js?v=1.0.2';
-import { readSmartGroupsThemeGroups } from './preset-backend.js?v=1.0.2';
+} from './assistant-core.js?v=1.0.3';
+import { readSmartGroupsThemeGroups } from './preset-backend.js?v=1.0.3';
 import {
   createThemeGroup,
   deleteThemeGroup,
@@ -40,7 +47,7 @@ import {
   toggleThemeCompanionRegex,
   toggleThemeCompanionScript,
   toggleThemeInGroup,
-} from './theme-binding.js?v=1.0.2';
+} from './theme-binding.js?v=1.0.3';
 import {
   CHARACTER_THEME_QUICK_PROMPTS,
   DEFAULT_THEME_LAYOUT_ID,
@@ -69,7 +76,7 @@ import {
   saveThemeToHost,
   scanThemeConflicts,
   unbindThemeFromEntityKey,
-} from './theme-studio-backend.js?v=1.0.2';
+} from './theme-studio-backend.js?v=1.0.3';
 
 function formatByteLabel(bytes = 0) {
   const n = Number(bytes) || 0;
@@ -133,6 +140,8 @@ export function createThemeStudioModal({
   let searchQuery = '';
   let activeFilter = 'all'; // 'all' | 'fav' | 'linked' | '__uncategorized__' | groupId
   let groupMgrOpen = false;
+  let moonNoteBusy = false;
+  let moonNoteRemoveConfirm = false;
   let newGroupDraft = '';
   let renamingGroupId = '';
   let renameGroupDraft = '';
@@ -871,6 +880,20 @@ export function createThemeStudioModal({
       box.append(list);
     }
 
+    if (studio.hideMoonNoteFeatured) {
+      const restoreRow = el('div', 'stm-ts-moon-restore-row');
+      const restoreBtn = el('button', 'stm-ts-chip-btn', '恢复内置《观月札记》推荐卡片');
+      restoreBtn.type = 'button';
+      restoreBtn.addEventListener('click', () => {
+        updateAppearanceStudio({ ...studio, hideMoonNoteFeatured: false });
+        renderGroupManagerBox();
+        renderLibraryListOnly();
+        toastMessage('已恢复显示内置《观月札记》精选卡片', 'info');
+      });
+      restoreRow.append(restoreBtn);
+      box.append(restoreRow);
+    }
+
     groupMgrSlotEl.append(box);
   }
 
@@ -899,6 +922,23 @@ export function createThemeStudioModal({
     const linkedCount = themeNames.filter(
       n => getThemeCompanionBinding(studio, n).totalCount > 0,
     ).length;
+
+    const tabCountSpan = tabLibraryBtn?.querySelector?.('.stm-ts-lib-tab-label');
+    if (tabCountSpan) {
+      tabCountSpan.textContent = themeNames.length > 0 ? `主题库 (${themeNames.length})` : '主题库';
+    }
+    if (searchInputEl) {
+      searchInputEl.placeholder =
+        themeNames.length > 0 ? `搜 ${themeNames.length} 套主题名称…` : '搜主题名称…';
+    }
+
+    const hasSecondaryFilters =
+      groupsState.favoriteSet.size > 0 || linkedCount > 0 || groupsState.groups.length > 0;
+    if (!hasSecondaryFilters) {
+      filterBarEl.hidden = true;
+      return;
+    }
+    filterBarEl.hidden = false;
 
     const addPill = (id, label) => {
       const btn = el(
@@ -1108,6 +1148,124 @@ export function createThemeStudioModal({
       ? getAppearanceBindingForEntity(studio, ctx)
       : null;
 
+    // 置顶内置精选美化《观月札记》醒目卡片（支持一键切换浅昼/静夜/跟随系统，也支持随时移除隐藏）
+    const q = searchQuery.trim().toLowerCase();
+    if (!studio.hideMoonNoteFeatured && activeFilter === 'all' && !q) {
+      const savedMoonNote = listSavedMoonNoteThemes({ doc, getContext });
+      const moonCard = el('div', 'stm-ts-moon-card');
+      const moonHead = el('div', 'stm-ts-moon-head');
+      const moonLeft = el('div', 'stm-ts-moon-title-wrap');
+      moonLeft.append(
+        createIconNode(doc, 'moon', 'stm-ts-moon-icon'),
+        el('strong', 'stm-ts-moon-title', MOON_NOTE_THEME_META.title),
+        el('span', 'stm-ts-moon-badge', '内置精选'),
+      );
+      const moonRemoveBtn = el('button', 'stm-ts-moon-dismiss', '移除');
+      moonRemoveBtn.type = 'button';
+      moonRemoveBtn.disabled = moonNoteBusy;
+      moonRemoveBtn.title = '隐藏内置《观月札记》推荐卡片（也可连带删除主题库中已存观月）';
+      moonRemoveBtn.addEventListener('click', () => {
+        moonNoteRemoveConfirm = !moonNoteRemoveConfirm;
+        renderLibraryListOnly();
+      });
+      moonHead.append(moonLeft, moonRemoveBtn);
+      moonCard.append(
+        moonHead,
+        el('p', 'stm-ts-moon-desc', `作者：${MOON_NOTE_THEME_META.author}\u3000简雅舒朗，日夜皆宜`),
+      );
+
+      if (moonNoteRemoveConfirm) {
+        const confirmRow = el('div', 'stm-ts-moon-confirm');
+        const hideOnlyBtn = el('button', 'stm-ts-chip-btn', '仅隐藏卡片');
+        hideOnlyBtn.type = 'button';
+        hideOnlyBtn.disabled = moonNoteBusy;
+        hideOnlyBtn.addEventListener('click', () => {
+          moonNoteRemoveConfirm = false;
+          updateAppearanceStudio({ ...studio, hideMoonNoteFeatured: true });
+          renderGroupManagerBox();
+          renderLibraryListOnly();
+          toastMessage('已隐藏内置《观月札记》推荐卡片（随时可在「管理分组」中恢复）', 'info');
+        });
+        confirmRow.append(hideOnlyBtn);
+
+        if (savedMoonNote.length > 0) {
+          const delAllBtn = el(
+            'button',
+            'stm-ts-chip-btn is-danger stm-moon-note-remove-confirm',
+            moonNoteBusy ? '移除中…' : '隐藏并删已存观月',
+          );
+          delAllBtn.type = 'button';
+          delAllBtn.disabled = moonNoteBusy;
+          delAllBtn.addEventListener('click', async () => {
+            if (moonNoteBusy) return;
+            moonNoteBusy = true;
+            renderLibraryListOnly();
+            try {
+              const res = await removeSavedMoonNoteThemes({ getContext, doc });
+              moonNoteRemoveConfirm = false;
+              updateAppearanceStudio({ ...store.get().appearanceStudio, hideMoonNoteFeatured: true });
+              toastMessage(res.message, res.ok ? 'success' : 'warning');
+              await reloadCatalog({ clearScanCache: true });
+            } catch (err) {
+              toastMessage(err?.message || '移除观月札记失败', 'error');
+            } finally {
+              moonNoteBusy = false;
+              renderLibraryListOnly();
+            }
+          });
+          confirmRow.append(delAllBtn);
+        }
+
+        const cancelRmBtn = el('button', 'stm-ts-chip-btn', '取消');
+        cancelRmBtn.type = 'button';
+        cancelRmBtn.disabled = moonNoteBusy;
+        cancelRmBtn.addEventListener('click', () => {
+          moonNoteRemoveConfirm = false;
+          renderLibraryListOnly();
+        });
+        confirmRow.append(cancelRmBtn);
+        moonCard.append(confirmRow);
+      } else {
+        const modesRow = el('div', 'stm-ts-moon-modes');
+        for (const mode of MOON_NOTE_THEME_MODES) {
+          const isCurMode = activeThemeName === mode.name;
+          const mBtn = el('button', `stm-ts-moon-mode-btn${isCurMode ? ' is-active' : ''}`);
+          mBtn.type = 'button';
+          mBtn.disabled = moonNoteBusy;
+          mBtn.dataset.themeMode = mode.id;
+          const shortName =
+            mode.id === 'day' ? '浅昼' : mode.id === 'night' ? '静夜' : '跟随系统';
+          const labelTxt = isCurMode
+            ? `${shortName} · 当前`
+            : mode.recommended
+              ? `${shortName} · 推荐`
+              : shortName;
+          mBtn.textContent = moonNoteBusy ? '切换中…' : labelTxt;
+          mBtn.addEventListener('click', async () => {
+            if (moonNoteBusy) return;
+            moonNoteBusy = true;
+            renderLibraryListOnly();
+            try {
+              const res = await applyMoonNoteTheme(mode.id, { getContext, doc });
+              activeThemeName = res.name;
+              onAppearanceChanged?.();
+              toastMessage(`已启用「${res.name}」（作者：${res.author}）`, 'success');
+              await reloadCatalog({ clearScanCache: true });
+            } catch (err) {
+              toastMessage(err?.message || '启用观月札记主题失败', 'error');
+            } finally {
+              moonNoteBusy = false;
+              renderLibraryListOnly();
+            }
+          });
+          modesRow.append(mBtn);
+        }
+        moonCard.append(modesRow);
+      }
+
+      listSlotEl.append(moonCard);
+    }
+
     // 过滤
     let visible = [...themeNames];
     if (activeFilter === 'fav') {
@@ -1123,7 +1281,6 @@ export function createThemeStudioModal({
       visible = visible.filter(n => memSet.has(n));
     }
 
-    const q = searchQuery.trim().toLowerCase();
     if (q) {
       visible = visible.filter(n => n.toLowerCase().includes(q));
     }
@@ -2055,7 +2212,10 @@ export function createThemeStudioModal({
     tabLibraryBtn = el('button', 'stm-ts-tab-btn is-active');
     tabLibraryBtn.type = 'button';
     tabLibraryBtn.dataset.tsTab = 'library';
-    tabLibraryBtn.append(createIconNode(doc, 'layers', 'stm-inline-svg'), el('span', '', '主题库'));
+    tabLibraryBtn.append(
+      createIconNode(doc, 'layers', 'stm-inline-svg'),
+      el('span', 'stm-ts-lib-tab-label', '主题库'),
+    );
     tabLibraryBtn.addEventListener('click', () => {
       activeTab = 'library';
       syncTabVisibility();
@@ -2119,17 +2279,21 @@ export function createThemeStudioModal({
 
     libTopRow.append(importBtn, groupMgrBtn, syncToggleBtn);
 
-    searchInputEl = el('input', 'stm-ts-search-input');
+    const searchWrap = el('div', 'stm-el-search-wrap stm-ts-search-wrap');
+    searchWrap.append(createIconNode(doc, 'search', 'stm-el-search-icon'));
+    searchInputEl = el('input', 'stm-el-search-input stm-ts-search-input');
     searchInputEl.type = 'search';
-    searchInputEl.placeholder = '搜索主题名称…';
+    searchInputEl.placeholder = '搜主题名称…';
     searchInputEl.addEventListener('input', () => {
       searchQuery = searchInputEl.value;
       renderLibraryListOnly();
     });
+    searchWrap.append(searchInputEl);
 
     filterBarEl = el('div', 'stm-ts-filters');
+    filterBarEl.hidden = true;
 
-    libToolbar.append(libTopRow, searchInputEl, filterBarEl);
+    libToolbar.append(libTopRow, searchWrap, filterBarEl);
     importBoxSlotEl = el('div', 'stm-ts-slot');
     groupMgrSlotEl = el('div', 'stm-ts-slot');
     listSlotEl = el('div', 'stm-ts-list');

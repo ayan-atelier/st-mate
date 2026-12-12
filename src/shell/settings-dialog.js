@@ -8,15 +8,11 @@
  * 5. 全套 1.5px 纯色细线 SVG 图标（零彩色 Emoji），100% 跟随当前酒馆 SmartTheme 主题配色。
  */
 
+import { getActiveHostThemeName } from '../core/companion-kit.js?v=1.0.3';
 import {
-  MOON_NOTE_THEME_META,
-  MOON_NOTE_THEME_MODES,
-  applyMoonNoteTheme,
-  getActiveHostThemeName,
-  isMoonNoteThemeName,
-  listSavedMoonNoteThemes,
-  removeSavedMoonNoteThemes,
-} from '../core/companion-kit.js?v=1.0.2';
+  applyCompanionConfigBackup,
+  buildCompanionConfigBackup,
+} from '../core/config-backup.js?v=1.0.3';
 import {
   BUILTIN_MINI_GAMES,
   CUSTOM_GAME_AI_PROMPT,
@@ -25,29 +21,29 @@ import {
   loadCustomGameHtml,
   saveCustomGameHtml,
   syncLocalCustomGamesToServer,
-} from '../core/custom-games-store.js?v=1.0.2';
-import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=1.0.2';
-import { saveExportBlob } from '../core/file-saver.js?v=1.0.2';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=1.0.2';
+} from '../core/custom-games-store.js?v=1.0.3';
+import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=1.0.3';
+import { saveExportBlob } from '../core/file-saver.js?v=1.0.3';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=1.0.3';
 import {
   DEFAULT_RP_TOPBAR_RIGHT_ICONS,
   NATIVE_TOPBAR_DRAWER_ITEMS,
   RP_TOPBAR_ICON_ITEMS,
   parseHexColorInput,
-} from '../core/schema.js?v=1.0.2';
+} from '../core/schema.js?v=1.0.3';
 import {
   batchCheckExtensionUpdates,
   batchDeleteExtensions,
   batchSetExtensionsEnabled,
   batchUpdateExtensions,
   discoverThirdPartyExtensions,
-} from '../core/extension-batch-manager.js?v=1.0.2';
-import { copyTextSafely, openDiagnosticCopyFallback } from '../core/suite-guard.js?v=1.0.2';
-import { createVersionManager } from '../core/version-manager.js?v=1.0.2';
-import { discoverOptionsMenuEntries } from './atmosphere.js?v=1.0.2';
-import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=1.0.2';
-import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=1.0.2';
-import { discoverExternalTopbarDrawers } from './topbar.js?v=1.0.2';
+} from '../core/extension-batch-manager.js?v=1.0.3';
+import { copyTextSafely, openDiagnosticCopyFallback } from '../core/suite-guard.js?v=1.0.3';
+import { createVersionManager } from '../core/version-manager.js?v=1.0.3';
+import { discoverOptionsMenuEntries } from './atmosphere.js?v=1.0.3';
+import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=1.0.3';
+import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=1.0.3';
+import { discoverExternalTopbarDrawers } from './topbar.js?v=1.0.3';
 
 const TABS = Object.freeze([
   { id: 'experience', icon: 'spark', label: '体验优化' },
@@ -162,6 +158,7 @@ const ECHOES_MIN_CHAR_OPTS = Object.freeze([
   { value: 80, label: '80 字' },
 ]);
 
+// 按原版酒馆顶栏从左到右真实顺序排列五大可接管核心面板（预设 -> API -> 世界书 -> 人设 -> 角色卡）
 const CORE_TAKEOVER_ROWS = Object.freeze([
   {
     key: 'presets',
@@ -169,7 +166,7 @@ const CORE_TAKEOVER_ROWS = Object.freeze([
     drawerId: 'ai-config-button',
     icon: 'sliders',
     title: '预设',
-    desc: '开启时点顶栏预设打开「伴侣预设馆」（支持角色专属绑定自动秒切与 AI 预设助手）；点左侧「进入原版」可随时调阅原生面板，关闭右侧开关则常驻回退原版。',
+    desc: '开启时点顶栏预设打开「伴侣预设馆」（支持角色专属绑定自动秒切、条目库混缝与 AI 预设助手）；点左侧「进入原版」可随时调阅原生面板，关闭右侧开关则常驻回退原版。',
   },
   {
     key: 'api',
@@ -180,20 +177,30 @@ const CORE_TAKEOVER_ROWS = Object.freeze([
     desc: '开启时点顶栏插头打开「多站子 API 工作台」（加密保存多组反代站与常用模型收藏秒切）；点左侧「进入原版」直达原生插头抽屉，关闭右侧开关则常驻使用原版。',
   },
   {
-    key: 'charCard',
-    moduleKey: 'charCard',
-    drawerId: 'rightNavHolder',
-    icon: 'idcard',
-    title: '角色卡',
-    desc: '开启时点顶栏角色头像打开「伴侣角色档案」（支持 3:4 立绘预览、第 1 楼一键换开场白与导出角色卡）；点左侧「进入原版」直达原生角色与群聊抽屉。',
-  },
-  {
     key: 'worldBook',
     moduleKey: 'worldBook',
     drawerId: 'WI-SP-button',
     icon: 'globe',
     title: '世界书',
-    desc: '开启时使用伴侣「世界书」面板（四源防假生效自检、蓝绿灯一指秒切、批量清理与重导卡内书）；点左侧「进入原版」直达酒馆原生世界书配置高级递归或向量参数，关闭右侧开关则常驻使用原版。',
+    desc: '开启时使用伴侣「世界书」面板（四源防假生效自检、蓝绿灯一指秒切、条目库混缝、批量清理与重导卡内书）；点左侧「进入原版」直达酒馆原生世界书配置高级递归或向量参数，关闭右侧开关则常驻使用原版。',
+  },
+  {
+    key: 'persona',
+    moduleKey: 'persona',
+    registryId: 'yantai-persona-studio',
+    drawerId: 'persona-management-button',
+    icon: 'user',
+    title: '人设',
+    isCompanionPlugin: true,
+    desc: '开启时由「人设系统」接管人设面板（高清人设画册、角色专属人设绑定、一键同步全楼用户名称与 AI 人设搭档）；点左侧「进入原版」可临时调阅酒馆原版人设抽屉，关闭右侧开关则常驻使用原版。',
+  },
+  {
+    key: 'charCard',
+    moduleKey: 'charCard',
+    drawerId: 'rightNavHolder',
+    icon: 'idcard',
+    title: '角色卡',
+    desc: '开启时点顶栏角色头像打开「伴侣角色档案」（支持 3:4 立绘预览、第 1 楼一键换开场白与导出角色卡）；点左侧「进入原版」直达原生角色与群聊抽屉，关闭右侧开关则常驻使用原版。',
   },
 ]);
 
@@ -219,6 +226,7 @@ export function createSettingsDialog({
   onPauseMusic = null,
   onOpenStateChange,
   onAfterOpenNativeDrawer,
+  onConfigImported = null,
 }) {
   let dialogEl = null;
   let tabBarEl = null;
@@ -2750,21 +2758,7 @@ export function createSettingsDialog({
           void toggleCompanionModule('bookshelf', val);
         },
       }),
-      // 3. 人设系统
-      makeSwitchRow({
-        helpKey: 'mod_persona',
-        icon: 'user',
-        title: '人设系统',
-        desc: '高清人设画册、角色专属人设绑定、同步全楼用户名称与 AI 人设搭档；关闭后点顶栏人设键直接打开酒馆原版人设抽屉。',
-        actionLabel: current.shellEnabled && current.modules.persona ? '进入' : '',
-        onAction: handleOpenPersonaFromSettings,
-        badgeText: resolveCompanionBadge('persona', current, suiteBusy),
-        checked: Boolean(current.modules.persona),
-        onChange: val => {
-          void toggleCompanionModule('persona', val);
-        },
-      }),
-      // 4. 记忆插件
+      // 3. 记忆插件
       makeSwitchRow({
         helpKey: 'mod_memory',
         icon: 'memory',
@@ -2928,10 +2922,13 @@ export function createSettingsDialog({
     return wrap;
   }
 
-  function makeTakeoverNativeRow(doc, current, item, { extraActionBtn = null } = {}) {
+  function makeTakeoverNativeRow(doc, current, item, { extraActionBtn = null, suiteBusy = false } = {}) {
     const helpKey = `takeover_${item.key}`;
     const isHelpOpen = expandedHelpKey === helpKey;
     const checked = Boolean(current.modules?.[item.moduleKey]);
+    const badgeText = item.isCompanionPlugin
+      ? resolveCompanionBadge(item.moduleKey, current, suiteBusy)
+      : '';
     const card = el(
       'div',
       `stm-switch-card is-compact stm-takeover-row${isHelpOpen ? ' is-help-open' : ''}`,
@@ -2946,6 +2943,9 @@ export function createSettingsDialog({
       makeHelpTriggerButton(helpKey, item.title),
       el('span', 'stm-native-enter-hint', '进入原版 ›'),
     );
+    if (badgeText) {
+      jumpZone.append(el('span', 'stm-row-badge', badgeText));
+    }
     if (extraActionBtn) {
       jumpZone.append(extraActionBtn);
     }
@@ -2960,6 +2960,15 @@ export function createSettingsDialog({
         return;
       }
       close();
+      if (item.isCompanionPlugin && checked) {
+        const handle = moduleBridge?.getRegisteredHandle?.(item.registryId || item.moduleKey);
+        if (typeof handle?.openNative === 'function') {
+          void Promise.resolve(handle.openNative()).finally(() => {
+            onAfterOpenNativeDrawer?.();
+          });
+          return;
+        }
+      }
       openNativeDrawer(item.drawerId, { getContext });
       onAfterOpenNativeDrawer?.();
     });
@@ -2970,7 +2979,11 @@ export function createSettingsDialog({
     input.type = 'checkbox';
     input.checked = checked;
     input.addEventListener('change', () => {
-      updateStoreFromDialog({ modules: { [item.moduleKey]: input.checked } });
+      if (item.isCompanionPlugin) {
+        void toggleCompanionModule(item.moduleKey, input.checked);
+      } else {
+        updateStoreFromDialog({ modules: { [item.moduleKey]: input.checked } });
+      }
     });
     const slider = el('span', 'stm-switch-track');
     toggleLabel.append(input, slider);
@@ -2988,161 +3001,6 @@ export function createSettingsDialog({
     const doc = globalThis.document;
     const thStatus = suiteCoordinator?.getTavernHelperStatus?.() || { status: 'unknown' };
     const suiteBusy = Boolean(suiteCoordinator?.isBusy?.());
-
-    // 1. 正版授权内置美化《观月札记 V1.1.3》（原作者：WWW · 日间/夜间/跟随系统）触发钮与展开栏
-    const activeThemeName = getActiveHostThemeName({ getContext, doc });
-    const isUsingMoonNote = isMoonNoteThemeName(activeThemeName);
-    const savedMoonNoteThemes = listSavedMoonNoteThemes({ doc, getContext });
-
-    const companionThemeBtn = el(
-      'button',
-      'stm-row-inline-btn stm-companion-theme-btn',
-      applyingThemeBusy
-        ? '处理中…'
-        : isUsingMoonNote
-          ? '切换观月札记'
-          : savedMoonNoteThemes.length > 0
-            ? '管理观月札记'
-            : '启用观月札记',
-    );
-    companionThemeBtn.type = 'button';
-    companionThemeBtn.title = `一键启用或管理 ${MOON_NOTE_THEME_META.author} 老师正版授权的《${MOON_NOTE_THEME_META.title}》日/夜双模美化`;
-    companionThemeBtn.disabled = applyingThemeBusy;
-    companionThemeBtn.addEventListener('click', evt => {
-      evt.preventDefault();
-      evt.stopPropagation();
-      themePickerOpen = !themePickerOpen;
-      confirmRemoveMoonNote = false;
-      render();
-    });
-
-    let themePickerNode = null;
-    if (themePickerOpen) {
-      themePickerNode = el('div', 'stm-theme-picker-pop is-moon-note');
-
-      const creditBar = el('div', 'stm-theme-credit-bar');
-      const creditHead = el('div', 'stm-theme-credit-head');
-      creditHead.append(
-        el('strong', 'stm-theme-credit-title', MOON_NOTE_THEME_META.title),
-        el('span', 'stm-theme-credit-badge', MOON_NOTE_THEME_META.creditLine),
-      );
-      creditBar.append(
-        creditHead,
-        el(
-          'span',
-          'stm-theme-credit-note',
-          '自带日/夜双模与人设馆兼容层，点击下方模式即写入酒馆主题库并立即生效：',
-        ),
-      );
-      themePickerNode.append(creditBar);
-
-      const modeGrid = el('div', 'stm-theme-mode-grid');
-      for (const mode of MOON_NOTE_THEME_MODES) {
-        const isCur = activeThemeName === mode.name;
-        const optBtn = el(
-          'button',
-          `stm-theme-option-btn${isCur ? ' is-active' : ''}${mode.id === 'auto' ? ' is-span-full' : ''}`,
-        );
-        optBtn.type = 'button';
-        optBtn.disabled = applyingThemeBusy;
-        optBtn.dataset.themeMode = mode.id;
-
-        const optHead = el('div', 'stm-theme-opt-head');
-        optHead.append(el('strong', 'stm-theme-opt-title', mode.shortLabel));
-        if (mode.recommended) {
-          optHead.append(el('span', 'stm-theme-rec-badge', '推荐'));
-        }
-        if (isCur) {
-          optHead.append(el('span', 'stm-theme-cur-badge', '使用中'));
-        }
-        optBtn.append(optHead, el('span', 'stm-theme-opt-sub', mode.sub));
-        optBtn.addEventListener('click', async evt => {
-          evt.preventDefault();
-          evt.stopPropagation();
-          if (applyingThemeBusy) return;
-          applyingThemeBusy = true;
-          confirmRemoveMoonNote = false;
-          render();
-          try {
-            const res = await applyMoonNoteTheme(mode.id, { getContext, doc });
-            themePickerOpen = false;
-            toastMessage(`已启用「${res.name}」（作者：${res.author}）`, 'success');
-          } catch (err) {
-            toastMessage(err?.message || '启用观月札记主题失败', 'error');
-          } finally {
-            applyingThemeBusy = false;
-            render();
-          }
-        });
-        modeGrid.append(optBtn);
-      }
-      themePickerNode.append(modeGrid);
-
-      if (savedMoonNoteThemes.length > 0) {
-        const cleanupBar = el('div', 'stm-theme-cleanup-bar');
-        cleanupBar.append(
-          el(
-            'span',
-            'stm-theme-cleanup-note',
-            `酒馆主题库已存 ${savedMoonNoteThemes.length} 个观月札记版本（安全清理，绝不误删其他美化）`,
-          ),
-        );
-        const cleanupBtns = el('div', 'stm-theme-cleanup-actions');
-        if (confirmRemoveMoonNote) {
-          const confirmBtn = el(
-            'button',
-            'stm-theme-cleanup-btn is-danger stm-moon-note-remove-confirm',
-            applyingThemeBusy ? '移除中…' : '确认移除?',
-          );
-          confirmBtn.type = 'button';
-          confirmBtn.disabled = applyingThemeBusy;
-          confirmBtn.addEventListener('click', async evt => {
-            evt.preventDefault();
-            evt.stopPropagation();
-            if (applyingThemeBusy) return;
-            applyingThemeBusy = true;
-            confirmRemoveMoonNote = false;
-            render();
-            try {
-              const res = await removeSavedMoonNoteThemes({ getContext, doc });
-              toastMessage(res.message, res.ok ? 'success' : 'warning');
-            } catch (err) {
-              toastMessage(err?.message || '移除观月札记主题失败', 'error');
-            } finally {
-              applyingThemeBusy = false;
-              render();
-            }
-          });
-          const cancelBtn = el('button', 'stm-theme-cleanup-btn', '取消');
-          cancelBtn.type = 'button';
-          cancelBtn.disabled = applyingThemeBusy;
-          cancelBtn.addEventListener('click', evt => {
-            evt.preventDefault();
-            evt.stopPropagation();
-            confirmRemoveMoonNote = false;
-            render();
-          });
-          cleanupBtns.append(confirmBtn, cancelBtn);
-        } else {
-          const rmBtn = el(
-            'button',
-            'stm-theme-cleanup-btn is-danger stm-moon-note-remove-btn',
-            '移除已存观月札记',
-          );
-          rmBtn.type = 'button';
-          rmBtn.disabled = applyingThemeBusy;
-          rmBtn.addEventListener('click', evt => {
-            evt.preventDefault();
-            evt.stopPropagation();
-            confirmRemoveMoonNote = true;
-            render();
-          });
-          cleanupBtns.append(rmBtn);
-        }
-        cleanupBar.append(cleanupBtns);
-        themePickerNode.append(cleanupBar);
-      }
-    }
 
     let helperActionBtn = null;
     if (thStatus.status === 'missing' || thStatus.status === 'host_disabled') {
@@ -3185,9 +3043,7 @@ export function createSettingsDialog({
         drawerId: 'user-settings-button',
         icon: 'palette',
         title: '用户设置与导入美化主题',
-        desc: '导入与切换酒馆 UI 美化主题、自定义 CSS、对话气泡样式与流式输出速度；也可直接点右侧「启用观月札记」一键应用 WWW 老师授权的《观月札记》日/夜主题。',
-        trailingActionNode: companionThemeBtn,
-        extraDrawerNode: themePickerNode,
+        desc: '打开酒馆原生用户设置与美化抽屉（导入主题、自定义 CSS、对话气泡与流式速度）；如需装前冲突体检、主题分组或切换内置《观月札记》，可在「配套组件 → 美化管理」中一站操作。',
       }),
       makeNativeShortcutRow(doc, {
         key: 'ext',
@@ -3225,10 +3081,10 @@ export function createSettingsDialog({
     }
     container.append(topShortcutGroup);
 
-    container.append(el('div', 'stm-settings-subhead', '核心面板（点左进原版 · 右侧开关伴侣版）'));
+    container.append(el('div', 'stm-settings-subhead', '核心面板（按酒馆顶栏原序 · 点左进原版，右控伴侣版）'));
     const takeoverGroup = el('div', 'stm-settings-group');
     for (const item of CORE_TAKEOVER_ROWS) {
-      takeoverGroup.append(makeTakeoverNativeRow(doc, current, item));
+      takeoverGroup.append(makeTakeoverNativeRow(doc, current, item, { suiteBusy }));
     }
     container.append(takeoverGroup);
   }
@@ -3359,10 +3215,99 @@ export function createSettingsDialog({
       },
     });
 
+    // 配置备份与迁移（一键导出 / 导入 JSON，不含 API 明文密钥）
+    const backupHelpKey = 'native_config_backup';
+    const isBackupHelpOpen = expandedHelpKey === backupHelpKey;
+    const backupWrap = el(
+      'div',
+      `stm-shortcut-item is-compact stm-config-backup-row${isBackupHelpOpen ? ' is-help-open' : ''}`,
+    );
+    const backupBar = el('div', 'stm-shortcut-bar stm-config-backup-bar');
+    const backupHead = el('div', 'stm-switch-head');
+    backupHead.append(
+      createIconNode(doc, 'download', 'stm-row-icon'),
+      el('strong', 'stm-switch-title', '配置备份与迁移'),
+      makeHelpTriggerButton(backupHelpKey, '配置备份与迁移'),
+    );
+    const backupActions = el('div', 'stm-config-backup-actions');
+    const exportCfgBtn = el('button', 'stm-row-inline-btn stm-config-export-btn', '导出');
+    exportCfgBtn.type = 'button';
+    exportCfgBtn.title = '一键导出 SillyTavern 伴侣全部配置（含排版、条目库、主题分组/联动、预设绑卡与书架设置；不含 API 密钥）';
+    exportCfgBtn.addEventListener('click', async evt => {
+      evt.preventDefault();
+      evt.stopPropagation();
+      const payload = buildCompanionConfigBackup({ store, getContext, stmVersion });
+      const blob = new Blob([JSON.stringify(payload, null, 2)], {
+        type: 'application/json;charset=utf-8',
+      });
+      const stamp = new Date().toISOString().slice(0, 10);
+      const res = await saveExportBlob(blob, `st-mate-配置备份-${stamp}.json`, { doc });
+      if (!res?.cancelled) {
+        toastMessage('已导出 SillyTavern 伴侣配置备份（不含 API 密钥，可安心存放或迁移）', 'success');
+      }
+    });
+
+    const importCfgBtn = el('button', 'stm-row-inline-btn stm-config-import-btn', '导入');
+    importCfgBtn.type = 'button';
+    importCfgBtn.title = '导入之前导出的 SillyTavern 伴侣配置备份 JSON，一键恢复全部设置';
+    importCfgBtn.addEventListener('click', evt => {
+      evt.preventDefault();
+      evt.stopPropagation();
+      const picker = doc.createElement('input');
+      picker.type = 'file';
+      picker.accept = '.json,application/json';
+      picker.style.display = 'none';
+      picker.addEventListener('change', async () => {
+        const file = picker.files?.[0];
+        picker.remove();
+        if (!file) return;
+        try {
+          const text = await file.text();
+          const res = applyCompanionConfigBackup(text, { store, getContext });
+          if (!res.ok) {
+            toastMessage(res.error || '导入配置失败', 'warning');
+            return;
+          }
+          onConfigImported?.(res);
+          const s = res.summary || {};
+          const parts = [];
+          if (s.entryLibraryCount > 0) parts.push(`${s.entryLibraryCount} 条条目库`);
+          if (s.themeGroupsCount > 0) parts.push(`${s.themeGroupsCount} 个主题分组`);
+          if (s.stationsCount > 0) parts.push(`${s.stationsCount} 个 API 站子`);
+          if (s.restoredBookshelf) parts.push('书架设置');
+          toastMessage(
+            parts.length > 0
+              ? `已恢复伴侣配置（含 ${parts.join('、')}），刷新页面后全模块生效`
+              : '已恢复 SillyTavern 伴侣配置，刷新页面后全模块生效',
+            'success',
+          );
+          render();
+        } catch (err) {
+          toastMessage(err?.message || '读取备份文件失败', 'error');
+        }
+      });
+      doc.body?.append(picker);
+      picker.click?.();
+    });
+
+    backupActions.append(exportCfgBtn, importCfgBtn);
+    backupBar.append(backupHead, backupActions);
+    backupWrap.append(backupBar);
+    if (isBackupHelpOpen) {
+      backupWrap.append(
+        el(
+          'div',
+          'stm-switch-help-pop',
+          '一键导出或导入 SillyTavern 伴侣全部配置（含顶栏与体验偏好、Aa 排版字体、条目库、美化分组与联动、预设/书架绑定及界面收纳清单）。出于安全考虑绝不导出 API 明文密钥，换新酒馆导入后只需重填密钥即可原样复原。',
+        ),
+      );
+    }
+
     footerGroup.append(
       makeUiThemeRow(current),
       makeUiScaleRow(current),
       extBatchWrap,
+      backupWrap,
       versionWrap,
       diagWrap,
       masterSwitchRow,

@@ -276,6 +276,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
     favoriteThemes: Object.freeze([]),
     themeCompanions: Object.freeze({}),
     companionAutoSync: true,
+    hideMoonNoteFeatured: false,
   }),
   worldStudio: Object.freeze({
     favoriteBooks: Object.freeze([]),
@@ -302,6 +303,9 @@ export const DEFAULT_SETTINGS = Object.freeze({
     activeTrackId: 'ambient:rain',
     tracks: Object.freeze([]), // [{ id, name, source: 'local' | 'url', url, createdAt }]
     charBindings: Object.freeze({}), // { 'char:<avatar>' | 'group:<id>': trackId }
+  }),
+  entryLibrary: Object.freeze({
+    items: Object.freeze([]), // 预设条目与世界书条目通用收藏库（支持四向混缝）
   }),
   suiteProvisioned: Object.freeze([]),
   suiteSync: Object.freeze({
@@ -755,6 +759,77 @@ export function normalizeCharLibrary(raw = {}) {
   };
 }
 
+const ENTRY_LIBRARY_KINDS = Object.freeze(['preset', 'world']);
+const ENTRY_LIBRARY_ROLES = Object.freeze(['system', 'user', 'assistant']);
+
+/**
+ * 归一化单条「条目库」收藏项（支持预设条目与世界书条目双向保存与混缝元数据）。
+ */
+export function normalizeEntryLibraryItem(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const id = String(raw.id || '').trim().slice(0, 80);
+  const title = String(raw.title || '').trim().slice(0, 160);
+  const content = typeof raw.content === 'string' ? raw.content.slice(0, 120000) : '';
+  if (!id || (!title && !content.trim())) return null;
+  const kind = pickEnum(raw.kind, ENTRY_LIBRARY_KINDS, 'preset');
+  const sourceName = String(raw.sourceName || '').trim().slice(0, 160);
+  const savedAtNum = Number(raw.savedAt);
+  const savedAt = Number.isFinite(savedAtNum) && savedAtNum > 0 ? Math.round(savedAtNum) : 0;
+
+  const rawPreset = raw.presetMeta && typeof raw.presetMeta === 'object' ? raw.presetMeta : {};
+  const presetMeta = {
+    role: pickEnum(rawPreset.role, ENTRY_LIBRARY_ROLES, 'system'),
+    injectionPosition: Number(rawPreset.injectionPosition ?? rawPreset.injection_position) === 1 ? 1 : 0,
+    injectionDepth: clampInt(rawPreset.injectionDepth ?? rawPreset.injection_depth, 0, 999, 4),
+    injectionOrder: clampInt(rawPreset.injectionOrder ?? rawPreset.injection_order, -999, 9999, 100),
+  };
+
+  const rawWorld = raw.worldMeta && typeof raw.worldMeta === 'object' ? raw.worldMeta : {};
+  const worldMeta = {
+    constant: rawWorld.constant !== undefined ? Boolean(rawWorld.constant) : true,
+    selective: rawWorld.selective !== undefined ? Boolean(rawWorld.selective) : true,
+    keys: cleanStringList(rawWorld.keys ?? rawWorld.key, 60, 120),
+    secondaryKeys: cleanStringList(rawWorld.secondaryKeys ?? rawWorld.keysecondary, 40, 120),
+    position: clampInt(rawWorld.position, 0, 7, 1),
+    depth: clampInt(rawWorld.depth, 0, 999, 4),
+    order: clampInt(rawWorld.order, -9999, 99999, 100),
+    role: clampInt(rawWorld.role, 0, 2, 0),
+    probability: clampInt(rawWorld.probability, 0, 100, 100),
+    excludeRecursion: Boolean(rawWorld.excludeRecursion),
+    preventRecursion: Boolean(rawWorld.preventRecursion),
+  };
+
+  return {
+    id,
+    kind,
+    title: title || '未命名条目',
+    content,
+    sourceName,
+    savedAt,
+    presetMeta,
+    worldMeta,
+  };
+}
+
+/**
+ * 归一化跨面板共享的「条目库」收藏列表（上限 300 条）。
+ */
+export function normalizeEntryLibrary(raw = {}) {
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const items = [];
+  const seen = new Set();
+  if (Array.isArray(src.items)) {
+    for (const rawItem of src.items) {
+      const normalized = normalizeEntryLibraryItem(rawItem);
+      if (!normalized || seen.has(normalized.id)) continue;
+      seen.add(normalized.id);
+      items.push(normalized);
+      if (items.length >= 300) break;
+    }
+  }
+  return { items };
+}
+
 const VALID_BUILTIN_GAME_IDS = Object.freeze(['2048', 'flappy', 'sheep', 'gomoku']);
 
 /**
@@ -1005,6 +1080,7 @@ export function normalizeAppearanceStudio(raw = {}) {
   }
 
   const companionAutoSync = pickBool(src.companionAutoSync, true);
+  const hideMoonNoteFeatured = pickBool(src.hideMoonNoteFeatured, false);
 
   return {
     defaultTheme,
@@ -1016,6 +1092,7 @@ export function normalizeAppearanceStudio(raw = {}) {
     favoriteThemes,
     themeCompanions,
     companionAutoSync,
+    hideMoonNoteFeatured,
   };
 }
 
@@ -1268,6 +1345,7 @@ export function normalizeSettings(raw = {}) {
     gamesConfig: normalizeGamesConfig(src.gamesConfig),
     chatArchive: normalizeChatArchive(src.chatArchive),
     musicStudio: normalizeMusicStudio(src.musicStudio),
+    entryLibrary: normalizeEntryLibrary(src.entryLibrary),
     suiteProvisioned: Array.isArray(src.suiteProvisioned)
       ? [
           ...new Set(
@@ -1337,6 +1415,9 @@ export function createSettingsStore({ getContext }) {
       gamesConfig: patch?.gamesConfig ? { ...cache.gamesConfig, ...patch.gamesConfig } : cache.gamesConfig,
       chatArchive: patch?.chatArchive ? { ...cache.chatArchive, ...patch.chatArchive } : cache.chatArchive,
       musicStudio: patch?.musicStudio ? { ...cache.musicStudio, ...patch.musicStudio } : cache.musicStudio,
+      entryLibrary: patch?.entryLibrary
+        ? { ...cache.entryLibrary, ...patch.entryLibrary }
+        : cache.entryLibrary,
       suiteSync: patch?.suiteSync ? { ...cache.suiteSync, ...patch.suiteSync } : cache.suiteSync,
     };
     cache = normalizeSettings(nextRaw);

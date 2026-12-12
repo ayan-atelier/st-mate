@@ -7,18 +7,18 @@
  * 4. 核心参数调节（上下文快捷档位自动解锁高上限 / 最大回复 / 温度）+ 提示词条目开关、上下微调与内联编辑，350ms 防抖自动落盘。
  */
 
-import { computeDockContentBounds } from '../core/env.js?v=1.0.2';
-import { saveExportBlob } from '../core/file-saver.js?v=1.0.2';
-import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=1.0.2';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=1.0.2';
+import { computeDockContentBounds } from '../core/env.js?v=1.0.3';
+import { saveExportBlob } from '../core/file-saver.js?v=1.0.3';
+import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=1.0.3';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=1.0.3';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,
   isExternalFloatingOverlayTarget,
   openNativeDrawer,
   toastMessage,
-} from '../shell/host-actions.js?v=1.0.2';
-import { createPresetAssistantPanel } from './preset-assistant.js?v=1.0.2';
+} from '../shell/host-actions.js?v=1.0.3';
+import { createPresetAssistantPanel } from './preset-assistant.js?v=1.0.3';
 import {
   CONTEXT_QUICK_TIERS,
   MAX_TOKENS_QUICK_TIERS,
@@ -74,7 +74,7 @@ import {
   togglePromptEntryEnabled,
   toggleTtPresetGroupFavorite,
   updatePromptEntryFields,
-} from './preset-backend.js?v=1.0.2';
+} from './preset-backend.js?v=1.0.3';
 import {
   applyDiffItemToCurrent,
   computeLineDiff,
@@ -86,11 +86,21 @@ import {
   readWorldbookEntriesForStitch,
   stitchPromptEntriesIntoCurrent,
   stitchWorldbookEntriesIntoCurrent,
-} from './preset-stitch.js?v=1.0.2';
+} from './preset-stitch.js?v=1.0.3';
 import {
   loadHostWorldBook,
   resolveWorldInfoActivationState,
-} from './char-world-backend.js?v=1.0.2';
+} from './char-world-backend.js?v=1.0.3';
+import {
+  ENTRY_LIBRARY_CHANGED_EVENT,
+  buildPresetLibraryDraft,
+  findMatchingLibraryItem,
+  getEntryLibraryCounts,
+  readEntryLibraryItems,
+  toPresetEntryInit,
+  upsertEntryLibraryItem,
+} from './entry-library-backend.js?v=1.0.3';
+import { createEntryLibraryPanel } from './entry-library-panel.js?v=1.0.3';
 
 const AUTO_SAVE_DEBOUNCE_MS = 350;
 
@@ -223,7 +233,76 @@ export function createPresetDock({
     promptGroupBtn: null,
     promptListWrap: null,
     stitchPanelWrap: null,
+    entryLibTabBadgeEl: null,
+    entryLibWrap: null,
   };
+
+  let entryLibraryPanel = null;
+  function getEntryLibraryPanel(doc) {
+    if (!entryLibraryPanel) {
+      entryLibraryPanel = createEntryLibraryPanel({
+        doc,
+        store,
+        targetMode: 'preset',
+        getTargetLabel: () => {
+          const st = getHostPresetState({ getContext });
+          return st.activePresetName ? `预设「${st.activePresetName}」` : '当前预设';
+        },
+        canInsert: () => Boolean(getContext?.()?.chatCompletionSettings),
+        cannotInsertReason: () => '当前未检测到可用预设',
+        onInsertItems: async items => {
+          flushTypingSync({ immediateRender: false });
+          const oaiNow = getContext?.()?.chatCompletionSettings;
+          if (!oaiNow) return { ok: false };
+          const insertedIds = [];
+          for (const item of items) {
+            const init = toPresetEntryInit(item);
+            if (!init) continue;
+            const created = createCustomPromptEntry(oaiNow, init);
+            if (created?.identifier) {
+              insertedIds.push(created.identifier);
+            }
+          }
+          if (insertedIds.length === 0) return { ok: false };
+          await syncHostPromptManagerAndSettings({
+            getContext,
+            immediateRender: true,
+            structuralChange: true,
+          });
+          scheduleAutoPersist();
+          renderPromptListOnly();
+          toastMessage(
+            insertedIds.length === 1
+              ? `已塞进当前预设：${items[0].title}`
+              : `已批量塞进当前预设（共 ${insertedIds.length} 条）`,
+            'success',
+          );
+          return { ok: true, undoToken: insertedIds };
+        },
+        onUndoLastInsert: async insertedIds => {
+          if (!Array.isArray(insertedIds) || insertedIds.length === 0) return;
+          const oaiNow = getContext?.()?.chatCompletionSettings;
+          if (!oaiNow) return;
+          let removed = 0;
+          for (const id of insertedIds) {
+            const res = deleteCustomPromptEntry(oaiNow, id);
+            if (res?.ok) removed += 1;
+          }
+          if (removed > 0) {
+            await syncHostPromptManagerAndSettings({
+              getContext,
+              immediateRender: true,
+              structuralChange: true,
+            });
+            scheduleAutoPersist();
+            renderPromptListOnly();
+            toastMessage(`已撤销刚塞入的 ${removed} 条预设条目`, 'info');
+          }
+        },
+      });
+    }
+    return entryLibraryPanel;
+  }
 
   const presetTokenCache = new Map();
   let presetTokenCalcSeq = 0;
@@ -723,7 +802,7 @@ export function createPresetDock({
     confirmVaultBatchDelete = false;
     toastMessage(
       targetArchived
-        ? `已将 ${cleanTargets.length} 套预设收进预设仓库`
+        ? `已将 ${cleanTargets.length} 套预设收进预设库`
         : `已将 ${cleanTargets.length} 套预设移回常用预设`,
       'success',
     );
@@ -1063,11 +1142,11 @@ export function createPresetDock({
 
     if (list.length === 0) {
       const emptyMsg = presetSearchQuery
-        ? `在${activeVaultTab === 'archived' ? '预设仓库' : '常用预设'}中未找到匹配「${presetSearchQuery}」的预设`
+        ? `在${activeVaultTab === 'archived' ? '预设库' : '常用预设'}中未找到匹配「${presetSearchQuery}」的预设`
         : activeVaultTab === 'archived'
-          ? '预设仓库目前为空 · 可将平时低频使用的备用预设「收进仓库」，保持常用列表清爽'
+          ? '预设库目前为空 · 可将平时低频使用的备用预设「收进预设库」，保持常用列表清爽'
           : part.totalArchivedCount > 0
-            ? '所有预设均已收进「预设仓库」，可切到右侧仓库页签启用或移回常用'
+            ? '所有预设均已收进「预设库」，可切到右侧预设库页签启用或移回常用'
             : '暂未读取到预设，可点击上方「导入预设」载入本地 .json 预设文件';
       wrap.append(el('div', 'stm-preset-empty-note', emptyMsg));
       return;
@@ -1282,7 +1361,7 @@ export function createPresetDock({
         archBtn.type = 'button';
         archBtn.title = item.isArchived
           ? '移回「常用预设」列表'
-          : '收进「预设仓库」（文件完好保留，绑了此预设的角色卡依然自动切，只是平时不占常用列表）';
+          : '收进「预设库」（文件完好保留，绑了此预设的角色卡依然自动切，只是平时不占常用列表）';
         archBtn.append(
           createIconNode(doc, 'archive', 'stm-inline-svg'),
           el('span', '', item.isArchived ? '移回常用' : '收进仓库'),
@@ -1303,7 +1382,7 @@ export function createPresetDock({
           toastMessage(
             item.isArchived
               ? `已将「${item.name}」移回常用预设`
-              : `已将「${item.name}」收进预设仓库`,
+              : `已将「${item.name}」收进预设库`,
             'info',
           );
           renderBodyPreservingVaultScroll();
@@ -2512,9 +2591,7 @@ export function createPresetDock({
             ),
           );
         } else {
-          // 第一行：条目名称 + 发送角色
-          const row1 = el('div', 'stm-api-two-col');
-
+          // 第一行：条目名称（独占整行，长标题一览无余）
           const nameField = el('div', 'stm-api-field');
           nameField.append(el('span', 'stm-cell-label', '条目名称'));
           const nameInput = el('input', 'stm-api-input stm-compact-input');
@@ -2546,6 +2623,10 @@ export function createPresetDock({
             flushTypingSync({ immediateRender: false });
           });
           nameField.append(nameInput);
+          editor.append(nameField);
+
+          // 第二行：发送角色 + 注入位置 一左一右并排
+          const rolePosRow = el('div', 'stm-prompt-role-pos-grid');
 
           const roleField = el('div', 'stm-api-field');
           roleField.append(el('span', 'stm-cell-label', '发送角色'));
@@ -2568,12 +2649,8 @@ export function createPresetDock({
             renderPromptListOnly();
           });
           roleField.append(roleSelect);
-          row1.append(nameField, roleField);
-          editor.append(row1);
 
-          // 第二行：注入位置（相对顺序 vs 聊天记录内深度 @D）
-          const posRow = el('div', 'stm-prompt-pos-row');
-          const posField = el('div', 'stm-api-field stm-flex-grow');
+          const posField = el('div', 'stm-api-field');
           posField.append(el('span', 'stm-cell-label', '注入位置'));
           const posSelect = el('select', 'stm-api-select stm-compact-input');
           for (const [val, label] of [
@@ -2599,7 +2676,11 @@ export function createPresetDock({
             renderPromptListOnly();
           });
           posField.append(posSelect);
-          posRow.append(posField);
+
+          rolePosRow.append(roleField, posField);
+          editor.append(rolePosRow);
+
+          const posRow = el('div', 'stm-prompt-pos-row stm-prompt-depth-row');
 
           if (entry.injectionPosition === 1) {
             const depthField = el('div', 'stm-api-field stm-depth-num-field');
@@ -2640,8 +2721,8 @@ export function createPresetDock({
             ordField.append(ordInput);
 
             posRow.append(depthField, ordField);
+            editor.append(posRow);
           }
-          editor.append(posRow);
 
           // 第三行：多行提示词正文（原位高度受限防页面过长，右上角支持一键全屏阅读/编辑）
           const contentField = el('div', 'stm-api-field');
@@ -2719,7 +2800,7 @@ export function createPresetDock({
           contentField.append(contentHead, textarea);
           editor.append(contentField);
 
-          // 底部：收起 + 删除/内置保护提示
+          // 底部：收起 + 存进条目库 + 删除/内置保护提示
           const footRow = el('div', 'stm-prompt-editor-foot');
           const foldEditBtn = el('button', 'stm-reset-link', '收起编辑 ▴');
           foldEditBtn.type = 'button';
@@ -2727,6 +2808,46 @@ export function createPresetDock({
             setExpandedPromptInPlace('');
           });
           footRow.append(foldEditBtn);
+
+          if (!entry.marker) {
+            const getFreshPrompt = () =>
+              (Array.isArray(oai.prompts)
+                ? oai.prompts.find(p => p && p.identifier === entry.identifier)
+                : null) || entry;
+            const checkSavedMatch = () => {
+              const draft = buildPresetLibraryDraft(getFreshPrompt(), activePresetName);
+              return draft ? findMatchingLibraryItem(readEntryLibraryItems(store), draft) : null;
+            };
+            const initialHit = checkSavedMatch();
+            const saveLibBtn = el(
+              'button',
+              `stm-el-save-btn${initialHit ? ' is-saved' : ''}`,
+            );
+            saveLibBtn.type = 'button';
+            saveLibBtn.title = initialHit
+              ? '已收藏在条目库（再次点击可同步最新修改内容）'
+              : '将此提示词条目存进通用条目库，随时塞进任意预设或世界书';
+            const saveLibLabel = el('span', '', initialHit ? '已存条目库' : '存进条目库');
+            saveLibBtn.append(createIconNode(doc, 'star', 'stm-inline-svg'), saveLibLabel);
+            saveLibBtn.addEventListener('click', () => {
+              flushTypingSync({ immediateRender: false });
+              const draft = buildPresetLibraryDraft(getFreshPrompt(), activePresetName);
+              if (!draft) return;
+              const res = upsertEntryLibraryItem(store, draft, { doc });
+              if (res.ok) {
+                saveLibBtn.classList.add('is-saved');
+                saveLibLabel.textContent = '已存条目库';
+                saveLibBtn.title = '已收藏在条目库（再次点击可同步最新修改内容）';
+                toastMessage(
+                  res.action === 'updated'
+                    ? `已更新条目库中的「${draft.title}」`
+                    : `已存进条目库：${draft.title}`,
+                  'success',
+                );
+              }
+            });
+            footRow.append(saveLibBtn);
+          }
 
           if (entry.canDelete) {
             const isConfirmDel = confirmDeletePromptId === entry.identifier;
@@ -4408,23 +4529,36 @@ export function createPresetDock({
       }
     }
 
-    const vaultToolbar = el('div', `stm-preset-vault-bar${vaultListCollapsed ? ' is-collapsed' : ''}`);
+    const vaultToolbar = el(
+      'div',
+      `stm-preset-vault-bar stm-preset-vault-top-row${vaultListCollapsed ? ' is-collapsed' : ''}`,
+    );
+    const entryLibCounts = getEntryLibraryCounts(store);
 
     const tabsGroup = el('div', 'stm-preset-vault-tabs');
     for (const [tabKey, iconName, labelText] of [
       ['common', 'sliders', `常用预设 (${part.totalCommonCount})`],
-      ['archived', 'archive', `预设仓库 (${part.totalArchivedCount})`],
+      ['archived', 'archive', `预设库 (${part.totalArchivedCount})`],
+      ['library', 'star', `条目库 (${entryLibCounts.total})`],
     ]) {
       const tabBtn = el(
         'button',
-        `stm-vault-tab${activeVaultTab === tabKey ? ' is-active' : ''}`,
+        `stm-vault-tab${activeVaultTab === tabKey ? ' is-active' : ''}${tabKey === 'library' ? ' stm-vault-tab-library' : ''}`,
       );
       tabBtn.type = 'button';
-      tabBtn.append(createIconNode(doc, iconName, 'stm-inline-svg'), el('span', '', labelText));
+      const labelSpan = el('span', '', labelText);
+      if (tabKey === 'library') {
+        liveRefs.entryLibTabBadgeEl = labelSpan;
+      }
+      tabBtn.append(createIconNode(doc, iconName, 'stm-inline-svg'), labelSpan);
       tabBtn.addEventListener('click', () => {
         const wasCollapsed = vaultListCollapsed;
         if (wasCollapsed) {
           persistVaultCollapsed(false);
+        } else if (activeVaultTab === tabKey && tabKey === 'library') {
+          persistVaultCollapsed(true);
+          renderBodyPreservingVaultScroll();
+          return;
         }
         if (activeVaultTab === tabKey && !wasCollapsed) return;
         activeVaultTab = tabKey;
@@ -4445,8 +4579,8 @@ export function createPresetDock({
     collapseVaultBtn.type = 'button';
     collapseVaultBtn.setAttribute('aria-expanded', String(!vaultListCollapsed));
     collapseVaultBtn.title = vaultListCollapsed
-      ? '展开常用预设与预设仓库列表'
-      : '折叠常用预设列表，防止滑动或使用伴侣助手时误触切换预设';
+      ? '展开常用预设、预设库或条目库'
+      : '折叠顶部收纳面板，保持当前预设列表清爽';
     collapseVaultBtn.append(
       el('span', '', vaultListCollapsed ? '展开' : '收起'),
       createIconNode(doc, 'chevron', 'stm-vault-collapse-chevron'),
@@ -4456,34 +4590,43 @@ export function createPresetDock({
       renderBodyPreservingVaultScroll();
     });
 
+    const vaultTray = el('div', `stm-preset-vault-tray${vaultListCollapsed ? ' is-collapsed' : ' is-open'}`);
+    vaultToolbar.append(tabsGroup, collapseVaultBtn);
+    vaultTray.append(vaultToolbar);
+
     if (vaultListCollapsed) {
-      vaultToolbar.append(tabsGroup, collapseVaultBtn);
-      secVault.append(vaultToolbar);
+      secVault.append(vaultTray);
+    } else if (activeVaultTab === 'library') {
+      const entryLibWrap = el('div', 'stm-el-host');
+      liveRefs.entryLibWrap = entryLibWrap;
+      getEntryLibraryPanel(doc).renderInto(entryLibWrap);
+      vaultTray.append(entryLibWrap);
+      secVault.append(vaultTray);
     } else {
-      const presetSearchBox = el('div', 'stm-model-search-box stm-preset-search-box');
-      presetSearchBox.append(createIconNode(doc, 'search', 'stm-model-search-icon'));
-      const presetSearchInput = el('input', 'stm-api-input stm-model-combo-input stm-compact-input');
+      // 展开「常用预设 / 预设库」时，搜索框与「批量整理」独立排在次行，与条目库保持完全一致的 30px 等高精致风格
+      const presetToolsRow = el('div', 'stm-el-tools stm-preset-vault-tools-row');
+      const presetSearchBox = el('div', 'stm-el-search-wrap');
+      presetSearchBox.append(createIconNode(doc, 'search', 'stm-el-search-icon'));
+      const presetSearchInput = el('input', 'stm-el-search-input stm-model-combo-input');
       presetSearchInput.type = 'text';
-      presetSearchInput.placeholder = '搜索预设名称…';
+      presetSearchInput.placeholder = activeVaultTab === 'archived' ? '搜预设库名称…' : '搜常用预设名称…';
       presetSearchInput.value = presetSearchQuery;
       presetSearchInput.addEventListener('input', () => {
         presetSearchQuery = presetSearchInput.value;
         renderPresetListOnly();
       });
       presetSearchBox.append(presetSearchInput);
-
-      const vaultRightTools = el('div', 'stm-preset-vault-right');
-      vaultRightTools.append(presetSearchBox);
+      presetToolsRow.append(presetSearchBox);
 
       if (part.totalCount > 1) {
         const batchToggleBtn = el(
           'button',
-          `stm-preset-batch-toggle${vaultBatchMode ? ' is-active' : ''}`,
+          `stm-el-tool-btn stm-preset-batch-toggle${vaultBatchMode ? ' is-active' : ''}`,
         );
         batchToggleBtn.type = 'button';
         batchToggleBtn.title = vaultBatchMode
           ? '退出批量整理模式'
-          : '进入批量整理：支持多选预设一键收进仓库、移回常用或批量删除';
+          : '进入批量整理：支持多选预设一键收进预设库、移回常用或批量删除';
         batchToggleBtn.append(
           createIconNode(doc, vaultBatchMode ? 'check' : 'trash', 'stm-inline-svg'),
           el('span', '', vaultBatchMode ? '退出批量' : '批量整理'),
@@ -4501,26 +4644,25 @@ export function createPresetDock({
           }
           renderBodyPreservingVaultScroll();
         });
-        vaultRightTools.append(batchToggleBtn);
+        presetToolsRow.append(batchToggleBtn);
       }
 
-      vaultRightTools.append(collapseVaultBtn);
-      vaultToolbar.append(tabsGroup, vaultRightTools);
-      secVault.append(vaultToolbar);
+      vaultTray.append(presetToolsRow);
 
       const ttpgBarWrap = el('div', 'stm-ttpg-bar');
       ttpgBarWrap.hidden = true;
       liveRefs.ttpgBarWrap = ttpgBarWrap;
-      secVault.append(ttpgBarWrap);
+      vaultTray.append(ttpgBarWrap);
 
       const vaultBatchBarSlot = el('div', 'stm-preset-batch-slot');
       vaultBatchBarSlot.hidden = !vaultBatchMode;
       liveRefs.vaultBatchBarSlot = vaultBatchBarSlot;
-      secVault.append(vaultBatchBarSlot);
+      vaultTray.append(vaultBatchBarSlot);
 
       const presetListWrap = el('div', 'stm-preset-list');
       liveRefs.presetListWrap = presetListWrap;
-      secVault.append(presetListWrap);
+      vaultTray.append(presetListWrap);
+      secVault.append(vaultTray);
       renderPresetListOnly();
     }
 
@@ -4533,7 +4675,7 @@ export function createPresetDock({
 
     const genParams = readGenerationParams(ctx);
     const promptHead = el('div', 'stm-sec-head stm-preset-detail-head');
-    promptHead.append(el('span', 'stm-sec-title stm-preset-detail-title', '当前预设内容 · 提示词条目'));
+    promptHead.append(el('span', 'stm-sec-title stm-preset-detail-title', '当前预设条目'));
 
     const promptHeadActions = el('div', 'stm-preset-head-actions');
 
@@ -4897,9 +5039,9 @@ export function createPresetDock({
     // 搜索框 + 全部 / 仅看已开 / 分组 / + 新增条目
     const promptFilterBar = el('div', 'stm-preset-vault-bar');
 
-    const pSearchBox = el('div', 'stm-model-search-box stm-flex-grow');
-    pSearchBox.append(createIconNode(doc, 'search', 'stm-model-search-icon'));
-    const pSearchInput = el('input', 'stm-api-input stm-model-combo-input stm-compact-input');
+    const pSearchBox = el('div', 'stm-el-search-wrap stm-flex-grow');
+    pSearchBox.append(createIconNode(doc, 'search', 'stm-el-search-icon'));
+    const pSearchInput = el('input', 'stm-el-search-input stm-model-combo-input stm-prompt-search-input');
     pSearchInput.type = 'text';
     pSearchInput.placeholder = '搜索条目名称或正文关键词…';
     pSearchInput.value = promptSearchQuery;
@@ -5196,6 +5338,16 @@ export function createPresetDock({
           close();
         }
       };
+      const onEntryLibraryChanged = () => {
+        const counts = getEntryLibraryCounts(store);
+        if (liveRefs.entryLibTabBadgeEl) {
+          liveRefs.entryLibTabBadgeEl.textContent = `条目库 (${counts.total})`;
+        }
+        if (isOpen && !vaultListCollapsed && activeVaultTab === 'library' && liveRefs.entryLibWrap?.isConnected) {
+          getEntryLibraryPanel(doc).renderInto(liveRefs.entryLibWrap);
+        }
+      };
+      doc.addEventListener(ENTRY_LIBRARY_CHANGED_EVENT, onEntryLibraryChanged);
       doc.addEventListener('pointerdown', onDocPointerDown, true);
       doc.addEventListener('pointerup', onDocPointerUp, true);
       doc.addEventListener('pointercancel', onDocPointerUp, true);
@@ -5205,6 +5357,7 @@ export function createPresetDock({
       doc.addEventListener('keydown', onDocKeyDown, true);
       globalThis.addEventListener?.('resize', scheduleSheldBounds, { passive: true });
       cleanups.push(
+        () => doc.removeEventListener(ENTRY_LIBRARY_CHANGED_EVENT, onEntryLibraryChanged),
         () => doc.removeEventListener('pointerdown', onDocPointerDown, true),
         () => doc.removeEventListener('pointerup', onDocPointerUp, true),
         () => doc.removeEventListener('pointercancel', onDocPointerUp, true),
