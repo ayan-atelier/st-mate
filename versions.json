@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.0.4",
+  "latest": "1.0.5",
   "releases": [
     {
-      "version": "1.0.4",
+      "version": "1.0.5",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "修复安装 SillyTavern 伴侣后，官方「Top Info Bar（#extensionTopBar）」因 #sheld 上移至 top: 0 被顶栏整条遮挡看似「消失」的兼容问题：① detectSheldTopHeader 自动识别挂载在 #sheld 顶部 #chat 之前的流式 #extensionTopBar（并监听 #sheld 直接子元素变动支持晚挂载），自动让 #sheld 退让顶栏高度、免除 #chat 重复顶距，电脑/手机/iOS 与原版顶栏/伴侣顶栏全端完整可见；② 若当前主题已将 #extensionTopBar 自行定位为 position: fixed（如《观月札记》），自动放行零重复下移；③ 书架首页与全屏纯享阅读态下自动收起 Top Info Bar，并在轻触防误触白名单放行 #extensionTopBar / #extensionSideBar。"
+    },
+    {
+      "version": "1.0.4",
+      "branch": "release-1.0.4",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "修复部分安卓浏览器 / 酒馆 App（WebView）在开启「流畅渲染引擎」并搭配小字号缩放美化（如 font_scale < 1）时，聊天底部输入框（#send_textarea）打字字体被浏览器误触发 Font Boosting 自动放大近 2 倍的问题：移除底栏 #form_sheld 上多余的 contain: style 隔离层，并为 #form_sheld 与 #send_textarea 显式声明 text-size-adjust: 100%（零性能损耗，100% 保持原美化输入字号）。"

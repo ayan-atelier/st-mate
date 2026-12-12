@@ -325,6 +325,9 @@ html body.stm-shell-active.stm-sheld-top-header:not(.movingUI):not(.waifuMode):n
 html body.stm-shell-active.stm-sheld-top-header:not(.movingUI):not(.waifuMode):not(.stm-home-cloak):not(.stm-pure-reading) #chat,
 html body.stm-shell-active.stm-sheld-top-header:not(.movingUI):not(.waifuMode):not(.stm-home-cloak):not(.stm-pure-reading) #chat#chat:not(.jd-bookshelf-home) {
   padding-top: 0 !important;
+  height: auto !important;
+  flex: 1 1 0% !important;
+  min-height: 0 !important;
 }
 
 /* 零权重默认定位与安全区兜底：普通主题照常贴底居中；悬浮底栏美化自带的 bottom / margin-bottom / padding-bottom / left / right / width 均 100% 优先保留 */
@@ -398,6 +401,9 @@ html body.stm-shell-active.stm-tap-pure-enabled:not(.movingUI):not(.waifuMode):n
 
   html body.stm-shell-active.stm-sheld-top-header:not(.waifuMode):not(.stm-home-cloak):not(.stm-pure-reading) #chat#chat:not(.jd-bookshelf-home) {
     padding-top: 0 !important;
+    height: auto !important;
+    flex: 1 1 0% !important;
+    min-height: 0 !important;
   }
 
   html body.stm-shell-active.stm-tap-pure-enabled:not(.waifuMode):not(.stm-home-cloak) #sheld#sheld {
@@ -438,9 +444,9 @@ html body.stm-shell-active.stm-native-topbar.stm-home-cloak #chat#chat:not(.jd-b
   padding-top: var(--stm-active-top-offset) !important;
 }
 
-/* 修正酒馆 mobile-styles.css 在 iOS Safari / WKWebView 下硬编码的 36px 偏移暗坑 */
+/* 修正酒馆 mobile-styles.css 在 iOS Safari / WKWebView 下硬编码的 36px 偏移暗坑（保留 stm-sheld-top-header 对 Top Info Bar 与流式装饰头的顶栏退让） */
 @supports (-webkit-touch-callout: none) {
-  body.stm-shell-active:not(.movingUI):not(.waifuMode):not(.stm-home-cloak) #sheld {
+  body.stm-shell-active:not(.movingUI):not(.waifuMode):not(.stm-home-cloak):not(.stm-sheld-top-header) #sheld {
     top: 0 !important;
     height: 100dvh !important;
     max-height: 100dvh !important;
@@ -481,6 +487,14 @@ body.stm-shell-active.stm-native-topbar.stm-pure-reading:not(.stm-native-drawer-
   opacity: 0 !important;
   transform: translate3d(0, -115%, 0) !important;
   pointer-events: none !important;
+}
+
+/* 首页书架态与全屏纯享阅读态下自动收起 Top Info Bar，回到对话立刻恢复 */
+body.stm-shell-active.stm-home-cloak #sheld > #extensionTopBar,
+body.stm-shell-active.stm-home-cloak #sheld > #extensionConnectionProfiles,
+body.stm-shell-active.stm-pure-reading #sheld > #extensionTopBar,
+body.stm-shell-active.stm-pure-reading #sheld > #extensionConnectionProfiles {
+  display: none !important;
 }
 
 html body.stm-shell-active.stm-home-cloak.stm-hide-home-composer #sheld#sheld #form_sheld#form_sheld,

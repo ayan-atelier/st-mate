@@ -7,7 +7,7 @@
  */
 
 import { hasActiveChatSelection } from '../core/env.js?v=1.0.3';
-import { shouldTogglePureReading } from '../core/tap-guard.js?v=1.0.3';
+import { shouldTogglePureReading } from '../core/tap-guard.js?v=1.0.5';
 
 export function createTapImmersive({ getContext, store, isHomeCloaked, shouldSuppressTap }) {
   let active = false;

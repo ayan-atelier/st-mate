@@ -38,9 +38,9 @@ import { createFloatCapsule } from './src/shell/float-capsule.js?v=1.0.3';
 import { createGamesFloat } from './src/shell/games-float.js?v=1.0.3';
 import { createMusicEngine } from './src/core/music-engine.js?v=1.0.3';
 import { createMusicFloat } from './src/shell/music-float.js?v=1.0.3';
-import { createTopbar } from './src/shell/topbar.js?v=1.0.3';
+import { createTopbar } from './src/shell/topbar.js?v=1.0.5';
 import { createHomeCloak } from './src/shell/home-cloak.js?v=1.0.3';
-import { createTapImmersive } from './src/shell/tap-immersive.js?v=1.0.3';
+import { createTapImmersive } from './src/shell/tap-immersive.js?v=1.0.5';
 import { createAtmosphere } from './src/shell/atmosphere.js?v=1.0.3';
 import { createPerfEngine } from './src/shell/perf-engine.js?v=1.0.3';
 import { createReaderDock } from './src/shell/reader-dock.js?v=1.0.3';
@@ -77,11 +77,11 @@ import { createChatArchiveModal } from './src/modules/chat-archive-modal.js?v=1.
 import { createThemeStudioModal } from './src/modules/theme-studio-modal.js?v=1.0.3';
 import { createSmartImporterController } from './src/modules/smart-importer.js?v=1.0.3';
 import { syncActiveCompanionThemeOnBoot } from './src/core/companion-kit.js?v=1.0.3';
-import { createSettingsDialog } from './src/shell/settings-dialog.js?v=1.0.3';
+import { createSettingsDialog } from './src/shell/settings-dialog.js?v=1.0.5';
 import { createWelcomeGuide } from './src/shell/welcome-guide.js?v=1.0.3';
 
-const STM_VERSION = '1.0.4';
-const STM_ASSET_REV = '1.0.4';
+const STM_VERSION = '1.0.5';
+const STM_ASSET_REV = '1.0.5';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，

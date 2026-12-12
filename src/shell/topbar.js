@@ -69,12 +69,30 @@ function isNodeExplicitlyHidden(node) {
 }
 
 /**
- * 检测当前美化主题是否在 #sheld::before 上绘制了流式顶栏装饰头（如《失物招领》的 3番線/通知头）。
- * 命中时，非纯享态下由 #sheld 自身退让顶栏高度，防止 #sheld::before / ::after 上移撞进顶部栏。
+ * 检测当前环境是否在 #sheld 顶部存在流式前置头栏：
+ * 1) 第三方扩展直接插在 #sheld 顶部 #chat 之前的流式信息栏（如官方 Top Info Bar `#extensionTopBar`）；
+ * 2) 美化主题在 #sheld::before 上绘制的流式顶栏装饰头（如《失物招领》的 3番線/通知头）。
+ * 命中时，非纯享态下由 #sheld 自身退让顶栏高度并取消 #chat 重复顶距，避免 Top Info Bar / 装饰头被顶栏整条盖住；
+ * 若主题已将 #extensionTopBar 设为 position: fixed/absolute（如《观月札记》），则自动放行避免双倍下移。
  */
 export function detectSheldTopHeader(doc, win = globalThis.window || globalThis) {
   const sheld = doc?.getElementById?.('sheld');
   if (!sheld || typeof win?.getComputedStyle !== 'function') return false;
+
+  const topInfoBar = doc?.getElementById?.('extensionTopBar');
+  if (topInfoBar && topInfoBar.parentElement === sheld) {
+    try {
+      const barCs = win.getComputedStyle(topInfoBar);
+      const barDisp = String(barCs?.display || '').trim().toLowerCase();
+      const barPos = String(barCs?.position || 'static').trim().toLowerCase();
+      if (barDisp && barDisp !== 'none' && barPos !== 'fixed' && barPos !== 'absolute') {
+        return true;
+      }
+    } catch {
+      // fall through to ::before check
+    }
+  }
+
   let cs = null;
   try {
     cs = win.getComputedStyle(sheld, '::before');
@@ -182,6 +200,7 @@ export function createTopbar({
   let topBarResizeObserver = null;
   let sheldResizeObserver = null;
   let sheldAttrObserver = null;
+  let sheldChildrenObserver = null;
   let boundsRaf = 0;
   let desktopBoundsActive = false;
   let boundHolder = null;
@@ -1316,6 +1335,14 @@ export function createTopbar({
     holderChildrenObserver.observe(holder, { childList: true });
     observeHolderDrawerNodes(holder);
 
+    const sheldEl = doc.getElementById('sheld');
+    if (sheldEl && !sheldChildrenObserver) {
+      sheldChildrenObserver = new globalThis.MutationObserver(() => {
+        syncSheldTopHeaderClass(doc, Boolean(store.get().shellEnabled));
+      });
+      sheldChildrenObserver.observe(sheldEl, { childList: true });
+    }
+
     presetSelectObserver = new globalThis.MutationObserver(() => {
       syncPresetBadge();
     });
@@ -1524,6 +1551,7 @@ export function createTopbar({
     topBarResizeObserver?.disconnect();
     sheldResizeObserver?.disconnect();
     sheldAttrObserver?.disconnect();
+    sheldChildrenObserver?.disconnect();
     drawerObserver = null;
     holderChildrenObserver = null;
     extDrawerAttrObserver = null;
@@ -1539,6 +1567,7 @@ export function createTopbar({
     topBarResizeObserver = null;
     sheldResizeObserver = null;
     sheldAttrObserver = null;
+    sheldChildrenObserver = null;
     globalThis.removeEventListener?.('resize', scheduleSheldBounds);
     if (boundHolder) {
       boundHolder.removeEventListener('change', onHolderChange);

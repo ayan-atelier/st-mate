@@ -28858,3 +28858,74 @@ test('v1.0.4 安卓 WebView 防输入框字体放大: 严禁给 #form_sheld 挂 
     '底栏与聊天输入框应声明 text-size-adjust: 100% 阻断安卓浏览器强制字体放大',
   );
 });
+
+test('v1.0.5 Top Info Bar (#extensionTopBar) 兼容: 自动识别流式前置信息栏让 #sheld 退让顶栏，固定定位主题不双倍下移，且轻触防误触放行', async () => {
+  const { detectSheldTopHeader } = await import('../src/shell/topbar.js');
+  const { shouldTogglePureReading } = await import('../src/core/tap-guard.js');
+
+  const { doc } = createMiniDomHarness();
+  const sheld = doc.createElement('div');
+  sheld.id = 'sheld';
+  const topInfoBar = doc.createElement('div');
+  topInfoBar.id = 'extensionTopBar';
+  const chat = doc.createElement('div');
+  chat.id = 'chat';
+  sheld.append(topInfoBar, chat);
+  doc.body.appendChild(sheld);
+
+  // 1. 普通主题下 #extensionTopBar 为流式 static/flex，自动命中 detectSheldTopHeader
+  const flowWin = {
+    getComputedStyle: (el, pseudo) => {
+      if (pseudo === '::before') return { content: 'none', display: 'inline', position: 'static', height: '0px' };
+      if (el === topInfoBar) return { display: 'flex', position: 'static' };
+      return { display: 'block', position: 'static' };
+    },
+  };
+  assert.equal(detectSheldTopHeader(doc, flowWin), true, '流式 Top Info Bar 应触发 stm-sheld-top-header 避让顶栏');
+
+  // 2. 如《观月札记》自行将 #extensionTopBar 设为 position: fixed，不触发双倍下移
+  const fixedWin = {
+    getComputedStyle: (el, pseudo) => {
+      if (pseudo === '::before') return { content: 'none', display: 'inline', position: 'static', height: '0px' };
+      if (el === topInfoBar) return { display: 'flex', position: 'fixed' };
+      return { display: 'block', position: 'static' };
+    },
+  };
+  assert.equal(detectSheldTopHeader(doc, fixedWin), false, 'position: fixed 的 Top Info Bar 不应重复下移 #sheld');
+
+  // 3. 隐藏态 #extensionTopBar 不触发顶栏退让
+  const hiddenWin = {
+    getComputedStyle: (el, pseudo) => {
+      if (pseudo === '::before') return { content: 'none', display: 'inline', position: 'static', height: '0px' };
+      if (el === topInfoBar) return { display: 'none', position: 'static' };
+      return { display: 'block', position: 'static' };
+    },
+  };
+  assert.equal(detectSheldTopHeader(doc, hiddenWin), false, 'display: none 的 Top Info Bar 不触发退让');
+
+  // 4. 轻触防误触白名单放行 #extensionTopBar
+  const btnInsideTopBar = doc.createElement('div');
+  topInfoBar.appendChild(btnInsideTopBar);
+  assert.equal(
+    shouldTogglePureReading({
+      settings: { shellEnabled: true, tapPureReading: true, tapPureReadingScope: 'all', topbarMode: 'native' },
+      target: btnInsideTopBar,
+      chatRoot: chat,
+    }),
+    false,
+    '点击 Top Info Bar 内部元素不得误触发轻触全屏',
+  );
+
+  // 5. CSS 确认 iOS @supports 规则不覆盖 stm-sheld-top-header 且书架首页/全屏态收起 #extensionTopBar
+  const cssText = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  assert.match(
+    cssText,
+    /body\.stm-shell-active:not\(\.movingUI\):not\(\.waifuMode\):not\(\.stm-home-cloak\):not\(\.stm-sheld-top-header\)\s+#sheld/,
+    'iOS Safari 偏移修正规则应保留 stm-sheld-top-header 退让',
+  );
+  assert.match(
+    cssText,
+    /body\.stm-shell-active\.stm-pure-reading\s+#sheld\s*>\s*#extensionTopBar/,
+    '全屏纯享阅读态应干净收起 Top Info Bar',
+  );
+});

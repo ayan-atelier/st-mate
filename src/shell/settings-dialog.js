@@ -43,7 +43,7 @@ import { createVersionManager } from '../core/version-manager.js?v=1.0.3';
 import { discoverOptionsMenuEntries } from './atmosphere.js?v=1.0.3';
 import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=1.0.3';
 import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=1.0.3';
-import { discoverExternalTopbarDrawers } from './topbar.js?v=1.0.3';
+import { discoverExternalTopbarDrawers } from './topbar.js?v=1.0.5';
 
 const TABS = Object.freeze([
   { id: 'experience', icon: 'spark', label: '体验优化' },
