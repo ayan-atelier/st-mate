@@ -49,7 +49,7 @@ import {
 import { getContextLimitChatKey, resolveEffectiveContextLimit } from './context-floor-limit.js?v=1.0.8';
 import { copyTextSafely, openDiagnosticCopyFallback } from '../core/suite-guard.js?v=1.0.8';
 import { createVersionManager } from '../core/version-manager.js?v=1.0.8';
-import { discoverOptionsMenuEntries } from './atmosphere.js?v=1.0.8';
+import { discoverOptionsMenuEntries } from './atmosphere.js?v=1.0.9';
 import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=1.0.8';
 import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=1.0.8';
 import { discoverExternalTopbarDrawers } from './topbar.js?v=1.0.8';
@@ -2626,7 +2626,7 @@ export function createSettingsDialog({
         helpKey: 'context_floor_limit',
         icon: 'eyeoff',
         title: '限制发给 AI 楼层（自动藏旧楼）',
-        desc: '与上方「流畅渲染引擎」（只管画面防卡顿、不影响 AI 记忆）不同：开启此项后会限制发给 AI 的上下文层数，超出保留楼数的旧楼自动设为酒馆原生隐藏以省 Token（默认保护第 0 楼开场白，绝不删存档）。点右侧「设置」或从底栏「☰ 三横 → 限制发给 AI 楼层」可按单对话独立调整、立即整理或一键恢复全部可见。',
+        desc: '与上方「流畅渲染引擎」（只管画面防卡顿、不影响 AI 记忆）不同：默认关闭且不在三横菜单占位；开启后会限制发给 AI 的上下文层数（超出保留数的旧楼自动设为酒馆原生隐藏省 Token，默认保护第 0 楼开场白，绝不删存档）并同步在底栏「☰ 三横」亮出快捷入口。点右侧「设置」也可随时按单对话独立调整、立即整理或一键恢复全部可见。',
         badgeText: cflBadge,
         actionLabel: typeof onOpenContextLimit === 'function' ? '设置' : '',
         onAction: () => {

@@ -2198,10 +2198,20 @@ export function createAtmosphere({
 
     syncOptionsBtnListener(doc, tidyActive);
 
+    const cfl = current.contextFloorLimit || {};
+    const hasEnabledCflOverride = Boolean(
+      cfl.chatOverrides &&
+        typeof cfl.chatOverrides === 'object' &&
+        Object.values(cfl.chatOverrides).some(ov => Boolean(ov?.enabled)),
+    );
+    const showContextLimitOption = Boolean(
+      current.shellEnabled && (cfl.enabled || hasEnabledCflOverride),
+    );
+
     if (!tidyActive) {
       restoreOptionsMenu();
       syncCatalogOptionItem(doc, container, Boolean(current.shellEnabled));
-      syncContextLimitOptionItem(doc, container, Boolean(current.shellEnabled));
+      syncContextLimitOptionItem(doc, container, showContextLimitOption);
       return;
     }
 
@@ -2218,12 +2228,12 @@ export function createAtmosphere({
       );
     }
 
-    // 1.5 确保「楼层目录」「限制发给 AI 楼层」先就位，使其同样支持在「三横菜单」列表中按需收纳/外露
+    // 1.5 确保「楼层目录」（及已开启时的「限制发给 AI 楼层」）先就位，使其同样支持在「三横菜单」列表中按需收纳/外露
     const catalogNode = ensureCatalogOptionItem(doc, container, Boolean(current.shellEnabled));
     if (catalogNode && !catalogNode.parentNode) {
       container.appendChild(catalogNode);
     }
-    const ctxLimitNode = ensureContextLimitOptionItem(doc, container, Boolean(current.shellEnabled));
+    const ctxLimitNode = ensureContextLimitOptionItem(doc, container, showContextLimitOption);
     if (ctxLimitNode && !ctxLimitNode.parentNode) {
       container.appendChild(ctxLimitNode);
     }
@@ -2319,7 +2329,7 @@ export function createAtmosphere({
     }
 
     syncCatalogOptionItem(doc, container, Boolean(current.shellEnabled));
-    syncContextLimitOptionItem(doc, container, Boolean(current.shellEnabled));
+    syncContextLimitOptionItem(doc, container, showContextLimitOption);
   }
 
   function invalidateCurrentEntityBackdrop() {

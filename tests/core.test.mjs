@@ -29552,7 +29552,7 @@ test('v1.0.8 限制发给 AI 的上下文楼层: 纯计算 + 原生隐藏/恢复
     applyCompanionConfigBackup(JSON.stringify(backup), { store: store2, getContext: () => ctx2 });
     assert.equal(store2.get().contextFloorLimit.chatOverrides[chatKey].keepLast, 10);
 
-    // 验证「☰ 三横」菜单挂载「限制发给 AI 楼层」入口与点击唤醒
+    // 验证「☰ 三横」菜单默认隐藏「限制发给 AI 楼层」不占位，仅开启后才挂载入口
     const optionsBox = doc.createElement('div');
     optionsBox.id = 'options';
     const optionsContent = doc.createElement('div');
@@ -29572,11 +29572,21 @@ test('v1.0.8 限制发给 AI 的上下文楼层: 纯计算 + 原生隐藏/恢复
         limitOpenedCount += 1;
       },
     });
+    // 当前 store 中有启用的单对话覆盖 -> 菜单中自动出现入口
     atmo.refresh();
     const limitOpt = doc.getElementById('stm-option-context-limit');
-    assert.ok(limitOpt, '三横菜单应挂载「限制发给 AI 楼层」快捷项');
+    assert.ok(limitOpt, '开启限制楼层后三横菜单应自动亮出「限制发给 AI 楼层」快捷项');
     limitOpt.click();
     assert.equal(limitOpenedCount, 1);
+
+    // 关闭全局并清空单对话启用覆盖 -> 三横菜单自动彻底收隐，不占默认用户空间！
+    store.update({ contextFloorLimit: { enabled: false, chatOverrides: {} } });
+    atmo.refresh();
+    assert.equal(
+      doc.getElementById('stm-option-context-limit'),
+      null,
+      '未开启限制楼层时三横菜单不得多出「限制发给 AI 楼层」占位项',
+    );
 
     // 设置中心「体验优化」页签展示「限制发给 AI 楼层（自动藏旧楼）」行
     const sDlg = createSettingsDialog({
