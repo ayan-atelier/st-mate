@@ -43,7 +43,10 @@ import {
   setBoundThemeForEntity,
 } from './theme-binding.js?v=1.0.15';
 import { importWorldBookFileToHost } from './smart-importer.js?v=1.0.15';
-import { deleteLibraryCharacterCard } from './char-library-backend.js?v=1.0.22';
+import {
+  deleteLibraryCharacterCard,
+  inspectExclusiveCharacterWorldBooks,
+} from './char-library-backend.js?v=1.0.24';
 import { stitchWorldbookEntriesIntoCurrent } from './preset-stitch.js?v=1.0.8';
 import {
   ENTRY_LIBRARY_CHANGED_EVENT,
@@ -346,6 +349,7 @@ export function createCharWorldDock({
   let assigningBookGroupName = '';
   let confirmDeleteCharOpen = false;
   let deleteCharWithChats = false;
+  let deleteCharWithWorld = false;
   let deletingCharBusy = false;
   let reimportBookOpen = false;
   let reimportingBookBusy = false;
@@ -2690,6 +2694,7 @@ export function createCharWorldDock({
         delTriggerBtn.addEventListener('click', () => {
           confirmDeleteCharOpen = true;
           deleteCharWithChats = false;
+          deleteCharWithWorld = false;
           renderBodyPreservingScroll();
         });
         dangerZone.append(delTriggerBtn);
@@ -2715,6 +2720,36 @@ export function createCharWorldDock({
         chatCheckLabel.append(chatCheckInput, el('span', '', '同时删除该角色全部聊天记录'));
         delBox.append(chatCheckLabel);
 
+        const worldDiag = inspectExclusiveCharacterWorldBooks(
+          ctx,
+          [{ kind: 'char', avatar: profile.avatar }],
+          { doc },
+        );
+        if (worldDiag.exclusiveBooks.length > 0) {
+          const wName = worldDiag.exclusiveBooks[0];
+          const worldCheckLabel = el('label', 'stm-cw-char-delete-check');
+          const worldCheckInput = el('input', 'stm-cw-char-delete-checkbox');
+          worldCheckInput.type = 'checkbox';
+          worldCheckInput.checked = deleteCharWithWorld;
+          worldCheckInput.disabled = deletingCharBusy;
+          worldCheckInput.addEventListener('change', () => {
+            deleteCharWithWorld = Boolean(worldCheckInput.checked);
+          });
+          worldCheckLabel.append(
+            worldCheckInput,
+            el('span', '', `同时删除专属主世界书《${wName}》（仅此卡绑定）`),
+          );
+          delBox.append(worldCheckLabel);
+        } else if (worldDiag.sharedBooks.length > 0) {
+          delBox.append(
+            el(
+              'div',
+              'stm-cw-muted-note',
+              `注：主世界书《${worldDiag.sharedBooks[0]}》仍被其他角色或全局使用，本次保留不删。`,
+            ),
+          );
+        }
+
         const delActions = el('div', 'stm-cw-inline-actions');
         const confirmBtn = el(
           'button',
@@ -2730,8 +2765,9 @@ export function createCharWorldDock({
           try {
             await flushAllPendingSaves();
             const delChats = deleteCharWithChats;
+            const delWorld = deleteCharWithWorld;
             const charName = profile.name;
-            await deleteLibraryCharacterCard(
+            const delRes = await deleteLibraryCharacterCard(
               ctx,
               {
                 kind: 'char',
@@ -2739,16 +2775,23 @@ export function createCharWorldDock({
                 name: profile.name,
                 chid: profile.chid,
               },
-              { deleteChats: delChats, doc },
+              { deleteChats: delChats, deleteWorld: delWorld, doc, store },
             );
             confirmDeleteCharOpen = false;
             deleteCharWithChats = false;
+            deleteCharWithWorld = false;
             deletingCharBusy = false;
             close();
+            const worldNote =
+              Array.isArray(delRes?.deletedWorlds) && delRes.deletedWorlds.length > 0
+                ? `及专属世界书「${delRes.deletedWorlds[0]}」`
+                : '';
             toastMessage(
               delChats
-                ? `已删除角色卡「${charName}」及其聊天存档`
-                : `已删除角色卡「${charName}」（已保留历史存档）`,
+                ? `已删除角色卡「${charName}」、聊天存档${worldNote}`
+                : worldNote
+                  ? `已删除角色卡「${charName}」${worldNote}（已保留历史存档）`
+                  : `已删除角色卡「${charName}」（已保留历史存档）`,
               'info',
             );
           } catch (err) {
@@ -2764,6 +2807,7 @@ export function createCharWorldDock({
         cancelBtn.addEventListener('click', () => {
           confirmDeleteCharOpen = false;
           deleteCharWithChats = false;
+          deleteCharWithWorld = false;
           renderBodyPreservingScroll();
         });
 
@@ -9041,6 +9085,7 @@ export function createCharWorldDock({
     assigningBookGroupName = '';
     confirmDeleteCharOpen = false;
     deleteCharWithChats = false;
+    deleteCharWithWorld = false;
     libraryOpen = false;
     libraryBatchMode = false;
     librarySelectedBooks.clear();
@@ -9092,6 +9137,7 @@ export function createCharWorldDock({
     assigningBookGroupName = '';
     confirmDeleteCharOpen = false;
     deleteCharWithChats = false;
+    deleteCharWithWorld = false;
     libraryOpen = false;
     libraryBatchMode = false;
     librarySelectedBooks.clear();

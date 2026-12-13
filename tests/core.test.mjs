@@ -31324,3 +31324,129 @@ test('v1.0.23 一档多世界书（多本绑定、切档自动无损挂卸、零
   assert.equal(restoreRes.ok, true);
   assert.equal(restoreRes.summary.chatWorldBindingsCount >= 2, true);
 });
+
+test('v1.0.24 角色卡库删卡安全清理专属主世界书（单删+批删保护复用/全局书）与新卡新开聊天防重档', async () => {
+  const { createSettingsStore } = await import('../src/core/schema.js?v=1.0.23');
+  const {
+    batchDeleteLibraryCharacterCards,
+    deleteLibraryCharacterCard,
+    inspectExclusiveCharacterWorldBooks,
+    openLibraryEntityChat,
+  } = await import('../src/modules/char-library-backend.js?v=1.0.24');
+
+  // 1) 单删 & 批删专属世界书安全核验与清理
+  const deletedWorldsLog = [];
+  const wiMod = {
+    world_names: ['独享书A', '共用主书', '全局常驻书', '附加引用书', '批删独享书1', '批删独享书2'],
+    selected_world_info: ['全局常驻书'],
+    world_info: {
+      globalSelect: ['全局常驻书'],
+      charLore: [{ name: 'survivor', extraBooks: ['附加引用书'] }],
+    },
+    async deleteWorldInfo(name) {
+      deletedWorldsLog.push(name);
+      this.world_names = this.world_names.filter(n => n !== name);
+      return true;
+    },
+  };
+  const chars = [
+    { avatar: 'cardA.png', name: '卡A', data: { extensions: { world: '独享书A' } } },
+    { avatar: 'cardShared.png', name: '共用卡', data: { extensions: { world: '共用主书' } } },
+    { avatar: 'cardGlobal.png', name: '全局卡', data: { extensions: { world: '全局常驻书' } } },
+    { avatar: 'cardExtra.png', name: '附加卡', data: { extensions: { world: '附加引用书' } } },
+    { avatar: 'batch1.png', name: '批1', data: { extensions: { world: '批删独享书1' } } },
+    { avatar: 'batch2.png', name: '批2', data: { extensions: { world: '批删独享书2' } } },
+    { avatar: 'survivor.png', name: '保留卡', data: { extensions: { world: '共用主书' } } },
+  ];
+  const ctx = {
+    extensionSettings: {},
+    saveSettingsDebounced() {},
+    characterId: 6,
+    characters: chars,
+    worldInfo: wiMod.world_info,
+    getRequestHeaders: () => ({}),
+    async getCharacters() {},
+  };
+  const store = createSettingsStore({ getContext: () => ctx });
+  store.hydrate();
+  store.update({
+    worldStudio: {
+      favoriteBooks: ['独享书A', '共用主书'],
+      bookGroups: [],
+      chatBindings: { 'char:cardA.png::save1': ['独享书A'] },
+      managedGlobalBooks: [],
+    },
+  });
+
+  const diagA = inspectExclusiveCharacterWorldBooks(ctx, [{ kind: 'char', avatar: 'cardA.png' }], {
+    worldInfoModule: wiMod,
+    doc: null,
+  });
+  assert.deepEqual(diagA.exclusiveBooks, ['独享书A']);
+  assert.deepEqual(diagA.sharedBooks, []);
+
+  const diagProtected = inspectExclusiveCharacterWorldBooks(
+    ctx,
+    [
+      { kind: 'char', avatar: 'cardShared.png' },
+      { kind: 'char', avatar: 'cardGlobal.png' },
+      { kind: 'char', avatar: 'cardExtra.png' },
+    ],
+    { worldInfoModule: wiMod, doc: null },
+  );
+  assert.deepEqual(diagProtected.exclusiveBooks, [], '被保留卡主书/附加书或全局引用的世界书绝不可判为可删');
+  assert.deepEqual(diagProtected.sharedBooks, ['共用主书', '全局常驻书', '附加引用书']);
+
+  const fetchImpl = async () => ({ ok: true, status: 200 });
+  const singleRes = await deleteLibraryCharacterCard(
+    ctx,
+    { kind: 'char', key: 'char:cardA.png', avatar: 'cardA.png', name: '卡A', chid: 0 },
+    { deleteWorld: true, fetchImpl, doc: null, worldInfoModule: wiMod, store },
+  );
+  assert.equal(singleRes.ok, true);
+  assert.deepEqual(singleRes.deletedWorlds, ['独享书A']);
+  assert.deepEqual(deletedWorldsLog, ['独享书A']);
+  assert.deepEqual(store.get().worldStudio.favoriteBooks, ['共用主书'], '删世界书后同步清理伴侣收藏与本档绑定');
+  assert.deepEqual(store.get().worldStudio.chatBindings, {});
+
+  // 批量删卡（混合独享书 + 共用书 + 全局书）：仅删独享书，绝不动共用/全局书
+  const batchRes = await batchDeleteLibraryCharacterCards(
+    ctx,
+    [
+      { kind: 'char', key: 'char:batch1.png', avatar: 'batch1.png', name: '批1' },
+      { kind: 'char', key: 'char:batch2.png', avatar: 'batch2.png', name: '批2' },
+      { kind: 'char', key: 'char:cardShared.png', avatar: 'cardShared.png', name: '共用卡' },
+      { kind: 'char', key: 'char:cardGlobal.png', avatar: 'cardGlobal.png', name: '全局卡' },
+    ],
+    { deleteWorlds: true, fetchImpl, doc: null, worldInfoModule: wiMod, store },
+  );
+  assert.equal(batchRes.ok, true);
+  assert.deepEqual(batchRes.deletedWorlds, ['批删独享书1', '批删独享书2']);
+  assert.equal(wiMod.world_names.includes('共用主书'), true, '共用主书必须保留');
+  assert.equal(wiMod.world_names.includes('全局常驻书'), true, '全局常驻书必须保留');
+
+  // 2) 未开聊 0 存档新卡在角色卡库点击「新开聊天」：复用 selectCharacterById 创建的首楼开场白，不重复调 doNewChat 建第二档
+  let doNewCalled = 0;
+  const freshCtx = {
+    characterId: undefined,
+    groupId: null,
+    chat: [],
+    characters: [{ name: '全新多开场卡', avatar: 'brandnew.png', chat: '全新多开场卡 - 2026-12-14 @01h 00m', chat_size: 0, date_last_chat: 0 }],
+    getCurrentChatId: () => '全新多开场卡 - 2026-12-14 @01h 00m',
+    async selectCharacterById(chid) {
+      this.characterId = chid;
+      this.chat = [{ is_user: false, mes: '开场白1', swipes: ['开场白1', '开场白2', '开场白3'] }];
+    },
+    async doNewChat() {
+      doNewCalled += 1;
+    },
+  };
+  const openRes = await openLibraryEntityChat(
+    freshCtx,
+    { kind: 'char', chid: 0, avatar: 'brandnew.png', name: '全新多开场卡' },
+    { startNew: true, doc: null, coreModule: { isChatSaving: false } },
+  );
+  assert.equal(openRes.ok, true);
+  assert.equal(openRes.reusedFreshChat, true);
+  assert.equal(doNewCalled, 0, '0 存档新卡首次开聊绝不应额外触发 doNewChat 生成第二个档');
+});

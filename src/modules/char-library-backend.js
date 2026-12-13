@@ -8,7 +8,14 @@
  * 3. 纯逻辑无 DOM 依赖，便于单测验证循环保护、删目录安全上移、排序筛选与只读卡片预览提取。
  */
 
-import { parseCharacterAddedAt, primeHostCoreModule } from './char-world-backend.js?v=1.0.10';
+import {
+  cleanupDeletedWorldBookFavorites,
+  deleteHostWorldBooks,
+  parseCharacterAddedAt,
+  primeHostCoreModule,
+  primeHostWorldInfoModule,
+  resolveWorldInfoActivationState,
+} from './char-world-backend.js?v=1.0.23';
 
 export const BOOKSHELF_SETTINGS_KEY = 'jingdu_bookshelf';
 export const CHAR_LIBRARY_NO_TAGS = '__NO_TAGS__';
@@ -1288,6 +1295,16 @@ export async function openLibraryEntityChat(
   let pretargeted = false;
   let pretargetedChar = null;
   let prevChat;
+  const preCharCandidate = Array.isArray(ctx.characters)
+    ? ctx.characters.find(c => c && c.avatar === entity.avatar) || ctx.characters[entity.chid]
+    : null;
+  const preConfirmedZeroHistory = Boolean(
+    !isAlreadyActive &&
+      startNew &&
+      preCharCandidate &&
+      preCharCandidate.chat_size === 0 &&
+      !parseCharacterAddedAt(preCharCandidate.date_last_chat),
+  );
 
   if (!isAlreadyActive) {
     if (typeof ctx.selectCharacterById !== 'function') {
@@ -1336,6 +1353,17 @@ export async function openLibraryEntityChat(
   }
 
   if (startNew) {
+    if (
+      preConfirmedZeroHistory &&
+      Array.isArray(ctx.chat) &&
+      ctx.chat.length === 1 &&
+      !ctx.chat[0]?.is_user
+    ) {
+      const freshStem = stripJsonlExt(
+        typeof ctx.getCurrentChatId === 'function' ? ctx.getCurrentChatId() : ctx.chatId || '',
+      );
+      return { ok: true, startNew: true, reusedFreshChat: true, chatStem: freshStem };
+    }
     const core = await ensureCore();
     const beforeCharStem = stripJsonlExt(
       typeof ctx.getCurrentChatId === 'function' ? ctx.getCurrentChatId() : ctx.chatId || '',
@@ -1373,19 +1401,153 @@ export async function openLibraryEntityChat(
 }
 
 /**
+ * 检查一组待删角色卡所绑定的主世界书中，哪些是「仅由这批待删角色卡独用」的安全可删世界书：
+ * - 只要被任何保留下来的角色卡主书、角色附加书（charLore）或全局启用（selected_world_info）引用，
+ *   一律归入 `sharedBooks` 保护不删；
+ * - 只有确认无其他任何复用且真实存在于世界书库的书，才归入 `exclusiveBooks`。
+ */
+export function inspectExclusiveCharacterWorldBooks(
+  ctx,
+  entities = [],
+  { worldInfoModule = null, doc = globalThis.document } = {},
+) {
+  const list = Array.isArray(entities) ? entities : entities ? [entities] : [];
+  const allChars = Array.isArray(ctx?.characters) ? ctx.characters : [];
+  const targetAvatarSet = new Set();
+  const targetStemSet = new Set();
+
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    if (item.kind && item.kind !== 'char') continue;
+    const av = String(item.avatar || '').trim();
+    if (!av) continue;
+    targetAvatarSet.add(av);
+    targetStemSet.add(av.replace(/\.[^/.]+$/, ''));
+  }
+
+  if (targetAvatarSet.size === 0) {
+    return { exclusiveBooks: [], sharedBooks: [] };
+  }
+
+  const candidateBooks = [];
+  const seenCandidates = new Set();
+  for (const ch of allChars) {
+    if (!ch || !targetAvatarSet.has(String(ch.avatar || '').trim())) continue;
+    const w = String(ch?.data?.extensions?.world || '').trim();
+    if (w && !seenCandidates.has(w)) {
+      seenCandidates.add(w);
+      candidateBooks.push(w);
+    }
+  }
+  if (candidateBooks.length === 0) {
+    return { exclusiveBooks: [], sharedBooks: [] };
+  }
+
+  const act = resolveWorldInfoActivationState({
+    getContext: () => ctx,
+    worldInfoModule,
+    doc,
+  });
+  const knownSet = act.worldNames.length > 0 ? new Set(act.worldNames) : null;
+  const globalSet = new Set(act.globalBooks);
+
+  const survivingPrimarySet = new Set();
+  for (const ch of allChars) {
+    if (!ch) continue;
+    const av = String(ch.avatar || '').trim();
+    if (targetAvatarSet.has(av)) continue;
+    const w = String(ch?.data?.extensions?.world || '').trim();
+    if (w) survivingPrimarySet.add(w);
+  }
+
+  const rawCharLore =
+    (Array.isArray(worldInfoModule?.world_info?.charLore) && worldInfoModule.world_info.charLore) ||
+    (Array.isArray(ctx?.worldInfo?.charLore) && ctx.worldInfo.charLore) ||
+    [];
+  const survivingExtraSet = new Set();
+  for (const entry of rawCharLore) {
+    if (!entry || typeof entry.name !== 'string') continue;
+    const entryName = entry.name.trim();
+    if (!entryName || targetAvatarSet.has(entryName) || targetStemSet.has(entryName)) continue;
+    for (const extra of Array.isArray(entry.extraBooks) ? entry.extraBooks : []) {
+      const clean = String(extra || '').trim();
+      if (clean) survivingExtraSet.add(clean);
+    }
+  }
+
+  const exclusiveBooks = [];
+  const sharedBooks = [];
+  for (const book of candidateBooks) {
+    if (knownSet && !knownSet.has(book)) continue;
+    if (survivingPrimarySet.has(book) || survivingExtraSet.has(book) || globalSet.has(book)) {
+      sharedBooks.push(book);
+    } else {
+      exclusiveBooks.push(book);
+    }
+  }
+
+  return { exclusiveBooks, sharedBooks };
+}
+
+async function deleteExclusiveWorldBooksAfterCharDelete(
+  ctx,
+  bookNames = [],
+  { worldInfoModule = null, fetchImpl = globalThis.fetch, doc = globalThis.document, store = null } = {},
+) {
+  const uniqueNames = [...new Set((Array.isArray(bookNames) ? bookNames : []).map(n => String(n || '').trim()).filter(Boolean))];
+  if (uniqueNames.length === 0) return [];
+
+  const wiMod = worldInfoModule || (await primeHostWorldInfoModule({ doc }).catch(() => null));
+  const remaining = Array.isArray(wiMod?.world_names)
+    ? uniqueNames.filter(n => wiMod.world_names.includes(n))
+    : uniqueNames;
+
+  let deletedNames = uniqueNames.filter(n => !remaining.includes(n));
+  if (remaining.length > 0) {
+    try {
+      const res = await deleteHostWorldBooks(remaining, {
+        getContext: () => ctx,
+        worldInfoModule: wiMod,
+        fetchImpl,
+        doc,
+      });
+      if (Array.isArray(res?.deleted)) {
+        deletedNames = [...new Set([...deletedNames, ...res.deleted])];
+      }
+    } catch {
+      // ignore world delete error after character deletion
+    }
+  }
+
+  if (deletedNames.length > 0 && store?.get?.()?.worldStudio) {
+    store.update(
+      {
+        worldStudio: cleanupDeletedWorldBookFavorites(store.get().worldStudio, deletedNames),
+      },
+      { silent: true },
+    );
+  }
+  return deletedNames;
+}
+
+/**
  * 安全删除角色卡：
  * - 若删除的是当前正在聊的角色：优先走酒馆原生 `deleteCharacter`，安全收尾退出对话并刷新列表；
  * - 若删除的是其他非活跃角色：直调 `/api/characters/delete` + `ctx.getCharacters()`，绝不打断你当前正在进行的聊天；
- * - 默认 `deleteChats = false` 保留聊天存档文件防手滑，并同步清理 `jingdu_bookshelf` 残留的收藏/置顶/文件夹引用。
+ * - 默认 `deleteChats = false`、`deleteWorld = false` 保留聊天存档与世界书防手滑；
+ * - 若显式传 `deleteWorld = true`，仅删除经安全核验、未被其他角色或全局复用的专属主世界书。
  */
 export async function deleteLibraryCharacterCard(
   ctx,
   entity,
   {
     deleteChats = false,
+    deleteWorld = false,
     fetchImpl = globalThis.fetch,
     doc = globalThis.document,
     coreModule = null,
+    worldInfoModule = null,
+    store = null,
   } = {},
 ) {
   if (!ctx || !entity || entity.kind !== 'char' || !entity.avatar) {
@@ -1403,6 +1565,31 @@ export async function deleteLibraryCharacterCard(
       : null;
   const isActiveChar = Boolean(activeChar && activeChar.avatar === avatar);
   const removeChatsFlag = Boolean(deleteChats);
+  const removeWorldFlag = Boolean(deleteWorld);
+
+  const resolvedChidPre = Array.isArray(ctx.characters)
+    ? ctx.characters.findIndex(c => c && c.avatar === avatar)
+    : -1;
+  if (resolvedChidPre >= 0 && ctx.characters[resolvedChidPre]?.shallow) {
+    try {
+      const core = coreModule || (await primeHostCoreModule({ doc }));
+      if (typeof core?.unshallowCharacter === 'function') {
+        await core.unshallowCharacter(resolvedChidPre);
+      }
+    } catch {
+      // ignore unshallow errors in offline/mock environments
+    }
+  }
+
+  const wiMod = removeWorldFlag
+    ? worldInfoModule || (await primeHostWorldInfoModule({ doc }).catch(() => null))
+    : worldInfoModule;
+  const preWorldDiag = removeWorldFlag
+    ? inspectExclusiveCharacterWorldBooks(ctx, [{ kind: 'char', avatar }], {
+        worldInfoModule: wiMod,
+        doc,
+      })
+    : { exclusiveBooks: [], sharedBooks: [] };
 
   let deletedByNative = false;
   if (isActiveChar) {
@@ -1410,7 +1597,7 @@ export async function deleteLibraryCharacterCard(
     if (typeof core?.deleteCharacter === 'function') {
       const ok = await core.deleteCharacter(avatar, { deleteChats: removeChatsFlag });
       if (ok === false) {
-        return { ok: false, cancelled: true, deletedKey: entity.key };
+        return { ok: false, cancelled: true, deletedKey: entity.key, deletedWorlds: [] };
       }
       deletedByNative = true;
     }
@@ -1420,22 +1607,10 @@ export async function deleteLibraryCharacterCard(
     if (typeof fetchImpl !== 'function') {
       throw new Error('当前环境缺少网络请求接口，无法删除角色卡');
     }
-    // 删非活跃卡前先对浅加载角色卡执行 unshallowCharacter，确保 CHARACTER_DELETED 事件携带完整 data.extensions.world，
-    // 让「删除角色卡时删除绑定的主要世界书」等第三方脚本拿到主世界书名并照常联动删除。
     const resolvedChid = Array.isArray(ctx.characters)
       ? ctx.characters.findIndex(c => c && c.avatar === avatar)
       : -1;
     const effectiveChid = resolvedChid >= 0 ? resolvedChid : entity.chid;
-    if (resolvedChid >= 0 && ctx.characters[resolvedChid]?.shallow) {
-      try {
-        const core = coreModule || (await primeHostCoreModule({ doc }));
-        if (typeof core?.unshallowCharacter === 'function') {
-          await core.unshallowCharacter(resolvedChid);
-        }
-      } catch {
-        // ignore unshallow errors in offline/mock environments
-      }
-    }
     const deletedCharSnapshot =
       (resolvedChid >= 0 ? ctx.characters?.[resolvedChid] : ctx.characters?.[entity.chid]) || {
         avatar,
@@ -1477,6 +1652,16 @@ export async function deleteLibraryCharacterCard(
     }
   }
 
+  let deletedWorlds = [];
+  if (removeWorldFlag && preWorldDiag.exclusiveBooks.length > 0) {
+    deletedWorlds = await deleteExclusiveWorldBooksAfterCharDelete(ctx, preWorldDiag.exclusiveBooks, {
+      worldInfoModule: wiMod,
+      fetchImpl,
+      doc,
+      store,
+    });
+  }
+
   // 同步清理共享书架配置里的残留收藏、置顶与文件夹归类引用
   const raw = ensureSharedBookshelfSettings(ctx);
   if (raw) {
@@ -1494,6 +1679,7 @@ export async function deleteLibraryCharacterCard(
     deletedKey: entity.key,
     deletedAvatar: avatar,
     deleteChats: removeChatsFlag,
+    deletedWorlds,
     wasActive: isActiveChar,
   };
 }
@@ -1503,16 +1689,19 @@ export async function deleteLibraryCharacterCard(
  * - 自动过滤并跳过群聊项，按 avatar 去重；
  * - 所有非活跃角色卡直调 `/api/characters/delete` 顺序删完，若选中了当前正在聊的角色卡则放最后走原生 `deleteCharacter` 安全收尾；
  * - 全部删完后仅触发一次 `ctx.getCharacters()` 与一次共享书架设置落盘，速度极快且绝不触发反复白屏重载；
- * - 默认 `deleteChats = false` 仅删卡、保留聊天存档文件防手滑。
+ * - 默认 `deleteChats = false`、`deleteWorlds = false`；勾选 `deleteWorlds = true` 时仅清理成功删除卡独享的主世界书，绝不误伤保留卡或全局世界书。
  */
 export async function batchDeleteLibraryCharacterCards(
   ctx,
   entities = [],
   {
     deleteChats = false,
+    deleteWorlds = false,
     fetchImpl = globalThis.fetch,
     doc = globalThis.document,
     coreModule = null,
+    worldInfoModule = null,
+    store = null,
     onProgress = null,
   } = {},
 ) {
@@ -1522,6 +1711,7 @@ export async function batchDeleteLibraryCharacterCards(
       deletedCount: 0,
       deletedKeys: [],
       deletedAvatars: [],
+      deletedWorlds: [],
       failed: [],
       skippedGroupCount: 0,
       wasActiveDeleted: false,
@@ -1550,6 +1740,7 @@ export async function batchDeleteLibraryCharacterCards(
       deletedCount: 0,
       deletedKeys: [],
       deletedAvatars: [],
+      deletedWorlds: [],
       failed: [],
       skippedGroupCount,
       wasActiveDeleted: false,
@@ -1577,12 +1768,16 @@ export async function batchDeleteLibraryCharacterCards(
   }
 
   const removeChatsFlag = Boolean(deleteChats);
+  const removeWorldsFlag = Boolean(deleteWorlds);
   const total = inactiveTargets.length + (activeTarget ? 1 : 0);
   const deletedKeys = [];
   const deletedAvatars = [];
   const failed = [];
   let wasActiveDeleted = false;
   const evtTypes = ctx.eventTypes || ctx.event_types;
+  const charSnapshotsBeforeDelete = Array.isArray(ctx.characters)
+    ? ctx.characters.map(c => (c ? { avatar: c.avatar, data: { extensions: { world: c?.data?.extensions?.world || '' } } } : null))
+    : [];
 
   let cachedCoreForBatch = coreModule || null;
   const deleteViaApi = async ent => {
@@ -1610,6 +1805,10 @@ export async function batchDeleteLibraryCharacterCards(
         : Array.isArray(ctx.characters)
           ? ctx.characters.find(c => c && c.avatar === ent.avatar)
           : null;
+    if (matchedChar && resolvedChid >= 0 && charSnapshotsBeforeDelete[resolvedChid]) {
+      charSnapshotsBeforeDelete[resolvedChid].data.extensions.world =
+        matchedChar?.data?.extensions?.world || '';
+    }
     const resp = await fetchImpl('/api/characters/delete', {
       method: 'POST',
       headers: buildJsonHeaders(ctx),
@@ -1699,6 +1898,29 @@ export async function batchDeleteLibraryCharacterCards(
     }
   }
 
+  let deletedWorlds = [];
+  if (removeWorldsFlag && deletedAvatars.length > 0) {
+    const wiMod = worldInfoModule || (await primeHostWorldInfoModule({ doc }).catch(() => null));
+    // 用删前完整角色快照（含未删成功或未选中的保留卡）核验哪些主世界书仅被「本次成功删掉的卡」独用
+    const snapshotCtx = {
+      ...ctx,
+      characters: charSnapshotsBeforeDelete,
+    };
+    const diag = inspectExclusiveCharacterWorldBooks(
+      snapshotCtx,
+      deletedAvatars.map(av => ({ kind: 'char', avatar: av })),
+      { worldInfoModule: wiMod, doc },
+    );
+    if (diag.exclusiveBooks.length > 0) {
+      deletedWorlds = await deleteExclusiveWorldBooksAfterCharDelete(ctx, diag.exclusiveBooks, {
+        worldInfoModule: wiMod,
+        fetchImpl,
+        doc,
+        store,
+      });
+    }
+  }
+
   // 全部删完仅统一刷新一次角色列表（若最后刚走过原生 deleteCharacter，则原生已刷新，无需重复拉取）
   if (deletedAvatars.length > 0 && !wasActiveDeleted) {
     if (typeof ctx.getCharacters === 'function') {
@@ -1747,6 +1969,7 @@ export async function batchDeleteLibraryCharacterCards(
     deletedCount: deletedKeys.length,
     deletedKeys,
     deletedAvatars,
+    deletedWorlds,
     failed,
     skippedGroupCount,
     wasActiveDeleted,

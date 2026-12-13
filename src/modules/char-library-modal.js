@@ -9,7 +9,7 @@
  */
 
 import { createIconNode, svgMarkup } from '../core/icons.js?v=1.0.8';
-import { ensureCharacterUnshallowed } from './char-world-backend.js?v=1.0.10';
+import { ensureCharacterUnshallowed } from './char-world-backend.js?v=1.0.23';
 import {
   CHAR_LIBRARY_NO_TAGS,
   CHAR_LIBRARY_SORT_OPTIONS,
@@ -26,6 +26,7 @@ import {
   getChildFolders,
   getFolderDescendantIds,
   getFolderPath,
+  inspectExclusiveCharacterWorldBooks,
   listFlattenedFolderTree,
   listLibraryEntityChats,
   moveSharedFolder,
@@ -35,7 +36,7 @@ import {
   renameSharedFolder,
   toggleEntityFavorite,
   toggleEntityPinned,
-} from './char-library-backend.js?v=1.0.22';
+} from './char-library-backend.js?v=1.0.24';
 
 function toastMessage(text, tone = 'info') {
   const toastr = globalThis.toastr;
@@ -132,6 +133,7 @@ export function createCharLibraryModal({
   let previewChatsExpanded = false;
   let previewDeleteOpen = false;
   let previewDeleteWithChats = false;
+  let previewDeleteWithWorld = false;
   let previewDeleteBusy = false;
 
   let bodyScrollEl = null;
@@ -332,6 +334,7 @@ export function createCharLibraryModal({
     previewChatsExpanded = false;
     previewDeleteOpen = false;
     previewDeleteWithChats = false;
+    previewDeleteWithWorld = false;
     previewDeleteBusy = false;
     loadPreviewChats(entity, { force: true });
     render();
@@ -362,6 +365,7 @@ export function createCharLibraryModal({
     previewChatsExpanded = false;
     previewDeleteOpen = false;
     previewDeleteWithChats = false;
+    previewDeleteWithWorld = false;
     previewDeleteBusy = false;
     render();
     if (browseScrollTop > 0 && bodyScrollEl) {
@@ -441,6 +445,7 @@ export function createCharLibraryModal({
         if (previewDeleteBusy) return;
         previewDeleteOpen = !previewDeleteOpen;
         previewDeleteWithChats = false;
+        previewDeleteWithWorld = false;
         render();
       });
       right.append(favBtn, delTriggerBtn, buildCloseButton());
@@ -481,6 +486,32 @@ export function createCharLibraryModal({
       );
       delBox.append(delChatsLabel);
 
+      const worldDiag = inspectExclusiveCharacterWorldBooks(ctx, [entity], { doc });
+      if (worldDiag.exclusiveBooks.length > 0) {
+        const wName = worldDiag.exclusiveBooks[0];
+        const delWorldLabel = el('label', 'stm-charlib-delete-check');
+        const delWorldInput = el('input', 'stm-charlib-delete-checkbox stm-charlib-delete-world-checkbox');
+        delWorldInput.type = 'checkbox';
+        delWorldInput.checked = previewDeleteWithWorld;
+        delWorldInput.disabled = previewDeleteBusy;
+        delWorldInput.addEventListener('change', () => {
+          previewDeleteWithWorld = delWorldInput.checked;
+        });
+        delWorldLabel.append(
+          delWorldInput,
+          el('span', '', `同时删除该卡专属主世界书《${wName}》（仅此卡绑定）`),
+        );
+        delBox.append(delWorldLabel);
+      } else if (worldDiag.sharedBooks.length > 0) {
+        delBox.append(
+          el(
+            'div',
+            'stm-charlib-delete-desc',
+            `注：主世界书《${worldDiag.sharedBooks[0]}》仍被其他角色或全局使用，本次保留不删。`,
+          ),
+        );
+      }
+
       const delActions = el('div', 'stm-charlib-delete-actions');
       const confirmDelBtn = el(
         'button',
@@ -498,7 +529,9 @@ export function createCharLibraryModal({
           const delRes = await runSharedMutation(() =>
             deleteLibraryCharacterCard(ctx, entity, {
               deleteChats: previewDeleteWithChats,
+              deleteWorld: previewDeleteWithWorld,
               doc,
+              store,
             }),
           );
           if (delRes?.cancelled) {
@@ -508,10 +541,16 @@ export function createCharLibraryModal({
           }
           previewChatsCache.delete(entity.key);
           selectedKeys.delete(entity.key);
+          const worldNote =
+            Array.isArray(delRes?.deletedWorlds) && delRes.deletedWorlds.length > 0
+              ? `及专属世界书「${delRes.deletedWorlds[0]}」`
+              : '';
           toastMessage(
             previewDeleteWithChats
-              ? `已删除角色卡「${entity.name}」及其聊天存档`
-              : `已删除角色卡「${entity.name}」（已保留历史存档）`,
+              ? `已删除角色卡「${entity.name}」、聊天存档${worldNote}`
+              : worldNote
+                ? `已删除角色卡「${entity.name}」${worldNote}（已保留历史存档）`
+                : `已删除角色卡「${entity.name}」（已保留历史存档）`,
             'success',
           );
           exitPreview();
@@ -528,6 +567,7 @@ export function createCharLibraryModal({
       cancelDelBtn.addEventListener('click', () => {
         previewDeleteOpen = false;
         previewDeleteWithChats = false;
+        previewDeleteWithWorld = false;
         render();
       });
 
@@ -1180,6 +1220,45 @@ export function createCharLibraryModal({
       );
       box.append(checkLabel);
 
+      const batchWorldDiag = inspectExclusiveCharacterWorldBooks(ctx, charTargets, { doc });
+      let worldCheckInput = null;
+      if (batchWorldDiag.exclusiveBooks.length > 0) {
+        const previewBooks = batchWorldDiag.exclusiveBooks
+          .slice(0, 3)
+          .map(n => `《${n}》`)
+          .join('、');
+        const moreBooks =
+          batchWorldDiag.exclusiveBooks.length > 3
+            ? ` 等 ${batchWorldDiag.exclusiveBooks.length} 本`
+            : '';
+        const worldCheckLabel = el('label', 'stm-charlib-delete-opt');
+        worldCheckInput = el('input', 'stm-charlib-delete-check stm-charlib-batch-delete-world-check');
+        worldCheckInput.type = 'checkbox';
+        worldCheckInput.checked = Boolean(inlinePanel.deleteWorlds);
+        worldCheckInput.addEventListener('change', () => {
+          if (inlinePanel && inlinePanel.type === 'batch-delete') {
+            inlinePanel.deleteWorlds = worldCheckInput.checked;
+          }
+        });
+        worldCheckLabel.append(
+          worldCheckInput,
+          el(
+            'span',
+            '',
+            `同时删除这批卡独享的主世界书：${previewBooks}${moreBooks}（被保留卡或全局使用的世界书不受影响）`,
+          ),
+        );
+        box.append(worldCheckLabel);
+      } else if (batchWorldDiag.sharedBooks.length > 0) {
+        box.append(
+          el(
+            'div',
+            'stm-charlib-inline-desc',
+            `注：所选卡关联的 ${batchWorldDiag.sharedBooks.length} 本主世界书仍被其他角色或全局复用，本次将全部保留。`,
+          ),
+        );
+      }
+
       const actions = el('div', 'stm-charlib-inline-actions');
       const cancelBtn = el('button', 'stm-pill-btn', '取消');
       cancelBtn.type = 'button';
@@ -1201,12 +1280,15 @@ export function createCharLibraryModal({
         batchDeleting = true;
         cancelBtn.disabled = true;
         checkInput.disabled = true;
+        if (worldCheckInput) worldCheckInput.disabled = true;
         confirmBtn.disabled = true;
         confirmBtn.textContent = `正在删除 (0/${charTargets.length})…`;
         try {
           const result = await batchDeleteLibraryCharacterCards(ctx, charTargets, {
             deleteChats: checkInput.checked,
+            deleteWorlds: Boolean(worldCheckInput?.checked),
             doc,
+            store,
             onProgress: ({ done, total }) => {
               if (confirmBtn.isConnected) {
                 confirmBtn.textContent = `正在删除 (${done}/${total})…`;
@@ -1220,14 +1302,18 @@ export function createCharLibraryModal({
           if (selectedKeys.size === 0) {
             organizeMode = false;
           }
+          const worldCountNote =
+            Array.isArray(result.deletedWorlds) && result.deletedWorlds.length > 0
+              ? `、同步清理 ${result.deletedWorlds.length} 本专属世界书`
+              : '';
           if (result.failed.length > 0 && result.deletedCount > 0) {
             toastMessage(
-              `已删除 ${result.deletedCount} 张角色卡，${result.failed.length} 张未能删除`,
+              `已删除 ${result.deletedCount} 张角色卡${worldCountNote}，${result.failed.length} 张未能删除`,
               'warning',
             );
           } else if (result.deletedCount > 0) {
             toastMessage(
-              `已批量删除 ${result.deletedCount} 张角色卡${
+              `已批量删除 ${result.deletedCount} 张角色卡${worldCountNote}${
                 checkInput.checked ? '（含聊天存档）' : '（聊天存档已保留）'
               }`,
               'success',
@@ -1240,6 +1326,7 @@ export function createCharLibraryModal({
           batchDeleting = false;
           if (cancelBtn.isConnected) cancelBtn.disabled = false;
           if (checkInput.isConnected) checkInput.disabled = false;
+          if (worldCheckInput?.isConnected) worldCheckInput.disabled = false;
           if (confirmBtn.isConnected) {
             confirmBtn.disabled = false;
             confirmBtn.textContent = `确认删除 (${charTargets.length})`;
@@ -2017,7 +2104,7 @@ export function createCharLibraryModal({
         inlinePanel =
           inlinePanel?.type === 'batch-delete'
             ? null
-            : { type: 'batch-delete', deleteChats: false };
+            : { type: 'batch-delete', deleteChats: false, deleteWorlds: false };
         render();
       });
 
@@ -2114,6 +2201,7 @@ export function createCharLibraryModal({
     previewChatsExpanded = false;
     previewDeleteOpen = false;
     previewDeleteWithChats = false;
+    previewDeleteWithWorld = false;
     previewDeleteBusy = false;
     organizeMode = false;
     selectedKeys.clear();
