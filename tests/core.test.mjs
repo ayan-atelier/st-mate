@@ -30535,3 +30535,134 @@ test('v1.0.13 TT 2.5+ 官方虚拟化楼层跳转入口 jumpBoundedChatSurfaceTo
     globalThis.document = prevDoc;
   }
 });
+
+test('v1.0.15 柏宝箱美化懒加载原生兼容: 派发可取消 change 且不提前覆盖旧主题，异步加载完成后再回调与落盘', async () => {
+  const { selectHostThemeByName } = await import('../src/modules/theme-binding.js?v=1.0.15');
+  const { doc } = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  globalThis.document = doc;
+
+  try {
+    const sel = doc.createElement('select');
+    sel.id = 'themes';
+    for (const name of ['晦明v38.0', '天气预报']) {
+      const o = doc.createElement('option');
+      o.value = name;
+      o.textContent = name;
+      sel.append(o);
+    }
+    sel.value = '晦明v38.0';
+    doc.body.append(sel);
+
+    let immediateSaves = 0;
+    let debouncedSaves = 0;
+    let seenThemeDuringChange = null;
+    let asyncCallbackPayload = null;
+    const ctx = {
+      powerUserSettings: { theme: '晦明v38.0' },
+      saveSettings: async () => {
+        immediateSaves += 1;
+      },
+      saveSettingsDebounced: () => {
+        debouncedSaves += 1;
+      },
+    };
+
+    // 模拟《柏宝箱 / ST-BaiBai-Tools》在 change 捕获阶段拦下 #themes 异步懒加载
+    sel.addEventListener('change', evt => {
+      seenThemeDuringChange = ctx.powerUserSettings.theme;
+      evt.preventDefault();
+      sel.disabled = true;
+      setTimeout(() => {
+        ctx.powerUserSettings.theme = '天气预报';
+        sel.disabled = false;
+      }, 25);
+    });
+
+    const sw = selectHostThemeByName('天气预报', {
+      getContext: () => ctx,
+      doc,
+      force: true,
+      lazyPollMs: 10,
+      lazyTimeoutMs: 500,
+      onAsyncApplied: payload => {
+        asyncCallbackPayload = payload;
+      },
+    });
+
+    assert.equal(sw.ok, true);
+    assert.equal(sw.asyncPending, true, '被柏宝箱 preventDefault 接管后应标记为 asyncPending');
+    assert.equal(
+      seenThemeDuringChange,
+      '晦明v38.0',
+      '派发 change 前绝不可提前覆盖 power_user.theme，以免破坏柏宝箱旧主题缓存快照',
+    );
+    assert.equal(immediateSaves, 0, '异步懒加载未完成前不得抢跑落盘');
+    assert.equal(debouncedSaves, 0, '异步懒加载未完成前不得抢跑防抖落盘');
+
+    await new Promise(resolve => setTimeout(resolve, 90));
+    assert.deepEqual(asyncCallbackPayload, { themeName: '天气预报', applied: true });
+    assert.equal(ctx.powerUserSettings.theme, '天气预报');
+    assert.equal(immediateSaves, 1, '柏宝箱异步加载完成后应补发即时落盘');
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test('v1.0.15 TT 角色卡库新开存档防撞保存锁跳旧档: doNewChat 超时或静默返回时自动退避重试直至新档建立', async () => {
+  const { openLibraryEntityChat } = await import('../src/modules/char-library-backend.js?v=1.0.15');
+  const { doc } = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  globalThis.document = doc;
+
+  try {
+    let activeChid = null;
+    let currentChatId = '';
+    let doNewCalls = 0;
+    const core = {
+      isChatSaving: false,
+      doNewChat: async () => {
+        doNewCalls += 1;
+        if (doNewCalls === 1) {
+          throw new Error('Timed out waiting for condition to be true');
+        }
+        if (doNewCalls === 2) {
+          // 模拟 TT 内部状态未落定导致 doNewChat 静默返回，停留在旧档
+          return;
+        }
+        currentChatId = '测试角色 - 2026-12-13@16h40m00s';
+      },
+    };
+    const ctx = {
+      characterId: null,
+      groupId: null,
+      characters: [{ name: '测试角色', avatar: 'tester.png', chat: '测试角色 - 旧存档' }],
+      getCurrentChatId: () => currentChatId,
+      selectCharacterById: async chid => {
+        activeChid = chid;
+        ctx.characterId = chid;
+        currentChatId = '测试角色 - 旧存档';
+      },
+    };
+
+    const res = await openLibraryEntityChat(
+      ctx,
+      { kind: 'char', chid: 0, avatar: 'tester.png', name: '测试角色' },
+      {
+        startNew: true,
+        doc,
+        coreModule: core,
+        savePollMs: 5,
+        retryDelays: [10, 15, 20],
+      },
+    );
+
+    assert.equal(activeChid, 0);
+    assert.equal(doNewCalls, 3, '遇保存锁超时与静默返回后应自动重试直到新档真正建立');
+    assert.equal(res.ok, true);
+    assert.equal(res.startNew, true);
+    assert.equal(res.chatStem, '测试角色 - 2026-12-13@16h40m00s');
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});

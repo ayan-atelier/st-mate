@@ -41,9 +41,9 @@ import {
   reapplyBoundAppearanceForEntity,
   resolveEffectiveThemeGroups,
   setBoundThemeForEntity,
-} from './theme-binding.js?v=1.0.12';
-import { importWorldBookFileToHost } from './smart-importer.js?v=1.0.12';
-import { deleteLibraryCharacterCard } from './char-library-backend.js?v=1.0.10';
+} from './theme-binding.js?v=1.0.15';
+import { importWorldBookFileToHost } from './smart-importer.js?v=1.0.15';
+import { deleteLibraryCharacterCard } from './char-library-backend.js?v=1.0.15';
 import { stitchWorldbookEntriesIntoCurrent } from './preset-stitch.js?v=1.0.8';
 import {
   ENTRY_LIBRARY_CHANGED_EVENT,

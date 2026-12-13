@@ -59,7 +59,7 @@ import {
   toggleThemeCompanionScript,
   toggleThemeInGroup,
   unbindAppearanceForEntity,
-} from '../modules/theme-binding.js?v=1.0.12';
+} from '../modules/theme-binding.js?v=1.0.15';
 import { readSmartGroupsThemeGroups } from '../modules/preset-backend.js?v=1.0.8';
 
 const FONT_OPTIONS = Object.freeze([
@@ -833,6 +833,10 @@ export function createReaderDock({
           getContext,
           doc,
           force: isActive,
+          onAsyncApplied: () => {
+            onAppearanceChanged?.();
+            renderBodyPreservingScroll();
+          },
         });
         if (!switchRes?.ok) {
           toastMessage(`切换主题「${themeName}」失败，请检查酒馆主题列表`, 'warning');

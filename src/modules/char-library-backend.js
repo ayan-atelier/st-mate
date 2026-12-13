@@ -1079,6 +1079,78 @@ async function runHostChatOpenWithRetry(
   throw lastError;
 }
 
+async function runHostNewChatWithRetry(
+  ctx,
+  core,
+  entity,
+  {
+    beforeChatId = '',
+    timeoutMs = STM_CHAT_SAVE_WAIT_MS,
+    pollMs = STM_CHAT_SAVE_POLL_MS,
+    retryDelays = STM_CHAT_SWITCH_RETRY_DELAYS_MS,
+  } = {},
+) {
+  const readActiveStem = () => {
+    if (entity?.kind === 'group') {
+      const gid = String(entity.groupId || '');
+      const grp = (Array.isArray(ctx?.groups) ? ctx.groups : []).find(g => g && String(g.id) === gid);
+      return stripJsonlExt(grp?.chat_id || '');
+    }
+    return stripJsonlExt(
+      typeof ctx?.getCurrentChatId === 'function' ? ctx.getCurrentChatId() : ctx?.chatId || '',
+    );
+  };
+
+  const doNewFn =
+    typeof ctx?.doNewChat === 'function'
+      ? () => ctx.doNewChat({ deleteCurrentChat: false })
+      : typeof core?.doNewChat === 'function'
+        ? () => core.doNewChat({ deleteCurrentChat: false })
+        : null;
+  if (!doNewFn) {
+    throw new Error('当前酒馆未提供新建对话接口');
+  }
+
+  if (!(await waitForHostSaveIdle(core, timeoutMs, pollMs))) {
+    throw new Error('酒馆正在保存存档，请稍后再新建聊天');
+  }
+
+  const canVerifyChatId = entity?.kind === 'group' || typeof ctx?.getCurrentChatId === 'function';
+  const prevStem = canVerifyChatId ? stripJsonlExt(beforeChatId) : '';
+  let lastError = null;
+  for (let attempt = 0; attempt <= retryDelays.length; attempt += 1) {
+    try {
+      await doNewFn();
+      const afterStem = readActiveStem();
+      // 若宿主提供实时 getCurrentChatId（含全部真酒馆/TT），且此前已有旧存档而 doNewChat 因保存锁/切卡未落定静默返回，视为可重试状态
+      const unchangedOldChat = Boolean(canVerifyChatId && prevStem && afterStem === prevStem);
+      if (!unchangedOldChat) {
+        return afterStem;
+      }
+      lastError = new Error('新聊天尚未建立，请稍等一两秒后再试');
+    } catch (error) {
+      lastError = error;
+      const retryable = isHostConditionTimeout(error) || Boolean(core?.isChatSaving);
+      if (!retryable || attempt >= retryDelays.length) break;
+    }
+
+    if (attempt >= retryDelays.length) break;
+    if (core?.isChatSaving) {
+      if (!(await waitForHostSaveIdle(core, timeoutMs, pollMs))) {
+        throw new Error('酒馆正在保存存档，请稍后再新建聊天');
+      }
+    } else {
+      const delayMs = Number(retryDelays[attempt]) || 0;
+      if (delayMs > 0) await new Promise(resolve => setTimeout(resolve, delayMs));
+    }
+  }
+
+  if (isHostConditionTimeout(lastError)) {
+    throw new Error('酒馆仍在保存大体积存档，请稍等一两秒后再点一次新建聊天');
+  }
+  throw lastError || new Error('新聊天尚未建立，请稍后重试');
+}
+
 async function persistCharacterChatSelection(
   ctx,
   entity,
@@ -1173,16 +1245,16 @@ export async function openLibraryEntityChat(
       }
     }
     if (startNew) {
-      if (typeof ctx.doNewChat === 'function') {
-        await ctx.doNewChat({ deleteCurrentChat: false });
-      } else {
-        const core = await ensureCore();
-        if (typeof core?.doNewChat !== 'function') {
-          throw new Error('当前酒馆未提供新建对话接口');
-        }
-        await core.doNewChat({ deleteCurrentChat: false });
-      }
-      return { ok: true, startNew: true, chatStem: '' };
+      const core = await ensureCore();
+      const activeGroupNow = (Array.isArray(ctx.groups) ? ctx.groups : []).find(
+        g => g && String(g.id) === targetGid,
+      );
+      const beforeGroupStem = stripJsonlExt(activeGroupNow?.chat_id || '');
+      const createdStem = await runHostNewChatWithRetry(ctx, core, entity, {
+        beforeChatId: beforeGroupStem,
+        ...waitOpts,
+      });
+      return { ok: true, startNew: true, chatStem: createdStem };
     }
     const cleanStem = stripJsonlExt(chatStem);
     if (cleanStem) {
@@ -1264,16 +1336,15 @@ export async function openLibraryEntityChat(
   }
 
   if (startNew) {
-    if (typeof ctx.doNewChat === 'function') {
-      await ctx.doNewChat({ deleteCurrentChat: false });
-    } else {
-      const core = await ensureCore();
-      if (typeof core?.doNewChat !== 'function') {
-        throw new Error('当前酒馆未提供新建对话接口');
-      }
-      await core.doNewChat({ deleteCurrentChat: false });
-    }
-    return { ok: true, startNew: true, chatStem: '' };
+    const core = await ensureCore();
+    const beforeCharStem = stripJsonlExt(
+      typeof ctx.getCurrentChatId === 'function' ? ctx.getCurrentChatId() : ctx.chatId || '',
+    );
+    const createdStem = await runHostNewChatWithRetry(ctx, core, entity, {
+      beforeChatId: beforeCharStem,
+      ...waitOpts,
+    });
+    return { ok: true, startNew: true, chatStem: createdStem };
   }
 
   if (cleanStem) {

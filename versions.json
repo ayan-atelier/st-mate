@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.0.14",
+  "latest": "1.0.15",
   "releases": [
     {
-      "version": "1.0.14",
+      "version": "1.0.15",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "两项第三方生态与 TT 专项兼容修复：①【原生兼容《柏宝箱 / ST-BaiBai-Tools》美化主题懒加载】在 Aa 排版抽屉与美化管理中切主题时，派发可取消的原生 #themes change 事件，派发前不再提前改写 power_user.theme（保留真实旧主题名供柏宝箱快照缓存），检测到柏宝箱异步拉取主题时自动等待加载落定后再刷新伴侣状态并即时落盘，开着柏宝箱美化懒加载也能在伴侣里丝滑切美化；②【TauriTavern (TT) 角色卡库「新开存档」防撞保存锁跳旧档】为新开空白存档补齐 TT 保存锁耐心等待、退避重试与建档成功复核，避免先选卡触发旧档写盘导致 doNewChat 超时或静默返回而停在旧聊天记录。"
+    },
+    {
+      "version": "1.0.14",
+      "branch": "release-1.0.14",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "优化 Aa 排版「左右边距」与气泡卡片类美化的兼容性：现在仅在明确开启「铺满屏幕」开关时才穿透清除 .mes / .mes_block / .mes_text 的内边距与外边距；普通调小手机左右边距（4px–8px）时仅收缩聊天区外侧留白，不再把 QuietRoom 等自带圆角边框气泡主题的框内留白清零或拉宽贴边。"

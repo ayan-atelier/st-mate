@@ -48,7 +48,7 @@ import {
   toggleThemeCompanionRegex,
   toggleThemeCompanionScript,
   toggleThemeInGroup,
-} from './theme-binding.js?v=1.0.12';
+} from './theme-binding.js?v=1.0.15';
 import {
   CHARACTER_THEME_QUICK_PROMPTS,
   DEFAULT_THEME_LAYOUT_ID,
@@ -77,7 +77,7 @@ import {
   saveThemeToHost,
   scanThemeConflicts,
   unbindThemeFromEntityKey,
-} from './theme-studio-backend.js?v=1.0.8';
+} from './theme-studio-backend.js?v=1.0.15';
 
 function formatByteLabel(bytes = 0) {
   const n = Number(bytes) || 0;
@@ -454,7 +454,15 @@ export function createThemeStudioModal({
         });
         ok = Boolean(saveRes?.ok);
       } else {
-        const res = selectHostThemeByName(target, { getContext, force: true });
+        const res = selectHostThemeByName(target, {
+          getContext,
+          force: true,
+          onAsyncApplied: () => {
+            onAppearanceChanged?.();
+            refreshHeaderStatusPill();
+            renderLibraryListOnly();
+          },
+        });
         ok = Boolean(res?.ok);
         if (!ok && cachedObj) {
           const saveRes = await saveThemeToHost(cachedObj, {

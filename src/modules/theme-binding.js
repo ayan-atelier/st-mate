@@ -127,16 +127,92 @@ export async function flushHostSettingsNow({
   return false;
 }
 
+let lazyThemeSettleSeq = 0;
+
+/**
+ * 当第三方主题懒加载优化插件（如《柏宝箱 / ST-BaiBai-Tools》）通过 `document` 捕获阶段监听
+ * `#themes` 的 `change` 事件并 `event.preventDefault()` 接管异步拉取时，耐心等待其异步套用完成后
+ * 再刷新伴侣外观与即时落盘 `settings.json`，避免提前把旧主题颜色与新主题名混写落盘。
+ */
+function scheduleLazyThemeSettlement({
+  sel,
+  ctx,
+  targetTheme,
+  getContext,
+  doc,
+  flush = true,
+  onAsyncApplied = null,
+  pollMs = 60,
+  timeoutMs = 8000,
+}) {
+  const token = ++lazyThemeSettleSeq;
+  const normalizedTarget = String(targetTheme || '').trim();
+  const startedAt = Date.now();
+  let sawBusy = Boolean(sel?.disabled);
+
+  const finish = applied => {
+    if (token !== lazyThemeSettleSeq) return;
+    try {
+      if (typeof onAsyncApplied === 'function') {
+        onAsyncApplied({ themeName: normalizedTarget, applied });
+      }
+    } catch {
+      // ignore callback error
+    }
+    if (flush && applied) {
+      void flushHostSettingsNow({ getContext, doc });
+    }
+  };
+
+  const poll = () => {
+    if (token !== lazyThemeSettleSeq) return;
+    const isBusy = Boolean(sel?.disabled);
+    if (isBusy) sawBusy = true;
+    const activeNow = String(ctx?.powerUserSettings?.theme || '').trim();
+    const matched = Boolean(normalizedTarget && activeNow === normalizedTarget);
+
+    if (matched && !isBusy) {
+      finish(true);
+      return;
+    }
+    if (sawBusy && !isBusy) {
+      // 懒加载已结束且解除禁用（可能成功或回滚），再给一次微任务缓冲确认最终值
+      setTimeout(() => {
+        if (token !== lazyThemeSettleSeq) return;
+        const settledTheme = String(ctx?.powerUserSettings?.theme || '').trim();
+        finish(Boolean(normalizedTarget && settledTheme === normalizedTarget));
+      }, 20);
+      return;
+    }
+    if (Date.now() - startedAt >= timeoutMs) {
+      finish(matched);
+      return;
+    }
+    setTimeout(poll, pollMs);
+  };
+
+  setTimeout(poll, pollMs);
+}
+
 /**
  * 通过酒馆原生 `#themes` 下拉与原生/jQuery 事件安全切换已保存的界面美化主题：
  * - 保留 `<option>` 原始未裁剪的 `value`（避免带前后空格的主题名被 `.trim()` 截断导致 jQuery `.val()` 失配静默不切）；
- * - 在真实浏览器 `<select>` 上派发原生 `Event('change', { bubbles: true })`，与酒馆原生下拉框点击行为 100% 等价，
- *   可同时触发酒馆 jQuery `$('#themes').on('change')` 以及 TauriTavern / 第三方原生监听；
- * - 默认立即调用 `flushHostSettingsNow()` 同步落盘 `settings.json`，彻底避免 TT 频繁刷新时把尚未过 2 秒防抖的新主题冲回旧美化。
+ * - 在真实浏览器 `<select>` 上派发原生 `Event('change', { bubbles: true, cancelable: true })`，与酒馆原生下拉框点击行为 100% 等价，
+ *   可同时触发酒馆 jQuery `$('#themes').on('change')`、TauriTavern 原生监听，以及《柏宝箱 / ST-BaiBai-Tools》的美化主题懒加载捕获拦截；
+ * - 派发前不提前改写 `power_user.theme`，保留真实旧主题名供懒加载快照缓存；若被懒加载异步接管（`defaultPrevented`），
+ *   等待其异步应用完成后再回调刷新并即时落盘；常规同步切换则立即调用 `flushHostSettingsNow()` 同步落盘 `settings.json`。
  */
 export function selectHostThemeByName(
   targetThemeName,
-  { getContext, doc = globalThis.document, force = false, flush = true } = {},
+  {
+    getContext,
+    doc = globalThis.document,
+    force = false,
+    flush = true,
+    onAsyncApplied = null,
+    lazyPollMs = 60,
+    lazyTimeoutMs = 8000,
+  } = {},
 ) {
   const rawTarget = String(targetThemeName ?? '');
   const target = rawTarget.trim();
@@ -175,19 +251,18 @@ export function selectHostThemeByName(
   }
   sel.value = rawVal;
 
-  if (ctx?.powerUserSettings && typeof ctx.powerUserSettings === 'object') {
-    ctx.powerUserSettings.theme = rawVal;
-  }
-
   const isNativeBrowserSelect =
     typeof globalThis.HTMLSelectElement === 'function' && sel instanceof globalThis.HTMLSelectElement;
   const jq = globalThis.jQuery || globalThis.$ || null;
   let dispatched = false;
+  let interceptedAsync = false;
 
   if (isNativeBrowserSelect && typeof sel.dispatchEvent === 'function' && typeof globalThis.Event === 'function') {
     try {
-      sel.dispatchEvent(new globalThis.Event('change', { bubbles: true }));
+      const changeEvt = new globalThis.Event('change', { bubbles: true, cancelable: true });
+      sel.dispatchEvent(changeEvt);
       dispatched = true;
+      interceptedAsync = Boolean(changeEvt.defaultPrevented);
     } catch {
       dispatched = false;
     }
@@ -212,19 +287,50 @@ export function selectHostThemeByName(
     try {
       const evt =
         typeof globalThis.Event === 'function'
-          ? new globalThis.Event('change', { bubbles: true })
-          : { type: 'change', target: sel };
+          ? new globalThis.Event('change', { bubbles: true, cancelable: true })
+          : {
+              type: 'change',
+              target: sel,
+              defaultPrevented: false,
+              preventDefault() {
+                this.defaultPrevented = true;
+              },
+            };
       sel.dispatchEvent(evt);
+      interceptedAsync = Boolean(evt.defaultPrevented);
     } catch {
       // ignore synthetic event error
     }
+  }
+
+  const finalThemeName = rawVal.trim() || target;
+
+  if (interceptedAsync) {
+    scheduleLazyThemeSettlement({
+      sel,
+      ctx,
+      targetTheme: finalThemeName,
+      getContext,
+      doc,
+      flush,
+      onAsyncApplied,
+      pollMs: lazyPollMs,
+      timeoutMs: lazyTimeoutMs,
+    });
+    return { ok: true, skipped: false, asyncPending: true, themeName: finalThemeName };
+  }
+
+  // 常规同步切换：兜底同步 powerUserSettings.theme（兼容离线单测/无宿主监听场景）并立即落盘
+  lazyThemeSettleSeq += 1;
+  if (ctx?.powerUserSettings && typeof ctx.powerUserSettings === 'object') {
+    ctx.powerUserSettings.theme = rawVal;
   }
 
   ctx?.saveSettingsDebounced?.();
   if (flush) {
     void flushHostSettingsNow({ getContext, doc });
   }
-  return { ok: true, skipped: false, themeName: rawVal.trim() || target };
+  return { ok: true, skipped: false, asyncPending: false, themeName: finalThemeName };
 }
 
 /**
