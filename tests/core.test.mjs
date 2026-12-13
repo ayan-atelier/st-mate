@@ -30777,3 +30777,38 @@ test('v1.0.19 流畅渲染引擎动态收起旧楼层最低保留楼层放宽至
   assert.equal(resolveEffectiveKeepFloors(5, false), 5);
   assert.equal(resolveEffectiveKeepFloors(2, true), AUTO_KEEP_FLOORS_MOBILE, '低于 3 的异常值安全回落智能自动模式');
 });
+
+test('v1.0.20 世界书多选批量变绿灯 / 批量变蓝灯 + 空触发词数量统计', async () => {
+  const { batchSetWorldInfoEntriesTriggerMode } = await import('../src/modules/char-world-backend.js?v=1.0.20');
+  const book = {
+    entries: {
+      0: { uid: 0, comment: '有词蓝灯', constant: true, vectorized: false, key: ['宗门', '长老'] },
+      1: { uid: 1, comment: '无词蓝灯', constant: true, vectorized: false, key: [] },
+      2: { uid: 2, comment: '已是绿灯', constant: false, vectorized: false, key: ['剑诀'] },
+      3: { uid: 3, comment: '向量条目', constant: false, vectorized: true, key: [] },
+    },
+  };
+
+  // 批量变绿灯（提到词触发）
+  const toGreen = batchSetWorldInfoEntriesTriggerMode(book, [0, 1, 2, 3], 'keyword');
+  assert.equal(toGreen.ok, true);
+  assert.equal(toGreen.triggerMode, 'keyword');
+  assert.equal(toGreen.updatedCount, 4);
+  assert.equal(toGreen.changedCount, 3, '原本已是绿灯的条目不计入变更数');
+  assert.equal(toGreen.missingKeysCount, 2, '应准确统计切绿灯后暂无触发关键词的条目数');
+  for (const e of Object.values(book.entries)) {
+    assert.equal(e.constant, false);
+    assert.equal(e.vectorized, false);
+  }
+
+  // 批量变蓝灯（一直生效）
+  const toBlue = batchSetWorldInfoEntriesTriggerMode(book, [0, 2], 'constant');
+  assert.equal(toBlue.ok, true);
+  assert.equal(toBlue.triggerMode, 'constant');
+  assert.equal(toBlue.updatedCount, 2);
+  assert.equal(toBlue.changedCount, 2);
+  assert.equal(toBlue.missingKeysCount, 0);
+  assert.equal(book.entries[0].constant, true);
+  assert.equal(book.entries[1].constant, false, '未选中的条目应保持不变');
+  assert.equal(book.entries[2].constant, true);
+});

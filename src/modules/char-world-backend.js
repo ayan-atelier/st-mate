@@ -4256,6 +4256,43 @@ export function batchSetWorldInfoEntriesEnabled(bookData, uids = [], enabled = t
 }
 
 /**
+ * 批量切换世界书指定多条条目的触发方式（蓝灯 'constant' / 绿灯 'keyword' / 向量 'vectorized'）。
+ * 返回受影响条目数、实际变更数，以及切为绿灯后当前暂无触发关键词的条目数（用于友好提醒补词）。
+ */
+export function batchSetWorldInfoEntriesTriggerMode(bookData, uids = [], mode = 'keyword') {
+  const nextMode = mode === 'constant' ? 'constant' : mode === 'vectorized' ? 'vectorized' : 'keyword';
+  if (!bookData?.entries || typeof bookData.entries !== 'object') {
+    return { ok: false, triggerMode: nextMode, updatedCount: 0, changedCount: 0, missingKeysCount: 0 };
+  }
+  const seen = new Set();
+  let updatedCount = 0;
+  let changedCount = 0;
+  let missingKeysCount = 0;
+  for (const rawUid of Array.isArray(uids) ? uids : []) {
+    const uidKey = String(rawUid ?? '');
+    if (!uidKey || seen.has(uidKey)) continue;
+    seen.add(uidKey);
+    const hit = findRawEntryByUid(bookData, rawUid);
+    if (!hit) continue;
+    const prevMode = hit.entry.constant ? 'constant' : hit.entry.vectorized ? 'vectorized' : 'keyword';
+    setWorldInfoEntryTriggerMode(bookData, rawUid, nextMode);
+    updatedCount += 1;
+    if (prevMode !== nextMode) {
+      changedCount += 1;
+    }
+    if (nextMode === 'keyword') {
+      const keys = Array.isArray(hit.entry.key)
+        ? hit.entry.key.map(k => String(k ?? '').trim()).filter(Boolean)
+        : [];
+      if (keys.length === 0) {
+        missingKeysCount += 1;
+      }
+    }
+  }
+  return { ok: true, triggerMode: nextMode, updatedCount, changedCount, missingKeysCount };
+}
+
+/**
  * 批量删除世界书内的指定多条条目，并同步清理分组归属与分组记忆。
  */
 export function batchDeleteWorldInfoBookEntries(bookData, uids = []) {

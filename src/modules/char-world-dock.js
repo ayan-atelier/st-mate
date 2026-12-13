@@ -69,6 +69,7 @@ import {
   batchAssignWorldInfoEntriesToGroup,
   batchDeleteWorldInfoBookEntries,
   batchSetWorldInfoEntriesEnabled,
+  batchSetWorldInfoEntriesTriggerMode,
   bindCharacterPrimaryWorldBook,
   bindChatWorldBook,
   buildAddAlternateGreetingPatch,
@@ -145,7 +146,7 @@ import {
   updateWorldInfoBookEntry,
   uploadCharacterGalleryFiles,
   writeCharacterCoverGallery,
-} from './char-world-backend.js?v=1.0.10';
+} from './char-world-backend.js?v=1.0.20';
 
 function appendGroupedBindOptions(doc, select, names, groupsState, { formatLabel, isSelected }) {
   const list = Array.isArray(names) ? names : [];
@@ -4228,7 +4229,7 @@ export function createCharWorldDock({
           wiBatchMode ? '退出多选' : '多选',
         );
         batchTogglePill.type = 'button';
-        batchTogglePill.title = '多选世界书条目进行批量启用、批量禁用、批量分组、跨书搬运、缝进预设或批量删除';
+        batchTogglePill.title = '多选世界书条目进行批量启用、批量禁用、批量变绿灯/蓝灯、批量分组、跨书搬运、缝进预设或批量删除';
         batchTogglePill.addEventListener('click', () => {
           wiBatchMode = !wiBatchMode;
           confirmBatchDeleteWiEntries = false;
@@ -4511,7 +4512,48 @@ export function createCharWorldDock({
         }
       });
 
-      batchRight.append(enableBtn, disableBtn);
+      const toKeywordBtn = el('button', 'stm-cw-mini-btn stm-wi-batch-keyword-btn');
+      toKeywordBtn.type = 'button';
+      toKeywordBtn.disabled = selCount === 0;
+      toKeywordBtn.title = '将已选条目批量设为「提到词触发（绿灯）」';
+      toKeywordBtn.append(el('span', 'stm-wi-dot is-keyword'), el('span', '', '批量绿灯'));
+      toKeywordBtn.addEventListener('click', () => {
+        if (wiSelectedEntryUids.size === 0) return;
+        confirmBatchDeleteWiEntries = false;
+        const targetUids = Array.from(wiSelectedEntryUids);
+        const res = batchSetWorldInfoEntriesTriggerMode(loadedBookData, targetUids, 'keyword');
+        if (res.ok) {
+          worldAutoSaver.schedule(bookName, loadedBookData);
+          if (res.missingKeysCount > 0) {
+            toastMessage(
+              `已批量设为绿灯（${res.updatedCount} 条），其中 ${res.missingKeysCount} 条暂无触发词，记得展开补充关键词`,
+              'info',
+            );
+          } else {
+            toastMessage(`已批量将 ${res.updatedCount} 条条目设为绿灯（提到词触发）`, 'success');
+          }
+          renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+        }
+      });
+
+      const toConstantBtn = el('button', 'stm-cw-mini-btn stm-wi-batch-constant-btn');
+      toConstantBtn.type = 'button';
+      toConstantBtn.disabled = selCount === 0;
+      toConstantBtn.title = '将已选条目批量设为「一直生效（蓝灯）」';
+      toConstantBtn.append(el('span', 'stm-wi-dot is-constant'), el('span', '', '批量蓝灯'));
+      toConstantBtn.addEventListener('click', () => {
+        if (wiSelectedEntryUids.size === 0) return;
+        confirmBatchDeleteWiEntries = false;
+        const targetUids = Array.from(wiSelectedEntryUids);
+        const res = batchSetWorldInfoEntriesTriggerMode(loadedBookData, targetUids, 'constant');
+        if (res.ok) {
+          worldAutoSaver.schedule(bookName, loadedBookData);
+          toastMessage(`已批量将 ${res.updatedCount} 条条目设为蓝灯（一直生效）`, 'success');
+          renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+        }
+      });
+
+      batchRight.append(enableBtn, disableBtn, toKeywordBtn, toConstantBtn);
 
       if (!isExternalEntryGroups) {
         const batchGroupSelect = el('select', 'stm-cw-mini-select stm-wi-batch-group-select');
