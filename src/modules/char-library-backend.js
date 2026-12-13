@@ -1420,6 +1420,27 @@ export async function deleteLibraryCharacterCard(
     if (typeof fetchImpl !== 'function') {
       throw new Error('当前环境缺少网络请求接口，无法删除角色卡');
     }
+    // 删非活跃卡前先对浅加载角色卡执行 unshallowCharacter，确保 CHARACTER_DELETED 事件携带完整 data.extensions.world，
+    // 让「删除角色卡时删除绑定的主要世界书」等第三方脚本拿到主世界书名并照常联动删除。
+    const resolvedChid = Array.isArray(ctx.characters)
+      ? ctx.characters.findIndex(c => c && c.avatar === avatar)
+      : -1;
+    const effectiveChid = resolvedChid >= 0 ? resolvedChid : entity.chid;
+    if (resolvedChid >= 0 && ctx.characters[resolvedChid]?.shallow) {
+      try {
+        const core = coreModule || (await primeHostCoreModule({ doc }));
+        if (typeof core?.unshallowCharacter === 'function') {
+          await core.unshallowCharacter(resolvedChid);
+        }
+      } catch {
+        // ignore unshallow errors in offline/mock environments
+      }
+    }
+    const deletedCharSnapshot =
+      (resolvedChid >= 0 ? ctx.characters?.[resolvedChid] : ctx.characters?.[entity.chid]) || {
+        avatar,
+        name: entity.name,
+      };
     const resp = await fetchImpl('/api/characters/delete', {
       method: 'POST',
       headers: buildJsonHeaders(ctx),
@@ -1440,8 +1461,8 @@ export async function deleteLibraryCharacterCard(
     if (evtTypes?.CHARACTER_DELETED && typeof ctx.eventSource?.emit === 'function') {
       try {
         await ctx.eventSource.emit(evtTypes.CHARACTER_DELETED, {
-          id: entity.chid,
-          character: ctx.characters?.[entity.chid] || { avatar, name: entity.name },
+          id: effectiveChid,
+          character: deletedCharSnapshot,
         });
       } catch {
         // ignore
@@ -1563,10 +1584,32 @@ export async function batchDeleteLibraryCharacterCards(
   let wasActiveDeleted = false;
   const evtTypes = ctx.eventTypes || ctx.event_types;
 
+  let cachedCoreForBatch = coreModule || null;
   const deleteViaApi = async ent => {
     if (typeof fetchImpl !== 'function') {
       throw new Error('当前环境缺少网络请求接口，无法删除角色卡');
     }
+    const resolvedChid = Array.isArray(ctx.characters)
+      ? ctx.characters.findIndex(c => c && c.avatar === ent.avatar)
+      : -1;
+    if (resolvedChid >= 0 && ctx.characters[resolvedChid]?.shallow) {
+      try {
+        if (!cachedCoreForBatch) {
+          cachedCoreForBatch = await primeHostCoreModule({ doc });
+        }
+        if (typeof cachedCoreForBatch?.unshallowCharacter === 'function') {
+          await cachedCoreForBatch.unshallowCharacter(resolvedChid);
+        }
+      } catch {
+        // ignore unshallow errors in offline/mock environments
+      }
+    }
+    const matchedChar =
+      resolvedChid >= 0
+        ? ctx.characters[resolvedChid]
+        : Array.isArray(ctx.characters)
+          ? ctx.characters.find(c => c && c.avatar === ent.avatar)
+          : null;
     const resp = await fetchImpl('/api/characters/delete', {
       method: 'POST',
       headers: buildJsonHeaders(ctx),
@@ -1583,11 +1626,8 @@ export async function batchDeleteLibraryCharacterCards(
     }
     if (evtTypes?.CHARACTER_DELETED && typeof ctx.eventSource?.emit === 'function') {
       try {
-        const matchedChar = Array.isArray(ctx.characters)
-          ? ctx.characters.find(c => c && c.avatar === ent.avatar)
-          : null;
         await ctx.eventSource.emit(evtTypes.CHARACTER_DELETED, {
-          id: ent.chid,
+          id: resolvedChid >= 0 ? resolvedChid : ent.chid,
           character: matchedChar || { avatar: ent.avatar, name: ent.name },
         });
       } catch {

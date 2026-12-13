@@ -30950,3 +30950,67 @@ test('v1.0.21 楼层菜单「查看提示词」派发真实 pointerdown/pointeru
   assert.equal(book.entries[1].excludeRecursion, false);
   assert.equal(book.entries[1].preventRecursion, true);
 });
+
+test('v1.0.22 角色卡库删非活跃浅加载角色卡前先 unshallowCharacter 补全主世界书字段，保障删卡联动世界书脚本照常生效', async () => {
+  const {
+    deleteLibraryCharacterCard,
+    batchDeleteLibraryCharacterCards,
+  } = await import('../src/modules/char-library-backend.js?v=1.0.22');
+
+  const callOrder = [];
+  const emittedEvents = [];
+  const chars = [
+    { avatar: 'active.png', name: '当前活跃卡', shallow: false, data: { extensions: { world: '活跃书' } } },
+    { avatar: 'shallow1.png', name: '浅加载卡1', shallow: true },
+    { avatar: 'shallow2.png', name: '浅加载卡2', shallow: true },
+  ];
+  const worldMap = {
+    'shallow1.png': '浅加载卡1主世界书',
+    'shallow2.png': '浅加载卡2主世界书',
+  };
+  const coreModule = {
+    async unshallowCharacter(chid) {
+      const c = chars[chid];
+      callOrder.push(`unshallow:${c.avatar}`);
+      c.shallow = false;
+      c.data = { extensions: { world: worldMap[c.avatar] } };
+    },
+  };
+  const ctx = {
+    characterId: 0,
+    characters: chars,
+    eventTypes: { CHARACTER_DELETED: 'character_deleted' },
+    eventSource: {
+      async emit(evt, payload) {
+        emittedEvents.push({ evt, world: payload?.character?.data?.extensions?.world, avatar: payload?.character?.avatar });
+      },
+    },
+    async getCharacters() {},
+    getRequestHeaders: () => ({}),
+  };
+  const fetchImpl = async (_url, opts) => {
+    const body = JSON.parse(opts.body);
+    callOrder.push(`delete:${body.avatar_url}`);
+    return { ok: true, status: 200 };
+  };
+
+  // 1. 单删非活跃浅加载角色卡
+  const singleRes = await deleteLibraryCharacterCard(
+    ctx,
+    { kind: 'char', key: 'char:shallow1.png', avatar: 'shallow1.png', name: '浅加载卡1', chid: 1 },
+    { fetchImpl, coreModule },
+  );
+  assert.equal(singleRes.ok, true);
+  assert.deepEqual(callOrder.slice(0, 2), ['unshallow:shallow1.png', 'delete:shallow1.png'], '必须先 unshallow 再请求删除');
+  assert.equal(emittedEvents[0].world, '浅加载卡1主世界书', 'CHARACTER_DELETED 必须携带完整主世界书名');
+
+  // 2. 批量删除非活跃浅加载角色卡
+  const batchRes = await batchDeleteLibraryCharacterCards(
+    ctx,
+    [{ kind: 'char', key: 'char:shallow2.png', avatar: 'shallow2.png', name: '浅加载卡2', chid: 2 }],
+    { fetchImpl, coreModule },
+  );
+  assert.equal(batchRes.ok, true);
+  assert.deepEqual(callOrder.slice(2, 4), ['unshallow:shallow2.png', 'delete:shallow2.png']);
+  assert.equal(emittedEvents[1].world, '浅加载卡2主世界书', '批量删除同样须携带完整主世界书名');
+});

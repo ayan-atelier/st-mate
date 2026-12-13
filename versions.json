@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.0.21",
+  "latest": "1.0.22",
   "releases": [
     {
-      "version": "1.0.21",
+      "version": "1.0.22",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "修复在角色卡库单删或批量删除非当前聊天角色卡时，未点开过的浅加载（shallow）角色卡缺少 data.extensions.world 导致「删除角色卡时删除绑定的主要世界书」等第三方脚本未联动删世界书的问题：删除前自动先执行 unshallowCharacter 补全完整角色卡数据再发出 CHARACTER_DELETED 事件。"
+    },
+    {
+      "version": "1.0.21",
+      "branch": "release-1.0.21",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "两项高频细节体验修复：①【楼层菜单「查看提示词」全链路事件与官方兜底】修复楼层「···」菜单中点击「查看提示词」在部分宿主环境（如 TauriTavern 或原生监听/第三方提示词插件）下无反应的问题：改由实时重查当前楼层 `.mes_prompt` 并派发真实冒泡 `pointerdown → pointerup → click` 完整点击事件链，未拉起弹窗时再兜底直调官方 `/script.js` 导出的 `promptItemize`；②【世界书「双递归」收进多选 + 二次确认 + 逐条快照撤销】移除筛选条常驻整本「一键开双递归」防误触“统一度量衡”，收进「多选」批量操作栏拆分为「开双递归 / 关双递归」且均需内联二次确认，批量改写前自动留存每条原始递归状态并在顶栏提供「撤销双递归」一键精准还原。"

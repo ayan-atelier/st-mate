@@ -9,7 +9,7 @@
  */
 
 import { createIconNode } from '../core/icons.js?v=1.0.8';
-import { openLibraryEntityChat } from './char-library-backend.js?v=1.0.15';
+import { openLibraryEntityChat } from './char-library-backend.js?v=1.0.22';
 import {
   deleteArchiveChatFile,
   exportArchiveChatFile,
