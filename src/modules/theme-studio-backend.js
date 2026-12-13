@@ -19,13 +19,13 @@ import {
   removeJsonTrailingCommas,
   stripThinkingBlocks,
 } from './assistant-core.js?v=1.0.8';
-import { importThemeObjectToHost } from './smart-importer.js?v=1.0.8';
+import { importThemeObjectToHost } from './smart-importer.js?v=1.0.12';
 import {
   buildAppearanceEntityKey,
   getHostThemeState,
   selectHostThemeByName,
   setBoundThemeForEntity,
-} from './theme-binding.js?v=1.0.8';
+} from './theme-binding.js?v=1.0.12';
 
 export const THEME_COLOR_KEYS = Object.freeze([
   'main_text_color',

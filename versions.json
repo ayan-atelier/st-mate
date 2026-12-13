@@ -1,14 +1,21 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.0.11",
+  "latest": "1.0.12",
   "releases": [
     {
-      "version": "1.0.11",
+      "version": "1.0.12",
       "branch": "main",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
-      "notes": "专项修复 TauriTavern 2.5.1 (TT) 开启聊天 DOM 虚拟化（ChatSurface）后点楼层目录仍提示「未能定位」且被甩回聊天开头顶部的问题：① 补齐 TT 2.5.1 虚拟化探测（`window.__TAURITAVERN__.api.chatSurface.isManagedOwnershipRequired()` 与 `data-tt-chat-surface`），并让 `perfEngine.revealFloor` 在 TT 虚拟化下严守只读、不再盲调 6 轮 `showMoreMessages` 或改写 `#chat` 导致虚拟化投影被打回顶部；② 楼层跳转优先走 TT 官方唯一滚动通道 `ctx.scrollChatSurfaceTo({ top, behavior })`；③ 每次滚动后通过 MutationObserver 等待虚拟列表真正把新切片投影进 DOM 再收缩二分范围，彻底杜绝异步渲染未落地时把上界夹死到 `scrollTop = 0`，并在遇到 `chat_truncation` 截断顶边时按需自动触发展开旧楼层；④ 若目标确实不存在则自动退回起跳前原位置，不再意外留在顶部。"
+      "notes": "两项实用修复：①【美化切换即时落盘防刷新跳回旧主题】在美化管理、Aa 排版抽屉或导入新美化中切换主题时，真实浏览器原生派发 #themes change 事件（与原生界面操作 100% 等价）、同步更新伴侣全局默认主题并清理残留绑定态，同时立即落盘酒馆设置（不再傻等 2 秒防抖），彻底解决 TauriTavern (TT) 频繁刷新时跳回旧美化的问题；②【版本与更新弹窗长文不撑宽】修复更新日志含长英文标识符时把手机端设置弹窗横向撑偏的问题，给弹窗内容区与版本卡片统一补齐强折行与横向防溢出约束。"
+    },
+    {
+      "version": "1.0.11",
+      "branch": "release-1.0.11",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "专项修复 TauriTavern 2.5.1 (TT) 开启聊天 DOM 虚拟化后点楼层目录仍提示「未能定位」且被甩回聊天开头顶部的问题：① 补齐 TT 2.5.1 虚拟化接管探测，让加速引擎在 TT 虚拟化下严守只读、不再盲调加载更多或改写聊天节点；② 楼层跳转优先走 TT 官方滚动接口；③ 每次滚动后通过 MutationObserver 等待虚拟列表真正投影进 DOM 再收缩二分范围，并在撞到截断顶边时自动展开旧楼层；④ 找不到目标楼层时自动退回起跳前原位置，不再意外留在顶部。"
     },
     {
       "version": "1.0.10",

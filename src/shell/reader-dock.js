@@ -45,6 +45,7 @@ import {
   readHostGlobalRegexScripts,
   readHostTavernHelperGlobalScripts,
   reapplyBoundAppearanceForEntity,
+  recordManualGlobalThemeSwitch,
   renameThemeGroup,
   resolveEffectiveThemeGroups,
   selectHostThemeByName,
@@ -58,7 +59,7 @@ import {
   toggleThemeCompanionScript,
   toggleThemeInGroup,
   unbindAppearanceForEntity,
-} from '../modules/theme-binding.js?v=1.0.8';
+} from '../modules/theme-binding.js?v=1.0.12';
 import { readSmartGroupsThemeGroups } from '../modules/preset-backend.js?v=1.0.8';
 
 const FONT_OPTIONS = Object.freeze([
@@ -837,6 +838,13 @@ export function createReaderDock({
           toastMessage(`切换主题「${themeName}」失败，请检查酒馆主题列表`, 'warning');
           return;
         }
+        recordManualGlobalThemeSwitch({
+          getContext,
+          store,
+          themeName,
+          baselineTracker,
+          doc,
+        });
         const syncRes = syncThemeCompanionsForActiveTheme({
           getContext,
           store,

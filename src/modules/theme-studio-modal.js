@@ -36,6 +36,7 @@ import {
   readHostBackgroundLibraryFromDom,
   readHostGlobalRegexScripts,
   readHostTavernHelperGlobalScripts,
+  recordManualGlobalThemeSwitch,
   renameThemeGroup,
   resolveEffectiveThemeGroups,
   selectHostThemeByName,
@@ -47,7 +48,7 @@ import {
   toggleThemeCompanionRegex,
   toggleThemeCompanionScript,
   toggleThemeInGroup,
-} from './theme-binding.js?v=1.0.8';
+} from './theme-binding.js?v=1.0.12';
 import {
   CHARACTER_THEME_QUICK_PROMPTS,
   DEFAULT_THEME_LAYOUT_ID,
@@ -471,6 +472,12 @@ export function createThemeStudioModal({
       }
 
       activeThemeName = target;
+      recordManualGlobalThemeSwitch({
+        getContext,
+        store,
+        themeName: target,
+        baselineTracker,
+      });
       const syncRes = syncThemeCompanionsForActiveTheme({
         getContext,
         store,
@@ -1248,6 +1255,13 @@ export function createThemeStudioModal({
             try {
               const res = await applyMoonNoteTheme(mode.id, { getContext, doc });
               activeThemeName = res.name;
+              recordManualGlobalThemeSwitch({
+                getContext,
+                store,
+                themeName: res.name,
+                baselineTracker,
+                doc,
+              });
               onAppearanceChanged?.();
               toastMessage(`已启用「${res.name}」（作者：${res.author}）`, 'success');
               await reloadCatalog({ clearScanCache: true });

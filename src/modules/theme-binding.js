@@ -68,13 +68,75 @@ export function getHostThemeState({ getContext, doc = globalThis.document } = {}
   return { activeTheme, selectTheme, themeNames };
 }
 
+let cachedHostSaveSettingsFn = null;
+let hostSaveSettingsPromise = null;
+
 /**
- * 通过酒馆原生 `#themes` 下拉与 jQuery/DOM 事件安全切换已保存的界面美化主题。
- * 保留 `<option>` 原始未裁剪的 `value`（避免带前后空格的主题名被 `.trim()` 截断导致 jQuery `.val()` 失配静默不切）。
+ * 立即落盘酒馆原生 `settings.json`（绕开 `saveSettingsDebounced` 约 2 秒防抖窗口），
+ * 专门防止在 TauriTavern (TT) 等容易频繁刷新或挂起 WebView 的容器中，切完美化还没等满 2 秒就被刷新冲回旧主题。
+ */
+export async function flushHostSettingsNow({
+  getContext,
+  doc = globalThis.document,
+  coreModule = null,
+} = {}) {
+  const ctx = typeof getContext === 'function' ? getContext() : null;
+  if (typeof coreModule?.saveSettings === 'function') {
+    try {
+      await Promise.resolve(coreModule.saveSettings());
+      return true;
+    } catch {
+      // fall through
+    }
+  }
+  if (typeof ctx?.saveSettings === 'function') {
+    try {
+      await Promise.resolve(ctx.saveSettings());
+      return true;
+    } catch {
+      // fall through
+    }
+  }
+  if (typeof cachedHostSaveSettingsFn === 'function') {
+    try {
+      await Promise.resolve(cachedHostSaveSettingsFn());
+      return true;
+    } catch {
+      // fall through
+    }
+  }
+  const base = doc?.baseURI || globalThis.location?.href || '';
+  if (base && /^(?:https?|tauri|capacitor|app):\/\//i.test(base)) {
+    try {
+      if (!hostSaveSettingsPromise) {
+        hostSaveSettingsPromise = import(new URL('script.js', base).href)
+          .then(mod => (typeof mod?.saveSettings === 'function' ? mod.saveSettings : null))
+          .catch(() => null);
+      }
+      const fn = await hostSaveSettingsPromise;
+      if (typeof fn === 'function') {
+        cachedHostSaveSettingsFn = fn;
+        await Promise.resolve(fn());
+        return true;
+      }
+    } catch {
+      // ignore offline/unit-test import
+    }
+  }
+  ctx?.saveSettingsDebounced?.();
+  return false;
+}
+
+/**
+ * 通过酒馆原生 `#themes` 下拉与原生/jQuery 事件安全切换已保存的界面美化主题：
+ * - 保留 `<option>` 原始未裁剪的 `value`（避免带前后空格的主题名被 `.trim()` 截断导致 jQuery `.val()` 失配静默不切）；
+ * - 在真实浏览器 `<select>` 上派发原生 `Event('change', { bubbles: true })`，与酒馆原生下拉框点击行为 100% 等价，
+ *   可同时触发酒馆 jQuery `$('#themes').on('change')` 以及 TauriTavern / 第三方原生监听；
+ * - 默认立即调用 `flushHostSettingsNow()` 同步落盘 `settings.json`，彻底避免 TT 频繁刷新时把尚未过 2 秒防抖的新主题冲回旧美化。
  */
 export function selectHostThemeByName(
   targetThemeName,
-  { getContext, doc = globalThis.document, force = false } = {},
+  { getContext, doc = globalThis.document, force = false, flush = true } = {},
 ) {
   const rawTarget = String(targetThemeName ?? '');
   const target = rawTarget.trim();
@@ -117,9 +179,21 @@ export function selectHostThemeByName(
     ctx.powerUserSettings.theme = rawVal;
   }
 
+  const isNativeBrowserSelect =
+    typeof globalThis.HTMLSelectElement === 'function' && sel instanceof globalThis.HTMLSelectElement;
   const jq = globalThis.jQuery || globalThis.$ || null;
-  let dispatchedViaJq = false;
-  if (typeof jq === 'function') {
+  let dispatched = false;
+
+  if (isNativeBrowserSelect && typeof sel.dispatchEvent === 'function' && typeof globalThis.Event === 'function') {
+    try {
+      sel.dispatchEvent(new globalThis.Event('change', { bubbles: true }));
+      dispatched = true;
+    } catch {
+      dispatched = false;
+    }
+  }
+
+  if (!dispatched && typeof jq === 'function') {
     try {
       const $sel = jq(sel);
       if (hasExplicitVal) {
@@ -129,12 +203,12 @@ export function selectHostThemeByName(
         matched.selected = true;
       }
       $sel.trigger('change');
-      dispatchedViaJq = true;
+      dispatched = true;
     } catch {
-      dispatchedViaJq = false;
+      dispatched = false;
     }
   }
-  if (!dispatchedViaJq && typeof sel.dispatchEvent === 'function') {
+  if (!dispatched && typeof sel.dispatchEvent === 'function') {
     try {
       const evt =
         typeof globalThis.Event === 'function'
@@ -147,7 +221,57 @@ export function selectHostThemeByName(
   }
 
   ctx?.saveSettingsDebounced?.();
+  if (flush) {
+    void flushHostSettingsNow({ getContext, doc });
+  }
   return { ok: true, skipped: false, themeName: rawVal.trim() || target };
+}
+
+/**
+ * 玩家在「美化管理」或「Aa 排版抽屉」手动切换全局美化后同步记录为新的全局默认主题：
+ * 若当前所在角色卡没有单独绑定主题（或正位于首页），同步刷新 `appearanceStudio.defaultTheme`、
+ * 清理残留的 `activeBoundKey` 幽灵态并立即落盘，避免下次刷新或切卡时把玩家弹回旧美化。
+ */
+export function recordManualGlobalThemeSwitch({
+  getContext,
+  store,
+  themeName,
+  baselineTracker = null,
+  doc = globalThis.document,
+} = {}) {
+  const cleanTheme = String(themeName || '').trim();
+  if (!cleanTheme || !store?.get) return false;
+  const ctx = typeof getContext === 'function' ? getContext() : null;
+  const current = store.get();
+  const studio = normalizeAppearanceStudio(current?.appearanceStudio);
+  const inChat = hasActiveChatSelection(ctx);
+  const entityKey = inChat ? buildAppearanceEntityKey(ctx) : '';
+  const binding = entityKey ? studio.charBindings[entityKey] || null : null;
+
+  // 若当前角色卡本身已绑定专属主题，尊重单卡绑定不覆盖全局默认；否则视为玩家主动更换全局默认美化
+  if (binding?.theme) {
+    void flushHostSettingsNow({ getContext, doc });
+    return false;
+  }
+
+  const nextActiveBoundKey = binding ? entityKey : '';
+  const changed =
+    studio.defaultTheme !== cleanTheme || studio.activeBoundKey !== nextActiveBoundKey;
+  if (changed) {
+    store.update(
+      {
+        appearanceStudio: normalizeAppearanceStudio({
+          ...studio,
+          defaultTheme: cleanTheme,
+          activeBoundKey: nextActiveBoundKey,
+        }),
+      },
+      { silent: true },
+    );
+  }
+  baselineTracker?.capture?.({ themeName: cleanTheme });
+  void flushHostSettingsNow({ getContext, doc });
+  return changed;
 }
 
 /**

@@ -30370,3 +30370,82 @@ test('v1.0.11 TT 2.5.1 ChatSurface DOM 虚拟化楼层目录: 识别 __TAURITAVE
     globalThis.document = prevDoc;
   }
 });
+
+test('v1.0.12 theme persistence & version-panel wrap: 切主题即时落盘并刷新默认主题 + 版本弹窗长文防横向撑偏', async () => {
+  const {
+    selectHostThemeByName,
+    recordManualGlobalThemeSwitch,
+    syncAppearanceForActiveChat,
+  } = await import('../src/modules/theme-binding.js?v=1.0.12');
+
+  const { doc } = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  globalThis.document = doc;
+
+  try {
+    const sel = doc.createElement('select');
+    sel.id = 'themes';
+    for (const name of ['最老的美化', '新切换的美化']) {
+      const o = doc.createElement('option');
+      o.value = name;
+      o.textContent = name;
+      sel.append(o);
+    }
+    sel.value = '最老的美化';
+    doc.body.append(sel);
+
+    let immediateSaves = 0;
+    let debouncedSaves = 0;
+    const ctx = {
+      characterId: undefined,
+      characters: [],
+      extensionSettings: {
+        st_mate: {
+          appearanceStudio: {
+            defaultTheme: '最老的美化',
+            activeBoundKey: 'char:deleted-old.png',
+            charBindings: {},
+          },
+        },
+      },
+      powerUserSettings: { theme: '最老的美化' },
+      saveSettings: async () => {
+        immediateSaves += 1;
+      },
+      saveSettingsDebounced: () => {
+        debouncedSaves += 1;
+      },
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+
+    // 切主题应立即触发 saveSettings() 即时落盘（不再仅依赖 2 秒防抖）
+    const sw = selectHostThemeByName('新切换的美化', { getContext: () => ctx, doc, force: true });
+    assert.equal(sw.ok, true);
+    assert.equal(ctx.powerUserSettings.theme, '新切换的美化');
+    assert.ok(immediateSaves >= 1, '切主题必须立即触发 saveSettings() 防 TT 刷新回退');
+    assert.ok(debouncedSaves >= 1);
+
+    // 记录手动切换全局美化后，刷新 defaultTheme 并清理残留的 activeBoundKey
+    const rec = recordManualGlobalThemeSwitch({
+      getContext: () => ctx,
+      store,
+      themeName: '新切换的美化',
+      doc,
+    });
+    assert.equal(rec, true);
+    assert.equal(store.get().appearanceStudio.defaultTheme, '新切换的美化');
+    assert.equal(store.get().appearanceStudio.activeBoundKey, '');
+
+    // 模拟刷新后再次触发 syncAppearanceForActiveChat -> 绝不得跳回「最老的美化」！
+    syncAppearanceForActiveChat({ getContext: () => ctx, store, doc });
+    assert.equal(ctx.powerUserSettings.theme, '新切换的美化', '刷新后必须保持新切换的美化，绝不弹回旧美化');
+
+    // CSS 守卫：弹窗内容区防横向撑开、版本日志强折行
+    const cssText = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+    assert.match(cssText, /\.stm-dialog-body\s*\{[\s\S]*?overflow-x:\s*hidden;/);
+    assert.match(cssText, /\.stm-ver-release-notes\s*\{[\s\S]*?overflow-wrap:\s*anywhere;/);
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
