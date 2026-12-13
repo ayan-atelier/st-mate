@@ -40,7 +40,18 @@ export function detectHostChatVirtualization(root = globalThis, doc = root?.docu
     // ignore storage access errors
   }
 
-  if (root?.__TAURI_TAVERN__?.chatSurface || root?.__TT_CHAT_SURFACE__) {
+  try {
+    if (root?.__TAURITAVERN__?.api?.chatSurface?.isManagedOwnershipRequired?.() === true) {
+      return true;
+    }
+  } catch {
+    // ignore host contract probe errors
+  }
+
+  if (
+    root?.__TAURI_TAVERN__?.chatSurface ||
+    root?.__TT_CHAT_SURFACE__
+  ) {
     return true;
   }
 
@@ -49,6 +60,8 @@ export function detectHostChatVirtualization(root = globalThis, doc = root?.docu
 
   if (
     chatEl.dataset?.chatSurface ||
+    chatEl.dataset?.ttChatSurface ||
+    chatEl.hasAttribute?.('data-tt-chat-surface') ||
     chatEl.dataset?.virtualized === 'true' ||
     chatEl.dataset?.virtualized === '1' ||
     chatEl.hasAttribute?.('data-tt-virtual') ||
@@ -64,6 +77,8 @@ export function detectHostChatVirtualization(root = globalThis, doc = root?.docu
       const cls = String(child.className || '');
       if (
         child.dataset?.chatSurface ||
+        child.dataset?.ttChatSurface ||
+        child.hasAttribute?.('data-tt-chat-surface') ||
         child.dataset?.ttVirtual ||
         /chat[-_]?surface|virtual[-_]?spacer/i.test(cls)
       ) {
@@ -951,8 +966,21 @@ export function createPerfEngine({
     const chatEl = doc?.getElementById?.('chat');
     if (!chatEl) return null;
 
-    const findRendered = () =>
-      getDirectMesNodes(chatEl).find(n => Number(n?.getAttribute?.('mesid')) === id) || null;
+    const findRendered = () => {
+      const direct = getDirectMesNodes(chatEl).find(n => Number(n?.getAttribute?.('mesid')) === id);
+      if (direct) return direct;
+      if (typeof chatEl.querySelectorAll === 'function') {
+        const all = [...chatEl.querySelectorAll('.mes')];
+        return all.find(n => Number(n?.getAttribute?.('mesid')) === id) || null;
+      }
+      return null;
+    };
+
+    // TauriTavern (TT 2.5+) ChatSurface 开启 DOM 虚拟化时，绝不盲调 showMoreMessages 循环或改写 #chat 子节点/休眠类，
+    // 仅做只读查找；若目标楼层当前不在视口切片内，交由 reading-tools 的虚拟化滚动定位器接管。
+    if (detectHostChatVirtualization(root, doc, getContext?.())) {
+      return findRendered();
+    }
 
     const wakeAroundHit = targetNode => {
       if (!targetNode) return;

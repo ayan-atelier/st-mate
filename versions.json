@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.0.10",
+  "latest": "1.0.11",
   "releases": [
     {
-      "version": "1.0.10",
+      "version": "1.0.11",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "专项修复 TauriTavern 2.5.1 (TT) 开启聊天 DOM 虚拟化（ChatSurface）后点楼层目录仍提示「未能定位」且被甩回聊天开头顶部的问题：① 补齐 TT 2.5.1 虚拟化探测（`window.__TAURITAVERN__.api.chatSurface.isManagedOwnershipRequired()` 与 `data-tt-chat-surface`），并让 `perfEngine.revealFloor` 在 TT 虚拟化下严守只读、不再盲调 6 轮 `showMoreMessages` 或改写 `#chat` 导致虚拟化投影被打回顶部；② 楼层跳转优先走 TT 官方唯一滚动通道 `ctx.scrollChatSurfaceTo({ top, behavior })`；③ 每次滚动后通过 MutationObserver 等待虚拟列表真正把新切片投影进 DOM 再收缩二分范围，彻底杜绝异步渲染未落地时把上界夹死到 `scrollTop = 0`，并在遇到 `chat_truncation` 截断顶边时按需自动触发展开旧楼层；④ 若目标确实不存在则自动退回起跳前原位置，不再意外留在顶部。"
+    },
+    {
+      "version": "1.0.10",
+      "branch": "release-1.0.10",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "四项高频社区体验修复与增强：①【TT 聊天 DOM 虚拟化楼层目录定位】修复在 TauriTavern (TT) 开启聊天 DOM 虚拟化后，点楼层目录跳远楼层提示「未能定位」的问题：新增虚拟列表按比例预估 + 动态区间二分滚动定位器，把目标楼层投影进 DOM 后再精准对齐楼层顶部；②【楼层目录隐藏状态显示】每层已隐藏楼层（is_system）现会在楼层目录中明确显示「已隐藏」轻标签与柔和置灰样式，顶部同步统计隐藏楼层数，并支持在目录搜索框输入「隐藏」快速筛查；③【世界书条目体验打磨】新建世界书条目默认标题改为空值并自动聚焦（保留柔和占位提示与列表「未命名条目」兜底），告别每次新建先删 6 个默认字；条目正文栏新增一键「复制正文」按钮（全端含手机/TT 剪贴板兼容），底部原「复制条目」改名「克隆条目」避免混淆；④【角色卡库支持批量删卡】在角色卡库「整理」底栏新增「批量删卡」，带所选卡名预览、默认不勾选「同时删除聊天存档」的安全复选框、实时进度提示与二次确认，非活跃卡顺序删完后仅单次刷新角色列表，彻底告别逐张删除慢与删卡白屏。"

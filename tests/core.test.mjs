@@ -30212,3 +30212,161 @@ test('v1.0.10 char-library: 角色卡库批量删卡（后端单次刷新 + UI �
     globalThis.fetch = prevFetch;
   }
 });
+
+test('v1.0.11 TT 2.5.1 ChatSurface DOM 虚拟化楼层目录: 识别 __TAURITAVERN__/data-tt-chat-surface + 走 scrollChatSurfaceTo + 异步延迟投影不甩回顶部 + 截断顶边自动展开', async () => {
+  const { detectHostChatVirtualization, createPerfEngine } = await import('../src/shell/perf-engine.js?v=1.0.11');
+  const { createReadingTools, locateVirtualizedFloorNode } = await import('../src/shell/reading-tools.js?v=1.0.11');
+
+  const { doc } = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  globalThis.document = doc;
+
+  try {
+    // 1) 准确识别 TT 2.5.1 官方宿主契约 (__TAURITAVERN__.api.chatSurface) 与 data-tt-chat-surface
+    const chatEl = doc.createElement('div');
+    chatEl.id = 'chat';
+    chatEl.setAttribute('data-tt-chat-surface', 'bounded');
+    doc.body.append(chatEl);
+    assert.equal(detectHostChatVirtualization({ document: doc }, doc, {}), true, '应识别 data-tt-chat-surface');
+    assert.equal(
+      detectHostChatVirtualization(
+        {
+          document: { getElementById: () => ({ dataset: {}, hasAttribute: () => false, classList: { contains: () => false } }) },
+          __TAURITAVERN__: { api: { chatSurface: { isManagedOwnershipRequired: () => true } } },
+        },
+        null,
+        {},
+      ),
+      true,
+      '应识别 window.__TAURITAVERN__.api.chatSurface.isManagedOwnershipRequired()',
+    );
+
+    // 2) 模拟 TT 2.5.1 真实异步投影（scrollChatSurfaceTo 后延迟 35ms 才替换 .mes 切片）+ 初始 chat_truncation 只挂载 #60..#119
+    const total = 120;
+    const floorH = 260;
+    let loadedStart = 60; // 初始仅加载后 60 楼，#0..#59 在 #show_more_messages 后方
+    let curScrollTop = (total - loadedStart) * floorH - 800;
+    const scrollSurfaceCalls = [];
+    const showMoreClicks = [];
+
+    chatEl.clientHeight = 800;
+    const getTotalH = () => (total - loadedStart) * floorH;
+    Object.defineProperty(chatEl, 'scrollHeight', {
+      get() {
+        return getTotalH();
+      },
+    });
+    Object.defineProperty(chatEl, 'scrollTop', {
+      get() {
+        return curScrollTop;
+      },
+      set(v) {
+        curScrollTop = Math.max(0, Math.min(Math.max(0, getTotalH() - chatEl.clientHeight), Number(v) || 0));
+      },
+    });
+    chatEl.getBoundingClientRect = () => ({ top: 0, height: 800 });
+
+    const renderSliceNow = () => {
+      chatEl.replaceChildren();
+      if (loadedStart > 0 && curScrollTop <= 10) {
+        const moreBtn = doc.createElement('div');
+        moreBtn.id = 'show_more_messages';
+        moreBtn.addEventListener('click', () => {
+          showMoreClicks.push(loadedStart);
+          const added = Math.min(loadedStart, 40);
+          loadedStart -= added;
+          curScrollTop += added * floorH;
+          setTimeout(renderSliceNow, 20);
+        });
+        chatEl.append(moreBtn);
+      }
+      const relIdx = Math.floor(curScrollTop / floorH);
+      const centerId = loadedStart + relIdx;
+      const startId = Math.max(loadedStart, centerId - 3);
+      const endId = Math.min(total - 1, centerId + 5);
+      for (let i = startId; i <= endId; i += 1) {
+        const m = doc.createElement('div');
+        m.className = 'mes';
+        m.setAttribute('mesid', String(i));
+        m.offsetTop = (i - loadedStart) * floorH;
+        m.offsetHeight = floorH;
+        m.getBoundingClientRect = () => ({
+          top: (i - loadedStart) * floorH - curScrollTop,
+          height: floorH,
+        });
+        chatEl.append(m);
+      }
+    };
+    renderSliceNow();
+
+    const longChat = Array.from({ length: total }, (_, i) => ({
+      is_user: i % 2 === 1,
+      is_system: false,
+      name: i % 2 === 1 ? '你' : '角色',
+      mes: `第 ${i} 楼剧情`,
+    }));
+
+    const ttCtx = {
+      chat: longChat,
+      chatMetadata: {},
+      scrollChatSurfaceTo({ top }) {
+        scrollSurfaceCalls.push(top);
+        chatEl.scrollTop = top;
+        // 模拟 TT 异步虚拟列表投影延迟（35ms）
+        setTimeout(renderSliceNow, 35);
+      },
+    };
+
+    const mockRoot = {
+      document: doc,
+      window: {
+        requestAnimationFrame: fn => setTimeout(fn, 8),
+        getComputedStyle: () => ({ scrollPaddingTop: '0px', paddingTop: '0px' }),
+      },
+      __TAURITAVERN__: { api: { chatSurface: { isManagedOwnershipRequired: () => true } } },
+    };
+
+    const store = createSettingsStore({ getContext: () => ({ extensionSettings: { st_mate: {} } }) });
+    store.hydrate();
+    const perfEngine = createPerfEngine({ root: mockRoot, getContext: () => ttCtx, store });
+
+    // perfEngine.revealFloor 在 TT 虚拟化下严守只读，不破坏 #chat 也不返回假节点
+    const revealRes = await perfEngine.revealFloor(15);
+    assert.equal(revealRes, null, '未挂载在当前切片的楼层在 TT 虚拟化下应由 revealFloor 只读返回 null');
+
+    const tools = createReadingTools({
+      root: mockRoot,
+      getContext: () => ttCtx,
+      perfEngine,
+    });
+
+    // 跳转到被截断 + 虚拟化双重隐藏的第 #15 楼！
+    const ok15 = await tools.jumpToFloor(15);
+    assert.equal(ok15, true, 'TT 2.5.1 异步虚拟化 + chat_truncation 截断下应成功展开并定位到 #15 楼');
+    assert.ok(scrollSurfaceCalls.length > 0, '必须通过 TT 官方 ctx.scrollChatSurfaceTo 写入滚动位置');
+    assert.ok(showMoreClicks.length >= 1, '遇到被截断的历史顶边时应自动点击 #show_more_messages 展开旧楼');
+    assert.ok(
+      chatEl.querySelectorAll('.mes').some(n => Number(n.getAttribute('mesid')) === 15),
+      '定位成功后 #15 楼应已投影进当前 DOM 切片',
+    );
+
+    // 定位不存在的楼层时，必须恢复起跳前的原始滚动位置，绝不把玩家甩在 scrollTop = 0！
+    const savedBeforeMiss = chatEl.scrollTop;
+    const missNode = await locateVirtualizedFloorNode({
+      chatEl,
+      mesId: 999,
+      totalFloors: 120,
+      ctx: ttCtx,
+      root: mockRoot,
+      maxIterations: 4,
+      settleTimeoutMs: 70,
+    });
+    assert.equal(missNode, null);
+    assert.equal(chatEl.scrollTop, savedBeforeMiss, '未能命中楼层时应恢复原始滚动位置，不得留在聊天开头顶部');
+
+    tools.destroy();
+    perfEngine.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});

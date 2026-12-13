@@ -338,17 +338,98 @@ function queryFloorNodeInChat(chatEl, numId) {
   );
 }
 
+function resolveChatScrollContainer(chatEl) {
+  if (!chatEl) return null;
+  const selfMax = Math.round(Number(chatEl.scrollHeight || 0) - Number(chatEl.clientHeight || 0));
+  if (selfMax > 2) return chatEl;
+  if (chatEl.children && typeof chatEl.children.length === 'number') {
+    for (let i = 0; i < chatEl.children.length; i += 1) {
+      const child = chatEl.children[i];
+      if (!child || child.classList?.contains?.('mes')) continue;
+      const childMax = Math.round(Number(child.scrollHeight || 0) - Number(child.clientHeight || 0));
+      if (childMax > 2) return child;
+    }
+  }
+  return chatEl;
+}
+
+function writeChatScrollPosition(scrollEl, chatEl, ctx, top, behavior = 'auto') {
+  const safeTop = Math.max(0, Math.round(Number(top) || 0));
+  if (scrollEl === chatEl && typeof ctx?.scrollChatSurfaceTo === 'function') {
+    try {
+      ctx.scrollChatSurfaceTo({ top: safeTop, behavior });
+      return;
+    } catch {
+      // fallback to standard scrollTo below
+    }
+  }
+  if (typeof scrollEl?.scrollTo === 'function') {
+    scrollEl.scrollTo({ top: safeTop, behavior });
+  } else if (scrollEl) {
+    scrollEl.scrollTop = safeTop;
+  }
+}
+
+function readRenderedMesSnapshot(chatEl) {
+  const renderedNodes =
+    typeof chatEl?.querySelectorAll === 'function'
+      ? [...chatEl.querySelectorAll('.mes')]
+      : chatEl?.children
+        ? [...chatEl.children]
+        : [];
+  const ids = [];
+  let heightSum = 0;
+  let heightCount = 0;
+  for (const node of renderedNodes) {
+    if (!node?.classList?.contains?.('mes')) continue;
+    const id = Number(node.getAttribute?.('mesid'));
+    if (!Number.isInteger(id) || id < 0) continue;
+    ids.push(id);
+    const h =
+      Number(node.offsetHeight || 0) ||
+      Number(node.getBoundingClientRect?.().height || 0);
+    if (Number.isFinite(h) && h > 0) {
+      heightSum += h;
+      heightCount += 1;
+    }
+  }
+  if (ids.length === 0) {
+    return {
+      ids: [],
+      minId: -1,
+      maxId: -1,
+      avgFloorPx: 0,
+      signature: 'empty',
+    };
+  }
+  const minId = Math.min(...ids);
+  const maxId = Math.max(...ids);
+  return {
+    ids,
+    minId,
+    maxId,
+    avgFloorPx: heightCount > 0 ? Math.max(40, heightSum / heightCount) : 0,
+    signature: `${minId}:${maxId}:${ids.length}`,
+  };
+}
+
 /**
- * 兼容 TauriTavern (TT) 聊天 DOM 虚拟化（ChatSurface）等视口窗口化容器：
- * 目标楼层未挂载在当前 DOM 切片中时，按比例预估 + 动态区间二分滚动逐步将视口移近目标楼层，
- * 等待虚拟列表把 `.mes[mesid="N"]` 投影进 DOM 后返回该节点，彻底解决 TT 开启 DOM 虚拟化后楼层目录无法定位的问题。
+ * 兼容 TauriTavern (TT 2.5+) 聊天 DOM 虚拟化（ChatSurface / TanStack Virtual）与截断分页：
+ * 1. 优先走 TT 官方宿主契约 `ctx.scrollChatSurfaceTo({ top, behavior: 'auto' })` 写入滚动位置，绝不与 ChatScrollAdapter 抢权；
+ * 2. 每次跳转后通过 MutationObserver + 短轮询等待虚拟列表真正把新切片投影进 DOM，再读 minId/maxId，
+ *    彻底杜绝异步投影未完成时误读旧切片导致区间被压死到 scrollTop=0 跳回聊天开头顶部的问题；
+ * 3. 若滚到顶边（scrollTop<=2）仍见 minId > targetId 且存在 `#show_more_messages`，自动触发展开旧楼层再重新收敛；
+ * 4. 若最终仍未能命中目标楼层，自动恢复起跳前的原始滚动位置，绝不把玩家丢在顶部。
  */
 export async function locateVirtualizedFloorNode({
   chatEl,
   mesId,
   totalFloors = 0,
-  maxIterations = 16,
+  maxIterations = 18,
   waitFrame = null,
+  ctx = null,
+  showMoreFn = null,
+  settleTimeoutMs = 240,
   root = globalThis,
 } = {}) {
   const numId = Number(mesId);
@@ -358,37 +439,135 @@ export async function locateVirtualizedFloorNode({
   if (immediate) return immediate;
 
   const win = root?.window || root || globalThis;
-  const stepWait =
-    typeof waitFrame === 'function'
-      ? waitFrame
-      : () =>
-          new Promise(resolve => {
-            if (typeof win?.requestAnimationFrame === 'function') {
-              win.requestAnimationFrame(() => {
-                win.requestAnimationFrame(() => resolve());
-              });
-            } else {
-              setTimeout(resolve, 28);
-            }
-          });
+  const doc = root?.document || globalThis.document;
+  const scrollEl = resolveChatScrollContainer(chatEl);
+  const initialScrollTop = Math.max(0, Math.round(Number(scrollEl?.scrollTop || 0)));
 
   const readMaxScroll = () =>
-    Math.max(0, Math.round(Number(chatEl.scrollHeight || 0) - Number(chatEl.clientHeight || 0)));
+    Math.max(0, Math.round(Number(scrollEl?.scrollHeight || 0) - Number(scrollEl?.clientHeight || 0)));
 
   const dispatchScrollHint = () => {
     try {
-      if (typeof chatEl.dispatchEvent === 'function' && typeof win?.Event === 'function') {
-        chatEl.dispatchEvent(new win.Event('scroll'));
+      if (typeof scrollEl?.dispatchEvent === 'function' && typeof win?.Event === 'function') {
+        scrollEl.dispatchEvent(new win.Event('scroll'));
       }
     } catch {
       // ignore synthetic scroll errors
     }
   };
 
+  const waitOneTick = () =>
+    new Promise(resolve => {
+      if (typeof win?.requestAnimationFrame === 'function') {
+        win.requestAnimationFrame(() => resolve());
+      } else {
+        setTimeout(resolve, 16);
+      }
+    });
+
+  const waitForProjection = async (prevSig, prevMaxScroll) => {
+    if (typeof waitFrame === 'function') {
+      await waitFrame();
+      const hitNow = queryFloorNodeInChat(chatEl, numId);
+      const snapNow = readRenderedMesSnapshot(chatEl);
+      return {
+        hit: hitNow,
+        snap: snapNow,
+        changed: Boolean(hitNow || snapNow.signature !== prevSig || readMaxScroll() !== prevMaxScroll),
+      };
+    }
+
+    const deadline = Date.now() + Math.max(60, Number(settleTimeoutMs) || 240);
+    return await new Promise(resolve => {
+      let done = false;
+      let observer = null;
+      let pollTimer = 0;
+      let finishTimer = 0;
+
+      const finish = changed => {
+        if (done) return;
+        done = true;
+        observer?.disconnect?.();
+        if (pollTimer) clearInterval(pollTimer);
+        if (finishTimer) clearTimeout(finishTimer);
+        const hit = queryFloorNodeInChat(chatEl, numId);
+        const snap = readRenderedMesSnapshot(chatEl);
+        resolve({ hit, snap, changed: Boolean(changed || hit || snap.signature !== prevSig) });
+      };
+
+      const checkNow = () => {
+        const hit = queryFloorNodeInChat(chatEl, numId);
+        if (hit) {
+          finish(true);
+          return true;
+        }
+        const snap = readRenderedMesSnapshot(chatEl);
+        if (snap.signature !== prevSig || readMaxScroll() !== prevMaxScroll) {
+          // 投影切片已切换：再等一帧让虚拟列表完成尺寸测量与重排
+          waitOneTick().then(() => finish(true));
+          return true;
+        }
+        if (Date.now() >= deadline) {
+          finish(false);
+          return true;
+        }
+        return false;
+      };
+
+      if (typeof win?.MutationObserver === 'function') {
+        try {
+          observer = new win.MutationObserver(() => {
+            checkNow();
+          });
+          observer.observe(chatEl, { childList: true, subtree: true });
+        } catch {
+          observer = null;
+        }
+      }
+
+      pollTimer = setInterval(checkNow, 24);
+      finishTimer = setTimeout(() => finish(false), Math.max(80, Number(settleTimeoutMs) || 240) + 20);
+      waitOneTick().then(() => checkNow());
+    });
+  };
+
+  const tryExpandTruncatedHistory = async neededCount => {
+    const prevMax = readMaxScroll();
+    const prevSnap = readRenderedMesSnapshot(chatEl);
+    let triggered = false;
+    if (typeof showMoreFn === 'function') {
+      try {
+        await Promise.resolve(showMoreFn(Math.max(1, neededCount)));
+        triggered = true;
+      } catch {
+        // fallback to button click below
+      }
+    }
+    if (!triggered) {
+      const btn =
+        chatEl.querySelector?.('#show_more_messages') ||
+        doc?.getElementById?.('show_more_messages') ||
+        null;
+      if (btn && typeof btn.click === 'function') {
+        btn.click();
+        triggered = true;
+      }
+    }
+    if (!triggered) return false;
+    const waited = await waitForProjection(prevSnap.signature, prevMax);
+    return Boolean(waited.changed || readMaxScroll() > prevMax || readRenderedMesSnapshot(chatEl).minId < prevSnap.minId);
+  };
+
   let maxScroll = readMaxScroll();
   if (maxScroll <= 0) {
-    await stepWait();
-    return queryFloorNodeInChat(chatEl, numId);
+    const snap0 = readRenderedMesSnapshot(chatEl);
+    if (snap0.minId > numId) {
+      await tryExpandTruncatedHistory(snap0.minId - numId + 2);
+      maxScroll = readMaxScroll();
+    }
+    const afterHit = queryFloorNodeInChat(chatEl, numId);
+    if (afterHit) return afterHit;
+    if (maxScroll <= 0) return null;
   }
 
   const knownTotal = Math.max(Number(totalFloors) || 0, numId + 1);
@@ -405,20 +584,45 @@ export async function locateVirtualizedFloorNode({
         : Math.round((numId / Math.max(1, knownTotal - 1)) * maxScroll);
 
   let lastTriedScroll = -1;
-  const rounds = Math.max(1, Math.min(28, Number(maxIterations) || 16));
+  let staleRetries = 0;
+  let showMoreAttempts = 0;
+  const rounds = Math.max(1, Math.min(30, Number(maxIterations) || 18));
 
   for (let step = 0; step < rounds; step += 1) {
     const targetTop = Math.max(0, Math.min(maxScroll, Math.round(nextScroll)));
     if (targetTop === lastTriedScroll && step > 0) {
+      // 已停在同一处：若停在顶边且目标更靠前，尝试点一次「加载更多」展开被截断的早期楼层
+      const curSnap = readRenderedMesSnapshot(chatEl);
+      if (targetTop <= 2 && curSnap.minId > numId && showMoreAttempts < 6) {
+        showMoreAttempts += 1;
+        const expanded = await tryExpandTruncatedHistory(curSnap.minId - numId + 2);
+        if (expanded) {
+          const hitAfterExpand = queryFloorNodeInChat(chatEl, numId);
+          if (hitAfterExpand) return hitAfterExpand;
+          maxScroll = readMaxScroll();
+          lowScroll = 0;
+          highScroll = maxScroll;
+          lowId = 0;
+          highId = Math.max(1, knownTotal - 1);
+          lastTriedScroll = -1;
+          nextScroll =
+            numId === 0 ? 0 : Math.round((numId / Math.max(1, knownTotal - 1)) * maxScroll);
+          continue;
+        }
+      }
       break;
     }
-    lastTriedScroll = targetTop;
-    chatEl.scrollTop = targetTop;
-    dispatchScrollHint();
-    await stepWait();
 
-    const hit = queryFloorNodeInChat(chatEl, numId);
-    if (hit) return hit;
+    const beforeScroll = Math.max(0, Math.round(Number(scrollEl?.scrollTop || 0)));
+    const beforeSnap = readRenderedMesSnapshot(chatEl);
+    const beforeMax = maxScroll;
+
+    lastTriedScroll = targetTop;
+    writeChatScrollPosition(scrollEl, chatEl, ctx, targetTop, 'auto');
+    dispatchScrollHint();
+
+    const projected = await waitForProjection(beforeSnap.signature, beforeMax);
+    if (projected.hit) return projected.hit;
 
     const prevMaxScroll = maxScroll;
     maxScroll = readMaxScroll();
@@ -431,42 +635,76 @@ export async function locateVirtualizedFloorNode({
       lowScroll = Math.min(lowScroll, highScroll);
     }
 
-    const renderedNodes =
-      typeof chatEl.querySelectorAll === 'function'
-        ? [...chatEl.querySelectorAll('.mes')]
-        : chatEl.children
-          ? [...chatEl.children]
-          : [];
-    const renderedIds = [];
-    let heightSum = 0;
-    let heightCount = 0;
-    for (const node of renderedNodes) {
-      const id = Number(node?.getAttribute?.('mesid'));
-      if (!Number.isInteger(id) || id < 0) continue;
-      renderedIds.push(id);
-      const h =
-        Number(node.offsetHeight || 0) ||
-        Number(node.getBoundingClientRect?.().height || 0);
-      if (Number.isFinite(h) && h > 0) {
-        heightSum += h;
-        heightCount += 1;
+    const snap = projected.snap;
+    const curScroll = Math.max(0, Math.min(maxScroll, Math.round(Number(scrollEl?.scrollTop ?? targetTop))));
+
+    // 关键防误判护栏：大幅跳转后若 DOM 切片完全未变化（虚拟列表仍在异步渲染中），绝不据此错误夹死区间，先追加一拍等待再重读！
+    if (
+      !projected.changed &&
+      snap.signature === beforeSnap.signature &&
+      Math.abs(targetTop - beforeScroll) > 120 &&
+      staleRetries < 2
+    ) {
+      staleRetries += 1;
+      dispatchScrollHint();
+      const retryProj = await waitForProjection(beforeSnap.signature, maxScroll);
+      if (retryProj.hit) return retryProj.hit;
+      if (retryProj.snap.signature === beforeSnap.signature) {
+        // 依然停在原切片：若目标在顶边之外，优先检测是否被 chat_truncation 截断
+        if (targetTop <= 2 && retryProj.snap.minId > numId && showMoreAttempts < 6) {
+          showMoreAttempts += 1;
+          const expanded = await tryExpandTruncatedHistory(retryProj.snap.minId - numId + 2);
+          if (expanded) {
+            const hitNow = queryFloorNodeInChat(chatEl, numId);
+            if (hitNow) return hitNow;
+            maxScroll = readMaxScroll();
+            lowScroll = 0;
+            highScroll = maxScroll;
+            lowId = 0;
+            lastTriedScroll = -1;
+            continue;
+          }
+        }
+        // 不夹死区间，跳到中位再探测或退出恢复原位
+        const fallbackMid = Math.round((lowScroll + highScroll) / 2);
+        if (fallbackMid !== targetTop) {
+          nextScroll = fallbackMid;
+          continue;
+        }
+        break;
       }
     }
+    staleRetries = 0;
 
-    if (renderedIds.length === 0) {
+    if (snap.ids.length === 0) {
       nextScroll = Math.round((lowScroll + highScroll) / 2);
       continue;
     }
 
-    const minId = Math.min(...renderedIds);
-    const maxId = Math.max(...renderedIds);
-    const curScroll = Math.max(0, Math.min(maxScroll, Math.round(Number(chatEl.scrollTop ?? targetTop))));
+    const { minId, maxId } = snap;
     const avgFloorPx =
-      heightCount > 0
-        ? Math.max(40, heightSum / heightCount)
+      snap.avgFloorPx > 0
+        ? snap.avgFloorPx
         : Math.max(60, maxScroll / Math.max(1, knownTotal));
 
     if (numId < minId) {
+      if (curScroll <= 2 && showMoreAttempts < 6) {
+        showMoreAttempts += 1;
+        const expanded = await tryExpandTruncatedHistory(minId - numId + 2);
+        if (expanded) {
+          const hitNow = queryFloorNodeInChat(chatEl, numId);
+          if (hitNow) return hitNow;
+          maxScroll = readMaxScroll();
+          lowScroll = 0;
+          highScroll = maxScroll;
+          lowId = 0;
+          highId = Math.max(1, knownTotal - 1);
+          lastTriedScroll = -1;
+          nextScroll =
+            numId === 0 ? 0 : Math.round((numId / Math.max(1, knownTotal - 1)) * maxScroll);
+          continue;
+        }
+      }
       highScroll = Math.min(highScroll, Math.max(0, curScroll - 1));
       highId = Math.min(highId, minId);
       if (numId === 0) {
@@ -506,7 +744,12 @@ export async function locateVirtualizedFloorNode({
     }
   }
 
-  return queryFloorNodeInChat(chatEl, numId);
+  const finalHit = queryFloorNodeInChat(chatEl, numId);
+  if (finalHit) return finalHit;
+
+  // 未能命中时主动退回起跳前的原位置，绝不把玩家意外丢在聊天开头顶部
+  writeChatScrollPosition(scrollEl, chatEl, ctx, initialScrollTop, 'auto');
+  return null;
 }
 
 export function createReadingTools({
@@ -650,30 +893,35 @@ export function createReadingTools({
     if (!chatEl || !targetEl) return;
     clearJumpSettleTimer();
 
-    const curScrollTop = Number(chatEl.scrollTop || 0);
-    const top = computeFloorScrollTop(chatEl, targetEl);
+    const ctx = getContext?.();
+    const scrollEl = resolveChatScrollContainer(chatEl);
+    const curScrollTop = Number(scrollEl.scrollTop || 0);
+    const top = computeFloorScrollTop(scrollEl, targetEl);
     const longJump = Math.abs(top - curScrollTop) > 1200;
-    if (typeof chatEl.scrollTo === 'function') {
-      chatEl.scrollTo({ top, behavior: longJump ? 'auto' : 'smooth' });
+    const behavior = longJump ? 'auto' : 'smooth';
+    if (scrollEl === chatEl && typeof ctx?.scrollChatSurfaceTo === 'function') {
+      writeChatScrollPosition(scrollEl, chatEl, ctx, top, behavior);
+    } else if (typeof scrollEl.scrollTo === 'function') {
+      scrollEl.scrollTo({ top, behavior });
     } else {
-      chatEl.scrollTop = top;
-      targetEl.scrollIntoView?.({ behavior: longJump ? 'auto' : 'smooth', block: 'start' });
+      scrollEl.scrollTop = top;
+      targetEl.scrollIntoView?.({ behavior, block: 'start' });
     }
 
     // 多段温和重排校准：展开远古楼层或图片/content-visibility/虚拟列表解冻后，在滚动落定后精确对齐楼层顶部；
     // 用户一旦触屏/滚轮立刻释放，绝不抢手
     if (
       typeof targetEl.getBoundingClientRect === 'function' &&
-      typeof chatEl.getBoundingClientRect === 'function'
+      typeof scrollEl.getBoundingClientRect === 'function'
     ) {
       const cancelOnUser = () => clearJumpSettleTimer();
       const abortEvents = ['wheel', 'touchstart', 'pointerdown'];
       for (const evt of abortEvents) {
-        chatEl.addEventListener?.(evt, cancelOnUser, { passive: true, once: true });
+        scrollEl.addEventListener?.(evt, cancelOnUser, { passive: true, once: true });
       }
       settleJumpAbortCleanup = () => {
         for (const evt of abortEvents) {
-          chatEl.removeEventListener?.(evt, cancelOnUser);
+          scrollEl.removeEventListener?.(evt, cancelOnUser);
         }
       };
 
@@ -697,14 +945,10 @@ export function createReadingTools({
             clearJumpSettleTimer();
             return;
           }
-          const correctedTop = computeFloorScrollTop(chatEl, liveTarget);
-          const currentScrollTop = Number(chatEl.scrollTop || 0);
+          const correctedTop = computeFloorScrollTop(scrollEl, liveTarget);
+          const currentScrollTop = Number(scrollEl.scrollTop || 0);
           if (Math.abs(correctedTop - currentScrollTop) > 16) {
-            if (typeof chatEl.scrollTo === 'function') {
-              chatEl.scrollTo({ top: correctedTop, behavior: 'auto' });
-            } else {
-              chatEl.scrollTop = correctedTop;
-            }
+            writeChatScrollPosition(scrollEl, chatEl, getContext?.(), correctedTop, 'auto');
           }
           if (settleJumpTimers.length === 0) {
             settleJumpAbortCleanup?.();
@@ -748,6 +992,7 @@ export function createReadingTools({
           chatEl,
           mesId: numId,
           totalFloors,
+          ctx,
           root,
         });
       }
