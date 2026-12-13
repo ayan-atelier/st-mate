@@ -199,7 +199,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   }),
   turboConfig: Object.freeze({
     floorWindowEnabled: true, // 默认开启：智能分端维护轻量 DOM 窗口（自动驻留 0 楼美化样式，不改存档），回顶按步长分段展开
-    keepFloors: 0, // 0 = 智能自适应（手机端保留 24 楼防卡闪退，电脑端宽裕保留 60 楼零限制感）；8 ~ 200 = 手动指定固定楼层数
+    keepFloors: 0, // 0 = 智能自适应（手机端保留 24 楼防卡闪退，电脑端宽裕保留 60 楼零限制感）；3 ~ 200 = 手动指定固定楼层数
     loadStepFloors: 20, // 到顶回看时每次向前展开几楼（5 ~ 100，默认 20 楼）
   }),
   contextFloorLimit: Object.freeze({
@@ -1398,7 +1398,7 @@ export function normalizeSettings(raw = {}) {
         rawTurboConfig.keepFloors === undefined ||
         rawTurboConfig.keepFloors === null
           ? 0
-          : clampInt(rawTurboConfig.keepFloors, 8, 200, 0),
+          : clampInt(rawTurboConfig.keepFloors, 3, 200, 0),
       loadStepFloors: clampInt(
         rawTurboConfig.loadStepFloors,
         5,

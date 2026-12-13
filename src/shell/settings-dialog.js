@@ -12,7 +12,7 @@ import { getActiveHostThemeName } from '../core/companion-kit.js?v=1.0.8';
 import {
   applyCompanionConfigBackup,
   buildCompanionConfigBackup,
-} from '../core/config-backup.js?v=1.0.8';
+} from '../core/config-backup.js?v=1.0.19';
 import {
   BUILTIN_MINI_GAMES,
   CUSTOM_GAME_AI_PROMPT,
@@ -30,7 +30,7 @@ import {
   NATIVE_TOPBAR_DRAWER_ITEMS,
   RP_TOPBAR_ICON_ITEMS,
   parseHexColorInput,
-} from '../core/schema.js?v=1.0.8';
+} from '../core/schema.js?v=1.0.19';
 import {
   batchCheckExtensionUpdates,
   batchDeleteExtensions,
@@ -1093,7 +1093,7 @@ export function createSettingsDialog({
     const tc = current.turboConfig || {};
     const windowOn = tc.floorWindowEnabled !== false;
     const rawKeep = Number(tc.keepFloors);
-    const isAutoKeep = !Number.isFinite(rawKeep) || rawKeep < 8;
+    const isAutoKeep = !Number.isFinite(rawKeep) || rawKeep < 3;
     const keepFloors = isAutoKeep ? 0 : Math.min(200, Math.round(rawKeep));
     const loadStepFloors = Math.max(5, Math.min(100, Number(tc.loadStepFloors) || 20));
 
@@ -1286,9 +1286,9 @@ export function createSettingsDialog({
         foldBox.append(
           buildFloorPresetRow({
             label: '平时屏幕保留最近',
-            presets: [20, 30, 50],
+            presets: [5, 20, 50],
             currentVal: keepFloors,
-            minVal: 8,
+            minVal: 3,
             maxVal: 200,
             allowAuto: true,
             inputClass: 'stm-turbo-keep-input',

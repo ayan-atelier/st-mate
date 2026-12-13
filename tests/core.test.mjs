@@ -30759,3 +30759,21 @@ test('v1.0.18 隐形开关 input 防全局 checkbox 毛玻璃撑大与 GPU 瓦�
     '必须以高于 input[type="checkbox"]:checked 的权重锁死隐藏开关为 0x0 且剥离外部 backdrop-filter/transform',
   );
 });
+
+test('v1.0.19 流畅渲染引擎动态收起旧楼层最低保留楼层放宽至 3 楼 (支持 3~5 楼轻量渲染)', async () => {
+  const { normalizeSettings } = await import('../src/core/schema.js?v=1.0.19');
+  const {
+    MIN_KEEP_FLOORS,
+    AUTO_KEEP_FLOORS_MOBILE,
+    resolveEffectiveKeepFloors,
+  } = await import('../src/shell/perf-engine.js?v=1.0.19');
+
+  assert.equal(MIN_KEEP_FLOORS, 3);
+  assert.equal(normalizeSettings({ turboConfig: { keepFloors: 0 } }).turboConfig.keepFloors, 0);
+  assert.equal(normalizeSettings({ turboConfig: { keepFloors: 1 } }).turboConfig.keepFloors, 3, '低于 3 楼自动钳位至 3 楼');
+  assert.equal(normalizeSettings({ turboConfig: { keepFloors: 3 } }).turboConfig.keepFloors, 3);
+  assert.equal(normalizeSettings({ turboConfig: { keepFloors: 5 } }).turboConfig.keepFloors, 5);
+  assert.equal(resolveEffectiveKeepFloors(3, true), 3);
+  assert.equal(resolveEffectiveKeepFloors(5, false), 5);
+  assert.equal(resolveEffectiveKeepFloors(2, true), AUTO_KEEP_FLOORS_MOBILE, '低于 3 的异常值安全回落智能自动模式');
+});

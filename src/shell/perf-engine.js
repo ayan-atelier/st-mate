@@ -14,13 +14,14 @@ const HIBERNATE_MIN_TOTAL = 12;
 const FLOOR0_STYLE_ANCHOR_ID = 'stm-floor0-style-anchor';
 const IFRAME_HIBERNATE_STYLE_ID = 'stm-iframe-hibernate-style';
 
+export const MIN_KEEP_FLOORS = 3;
 export const AUTO_KEEP_FLOORS_MOBILE = 24;
 export const AUTO_KEEP_FLOORS_DESKTOP = 60;
 export const MOBILE_STREAMING_FPS_CAP = 15;
 
 export function resolveEffectiveKeepFloors(rawKeepFloors, isMobile = false) {
   const num = Math.round(Number(rawKeepFloors));
-  if (Number.isFinite(num) && num >= 8) {
+  if (Number.isFinite(num) && num >= MIN_KEEP_FLOORS) {
     return Math.min(200, num);
   }
   return isMobile ? AUTO_KEEP_FLOORS_MOBILE : AUTO_KEEP_FLOORS_DESKTOP;
@@ -285,7 +286,7 @@ export function createPerfEngine({
       keepFloors,
       loadStepFloors,
       isMobile,
-      isAutoKeep: !(Number(tc.keepFloors) >= 8),
+      isAutoKeep: !(Number(tc.keepFloors) >= MIN_KEEP_FLOORS),
     };
   }
 

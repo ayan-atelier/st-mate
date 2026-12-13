@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.0.18",
+  "latest": "1.0.19",
   "releases": [
     {
-      "version": "1.0.18",
+      "version": "1.0.19",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "流畅渲染引擎「动态收起更早旧楼层 → 平时屏幕保留最近」最低可填楼层由 8 楼放宽至 3 楼（支持 3 ~ 200 楼自由填写，0 仍为智能自动），同时快捷预设按钮调整为「自动 / 5楼 / 20楼 / 50楼」，方便重度前端状态栏角色卡或手机端按 3~5 楼轻量渲染，同时继续守护第 0 楼美化样式不丢失。"
+    },
+    {
+      "version": "1.0.18",
+      "branch": "release-1.0.18",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "防外部主题全局 checkbox 毛玻璃撑大兜底：将伴侣内部原本即不可见的 0x0 隐藏开关 input（世界书词条开关、设置开关、预设参数开关）强锁零尺寸并剥离外部注入的 backdrop-filter 与 transform，避免《影幕》等给全局 input[type=\"checkbox\"] 叠加毛玻璃滤镜的主题在安卓 Chrome 世界书长列表中触发 GPU 渲染超限闪白或漏绘单个开关，同时零触碰任何可见控件与其他主题观感。"
