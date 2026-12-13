@@ -10,6 +10,7 @@
 import { computeDockContentBounds, hasActiveChatSelection } from '../core/env.js?v=1.0.8';
 import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=1.0.8';
 import { createIconNode, svgMarkup } from '../core/icons.js?v=1.0.8';
+import { copyTextSafely } from '../core/suite-guard.js?v=1.0.8';
 import {
   closeAllNativeDrawers,
   isExternalFloatingOverlayTarget,
@@ -42,7 +43,7 @@ import {
   setBoundThemeForEntity,
 } from './theme-binding.js?v=1.0.8';
 import { importWorldBookFileToHost } from './smart-importer.js?v=1.0.8';
-import { deleteLibraryCharacterCard } from './char-library-backend.js?v=1.0.8';
+import { deleteLibraryCharacterCard } from './char-library-backend.js?v=1.0.10';
 import { stitchWorldbookEntriesIntoCurrent } from './preset-stitch.js?v=1.0.8';
 import {
   ENTRY_LIBRARY_CHANGED_EVENT,
@@ -144,7 +145,7 @@ import {
   updateWorldInfoBookEntry,
   uploadCharacterGalleryFiles,
   writeCharacterCoverGallery,
-} from './char-world-backend.js?v=1.0.8';
+} from './char-world-backend.js?v=1.0.10';
 
 function appendGroupedBindOptions(doc, select, names, groupsState, { formatLabel, isSelected }) {
   const list = Array.isArray(names) ? names : [];
@@ -5663,9 +5664,9 @@ export function createCharWorldDock({
         const row1 = el('div', 'stm-wi-form-grid');
         const titleField = el('div', 'stm-wi-field');
         titleField.append(el('label', 'stm-cw-sublabel', '条目标题 / 备注'));
-        const commentInput = el('input', 'stm-cw-input');
+        const commentInput = el('input', 'stm-cw-input stm-wi-comment-input');
         commentInput.type = 'text';
-        commentInput.placeholder = '例如：青云宗门规 / 核心地理设定…';
+        commentInput.placeholder = '输入条目标题 / 备注（可留空）';
         commentInput.value = item.comment;
         commentInput.addEventListener('input', () => {
           updateWorldInfoBookEntry(loadedBookData, item.uid, { comment: commentInput.value });
@@ -5868,6 +5869,15 @@ export function createCharWorldDock({
           'stm-cw-muted-note',
           `正文 ${item.contentCharCount} 字`,
         );
+        const copyContentBtn = el('button', 'stm-cw-mini-btn stm-wi-copy-content-btn');
+        copyContentBtn.type = 'button';
+        copyContentBtn.title = '一键复制当前条目正文到剪贴板';
+        copyContentBtn.setAttribute('aria-label', '复制条目正文');
+        const copyContentLabel = el('span', '', '复制正文');
+        copyContentBtn.append(
+          createIconNode(doc, 'copy', 'stm-inline-svg'),
+          copyContentLabel,
+        );
         const expandContentBtn = el('button', 'stm-cw-mini-btn stm-fs-expand-btn');
         expandContentBtn.type = 'button';
         expandContentBtn.title = '全屏查看与编辑正文';
@@ -5876,13 +5886,36 @@ export function createCharWorldDock({
           createIconNode(doc, 'maximize', 'stm-inline-svg'),
           el('span', '', '全屏'),
         );
-        contentTools.append(contentCountSpan, expandContentBtn);
+        contentTools.append(contentCountSpan, copyContentBtn, expandContentBtn);
         contentHead.append(contentTools);
 
         const contentArea = el('textarea', 'stm-cw-textarea');
         contentArea.rows = 6;
         contentArea.placeholder = '在此输入要发送给 AI 的世界观、人物关系、地点法则或状态说明…';
         contentArea.value = item.content;
+        copyContentBtn.addEventListener('click', async evt => {
+          evt.preventDefault();
+          evt.stopPropagation();
+          const rawText = String(contentArea.value || '');
+          if (!rawText.trim()) {
+            toastMessage('当前条目正文为空', 'info');
+            return;
+          }
+          const ok = await copyTextSafely(rawText, globalThis);
+          if (ok) {
+            copyContentLabel.textContent = '已复制';
+            copyContentBtn.classList.add('is-copied');
+            toastMessage(`已复制条目正文（${countUnicodeChars(rawText)} 字）`, 'success');
+            setTimeout(() => {
+              if (copyContentBtn.isConnected) {
+                copyContentLabel.textContent = '复制正文';
+                copyContentBtn.classList.remove('is-copied');
+              }
+            }, 1400);
+          } else {
+            toastMessage('复制失败，请手动全选正文复制', 'warning');
+          }
+        });
         const applyContentValue = nextVal => {
           updateWorldInfoBookEntry(loadedBookData, item.uid, { content: nextVal });
           contentCountSpan.textContent = `正文 ${countUnicodeChars(nextVal)} 字`;
@@ -5959,21 +5992,21 @@ export function createCharWorldDock({
 
         const dupBtn = el('button', 'stm-cw-mini-btn stm-wi-entry-dup-btn');
         dupBtn.type = 'button';
-        dupBtn.title = '完整复制当前条目为新条目（保留关键词、触发方式、位置与正文）';
+        dupBtn.title = '克隆当前条目为新条目（保留关键词、触发方式、位置与正文）';
         dupBtn.append(
           createIconNode(doc, 'copy', 'stm-inline-svg'),
-          el('span', '', '复制条目'),
+          el('span', '', '克隆条目'),
         );
         dupBtn.addEventListener('click', () => {
           const dupRes = duplicateWorldInfoBookEntry(loadedBookData, item.uid);
           if (!dupRes?.ok) {
-            toastMessage('复制条目失败，请刷新后重试', 'error');
+            toastMessage('克隆条目失败，请刷新后重试', 'error');
             return;
           }
           confirmDeleteEntryUid = null;
           expandedEntryUid = dupRes.uid;
           worldAutoSaver.schedule(bookName, loadedBookData);
-          toastMessage(`已复制为「${dupRes.entry.comment}」`, 'success');
+          toastMessage(`已克隆为「${dupRes.entry.comment}」`, 'success');
           renderWorldEntriesInto(listContainer, filterBarContainer, bookName, {
             anchorUid: dupRes.uid,
           });
@@ -8317,7 +8350,7 @@ export function createCharWorldDock({
       }
       if (!loadedBookData) return;
       const created = createWorldInfoBookEntry(loadedBookData, {
-        comment: '新世界书条目',
+        comment: '',
         constant: true,
         position: 0,
         content: '',
@@ -8332,6 +8365,15 @@ export function createCharWorldDock({
       renderWorldEntriesInto(entriesList, filterBar, selectedWorldBook, {
         preserveScroll: false,
       });
+      const focusCreatedTitle = () => {
+        const input = entriesList.querySelector?.('.stm-wi-comment-input');
+        input?.focus?.();
+      };
+      if (typeof globalThis.requestAnimationFrame === 'function') {
+        globalThis.requestAnimationFrame(focusCreatedTitle);
+      } else {
+        focusCreatedTitle();
+      }
     });
 
     entriesWorkspace.append(wsToolbar, filterBar, entriesList);

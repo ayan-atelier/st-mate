@@ -8,7 +8,7 @@
  */
 
 import { createIconNode } from '../core/icons.js?v=1.0.8';
-import { primeHostCoreModule } from '../modules/char-world-backend.js?v=1.0.8';
+import { primeHostCoreModule } from '../modules/char-world-backend.js?v=1.0.10';
 import { toastMessage } from './host-actions.js?v=1.0.8';
 
 const BODY_ACTIVE_CLASS = 'stm-floor-actions-bottom';

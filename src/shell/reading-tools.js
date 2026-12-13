@@ -250,7 +250,8 @@ export function buildFloorCatalogEntries(
     const msg = list[idx];
     if (!msg || typeof msg !== 'object') continue;
     const rawMes = typeof msg.mes === 'string' ? msg.mes : '';
-    if (msg.is_system && !rawMes.trim()) continue;
+    const isHidden = Boolean(msg.is_system);
+    if (isHidden && !rawMes.trim()) continue;
     const isUser = Boolean(msg.is_user);
     const name = String(msg.name || (isUser ? '我' : '角色')).trim();
     const domVisible =
@@ -268,11 +269,13 @@ export function buildFloorCatalogEntries(
     const bookmarked = Object.prototype.hasOwnProperty.call(cleanBookmarks, bmKey);
     const bookmarkNote = bookmarked ? String(cleanBookmarks[bmKey] || '').trim() : '';
     const displayTitle = bookmarkNote || autoTitle;
-    const searchHaystack = `${idx} #${idx} ${name} ${displayTitle} ${autoTitle} ${plainText.slice(0, 600)}`.toLowerCase();
+    const hiddenTokens = isHidden ? ' 已隐藏 隐藏 hidden' : '';
+    const searchHaystack = `${idx} #${idx} ${name} ${displayTitle} ${autoTitle}${hiddenTokens} ${plainText.slice(0, 600)}`.toLowerCase();
 
     allItems.push({
       mesId: idx,
       isUser,
+      isHidden,
       name,
       autoTitle,
       hasHeading,
@@ -285,6 +288,7 @@ export function buildFloorCatalogEntries(
 
   const aiCount = allItems.filter(it => !it.isUser).length;
   const bookmarkCount = allItems.filter(it => it.bookmarked).length;
+  const hiddenCount = allItems.filter(it => it.isHidden).length;
   const effectiveFilter = filter === 'ai' && aiCount === 0 && allItems.length > 0 ? 'all' : filter;
 
   let filtered = allItems;
@@ -312,8 +316,197 @@ export function buildFloorCatalogEntries(
     totalCount: allItems.length,
     aiCount,
     bookmarkCount,
+    hiddenCount,
     effectiveFilter,
   };
+}
+
+function queryFloorNodeInChat(chatEl, numId) {
+  if (!chatEl || !Number.isInteger(numId) || numId < 0) return null;
+  const direct = chatEl.querySelector?.(`.mes[mesid="${numId}"]`);
+  if (direct) return direct;
+  const mesList =
+    typeof chatEl.querySelectorAll === 'function'
+      ? [...chatEl.querySelectorAll('.mes')]
+      : chatEl.children
+        ? [...chatEl.children]
+        : [];
+  return (
+    mesList.find(
+      n => n?.classList?.contains?.('mes') && Number(n?.getAttribute?.('mesid')) === numId,
+    ) || null
+  );
+}
+
+/**
+ * 兼容 TauriTavern (TT) 聊天 DOM 虚拟化（ChatSurface）等视口窗口化容器：
+ * 目标楼层未挂载在当前 DOM 切片中时，按比例预估 + 动态区间二分滚动逐步将视口移近目标楼层，
+ * 等待虚拟列表把 `.mes[mesid="N"]` 投影进 DOM 后返回该节点，彻底解决 TT 开启 DOM 虚拟化后楼层目录无法定位的问题。
+ */
+export async function locateVirtualizedFloorNode({
+  chatEl,
+  mesId,
+  totalFloors = 0,
+  maxIterations = 16,
+  waitFrame = null,
+  root = globalThis,
+} = {}) {
+  const numId = Number(mesId);
+  if (!chatEl || !Number.isInteger(numId) || numId < 0) return null;
+
+  const immediate = queryFloorNodeInChat(chatEl, numId);
+  if (immediate) return immediate;
+
+  const win = root?.window || root || globalThis;
+  const stepWait =
+    typeof waitFrame === 'function'
+      ? waitFrame
+      : () =>
+          new Promise(resolve => {
+            if (typeof win?.requestAnimationFrame === 'function') {
+              win.requestAnimationFrame(() => {
+                win.requestAnimationFrame(() => resolve());
+              });
+            } else {
+              setTimeout(resolve, 28);
+            }
+          });
+
+  const readMaxScroll = () =>
+    Math.max(0, Math.round(Number(chatEl.scrollHeight || 0) - Number(chatEl.clientHeight || 0)));
+
+  const dispatchScrollHint = () => {
+    try {
+      if (typeof chatEl.dispatchEvent === 'function' && typeof win?.Event === 'function') {
+        chatEl.dispatchEvent(new win.Event('scroll'));
+      }
+    } catch {
+      // ignore synthetic scroll errors
+    }
+  };
+
+  let maxScroll = readMaxScroll();
+  if (maxScroll <= 0) {
+    await stepWait();
+    return queryFloorNodeInChat(chatEl, numId);
+  }
+
+  const knownTotal = Math.max(Number(totalFloors) || 0, numId + 1);
+  let lowScroll = 0;
+  let highScroll = maxScroll;
+  let lowId = 0;
+  let highId = Math.max(1, knownTotal - 1);
+
+  let nextScroll =
+    numId === 0
+      ? 0
+      : knownTotal > 1 && numId >= knownTotal - 1
+        ? maxScroll
+        : Math.round((numId / Math.max(1, knownTotal - 1)) * maxScroll);
+
+  let lastTriedScroll = -1;
+  const rounds = Math.max(1, Math.min(28, Number(maxIterations) || 16));
+
+  for (let step = 0; step < rounds; step += 1) {
+    const targetTop = Math.max(0, Math.min(maxScroll, Math.round(nextScroll)));
+    if (targetTop === lastTriedScroll && step > 0) {
+      break;
+    }
+    lastTriedScroll = targetTop;
+    chatEl.scrollTop = targetTop;
+    dispatchScrollHint();
+    await stepWait();
+
+    const hit = queryFloorNodeInChat(chatEl, numId);
+    if (hit) return hit;
+
+    const prevMaxScroll = maxScroll;
+    maxScroll = readMaxScroll();
+    if (maxScroll !== prevMaxScroll && prevMaxScroll > 0) {
+      const ratio = maxScroll / prevMaxScroll;
+      lowScroll = Math.max(0, Math.min(maxScroll, Math.round(lowScroll * ratio)));
+      highScroll = Math.max(lowScroll, Math.min(maxScroll, Math.round(highScroll * ratio)));
+    } else {
+      highScroll = Math.min(highScroll, maxScroll);
+      lowScroll = Math.min(lowScroll, highScroll);
+    }
+
+    const renderedNodes =
+      typeof chatEl.querySelectorAll === 'function'
+        ? [...chatEl.querySelectorAll('.mes')]
+        : chatEl.children
+          ? [...chatEl.children]
+          : [];
+    const renderedIds = [];
+    let heightSum = 0;
+    let heightCount = 0;
+    for (const node of renderedNodes) {
+      const id = Number(node?.getAttribute?.('mesid'));
+      if (!Number.isInteger(id) || id < 0) continue;
+      renderedIds.push(id);
+      const h =
+        Number(node.offsetHeight || 0) ||
+        Number(node.getBoundingClientRect?.().height || 0);
+      if (Number.isFinite(h) && h > 0) {
+        heightSum += h;
+        heightCount += 1;
+      }
+    }
+
+    if (renderedIds.length === 0) {
+      nextScroll = Math.round((lowScroll + highScroll) / 2);
+      continue;
+    }
+
+    const minId = Math.min(...renderedIds);
+    const maxId = Math.max(...renderedIds);
+    const curScroll = Math.max(0, Math.min(maxScroll, Math.round(Number(chatEl.scrollTop ?? targetTop))));
+    const avgFloorPx =
+      heightCount > 0
+        ? Math.max(40, heightSum / heightCount)
+        : Math.max(60, maxScroll / Math.max(1, knownTotal));
+
+    if (numId < minId) {
+      highScroll = Math.min(highScroll, Math.max(0, curScroll - 1));
+      highId = Math.min(highId, minId);
+      if (numId === 0) {
+        nextScroll = 0;
+      } else {
+        const spanIds = Math.max(1, minId - lowId);
+        const ratioGuess = lowScroll + ((numId - lowId) / spanIds) * Math.max(0, curScroll - lowScroll);
+        const heightGuess = curScroll - (minId - numId) * avgFloorPx;
+        const blended = Math.round((ratioGuess + heightGuess) / 2);
+        nextScroll = Math.max(lowScroll, Math.min(highScroll, blended));
+        if (nextScroll >= curScroll) {
+          nextScroll = Math.floor((lowScroll + highScroll) / 2);
+        }
+      }
+    } else if (numId > maxId) {
+      lowScroll = Math.max(lowScroll, Math.min(maxScroll, curScroll + 1));
+      lowId = Math.max(lowId, maxId);
+      if (knownTotal > 1 && numId >= knownTotal - 1) {
+        nextScroll = maxScroll;
+      } else {
+        const spanIds = Math.max(1, highId - maxId);
+        const ratioGuess = curScroll + ((numId - maxId) / spanIds) * Math.max(0, highScroll - curScroll);
+        const heightGuess = curScroll + (numId - maxId) * avgFloorPx;
+        const blended = Math.round((ratioGuess + heightGuess) / 2);
+        nextScroll = Math.max(lowScroll, Math.min(highScroll, blended));
+        if (nextScroll <= curScroll) {
+          nextScroll = Math.ceil((lowScroll + highScroll) / 2);
+        }
+      }
+    } else {
+      // 目标楼层号已落在当前渲染区间 [minId, maxId] 内却无对应节点（例如空系统楼层），立即停止避免空转
+      break;
+    }
+
+    if (lowScroll > highScroll) {
+      break;
+    }
+  }
+
+  return queryFloorNodeInChat(chatEl, numId);
 }
 
 export function createReadingTools({
@@ -452,7 +645,7 @@ export function createReadingTools({
     settleJumpAbortCleanup = null;
   }
 
-  function scrollChatToFloorNode(doc, targetEl) {
+  function scrollChatToFloorNode(doc, targetEl, mesId = null) {
     const chatEl = doc?.getElementById?.('chat');
     if (!chatEl || !targetEl) return;
     clearJumpSettleTimer();
@@ -467,7 +660,7 @@ export function createReadingTools({
       targetEl.scrollIntoView?.({ behavior: longJump ? 'auto' : 'smooth', block: 'start' });
     }
 
-    // 多段温和重排校准：展开远古楼层或图片/content-visibility 解冻后，在平滑滚动落定后精确对齐楼层顶部；
+    // 多段温和重排校准：展开远古楼层或图片/content-visibility/虚拟列表解冻后，在滚动落定后精确对齐楼层顶部；
     // 用户一旦触屏/滚轮立刻释放，绝不抢手
     if (
       typeof targetEl.getBoundingClientRect === 'function' &&
@@ -484,15 +677,27 @@ export function createReadingTools({
         }
       };
 
+      const parsedMesId = Number.isInteger(Number(mesId))
+        ? Number(mesId)
+        : Number(targetEl.getAttribute?.('mesid'));
       const checkDelays = longJump ? [90, 260, 520] : [280, 580];
       for (const delay of checkDelays) {
         const id = setTimeout(() => {
           settleJumpTimers = settleJumpTimers.filter(t => t !== id);
-          if (!targetEl.isConnected || !chatEl.isConnected) {
+          if (!chatEl.isConnected) {
             clearJumpSettleTimer();
             return;
           }
-          const correctedTop = computeFloorScrollTop(chatEl, targetEl);
+          const liveTarget = targetEl.isConnected
+            ? targetEl
+            : Number.isInteger(parsedMesId) && parsedMesId >= 0
+              ? queryFloorNodeInChat(chatEl, parsedMesId)
+              : null;
+          if (!liveTarget || !liveTarget.isConnected) {
+            clearJumpSettleTimer();
+            return;
+          }
+          const correctedTop = computeFloorScrollTop(chatEl, liveTarget);
           const currentScrollTop = Number(chatEl.scrollTop || 0);
           if (Math.abs(correctedTop - currentScrollTop) > 16) {
             if (typeof chatEl.scrollTo === 'function') {
@@ -525,32 +730,34 @@ export function createReadingTools({
   async function jumpToFloor(mesId) {
     const doc = root?.document;
     if (!doc) return false;
+    const chatEl = doc.getElementById?.('chat');
+    const numId = Number(mesId);
     let targetEl = null;
     if (typeof perfEngine?.revealFloor === 'function') {
       targetEl = await perfEngine.revealFloor(mesId);
     }
-    if (!targetEl) {
-      const chatEl = doc.getElementById?.('chat');
-      const numId = Number(mesId);
-      const mesList =
-        typeof chatEl?.querySelectorAll === 'function'
-          ? [...chatEl.querySelectorAll('.mes')]
-          : chatEl?.children
-            ? [...chatEl.children]
-            : [];
-      targetEl =
-        chatEl?.querySelector?.(`.mes[mesid="${numId}"]`) ||
-        mesList.find(
-          n => n?.classList?.contains?.('mes') && Number(n?.getAttribute?.('mesid')) === numId,
-        ) ||
-        null;
+    if (!targetEl && chatEl) {
+      targetEl = queryFloorNodeInChat(chatEl, numId);
+    }
+    if (!targetEl && chatEl && Number.isInteger(numId) && numId >= 0) {
+      const ctx = getContext?.();
+      const totalFloors = Array.isArray(ctx?.chat) ? ctx.chat.length : 0;
+      if (totalFloors === 0 || numId < totalFloors) {
+        closeCatalog();
+        targetEl = await locateVirtualizedFloorNode({
+          chatEl,
+          mesId: numId,
+          totalFloors,
+          root,
+        });
+      }
     }
     if (!targetEl) {
       toastMessage(`未能定位第 #${mesId} 楼，请稍后重试`, 'warning');
       return false;
     }
     closeCatalog();
-    scrollChatToFloorNode(doc, targetEl);
+    scrollChatToFloorNode(doc, targetEl, numId);
     return true;
   }
 
@@ -581,7 +788,10 @@ export function createReadingTools({
 
     const countEl = catalogDockEl._countEl;
     if (countEl) {
-      countEl.textContent = `共 ${data.totalCount} 楼`;
+      countEl.textContent =
+        data.hiddenCount > 0
+          ? `共 ${data.totalCount} 楼 · ${data.hiddenCount} 隐藏`
+          : `共 ${data.totalCount} 楼`;
     }
 
     const tabsWrap = catalogDockEl._tabsWrap;
@@ -634,7 +844,7 @@ export function createReadingTools({
       const row = el(
         doc,
         'div',
-        `stm-catalog-row${item.bookmarked ? ' is-bookmarked' : ''}${item.hasHeading ? ' is-heading' : ''}`,
+        `stm-catalog-row${item.bookmarked ? ' is-bookmarked' : ''}${item.hasHeading ? ' is-heading' : ''}${item.isHidden ? ' is-hidden-floor' : ''}`,
       );
       row.dataset.mesId = String(item.mesId);
 
@@ -649,6 +859,11 @@ export function createReadingTools({
       mainBtn.append(floorTag);
       if (data.effectiveFilter === 'all' && item.isUser) {
         mainBtn.append(el(doc, 'span', 'stm-catalog-role-tag', '我'));
+      }
+      if (item.isHidden) {
+        const hiddenTag = el(doc, 'span', 'stm-catalog-hidden-tag', '已隐藏');
+        hiddenTag.title = '该楼层已隐藏（不会发给 AI）';
+        mainBtn.append(hiddenTag);
       }
       mainBtn.append(titleSpan);
 

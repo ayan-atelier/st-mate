@@ -21,7 +21,7 @@ import {
   primeHostWorldInfoModule,
   refreshHostWorldInfoList,
   sanitizeHostWorldBookName,
-} from './char-world-backend.js?v=1.0.8';
+} from './char-world-backend.js?v=1.0.10';
 import { importPresetItems } from './preset-backend.js?v=1.0.8';
 import { toastMessage } from '../shell/host-actions.js?v=1.0.8';
 

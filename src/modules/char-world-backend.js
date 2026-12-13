@@ -4064,7 +4064,7 @@ export function createWorldInfoBookEntry(
         ? parseWorldInfoKeywords(initial.keys)
         : [];
 
-  created.comment = String(initial.comment ?? '新世界书条目').slice(0, 240);
+  created.comment = String(initial.comment ?? '').slice(0, 240);
   created.key = parsedKeys;
   created.constant =
     initial.constant !== undefined ? Boolean(initial.constant) : parsedKeys.length === 0;

@@ -29773,3 +29773,442 @@ test('v1.0.8 酒馆助手脚本批量管理: 全局/预设/局部三区原子启
     else globalThis.TavernHelper = prevTh;
   }
 });
+
+test('v1.0.10 reading-tools: TT 聊天 DOM 虚拟化楼层目录定位 + 目录显示楼层已隐藏状态', async () => {
+  const {
+    buildFloorCatalogEntries,
+    createReadingTools,
+    locateVirtualizedFloorNode,
+  } = await import('../src/shell/reading-tools.js?v=1.0.10');
+
+  // 1) 目录数据结构与「已隐藏」标识/检索
+  const chat = [
+    { is_user: false, is_system: false, name: '阿砚', mes: '第零楼开场白内容' },
+    { is_user: true, is_system: true, name: '你', mes: '我发的一段旧话（已隐藏）' },
+    { is_user: false, is_system: true, name: '阿砚', mes: '第二楼旧剧情（已隐藏）' },
+    { is_user: false, is_system: false, name: '阿砚', mes: '第三楼正在进行的最新剧情' },
+  ];
+  const allCatalog = buildFloorCatalogEntries(chat, { filter: 'all' });
+  assert.equal(allCatalog.hiddenCount, 2, '应准确统计隐藏楼层数');
+  assert.equal(allCatalog.items[0].isHidden, false);
+  assert.equal(allCatalog.items[1].isHidden, true);
+  assert.equal(allCatalog.items[2].isHidden, true);
+  assert.equal(allCatalog.items[3].isHidden, false);
+
+  const searchHidden = buildFloorCatalogEntries(chat, { filter: 'all', query: '隐藏' });
+  assert.deepEqual(
+    searchHidden.items.map(it => it.mesId),
+    [1, 2],
+    '在目录搜索框输入「隐藏」应能筛出已隐藏楼层',
+  );
+
+  // 2) 模拟 TT 聊天 DOM 虚拟化（120 楼非等高，仅挂载当前 scrollTop 附近 8 个 .mes 节点）
+  const { doc } = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  globalThis.document = doc;
+  try {
+    const total = 120;
+    const heights = Array.from({ length: total }, (_, i) => (i % 3 === 0 ? 420 : i % 2 === 0 ? 180 : 260));
+    const offsets = [];
+    let acc = 0;
+    for (let i = 0; i < total; i += 1) {
+      offsets.push(acc);
+      acc += heights[i];
+    }
+    const totalHeight = acc;
+
+    const chatEl = doc.createElement('div');
+    chatEl.id = 'chat';
+    chatEl.clientHeight = 800;
+    chatEl.scrollHeight = totalHeight;
+    let curScrollTop = totalHeight - 800;
+
+    const renderVirtualSlice = () => {
+      chatEl.replaceChildren();
+      // 模拟 TT ChatSurface 包裹容器（非直接子节点也能被找到）
+      const surface = doc.createElement('div');
+      surface.className = 'tt-virtual-surface';
+      let centerIdx = total - 1;
+      for (let i = 0; i < total; i += 1) {
+        if (offsets[i] + heights[i] >= curScrollTop) {
+          centerIdx = i;
+          break;
+        }
+      }
+      const start = Math.max(0, centerIdx - 3);
+      const end = Math.min(total - 1, centerIdx + 4);
+      for (let i = start; i <= end; i += 1) {
+        const m = doc.createElement('div');
+        m.className = 'mes';
+        m.setAttribute('mesid', String(i));
+        m.offsetTop = offsets[i];
+        m.offsetHeight = heights[i];
+        m.getBoundingClientRect = () => ({
+          top: offsets[i] - curScrollTop,
+          height: heights[i],
+        });
+        surface.append(m);
+      }
+      chatEl.append(surface);
+    };
+
+    Object.defineProperty(chatEl, 'scrollTop', {
+      get() {
+        return curScrollTop;
+      },
+      set(v) {
+        curScrollTop = Math.max(0, Math.min(totalHeight - chatEl.clientHeight, Number(v) || 0));
+        renderVirtualSlice();
+      },
+    });
+    chatEl.scrollTo = ({ top }) => {
+      chatEl.scrollTop = top;
+    };
+    chatEl.getBoundingClientRect = () => ({ top: 0, height: 800 });
+    doc.body.append(chatEl);
+    renderVirtualSlice();
+
+    const findRenderedMes = id =>
+      chatEl.querySelectorAll('.mes').find(n => Number(n.getAttribute('mesid')) === id) || null;
+
+    // 初始在底部，#67 和 #0 都不在 DOM 中
+    assert.equal(findRenderedMes(67), null);
+    assert.equal(findRenderedMes(0), null);
+
+    // 直接测试 locateVirtualizedFloorNode 收敛到中段 #67
+    const hit67 = await locateVirtualizedFloorNode({
+      chatEl,
+      mesId: 67,
+      totalFloors: total,
+      waitFrame: async () => {},
+    });
+    assert.ok(hit67, '虚拟列表定位器应能在非等高 120 楼中收敛找到 #67');
+    assert.equal(hit67.getAttribute('mesid'), '67');
+
+    // 通过 readingTools.jumpToFloor 跳到顶层 #0、中段 #42 和底层 #119
+    const longChat = Array.from({ length: total }, (_, i) => ({
+      is_user: i % 2 === 1,
+      is_system: i === 2 || i === 4,
+      name: i % 2 === 1 ? '你' : '阿砚',
+      mes: `第 ${i} 楼正文内容`,
+    }));
+    const mockRoot = {
+      document: doc,
+      window: {
+        requestAnimationFrame: fn => setTimeout(fn, 0),
+        getComputedStyle: () => ({ scrollPaddingTop: '0px', paddingTop: '0px' }),
+      },
+    };
+    const tools = createReadingTools({
+      root: mockRoot,
+      getContext: () => ({ chat: longChat, chatMetadata: {} }),
+      perfEngine: { revealFloor: async () => null },
+    });
+
+    tools.openCatalog();
+    const dockEl = doc.getElementById('stm-catalog-dock');
+    const hiddenTags = dockEl.querySelectorAll('.stm-catalog-hidden-tag');
+    assert.equal(hiddenTags.length, 2, '楼层目录 UI 应为 2 层已隐藏剧情渲染「已隐藏」标识');
+    assert.ok(
+      dockEl.querySelector('.stm-catalog-count').textContent.includes('2 隐藏'),
+      '目录计数区应同步标出隐藏楼层数量',
+    );
+
+    assert.equal(await tools.jumpToFloor(0), true, 'TT 虚拟化下应能定位并跳转到第 #0 楼');
+    assert.ok(findRenderedMes(0));
+
+    assert.equal(await tools.jumpToFloor(42), true, 'TT 虚拟化下应能定位并跳转到第 #42 楼');
+    assert.ok(findRenderedMes(42));
+
+    assert.equal(await tools.jumpToFloor(119), true, 'TT 虚拟化下应能定位并跳转到最底 #119 楼');
+    assert.ok(findRenderedMes(119));
+
+    tools.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test('v1.0.10 worldbook: 新建条目默认空标题 + 一键复制正文 + 克隆条目区分', async () => {
+  const {
+    createWorldInfoBookEntry,
+    readWorldInfoEntries,
+  } = await import('../src/modules/char-world-backend.js?v=1.0.10');
+  const { createCharWorldDock } = await import('../src/modules/char-world-dock.js?v=1.0.10');
+
+  // 1) 后端新建条目默认 comment 为空字符串，列表展示自动兜底「未命名条目 #uid」
+  const book = { entries: {} };
+  const created = createWorldInfoBookEntry(book, {});
+  assert.equal(created.comment, '', '新建世界书条目默认 comment 应为空字符串');
+  const parsed = readWorldInfoEntries(book);
+  assert.equal(parsed.entries[0].displayTitle, `未命名条目 #${created.uid}`);
+
+  // 2) UI 点击「+ 新增条目」标题框为空；点击「复制正文」复制正文不克隆条目；底部「克隆条目」正常克隆
+  const { doc } = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevFetch = globalThis.fetch;
+  const prevNav = globalThis.navigator;
+  const copiedTexts = [];
+  const bookData = {
+    entries: {
+      0: {
+        uid: 0,
+        comment: '世界观总纲',
+        key: ['玄天界'],
+        constant: true,
+        disable: false,
+        position: 0,
+        order: 100,
+        content: '这是要一键复制出去的世界书正文内容。',
+      },
+    },
+  };
+  globalThis.document = doc;
+  globalThis.window = {
+    innerWidth: 1200,
+    innerHeight: 800,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: {
+      clipboard: {
+        writeText: async text => {
+          copiedTexts.push(text);
+        },
+      },
+    },
+  });
+  globalThis.fetch = async url => {
+    if (String(url).includes('/api/worldinfo/get')) {
+      return { ok: true, status: 200, json: async () => structuredClone(bookData) };
+    }
+    return { ok: true, status: 200, json: async () => ({}) };
+  };
+
+  try {
+    const ctx = {
+      characterId: 0,
+      characters: [
+        {
+          name: '清砚',
+          avatar: 'qingyan.png',
+          data: { extensions: { world: '测试世界书' } },
+        },
+      ],
+      extensionSettings: { st_mate: {} },
+      saveSettingsDebounced() {},
+      getRequestHeaders: () => ({}),
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+
+    const dock = createCharWorldDock({ getContext: () => ctx, store });
+    dock.open('world');
+    await new Promise(r => setTimeout(r, 30));
+
+    const root = doc.getElementById('stm-char-world-dock');
+    // 展开第 0 条 -> 点「复制正文」
+    root.querySelector('.stm-wi-entry-main').click();
+    const copyContentBtn = root.querySelector('.stm-wi-copy-content-btn');
+    assert.ok(copyContentBtn, '世界书条目正文栏应渲染「复制正文」按钮');
+    const dupBtn = root.querySelector('.stm-wi-entry-dup-btn');
+    assert.ok(dupBtn, '底部应保留克隆条目按钮');
+    assert.ok(
+      dupBtn.findAll(n => n.tagName === 'SPAN').some(s => s.textContent === '克隆条目'),
+      '原「复制条目」按钮应更名为「克隆条目」避免与复制正文混淆',
+    );
+
+    copyContentBtn.click();
+    await new Promise(r => setTimeout(r, 10));
+    assert.equal(copiedTexts.length, 1, '点击「复制正文」应写入剪贴板');
+    assert.equal(copiedTexts[0], '这是要一键复制出去的世界书正文内容。');
+    assert.equal(root.querySelectorAll('.stm-wi-entry-card').length, 1, '复制正文不得克隆新条目');
+
+    // 点击「+ 新增条目」-> 标题框应为空字符串（无需回删默认文字）
+    const addBtn = root
+      .findAll(n => n.tagName === 'BUTTON')
+      .find(b => b.findAll(s => s.tagName === 'SPAN').some(s => s.textContent === '新增条目'));
+    assert.ok(addBtn, '世界书工具栏应存在「新增条目」按钮');
+    addBtn.click();
+    await new Promise(r => setTimeout(r, 10));
+
+    const commentInput = root.querySelector('.stm-wi-comment-input');
+    assert.ok(commentInput, '新建条目后应自动展开并渲染标题输入框');
+    assert.equal(commentInput.value, '', '新建世界书条目的标题输入框应默认留空');
+    assert.ok(commentInput.placeholder.includes('可留空'), '标题输入框应提供柔和占位提示');
+
+    dock.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.fetch = prevFetch;
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: prevNav });
+  }
+});
+
+test('v1.0.10 char-library: 角色卡库批量删卡（后端单次刷新 + UI 二次确认流）', async () => {
+  const {
+    batchDeleteLibraryCharacterCards,
+    buildCharLibraryEntities,
+  } = await import('../src/modules/char-library-backend.js?v=1.0.10');
+  const { createCharLibraryModal } = await import('../src/modules/char-library-modal.js?v=1.0.10');
+
+  // 1) 后端批量删卡：跳过群聊、非活跃先删、活跃放最后、共享书架残留一次清理、getCharacters 只调一次
+  const apiDeletes = [];
+  const nativeDeletes = [];
+  const emittedEvents = [];
+  let getCharactersCalls = 0;
+
+  const ctx = {
+    characterId: 0,
+    characters: [
+      { name: '主角A', avatar: 'a.png' },
+      { name: '配角B', avatar: 'b.png' },
+      { name: '配角C', avatar: 'c.png' },
+    ],
+    groups: [{ id: 'g1', name: '测试群聊', members: ['a.png'] }],
+    tagMap: { 'a.png': ['t1'], 'b.png': ['t2'], 'c.png': ['t3'] },
+    eventTypes: { CHARACTER_DELETED: 'character_deleted' },
+    eventSource: {
+      emit: async (type, payload) => {
+        emittedEvents.push({ type, avatar: payload?.character?.avatar });
+      },
+    },
+    extensionSettings: {
+      jingdu_bookshelf: {
+        favorites: { 'char:a.png': true, 'char:b.png': true, 'char:c.png': true },
+        pinned: ['char:a.png', 'char:b.png', 'char:c.png'],
+        organizer: {
+          folders: [],
+          assignments: { 'char:a.png': 'f1', 'char:b.png': 'f1', 'char:c.png': 'f1' },
+        },
+      },
+      st_mate: {},
+    },
+    saveSettingsDebounced() {},
+    getRequestHeaders: () => ({ 'Content-Type': 'application/json' }),
+    getCharacters: async () => {
+      getCharactersCalls += 1;
+      const gone = new Set([...apiDeletes.map(x => x.avatar_url), ...nativeDeletes]);
+      ctx.characters = ctx.characters.filter(c => !gone.has(c.avatar));
+    },
+  };
+
+  const mockFetch = async (url, init) => {
+    if (String(url).includes('/api/characters/delete')) {
+      apiDeletes.push(JSON.parse(init.body));
+      return { ok: true, status: 200, json: async () => ({}) };
+    }
+    return { ok: true, status: 200, json: async () => ({}) };
+  };
+
+  const entities = buildCharLibraryEntities(ctx);
+  const bEnt = entities.find(e => e.avatar === 'b.png');
+  const cEnt = entities.find(e => e.avatar === 'c.png');
+  const gEnt = entities.find(e => e.kind === 'group');
+
+  // 先删 2 张非活跃卡 + 1 个群聊：群聊自动跳过，getCharacters 仅调 1 次！
+  const res1 = await batchDeleteLibraryCharacterCards(ctx, [bEnt, gEnt, cEnt], {
+    deleteChats: false,
+    fetchImpl: mockFetch,
+  });
+  assert.equal(res1.ok, true);
+  assert.equal(res1.deletedCount, 2);
+  assert.equal(res1.skippedGroupCount, 1);
+  assert.equal(res1.wasActiveDeleted, false);
+  assert.equal(getCharactersCalls, 1, '批量删除多张非活跃卡后仅应刷新一次角色列表');
+  assert.deepEqual(
+    apiDeletes.map(d => [d.avatar_url, d.delete_chats]),
+    [
+      ['b.png', false],
+      ['c.png', false],
+    ],
+  );
+  assert.equal('b.png' in ctx.tagMap, false);
+  assert.equal('c.png' in ctx.tagMap, false);
+  assert.equal(ctx.extensionSettings.jingdu_bookshelf.favorites['char:b.png'], undefined);
+  assert.deepEqual(ctx.extensionSettings.jingdu_bookshelf.pinned, ['char:a.png']);
+
+  // 2) 角色卡库模态窗 UI：进入整理 -> 选中角色 -> 点「批量删卡」-> 二次确认面板 -> 确认删除
+  const { doc } = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  const prevFetch = globalThis.fetch;
+  const uiApiDeletes = [];
+  globalThis.document = doc;
+  globalThis.fetch = async (url, init) => {
+    if (String(url).includes('/api/characters/delete')) {
+      uiApiDeletes.push(JSON.parse(init.body));
+      return { ok: true, status: 200, json: async () => ({}) };
+    }
+    return { ok: true, status: 200, json: async () => ({}) };
+  };
+
+  try {
+    const uiCtx = {
+      characterId: undefined,
+      characters: [
+        { name: '旧卡一号', avatar: 'old1.png' },
+        { name: '旧卡二号', avatar: 'old2.png' },
+        { name: '保留卡', avatar: 'keep.png' },
+      ],
+      groups: [],
+      tagMap: {},
+      extensionSettings: { jingdu_bookshelf: { favorites: {}, pinned: [], organizer: { folders: [], assignments: {} } }, st_mate: {} },
+      saveSettingsDebounced() {},
+      getRequestHeaders: () => ({ 'Content-Type': 'application/json' }),
+      getCharacters: async () => {
+        const gone = new Set(uiApiDeletes.map(d => d.avatar_url));
+        uiCtx.characters = uiCtx.characters.filter(c => !gone.has(c.avatar));
+      },
+    };
+    const store = createSettingsStore({ getContext: () => uiCtx });
+    store.hydrate();
+    const modal = createCharLibraryModal({ getContext: () => uiCtx, store });
+    modal.open();
+
+    const dlg = doc.getElementById('stm-charlib-dialog');
+    // 点击「整理」按钮进入多选模式
+    const orgBtn = dlg
+      .findAll(n => n.tagName === 'BUTTON')
+      .find(b => b.textContent === '整理');
+    assert.ok(orgBtn, '角色卡库顶栏应有「整理」按钮');
+    orgBtn.click();
+
+    const batchDelBtn = dlg.querySelector('.stm-charlib-batch-delete-btn');
+    assert.ok(batchDelBtn, '整理底栏应渲染「批量删卡」按钮');
+    assert.equal(batchDelBtn.disabled, true, '未勾选卡片时批量删卡按钮应禁用');
+
+    // 勾选前两张旧卡
+    const cards = dlg.querySelectorAll('.stm-charlib-card');
+    cards.find(c => c.dataset.entityKey === 'char:old1.png').click();
+    cards.find(c => c.dataset.entityKey === 'char:old2.png').click();
+    assert.equal(batchDelBtn.disabled, false, '勾选角色卡后批量删卡按钮应可用');
+
+    // 点击「批量删卡」弹出内联二次确认
+    batchDelBtn.click();
+    const confirmBtn = dlg.querySelector('.stm-charlib-batch-delete-confirm-btn');
+    assert.ok(confirmBtn, '点击批量删卡后应呈现内联二次确认按钮');
+    const delCheck = dlg.querySelector('.stm-charlib-delete-check');
+    assert.equal(delCheck.checked, false, '默认不得勾选同时删除聊天存档');
+
+    // 确认删除
+    confirmBtn.click();
+    await new Promise(r => setTimeout(r, 30));
+    assert.deepEqual(
+      uiApiDeletes.map(d => [d.avatar_url, d.delete_chats]),
+      [
+        ['old1.png', false],
+        ['old2.png', false],
+      ],
+    );
+    assert.equal(uiCtx.characters.length, 1);
+    assert.equal(uiCtx.characters[0].avatar, 'keep.png');
+    modal.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.fetch = prevFetch;
+  }
+});

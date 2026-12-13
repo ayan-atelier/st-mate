@@ -8,7 +8,7 @@
  * 3. 纯逻辑无 DOM 依赖，便于单测验证循环保护、删目录安全上移、排序筛选与只读卡片预览提取。
  */
 
-import { parseCharacterAddedAt, primeHostCoreModule } from './char-world-backend.js?v=1.0.8';
+import { parseCharacterAddedAt, primeHostCoreModule } from './char-world-backend.js?v=1.0.10';
 
 export const BOOKSHELF_SETTINGS_KEY = 'jingdu_bookshelf';
 export const CHAR_LIBRARY_NO_TAGS = '__NO_TAGS__';
@@ -1403,5 +1403,241 @@ export async function deleteLibraryCharacterCard(
     deletedAvatar: avatar,
     deleteChats: removeChatsFlag,
     wasActive: isActiveChar,
+  };
+}
+
+/**
+ * 批量安全删除多张角色卡：
+ * - 自动过滤并跳过群聊项，按 avatar 去重；
+ * - 所有非活跃角色卡直调 `/api/characters/delete` 顺序删完，若选中了当前正在聊的角色卡则放最后走原生 `deleteCharacter` 安全收尾；
+ * - 全部删完后仅触发一次 `ctx.getCharacters()` 与一次共享书架设置落盘，速度极快且绝不触发反复白屏重载；
+ * - 默认 `deleteChats = false` 仅删卡、保留聊天存档文件防手滑。
+ */
+export async function batchDeleteLibraryCharacterCards(
+  ctx,
+  entities = [],
+  {
+    deleteChats = false,
+    fetchImpl = globalThis.fetch,
+    doc = globalThis.document,
+    coreModule = null,
+    onProgress = null,
+  } = {},
+) {
+  if (!ctx || !Array.isArray(entities) || entities.length === 0) {
+    return {
+      ok: false,
+      deletedCount: 0,
+      deletedKeys: [],
+      deletedAvatars: [],
+      failed: [],
+      skippedGroupCount: 0,
+      wasActiveDeleted: false,
+    };
+  }
+
+  const seenAvatars = new Set();
+  const validTargets = [];
+  let skippedGroupCount = 0;
+
+  for (const ent of entities) {
+    if (!ent || typeof ent !== 'object') continue;
+    if (ent.kind !== 'char' || !ent.avatar) {
+      if (ent.kind === 'group') skippedGroupCount += 1;
+      continue;
+    }
+    const avatar = String(ent.avatar).trim();
+    if (!avatar || seenAvatars.has(avatar)) continue;
+    seenAvatars.add(avatar);
+    validTargets.push({ ...ent, avatar });
+  }
+
+  if (validTargets.length === 0) {
+    return {
+      ok: false,
+      deletedCount: 0,
+      deletedKeys: [],
+      deletedAvatars: [],
+      failed: [],
+      skippedGroupCount,
+      wasActiveDeleted: false,
+    };
+  }
+
+  const activeGroupId =
+    ctx.groupId !== undefined && ctx.groupId !== null && String(ctx.groupId).trim() !== ''
+      ? String(ctx.groupId)
+      : '';
+  const activeChar =
+    !activeGroupId && ctx.characterId !== undefined && ctx.characterId !== null
+      ? ctx.characters?.[ctx.characterId]
+      : null;
+  const activeAvatar = activeChar?.avatar ? String(activeChar.avatar).trim() : '';
+
+  const inactiveTargets = [];
+  let activeTarget = null;
+  for (const ent of validTargets) {
+    if (activeAvatar && ent.avatar === activeAvatar) {
+      activeTarget = ent;
+    } else {
+      inactiveTargets.push(ent);
+    }
+  }
+
+  const removeChatsFlag = Boolean(deleteChats);
+  const total = inactiveTargets.length + (activeTarget ? 1 : 0);
+  const deletedKeys = [];
+  const deletedAvatars = [];
+  const failed = [];
+  let wasActiveDeleted = false;
+  const evtTypes = ctx.eventTypes || ctx.event_types;
+
+  const deleteViaApi = async ent => {
+    if (typeof fetchImpl !== 'function') {
+      throw new Error('当前环境缺少网络请求接口，无法删除角色卡');
+    }
+    const resp = await fetchImpl('/api/characters/delete', {
+      method: 'POST',
+      headers: buildJsonHeaders(ctx),
+      body: JSON.stringify({
+        avatar_url: ent.avatar,
+        delete_chats: removeChatsFlag,
+      }),
+    });
+    if (!resp?.ok) {
+      throw new Error(`HTTP ${resp?.status || '未知'}`);
+    }
+    if (ctx.tagMap && typeof ctx.tagMap === 'object' && ent.avatar in ctx.tagMap) {
+      delete ctx.tagMap[ent.avatar];
+    }
+    if (evtTypes?.CHARACTER_DELETED && typeof ctx.eventSource?.emit === 'function') {
+      try {
+        const matchedChar = Array.isArray(ctx.characters)
+          ? ctx.characters.find(c => c && c.avatar === ent.avatar)
+          : null;
+        await ctx.eventSource.emit(evtTypes.CHARACTER_DELETED, {
+          id: ent.chid,
+          character: matchedChar || { avatar: ent.avatar, name: ent.name },
+        });
+      } catch {
+        // ignore
+      }
+    }
+  };
+
+  for (const ent of inactiveTargets) {
+    onProgress?.({
+      done: deletedKeys.length + failed.length,
+      total,
+      currentName: ent.name || ent.avatar,
+    });
+    try {
+      await deleteViaApi(ent);
+      deletedKeys.push(ent.key);
+      deletedAvatars.push(ent.avatar);
+    } catch (err) {
+      failed.push({
+        key: ent.key,
+        name: ent.name || ent.avatar,
+        avatar: ent.avatar,
+        error: err?.message || '删除失败',
+      });
+    }
+  }
+
+  if (activeTarget) {
+    onProgress?.({
+      done: deletedKeys.length + failed.length,
+      total,
+      currentName: activeTarget.name || activeTarget.avatar,
+    });
+    try {
+      let deletedByNative = false;
+      const core = coreModule || (await primeHostCoreModule({ doc }));
+      if (typeof core?.deleteCharacter === 'function') {
+        const ok = await core.deleteCharacter(activeTarget.avatar, {
+          deleteChats: removeChatsFlag,
+        });
+        if (ok === false) {
+          failed.push({
+            key: activeTarget.key,
+            name: activeTarget.name || activeTarget.avatar,
+            avatar: activeTarget.avatar,
+            cancelled: true,
+            error: '当前有正在保存的聊天，未删除活跃角色卡',
+          });
+        } else {
+          deletedByNative = true;
+        }
+      }
+      if (!deletedByNative && !failed.some(f => f.key === activeTarget.key)) {
+        await deleteViaApi(activeTarget);
+      }
+      if (!failed.some(f => f.key === activeTarget.key)) {
+        deletedKeys.push(activeTarget.key);
+        deletedAvatars.push(activeTarget.avatar);
+        wasActiveDeleted = true;
+      }
+    } catch (err) {
+      failed.push({
+        key: activeTarget.key,
+        name: activeTarget.name || activeTarget.avatar,
+        avatar: activeTarget.avatar,
+        error: err?.message || '删除失败',
+      });
+    }
+  }
+
+  // 全部删完仅统一刷新一次角色列表（若最后刚走过原生 deleteCharacter，则原生已刷新，无需重复拉取）
+  if (deletedAvatars.length > 0 && !wasActiveDeleted) {
+    if (typeof ctx.getCharacters === 'function') {
+      try {
+        await ctx.getCharacters();
+      } catch {
+        const deletedSet = new Set(deletedAvatars);
+        if (Array.isArray(ctx.characters)) {
+          for (let i = ctx.characters.length - 1; i >= 0; i -= 1) {
+            if (ctx.characters[i] && deletedSet.has(ctx.characters[i].avatar)) {
+              ctx.characters.splice(i, 1);
+            }
+          }
+        }
+      }
+    } else if (Array.isArray(ctx.characters)) {
+      const deletedSet = new Set(deletedAvatars);
+      for (let i = ctx.characters.length - 1; i >= 0; i -= 1) {
+        if (ctx.characters[i] && deletedSet.has(ctx.characters[i].avatar)) {
+          ctx.characters.splice(i, 1);
+        }
+      }
+    }
+  }
+
+  // 单次清理共享书架中的残留收藏、置顶与文件夹归类引用
+  if (deletedKeys.length > 0) {
+    const raw = ensureSharedBookshelfSettings(ctx);
+    if (raw) {
+      const deletedKeySet = new Set(deletedKeys);
+      for (const k of deletedKeys) {
+        delete raw.favorites[k];
+        delete raw.organizer.assignments[k];
+      }
+      raw.pinned = raw.pinned.filter(k => !deletedKeySet.has(k));
+      persistSharedBookshelf(ctx, { reason: 'batch-character-deleted', deletedKeys });
+    } else {
+      ctx?.saveSettingsDebounced?.();
+    }
+  }
+
+  onProgress?.({ done: total, total, currentName: '' });
+
+  return {
+    ok: deletedKeys.length > 0,
+    deletedCount: deletedKeys.length,
+    deletedKeys,
+    deletedAvatars,
+    failed,
+    skippedGroupCount,
+    wasActiveDeleted,
   };
 }

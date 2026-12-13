@@ -9,11 +9,12 @@
  */
 
 import { createIconNode, svgMarkup } from '../core/icons.js?v=1.0.8';
-import { ensureCharacterUnshallowed } from './char-world-backend.js?v=1.0.8';
+import { ensureCharacterUnshallowed } from './char-world-backend.js?v=1.0.10';
 import {
   CHAR_LIBRARY_NO_TAGS,
   CHAR_LIBRARY_SORT_OPTIONS,
   assignEntitiesToFolder,
+  batchDeleteLibraryCharacterCards,
   batchSetEntityFavorite,
   buildCharLibraryEntities,
   collectAllLibraryTags,
@@ -34,7 +35,7 @@ import {
   renameSharedFolder,
   toggleEntityFavorite,
   toggleEntityPinned,
-} from './char-library-backend.js?v=1.0.8';
+} from './char-library-backend.js?v=1.0.10';
 
 function toastMessage(text, tone = 'info') {
   const toastr = globalThis.toastr;
@@ -1115,6 +1116,143 @@ export function createCharLibraryModal({
       return box;
     }
 
+    if (inlinePanel.type === 'batch-delete') {
+      const entityMap = new Map(entities.map(e => [e.key, e]));
+      const chosen = [...selectedKeys].map(k => entityMap.get(k)).filter(Boolean);
+      const charTargets = chosen.filter(e => e.kind === 'char' && e.avatar);
+      const groupTargets = chosen.filter(e => e.kind === 'group');
+      const activeKey = getActiveEntityKey(ctx);
+      const includesActive = Boolean(activeKey && charTargets.some(e => e.key === activeKey));
+
+      box.classList.add('is-danger');
+
+      if (charTargets.length === 0) {
+        box.append(
+          el('div', 'stm-charlib-inline-title', '暂无法批量删除所选项'),
+          el(
+            'div',
+            'stm-charlib-inline-desc',
+            '当前仅选中了群聊，角色卡库暂仅支持批量删除单人角色卡。',
+          ),
+        );
+        const actions = el('div', 'stm-charlib-inline-actions');
+        const closeBtn = el('button', 'stm-pill-btn', '知道了');
+        closeBtn.type = 'button';
+        closeBtn.addEventListener('click', () => {
+          inlinePanel = null;
+          render();
+        });
+        actions.append(closeBtn);
+        box.append(actions);
+        return box;
+      }
+
+      const previewNames = charTargets
+        .slice(0, 6)
+        .map(e => `「${e.name}」`)
+        .join('、');
+      const moreSuffix = charTargets.length > 6 ? ` 等共 ${charTargets.length} 张` : '';
+      const notes = [`待删除：${previewNames}${moreSuffix}。删除后不可撤销。`];
+      if (groupTargets.length > 0) {
+        notes.push(`已自动跳过 ${groupTargets.length} 个群聊。`);
+      }
+      if (includesActive) {
+        notes.push('包含当前正在聊的角色卡，删除后会自动安全退回首页。');
+      }
+
+      box.append(
+        el('div', 'stm-charlib-inline-title', `确认批量删除这 ${charTargets.length} 张角色卡？`),
+        el('div', 'stm-charlib-inline-desc', notes.join(' ')),
+      );
+
+      const checkLabel = el('label', 'stm-charlib-delete-opt');
+      const checkInput = el('input', 'stm-charlib-delete-check');
+      checkInput.type = 'checkbox';
+      checkInput.checked = Boolean(inlinePanel.deleteChats);
+      checkInput.addEventListener('change', () => {
+        if (inlinePanel && inlinePanel.type === 'batch-delete') {
+          inlinePanel.deleteChats = checkInput.checked;
+        }
+      });
+      checkLabel.append(
+        checkInput,
+        el('span', '', '同时删除这些角色卡的全部聊天存档（不勾选则仅删卡、保留聊天记录）'),
+      );
+      box.append(checkLabel);
+
+      const actions = el('div', 'stm-charlib-inline-actions');
+      const cancelBtn = el('button', 'stm-pill-btn', '取消');
+      cancelBtn.type = 'button';
+      const confirmBtn = el(
+        'button',
+        'stm-pill-btn stm-charlib-danger-btn stm-charlib-batch-delete-confirm-btn',
+        `确认删除 (${charTargets.length})`,
+      );
+      confirmBtn.type = 'button';
+
+      let batchDeleting = false;
+      cancelBtn.addEventListener('click', () => {
+        if (batchDeleting) return;
+        inlinePanel = null;
+        render();
+      });
+      confirmBtn.addEventListener('click', async () => {
+        if (batchDeleting) return;
+        batchDeleting = true;
+        cancelBtn.disabled = true;
+        checkInput.disabled = true;
+        confirmBtn.disabled = true;
+        confirmBtn.textContent = `正在删除 (0/${charTargets.length})…`;
+        try {
+          const result = await batchDeleteLibraryCharacterCards(ctx, charTargets, {
+            deleteChats: checkInput.checked,
+            doc,
+            onProgress: ({ done, total }) => {
+              if (confirmBtn.isConnected) {
+                confirmBtn.textContent = `正在删除 (${done}/${total})…`;
+              }
+            },
+          });
+          for (const k of result.deletedKeys) {
+            selectedKeys.delete(k);
+          }
+          inlinePanel = null;
+          if (selectedKeys.size === 0) {
+            organizeMode = false;
+          }
+          if (result.failed.length > 0 && result.deletedCount > 0) {
+            toastMessage(
+              `已删除 ${result.deletedCount} 张角色卡，${result.failed.length} 张未能删除`,
+              'warning',
+            );
+          } else if (result.deletedCount > 0) {
+            toastMessage(
+              `已批量删除 ${result.deletedCount} 张角色卡${
+                checkInput.checked ? '（含聊天存档）' : '（聊天存档已保留）'
+              }`,
+              'success',
+            );
+          } else {
+            toastMessage(result.failed[0]?.error || '未能删除所选角色卡', 'warning');
+          }
+          render();
+        } catch (err) {
+          batchDeleting = false;
+          if (cancelBtn.isConnected) cancelBtn.disabled = false;
+          if (checkInput.isConnected) checkInput.disabled = false;
+          if (confirmBtn.isConnected) {
+            confirmBtn.disabled = false;
+            confirmBtn.textContent = `确认删除 (${charTargets.length})`;
+          }
+          toastMessage(err?.message || '批量删除失败，请刷新后重试', 'error');
+        }
+      });
+
+      actions.append(cancelBtn, confirmBtn);
+      box.append(actions);
+      return box;
+    }
+
     return null;
   }
 
@@ -1426,11 +1564,25 @@ export function createCharLibraryModal({
     let batchCountEl = null;
     let batchMoveBtn = null;
     let batchFavBtn = null;
+    let batchDeleteBtn = null;
+    const entityByKeyMap = new Map(entities.map(e => [e.key, e]));
     const syncBatchBarState = () => {
       const count = selectedKeys.size;
+      let charCount = 0;
+      for (const k of selectedKeys) {
+        const hit = entityByKeyMap.get(k);
+        if (hit && hit.kind === 'char' && hit.avatar) charCount += 1;
+      }
       if (batchCountEl) batchCountEl.textContent = `已选 ${count} 张`;
       if (batchMoveBtn) batchMoveBtn.disabled = count === 0;
       if (batchFavBtn) batchFavBtn.disabled = count === 0;
+      if (batchDeleteBtn) {
+        batchDeleteBtn.disabled = charCount === 0;
+        batchDeleteBtn.title =
+          count > 0 && charCount === 0
+            ? '仅支持批量删除单人角色卡'
+            : '批量删除选中的角色卡（需二次确认）';
+      }
     };
 
     const createGridCardNode = item => {
@@ -1854,8 +2006,24 @@ export function createCharLibraryModal({
         render();
       });
 
-      batchActions.append(selectAllBtn, batchFavBtn, batchMoveBtn);
+      batchDeleteBtn = el(
+        'button',
+        'stm-pill-btn stm-charlib-danger-btn stm-charlib-batch-delete-btn',
+        '批量删卡',
+      );
+      batchDeleteBtn.type = 'button';
+      batchDeleteBtn.addEventListener('click', () => {
+        if (selectedKeys.size === 0) return;
+        inlinePanel =
+          inlinePanel?.type === 'batch-delete'
+            ? null
+            : { type: 'batch-delete', deleteChats: false };
+        render();
+      });
+
+      batchActions.append(selectAllBtn, batchFavBtn, batchMoveBtn, batchDeleteBtn);
       batchBar.append(batchCountEl, batchActions);
+      syncBatchBarState();
       dialogEl.append(batchBar);
     }
 
