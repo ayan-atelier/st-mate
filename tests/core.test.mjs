@@ -30740,3 +30740,13 @@ test('v1.0.16 手机端预设搜索独占首行+一键清空 & 世界书顶栏�
     globalThis.document = prevDoc;
   }
 });
+
+test('v1.0.17 限制发给 AI 的楼层弹窗防蓝晒等主题顶出屏幕外: 遮罩锁定 100dvw×100dvh 与 safe center', () => {
+  const cssText = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  assert.match(
+    cssText,
+    /\.stm-cfl-backdrop\s*\{[\s\S]*?width:\s*100dvw\s*!important;[\s\S]*?height:\s*100dvh\s*!important;[\s\S]*?align-items:\s*safe center;/,
+    '.stm-cfl-backdrop 必须显式锁定 100dvw×100dvh 与 safe center，避免 body 成为 42px 容器时把弹窗上半截顶飞出屏幕',
+  );
+  assert.match(cssText, /body\.stm-turbo-mobile\s+\.stm-cfl-backdrop/);
+});
