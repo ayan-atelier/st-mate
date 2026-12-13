@@ -28353,13 +28353,17 @@ test('v1.0.2 Aa 铺满屏幕开关与窄边距穿透: 全链路破除美化多�
   assert.ok(fullCustomCss.includes('padding-left: 2px !important;'));
   assert.ok(fullCustomCss.includes('padding-left: 12px !important;'));
 
-  // 4. 仅手机端将边距拉窄到 <= 8px（即使未点铺满屏幕）同样穿透 .mes/.mes_block/.mes_text 主题留白
+  // 4. v1.0.14 保护圆角边框气泡美化：未开铺满屏幕时，即使将手机左右边距拉窄到 <= 8px，也仅收缩外侧 #chat 边距，绝不强清 .mes/.mes_block/.mes_text 内边距
   const tightMobileCss = buildPageOverrideCss(
     { ...DEFAULT_SETTINGS.vibe, fullWidth: false, paddingX: 4 },
     { readerActive: true, backdropLive: false },
   );
   assert.ok(tightMobileCss.includes('padding-left: 4px !important;'));
-  assert.ok(tightMobileCss.includes('.mes:not(.smallSysMes) .mes_text > p'));
+  assert.equal(
+    tightMobileCss.includes('.mes:not(.smallSysMes) .mes_text > p'),
+    false,
+    '未开启「铺满屏幕」时，普通窄边距不得扒掉气泡主题的 .mes/.mes_block/.mes_text 内边距',
+  );
 
   // 5. Aa 抽屉交互：点「铺满屏幕」开启、默认态点边距「小−」不再卡死 0 而是跳至 4px、点「重置」恢复 false
   const prevDoc = globalThis.document;

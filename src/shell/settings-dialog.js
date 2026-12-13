@@ -49,7 +49,7 @@ import {
 import { getContextLimitChatKey, resolveEffectiveContextLimit } from './context-floor-limit.js?v=1.0.8';
 import { copyTextSafely, openDiagnosticCopyFallback } from '../core/suite-guard.js?v=1.0.8';
 import { createVersionManager } from '../core/version-manager.js?v=1.0.8';
-import { discoverOptionsMenuEntries } from './atmosphere.js?v=1.0.9';
+import { discoverOptionsMenuEntries } from './atmosphere.js?v=1.0.14';
 import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=1.0.8';
 import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=1.0.8';
 import { discoverExternalTopbarDrawers } from './topbar.js?v=1.0.8';

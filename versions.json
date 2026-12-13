@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.0.13",
+  "latest": "1.0.14",
   "releases": [
     {
-      "version": "1.0.13",
+      "version": "1.0.14",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "优化 Aa 排版「左右边距」与气泡卡片类美化的兼容性：现在仅在明确开启「铺满屏幕」开关时才穿透清除 .mes / .mes_block / .mes_text 的内边距与外边距；普通调小手机左右边距（4px–8px）时仅收缩聊天区外侧留白，不再把 QuietRoom 等自带圆角边框气泡主题的框内留白清零或拉宽贴边。"
+    },
+    {
+      "version": "1.0.13",
+      "branch": "release-1.0.13",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "接入 TauriTavern 2.5+ 官方虚拟化按楼层跳转入口（jumpBoundedChatSurfaceToMessage）：在开启「聊天 DOM 虚拟化」且单楼高度差异极大（数百到近万像素）的长存档里，点楼层目录不再靠滚动比例猜位置，直接调用 TT 原生按楼号挂载并解除尾部跟随，一击精准落到目标楼层顶部；普通酒馆与旧版 TT 保持无缝兼容自动降级。"

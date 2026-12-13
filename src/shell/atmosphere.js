@@ -507,9 +507,9 @@ ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text > p {
   box-sizing: border-box !important;
 }`);
   } else {
-    // 手机窄屏与电脑宽屏各自独立套用边距，严格排除首页净空态与角色书架容器
+    // 手机窄屏与电脑宽屏各自独立套用外侧边距，严格排除首页净空态与角色书架容器；
+    // 不强清 .mes / .mes_block / .mes_text 内部留白，避免误伤 QuietRoom 等自带圆角边框气泡的美化主题（强穿透统一交给「铺满屏幕」开关控制）
     if (vibe.paddingX > 0) {
-      const tightMobile = vibe.paddingX <= 8;
       rules.push(`
 @media screen and (max-width: 768px) {
   ${CHAT_OVERRIDE_SCOPE} {
@@ -518,40 +518,6 @@ ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text > p {
     padding-left: ${vibe.paddingX}px !important;
     padding-right: ${vibe.paddingX}px !important;
     box-sizing: border-box !important;
-  }${
-    tightMobile
-      ? `
-  html body.stm-shell-active:not(.stm-home-cloak):not(.waifuMode) #sheld#sheld {
-    width: 100% !important;
-    max-width: 100vw !important;
-    padding-left: 0 !important;
-    padding-right: 0 !important;
-    margin-left: 0 !important;
-    margin-right: 0 !important;
-  }
-  ${CHAT_OVERRIDE_SCOPE} {
-    --mes-right-spacing: 0px !important;
-    width: 100% !important;
-    max-width: 100% !important;
-  }
-  ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes),
-  ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) > .mes_block,
-  ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text,
-  ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text > p {
-    width: 100% !important;
-    max-width: 100% !important;
-    min-width: 0 !important;
-    margin-left: 0 !important;
-    margin-right: 0 !important;
-    padding-left: 0 !important;
-    padding-right: 0 !important;
-    box-sizing: border-box !important;
-  }
-  ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) > .mesAvatarWrapper {
-    margin-right: 8px !important;
-    flex-shrink: 0 !important;
-  }`
-      : ''
   }
 }`);
     }
