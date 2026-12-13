@@ -42,7 +42,9 @@ import {
   exportPresetToJsonString,
   filterPromptEntries,
   formatSubtleImportTime,
+  getBoundPresetForChat,
   getBoundPresetForEntity,
+  getChatBindingKey,
   getEntityBindingKey,
   getHostPresetState,
   importPresetItems,
@@ -65,6 +67,7 @@ import {
   saveHostPreset,
   selectHostPresetByName,
   setAllPresetPromptGroupsCollapsed,
+  setBoundPresetForChat,
   setBoundPresetForEntity,
   setDefaultPresetName,
   setPresetPromptGroupCollapsed,
@@ -74,7 +77,7 @@ import {
   togglePromptEntryEnabled,
   toggleTtPresetGroupFavorite,
   updatePromptEntryFields,
-} from './preset-backend.js?v=1.0.8';
+} from './preset-backend.js?v=1.0.23';
 import {
   applyDiffItemToCurrent,
   computeLineDiff,
@@ -90,7 +93,7 @@ import {
 import {
   loadHostWorldBook,
   resolveWorldInfoActivationState,
-} from './char-world-backend.js?v=1.0.10';
+} from './char-world-backend.js?v=1.0.23';
 import {
   ENTRY_LIBRARY_CHANGED_EVENT,
   buildPresetLibraryDraft,
@@ -4425,10 +4428,13 @@ export function createPresetDock({
     topHead.append(fileActions, rightSaveStatus);
     secVault.append(topHead);
 
-    // 当前角色/群聊快捷绑定轻提示条（无厚外框）
+    // 当前角色/群聊快捷绑定轻提示条（支持「本档专属 > 本卡专属 > 全局默认」三级优先级）
     const entityMeta = getCurrentEntityMeta(ctx);
     const entityKey = getEntityBindingKey(ctx);
+    const chatKey = getChatBindingKey(ctx);
     if (entityMeta.active && entityKey) {
+      const chatBoundPreset = chatKey ? getBoundPresetForChat(ps, chatKey) : '';
+      const chatBoundExists = chatBoundPreset ? hostState.presetNames.includes(chatBoundPreset) : false;
       const boundPreset = getBoundPresetForEntity(ps, entityKey);
       const boundExists = boundPreset ? hostState.presetNames.includes(boundPreset) : false;
 
@@ -4447,26 +4453,102 @@ export function createPresetDock({
       textCol.append(el('strong', 'stm-char-bind-name', entityMeta.name));
 
       let strategyDesc = '';
-      if (boundPreset) {
+      if (chatBoundPreset) {
+        strategyDesc = chatBoundExists
+          ? `本档专属：${chatBoundPreset}`
+          : `本档原绑「${chatBoundPreset}」已缺失`;
+      } else if (boundPreset) {
         strategyDesc = boundExists
-          ? `专属：${boundPreset}`
+          ? `本卡专属：${boundPreset}`
           : `原绑「${boundPreset}」已缺失`;
       } else if (ps.defaultPreset) {
         strategyDesc = `跟随默认（${ps.defaultPreset}）`;
       } else {
         strategyDesc = '未绑专属预设';
       }
-      textCol.append(el('span', 'stm-char-bind-desc', strategyDesc));
+      const descEl = el('span', 'stm-char-bind-desc', strategyDesc);
+      descEl.title = '自动切换优先级：本档专属 > 本卡专属 > 全局默认';
+      textCol.append(descEl);
       charInfo.append(textCol);
 
       const charBtns = el('div', 'stm-char-bind-actions');
+
+      // 1) 一档一预设（仅作用于当前具体存档，切同卡其他存档互不干扰）
+      if (chatKey) {
+        if (chatBoundPreset) {
+          if (activePreset && activePreset !== chatBoundPreset) {
+            const rebindChatBtn = el('button', 'stm-preset-bind-cta stm-preset-bind-chat-btn');
+            rebindChatBtn.type = 'button';
+            rebindChatBtn.title = `将当前预设「${activePreset}」改为本存档专属预设（仅影响当前存档，优先级高于本卡绑定）`;
+            rebindChatBtn.append(
+              createIconNode(doc, 'link', 'stm-inline-svg'),
+              el('span', '', '改绑本档'),
+            );
+            rebindChatBtn.addEventListener('click', () => {
+              const nextPs = setBoundPresetForChat(store.get().presetStudio, chatKey, activePreset);
+              updatePresetStudioInStore(nextPs, { silent: true });
+              onPresetChanged?.();
+              toastMessage(`已将「${activePreset}」改为当前存档专属预设`, 'success');
+              renderBody();
+            });
+            charBtns.append(rebindChatBtn);
+          }
+
+          const unbindChatBtn = el('button', 'stm-preset-mini-btn stm-preset-unbind-chat-btn');
+          unbindChatBtn.type = 'button';
+          unbindChatBtn.title = '解除当前存档专属预设，恢复遵循「本卡专属 > 全局默认」';
+          unbindChatBtn.append(
+            createIconNode(doc, 'unlink', 'stm-inline-svg'),
+            el('span', '', '解绑本档'),
+          );
+          unbindChatBtn.addEventListener('click', () => {
+            const nextPs = setBoundPresetForChat(store.get().presetStudio, chatKey, '');
+            updatePresetStudioInStore(nextPs, { silent: true });
+            const fallbackChar = getBoundPresetForEntity(nextPs, entityKey);
+            if (fallbackChar && hostState.presetNames.includes(fallbackChar) && fallbackChar !== activePreset) {
+              toastMessage(`已解除本档专属绑定，切回本卡专属「${fallbackChar}」`, 'info');
+              void handleSelectPreset(fallbackChar);
+              return;
+            }
+            const fallbackDefault = nextPs.defaultPreset;
+            if (!fallbackChar && fallbackDefault && hostState.presetNames.includes(fallbackDefault) && fallbackDefault !== activePreset) {
+              toastMessage(`已解除本档专属绑定，切回全局默认「${fallbackDefault}」`, 'info');
+              void handleSelectPreset(fallbackDefault);
+              return;
+            }
+            onPresetChanged?.();
+            toastMessage('已解除当前存档的专属预设绑定', 'info');
+            renderBody();
+          });
+          charBtns.append(unbindChatBtn);
+        } else if (activePreset) {
+          const bindChatBtn = el('button', 'stm-preset-mini-btn stm-preset-bind-chat-btn');
+          bindChatBtn.type = 'button';
+          bindChatBtn.title = `仅将「${activePreset}」绑给当前这一个存档（切到同角色其他存档互不影响，优先级高于本卡绑定）`;
+          bindChatBtn.append(
+            createIconNode(doc, 'link', 'stm-inline-svg'),
+            el('span', '', '绑本档'),
+          );
+          bindChatBtn.addEventListener('click', () => {
+            const nextPs = setBoundPresetForChat(store.get().presetStudio, chatKey, activePreset);
+            updatePresetStudioInStore(nextPs, { silent: true });
+            onPresetChanged?.();
+            toastMessage(`已将「${activePreset}」绑为当前存档专属预设（仅本档生效）`, 'success');
+            renderBody();
+          });
+          charBtns.append(bindChatBtn);
+        }
+      }
+
+      // 2) 一卡一预设（作用于整个角色/群聊的全部存档）
       if (boundPreset) {
-        if (activePreset && activePreset !== boundPreset) {
+        if (activePreset && activePreset !== boundPreset && !chatBoundPreset) {
           const rebindBtn = el('button', 'stm-preset-bind-cta');
           rebindBtn.type = 'button';
+          rebindBtn.title = `将当前预设「${activePreset}」改为 ${entityMeta.name} 的全角色专属预设`;
           rebindBtn.append(
             createIconNode(doc, 'link', 'stm-inline-svg'),
-            el('span', '', '改绑当前'),
+            el('span', '', '改绑本卡'),
           );
           rebindBtn.addEventListener('click', () => {
             const nextPs = setBoundPresetForEntity(store.get().presetStudio, entityKey, activePreset);
@@ -4480,31 +4562,32 @@ export function createPresetDock({
 
         const unbindBtn = el('button', 'stm-preset-mini-btn');
         unbindBtn.type = 'button';
+        unbindBtn.title = `解除 ${entityMeta.name} 的全角色专属预设绑定`;
         unbindBtn.append(
           createIconNode(doc, 'unlink', 'stm-inline-svg'),
-          el('span', '', '解绑'),
+          el('span', '', '解绑本卡'),
         );
         unbindBtn.addEventListener('click', () => {
           const nextPs = setBoundPresetForEntity(store.get().presetStudio, entityKey, '');
           updatePresetStudioInStore(nextPs, { silent: true });
           const fallbackDefault = nextPs.defaultPreset;
-          if (fallbackDefault && hostState.presetNames.includes(fallbackDefault) && fallbackDefault !== activePreset) {
-            toastMessage(`已解除专属绑定，自动切回全局默认「${fallbackDefault}」`, 'info');
+          if (!chatBoundPreset && fallbackDefault && hostState.presetNames.includes(fallbackDefault) && fallbackDefault !== activePreset) {
+            toastMessage(`已解除本卡专属绑定，自动切回全局默认「${fallbackDefault}」`, 'info');
             void handleSelectPreset(fallbackDefault);
             return;
           }
           onPresetChanged?.();
-          toastMessage(`已解除 ${entityMeta.name} 的专属预设绑定`, 'info');
+          toastMessage(`已解除 ${entityMeta.name} 的全角色专属预设绑定`, 'info');
           renderBody();
         });
         charBtns.append(unbindBtn);
       } else if (activePreset) {
         const bindCurBtn = el('button', 'stm-preset-bind-cta');
         bindCurBtn.type = 'button';
-        bindCurBtn.title = `将当前预设「${activePreset}」设为 ${entityMeta.name} 的专属预设，今后进此卡自动秒切`;
+        bindCurBtn.title = `将当前预设「${activePreset}」设为 ${entityMeta.name} 的全角色专属预设，今后进此卡自动秒切`;
         bindCurBtn.append(
           createIconNode(doc, 'link', 'stm-inline-svg'),
-          el('span', '', '绑当前预设'),
+          el('span', '', '绑本卡'),
         );
         bindCurBtn.addEventListener('click', () => {
           const nextPs = setBoundPresetForEntity(store.get().presetStudio, entityKey, activePreset);

@@ -8,7 +8,7 @@
  */
 
 import { hasActiveChatSelection } from '../core/env.js?v=1.0.8';
-import { STM_NAMESPACE, normalizePresetStudio } from '../core/schema.js?v=1.0.8';
+import { STM_NAMESPACE, normalizePresetStudio } from '../core/schema.js?v=1.0.23';
 
 export const UNLOCKED_MAX_CONTEXT = 2000000;
 
@@ -375,6 +375,85 @@ export function getEntityBindingKey(ctxOrChar) {
 }
 
 /**
+ * 为「当前正在聊天的具体存档」生成稳定唯一键（`char:<avatar>::<chatStem>` 或 `group:<id>::<chatStem>`）。
+ * 仅当既有有效角色/群聊实体、又有非空存档名时才返回非空键，用于实现「一档一预设 / 一档多世界书」。
+ */
+export function getChatBindingKey(ctxOrKey) {
+  if (!ctxOrKey) return '';
+  if (typeof ctxOrKey === 'string') {
+    const trimmed = ctxOrKey.trim().slice(0, 360);
+    return /^(?:char|group):.+::.+/.test(trimmed) ? trimmed : '';
+  }
+  if (typeof ctxOrKey !== 'object') return '';
+
+  const entityKey = getEntityBindingKey(ctxOrKey);
+  if (!entityKey) return '';
+
+  let rawChatId = '';
+  if (typeof ctxOrKey.getCurrentChatId === 'function') {
+    try {
+      rawChatId = String(ctxOrKey.getCurrentChatId() || '').trim();
+    } catch {
+      rawChatId = '';
+    }
+  }
+  if (!rawChatId && typeof ctxOrKey.chatId === 'string') {
+    rawChatId = ctxOrKey.chatId.trim();
+  }
+  if (!rawChatId) {
+    if (entityKey.startsWith('group:')) {
+      const gid = String(ctxOrKey.groupId ?? '').trim();
+      const grp = Array.isArray(ctxOrKey.groups)
+        ? ctxOrKey.groups.find(g => g && String(g.id) === gid)
+        : null;
+      rawChatId = String(grp?.chat_id || '').trim();
+    } else if (
+      ctxOrKey.characterId !== undefined &&
+      ctxOrKey.characterId !== null &&
+      ctxOrKey.characters?.[ctxOrKey.characterId]
+    ) {
+      rawChatId = String(ctxOrKey.characters[ctxOrKey.characterId]?.chat || '').trim();
+    }
+  }
+
+  const cleanStem = rawChatId.replace(/\.jsonl$/i, '').trim();
+  if (!cleanStem) return '';
+  return `${entityKey}::${cleanStem}`.slice(0, 360);
+}
+
+/**
+ * 查询某具体存档当前显式绑定的「本档专属预设」名称（未绑定返回空字符串）。
+ */
+export function getBoundPresetForChat(presetStudio, ctxOrKey) {
+  const key = getChatBindingKey(ctxOrKey);
+  if (!key) return '';
+  return cleanPresetName(presetStudio?.chatBindings?.[key]);
+}
+
+/**
+ * 为某具体存档设置或解除「本档专属预设」（纯函数，返回归一化后的新 `presetStudio`）。
+ * 传入空字符串或 null 即解除本档绑定，回退遵循「本卡专属 > 全局默认」。
+ */
+export function setBoundPresetForChat(presetStudio, ctxOrKey, presetName) {
+  const base = normalizePresetStudio(presetStudio);
+  const key = getChatBindingKey(ctxOrKey);
+  if (!key) return base;
+
+  const nextChatBindings = { ...base.chatBindings };
+  const target = cleanPresetName(presetName);
+  if (target) {
+    nextChatBindings[key] = target;
+  } else {
+    delete nextChatBindings[key];
+  }
+
+  return normalizePresetStudio({
+    ...base,
+    chatBindings: nextChatBindings,
+  });
+}
+
+/**
  * 查询某实体（角色卡或群聊）当前显式绑定的专属预设名称（未绑定返回空字符串）。
  */
 export function getBoundPresetForEntity(presetStudio, ctxOrChar) {
@@ -600,13 +679,15 @@ export function listBindableEntities(
 }
 
 /**
- * 解析当前聊天实体应当生效的目标预设（严格遵循：角色专属绑定 > 全局默认预设 > 保持自由态）。
+ * 解析当前聊天实体应当生效的目标预设（严格遵循：本档专属绑定 > 本卡专属绑定 > 全局默认预设 > 保持自由态）。
  * 注意：即使某套预设被收进了 `archivedPresets`（预设仓库），只要它在酒馆预设列表 `availablePresets` 中存在，
- * 绑定了它的角色卡依然会 100% 正常命中并自动切换！
+ * 绑定了它的存档或角色卡依然会 100% 正常命中并自动切换！
  */
 export function resolveTargetPresetForEntity(presetStudio, ctxOrChar, availablePresets = null) {
   const ps = normalizePresetStudio(presetStudio);
   const entityKey = getEntityBindingKey(ctxOrChar);
+  const chatKey = getChatBindingKey(ctxOrChar);
+  const chatBoundPreset = chatKey ? cleanPresetName(ps.chatBindings[chatKey]) : '';
   const boundPreset = entityKey ? cleanPresetName(ps.charBindings[entityKey]) : '';
   const defaultPreset = cleanPresetName(ps.defaultPreset);
 
@@ -615,15 +696,37 @@ export function resolveTargetPresetForEntity(presetStudio, ctxOrChar, availableP
     ? new Set(availablePresets.map(cleanPresetName).filter(Boolean))
     : null;
 
+  let chatBoundMissing = false;
+  if (chatBoundPreset) {
+    if (!availableSet || availableSet.has(chatBoundPreset)) {
+      return {
+        entityKey,
+        chatKey,
+        targetPreset: chatBoundPreset,
+        source: 'chat_bound',
+        chatBoundPreset,
+        boundPreset,
+        defaultPreset,
+        chatBoundMissing: false,
+        boundMissing: false,
+        defaultMissing: false,
+      };
+    }
+    chatBoundMissing = true;
+  }
+
   let boundMissing = false;
   if (boundPreset) {
     if (!availableSet || availableSet.has(boundPreset)) {
       return {
         entityKey,
+        chatKey,
         targetPreset: boundPreset,
         source: 'bound',
+        chatBoundPreset,
         boundPreset,
         defaultPreset,
+        chatBoundMissing,
         boundMissing: false,
         defaultMissing: false,
       };
@@ -636,10 +739,13 @@ export function resolveTargetPresetForEntity(presetStudio, ctxOrChar, availableP
     if (!availableSet || availableSet.has(defaultPreset)) {
       return {
         entityKey,
+        chatKey,
         targetPreset: defaultPreset,
         source: 'default',
+        chatBoundPreset,
         boundPreset,
         defaultPreset,
+        chatBoundMissing,
         boundMissing,
         defaultMissing: false,
       };
@@ -649,10 +755,13 @@ export function resolveTargetPresetForEntity(presetStudio, ctxOrChar, availableP
 
   return {
     entityKey,
+    chatKey,
     targetPreset: '',
     source: 'none',
+    chatBoundPreset,
     boundPreset,
     defaultPreset,
+    chatBoundMissing,
     boundMissing,
     defaultMissing,
   };
@@ -736,6 +845,10 @@ export function renamePresetReferences(presetStudio, oldName, newName) {
   for (const [k, v] of Object.entries(base.charBindings)) {
     nextBindings[k] = v === from ? to : v;
   }
+  const nextChatBindings = {};
+  for (const [k, v] of Object.entries(base.chatBindings || {})) {
+    nextChatBindings[k] = v === from ? to : v;
+  }
   const nextArchived = base.archivedPresets.map(name => (name === from ? to : name));
   const nextImportedAt = {};
   for (const [name, ts] of Object.entries(base.importedAt || {})) {
@@ -745,13 +858,14 @@ export function renamePresetReferences(presetStudio, oldName, newName) {
   return normalizePresetStudio({
     defaultPreset: nextDefault,
     charBindings: nextBindings,
+    chatBindings: nextChatBindings,
     archivedPresets: nextArchived,
     importedAt: nextImportedAt,
   });
 }
 
 /**
- * 当预设被物理删除时，自动清理残留在 `defaultPreset`、`charBindings`、`archivedPresets` 与 `importedAt` 中的死链。
+ * 当预设被物理删除时，自动清理残留在 `defaultPreset`、`charBindings`、`chatBindings`、`archivedPresets` 与 `importedAt` 中的死链。
  */
 export function cleanupDeletedPresetReferences(presetStudio, deletedName) {
   const base = normalizePresetStudio(presetStudio);
@@ -765,6 +879,12 @@ export function cleanupDeletedPresetReferences(presetStudio, deletedName) {
       nextBindings[k] = v;
     }
   }
+  const nextChatBindings = {};
+  for (const [k, v] of Object.entries(base.chatBindings || {})) {
+    if (v !== target) {
+      nextChatBindings[k] = v;
+    }
+  }
   const nextArchived = base.archivedPresets.filter(name => name !== target);
   const nextImportedAt = { ...(base.importedAt || {}) };
   delete nextImportedAt[target];
@@ -772,6 +892,7 @@ export function cleanupDeletedPresetReferences(presetStudio, deletedName) {
   return normalizePresetStudio({
     defaultPreset: nextDefault,
     charBindings: nextBindings,
+    chatBindings: nextChatBindings,
     archivedPresets: nextArchived,
     importedAt: nextImportedAt,
   });
@@ -1076,23 +1197,48 @@ export async function selectHostPresetByName(presetName, { getContext, doc = glo
 }
 
 /**
- * 判断本次 `CHAT_CHANGED` 是否属于「真正进入了聊天或切换了角色/群聊实体」，
- * 用于决定是否触发切卡自动套用绑定预设：
+ * 判断本次 `CHAT_CHANGED` 是否属于「真正进入了聊天、切换了角色/群聊实体、或在同角色内切换了不同存档」，
+ * 用于决定是否触发自动套用绑定预设：
  * - 从首页进入角色 (`'' -> 'char:a.png'`) 或切换不同角色 (`'char:a.png' -> 'char:b.png'`)：`shouldSync: true`；
  * - 退回首页/书架 (`'char:a.png' -> ''`)：`shouldSync: false, sameEntity: false`；
- * - 同角色内重载 (`'char:a.png' -> 'char:a.png'`，如带内嵌正则或酒馆助手脚本的预设在切入时触发 `reloadCurrentChat()`)：
- *   属于同实体重载，严禁强制弹回绑定预设 (`shouldSync: false, sameEntity: true`)！
+ * - 同角色内切换不同存档（`prevChatKey !== nextChatKey` 且两者非空）：`shouldSync: true, sameEntity: true, sameChat: false`；
+ * - 同角色同存档内重载（如带内嵌正则或酒馆助手脚本的预设在切入时触发 `reloadCurrentChat()`）：
+ *   严禁强制弹回绑定预设 (`shouldSync: false, sameEntity: true`)！
  */
-export function evaluateChatChangedPresetSync({ prevEntityKey = '', nextEntityKey = '' } = {}) {
+export function evaluateChatChangedPresetSync({
+  prevEntityKey = '',
+  nextEntityKey = '',
+  prevChatKey,
+  nextChatKey,
+} = {}) {
   const prev = getEntityBindingKey(prevEntityKey);
   const next = getEntityBindingKey(nextEntityKey);
+  const trackChat = prevChatKey !== undefined || nextChatKey !== undefined;
+  const prevC = trackChat ? getChatBindingKey(prevChatKey) : '';
+  const nextC = trackChat ? getChatBindingKey(nextChatKey) : '';
+
   if (!next) {
-    return { shouldSync: false, sameEntity: false, nextEntityKey: '' };
+    return trackChat
+      ? { shouldSync: false, sameEntity: false, sameChat: false, nextEntityKey: '', nextChatKey: '' }
+      : { shouldSync: false, sameEntity: false, nextEntityKey: '' };
   }
   if (prev && prev === next) {
-    return { shouldSync: false, sameEntity: true, nextEntityKey: next };
+    if (trackChat && prevC && nextC && prevC !== nextC) {
+      return {
+        shouldSync: true,
+        sameEntity: true,
+        sameChat: false,
+        nextEntityKey: next,
+        nextChatKey: nextC,
+      };
+    }
+    return trackChat
+      ? { shouldSync: false, sameEntity: true, sameChat: true, nextEntityKey: next, nextChatKey: nextC }
+      : { shouldSync: false, sameEntity: true, nextEntityKey: next };
   }
-  return { shouldSync: true, sameEntity: false, nextEntityKey: next };
+  return trackChat
+    ? { shouldSync: true, sameEntity: false, sameChat: false, nextEntityKey: next, nextChatKey: nextC }
+    : { shouldSync: true, sameEntity: false, nextEntityKey: next };
 }
 
 /**
@@ -1137,6 +1283,7 @@ export async function syncPresetForActiveChat({
     return {
       switched: false,
       reason: 'no_target',
+      chatBoundMissing: resolved.chatBoundMissing,
       boundMissing: resolved.boundMissing,
       defaultMissing: resolved.defaultMissing,
     };

@@ -273,6 +273,7 @@ test('schema: 默认设置严格符合产品约定，新用户轻触全屏默认
   assert.deepEqual(normalized.presetStudio, {
     defaultPreset: '',
     charBindings: {},
+    chatBindings: {},
     archivedPresets: [],
     importedAt: {},
   });
@@ -31013,4 +31014,313 @@ test('v1.0.22 角色卡库删非活跃浅加载角色卡前先 unshallowCharacte
   assert.equal(batchRes.ok, true);
   assert.deepEqual(callOrder.slice(2, 4), ['unshallow:shallow2.png', 'delete:shallow2.png']);
   assert.equal(emittedEvents[1].world, '浅加载卡2主世界书', '批量删除同样须携带完整主世界书名');
+});
+
+test('v1.0.23 环境体检单自动捕获最近 5 条脱敏报错（严格脱敏、去重、限长、卸载还原 console.error）', async () => {
+  const {
+    buildEnvironmentDiagnosticReport,
+    createRuntimeErrorRecorder,
+    sanitizeDiagnosticErrorText,
+  } = await import('../src/core/suite-guard.js?v=1.0.23');
+
+  // 1) 脱敏校验：密钥、Bearer、私网域名/IP、系统用户名、ResizeObserver 噪音
+  const rawSensitive =
+    'Fetch failed Bearer eyJhbGciOiJIUzI1NiJ9.secret sk-ant-api03-1234567890abcdef http://192.168.1.9:8000/scripts/openai.js:945?api_key=MYSECRET123 C:\\Users\\QingYan\\st\\app.js';
+  const sanitized = sanitizeDiagnosticErrorText(rawSensitive);
+  assert.equal(sanitized.includes('eyJhbGci'), false, 'Bearer token 必须脱敏');
+  assert.equal(sanitized.includes('sk-ant-api03'), false, 'API Key 必须脱敏');
+  assert.equal(sanitized.includes('192.168.1.9'), false, '私网 IP 与端口必须剥离');
+  assert.equal(sanitized.includes('MYSECRET123'), false, '查询参数密钥必须脱敏');
+  assert.equal(sanitized.includes('QingYan'), false, 'Windows 用户名必须脱敏');
+  assert.equal(sanitized.includes('/scripts/openai.js:945'), true, '相对脚本路径与行号应保留以利排障');
+  assert.equal(
+    sanitizeDiagnosticErrorText('ResizeObserver loop completed with undelivered notifications.'),
+    '',
+    '浏览器无害 ResizeObserver 噪音应自动忽略',
+  );
+
+  // 2) 运行时捕获器：window error / unhandledrejection / console.error + 连续去重 + FIFO 5 条 + 零聊天对象泄露 + 无损卸载
+  const listeners = new Map();
+  const origConsoleCalls = [];
+  const origConsoleError = (...args) => origConsoleCalls.push(args);
+  const mockRoot = {
+    innerWidth: 390,
+    innerHeight: 844,
+    navigator: { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)' },
+    document: { body: { classList: { contains: () => false } }, getElementById: () => null },
+    console: { error: origConsoleError },
+    addEventListener(type, fn) {
+      listeners.set(type, fn);
+    },
+    removeEventListener(type, fn) {
+      if (listeners.get(type) === fn) listeners.delete(type);
+    },
+  };
+  mockRoot.window = mockRoot;
+
+  const recorder = createRuntimeErrorRecorder({ root: mockRoot, maxEntries: 5 });
+  recorder.install();
+  assert.notEqual(mockRoot.console.error, origConsoleError);
+
+  // 连续相同报错去重计数
+  const errEvt = {
+    error: Object.assign(new TypeError("Cannot read properties of undefined (reading 'role')"), {
+      stack: "TypeError: Cannot read properties of undefined (reading 'role')\n    at setOpenAIMessages (http://127.0.0.1:8000/scripts/openai.js:945:14)",
+    }),
+  };
+  listeners.get('error')(errEvt);
+  listeners.get('error')(errEvt);
+
+  // unhandledrejection
+  listeners.get('unhandledrejection')({ reason: new Error('Network down https://my-proxy.internal:8443/v1/chat') });
+
+  // console.error 严禁把普通对象里的私密聊天内容序列化进体检单
+  mockRoot.console.error('Token count failed', { status: 500, chat: [{ mes: '绝密私人对话正文绝不可泄露' }] });
+  assert.equal(origConsoleCalls.length, 1, '原始 console.error 仍须正常透传调用');
+
+  // 继续推 4 条不同报错，验证只保留最近 5 条（FIFO）
+  for (let i = 1; i <= 4; i += 1) {
+    recorder.record('error', `Synthetic err #${i}`);
+  }
+  const entries = recorder.getEntries();
+  assert.equal(entries.length, 5, '最多保留最近 5 条报错');
+  assert.equal(
+    entries.some(e => e.text.includes('绝密私人对话正文')),
+    false,
+    '普通对象内的聊天正文绝不可进入体检单',
+  );
+  assert.equal(entries[0].source, 'console');
+  assert.equal(entries[0].text.includes('status=500'), true);
+  assert.equal(entries[4].text, 'Synthetic err #4');
+
+  // 重新验证连续去重在体检单中的展示
+  recorder.clear();
+  listeners.get('error')(errEvt);
+  listeners.get('error')(errEvt);
+  const report = buildEnvironmentDiagnosticReport({
+    root: mockRoot,
+    getContext: () => ({ powerUserSettings: { theme: '观月札记' } }),
+    store: { get: () => ({ shellEnabled: true, topbarMode: 'native', modules: { turbo: true } }) },
+    stmVersion: '1.0.23',
+    recentErrors: recorder.getEntries(),
+  });
+  assert.equal(report.includes('- 最近前端报错 (最多 5 条 · 已脱敏):'), true);
+  assert.equal(report.includes('[host]/scripts/openai.js:945'), true);
+  assert.equal(report.includes('(×2)'), true);
+
+  const emptyReport = buildEnvironmentDiagnosticReport({
+    root: mockRoot,
+    getContext: () => ({}),
+    store: { get: () => ({ shellEnabled: true }) },
+    stmVersion: '1.0.23',
+    recentErrors: [],
+  });
+  assert.equal(emptyReport.includes('- 最近前端报错: 无'), true);
+
+  // 卸载后彻底恢复
+  recorder.destroy();
+  assert.equal(mockRoot.console.error, origConsoleError, 'destroy 后须恢复原始 console.error');
+  assert.equal(listeners.size, 0, 'destroy 后须移除全局事件监听');
+});
+
+test('v1.0.23 一档一预设（本档专属 > 本卡专属 > 全局默认，同卡切档触发同步而同档重载防弹回，改名删除同步迁移）', async () => {
+  const { normalizePresetStudio } = await import('../src/core/schema.js?v=1.0.23');
+  const {
+    cleanupDeletedPresetReferences,
+    evaluateChatChangedPresetSync,
+    getBoundPresetForChat,
+    getChatBindingKey,
+    renamePresetReferences,
+    resolveTargetPresetForEntity,
+    setBoundPresetForChat,
+    setBoundPresetForEntity,
+    setDefaultPresetName,
+  } = await import('../src/modules/preset-backend.js?v=1.0.23');
+
+  const baseCtxSave1 = {
+    characterId: 0,
+    chatId: 'alice - 2026-12-14 @00h 15m.jsonl',
+    characters: [{ name: '爱丽丝', avatar: 'alice.png', chat: 'alice - 2026-12-14 @00h 15m' }],
+  };
+  const baseCtxSave2 = {
+    characterId: 0,
+    chatId: 'alice - 2026-12-14 @01h 30m',
+    characters: [{ name: '爱丽丝', avatar: 'alice.png', chat: 'alice - 2026-12-14 @01h 30m' }],
+  };
+  const key1 = getChatBindingKey(baseCtxSave1);
+  const key2 = getChatBindingKey(baseCtxSave2);
+  assert.equal(key1, 'char:alice.png::alice - 2026-12-14 @00h 15m');
+  assert.equal(key2, 'char:alice.png::alice - 2026-12-14 @01h 30m');
+  assert.equal(getChatBindingKey({ characterId: undefined, characters: [] }), '');
+
+  // 1) 三级优先级：本档专属 > 本卡专属 > 全局默认
+  let ps = normalizePresetStudio({});
+  ps = setDefaultPresetName(ps, '全局默认预设');
+  ps = setBoundPresetForEntity(ps, baseCtxSave1, '角色默认预设');
+  ps = setBoundPresetForChat(ps, baseCtxSave1, '古风长线预设');
+  assert.equal(getBoundPresetForChat(ps, baseCtxSave1), '古风长线预设');
+
+  const available = ['全局默认预设', '角色默认预设', '古风长线预设'];
+  const rSave1 = resolveTargetPresetForEntity(ps, baseCtxSave1, available);
+  assert.equal(rSave1.source, 'chat_bound');
+  assert.equal(rSave1.targetPreset, '古风长线预设');
+
+  const rSave2 = resolveTargetPresetForEntity(ps, baseCtxSave2, available);
+  assert.equal(rSave2.source, 'bound');
+  assert.equal(rSave2.targetPreset, '角色默认预设');
+
+  // 本档绑定缺失时标记 chatBoundMissing 并平滑回退到本卡专属
+  const rMissing = resolveTargetPresetForEntity(ps, baseCtxSave1, ['全局默认预设', '角色默认预设']);
+  assert.equal(rMissing.chatBoundMissing, true);
+  assert.equal(rMissing.source, 'bound');
+  assert.equal(rMissing.targetPreset, '角色默认预设');
+
+  // 2) 同角色切换不同存档必须触发同步，但同存档内 reloadCurrentChat 依然防弹回
+  const switchSave = evaluateChatChangedPresetSync({
+    prevEntityKey: 'char:alice.png',
+    nextEntityKey: 'char:alice.png',
+    prevChatKey: key1,
+    nextChatKey: key2,
+  });
+  assert.equal(switchSave.shouldSync, true, '同角色切到另一存档应自动切换预设');
+  assert.equal(switchSave.sameEntity, true);
+  assert.equal(switchSave.sameChat, false);
+
+  const reloadSameSave = evaluateChatChangedPresetSync({
+    prevEntityKey: 'char:alice.png',
+    nextEntityKey: 'char:alice.png',
+    prevChatKey: key1,
+    nextChatKey: key1,
+  });
+  assert.equal(reloadSameSave.shouldSync, false, '同角色同存档重载绝不能弹回绑定预设');
+  assert.equal(reloadSameSave.sameChat, true);
+
+  // 3) 重命名 & 删除预设同步迁移/清理 chatBindings
+  const renamedPs = renamePresetReferences(ps, '古风长线预设', '古风终版预设');
+  assert.equal(getBoundPresetForChat(renamedPs, baseCtxSave1), '古风终版预设');
+  const cleanedPs = cleanupDeletedPresetReferences(renamedPs, '古风终版预设');
+  assert.equal(getBoundPresetForChat(cleanedPs, baseCtxSave1), '');
+});
+
+test('v1.0.23 一档多世界书（多本绑定、切档自动无损挂卸、零干扰永久全局书与记忆单槽、配置备份剥离运行态）', async () => {
+  const { createSettingsStore, normalizeWorldStudio } = await import('../src/core/schema.js?v=1.0.23');
+  const { buildCompanionConfigBackup, applyCompanionConfigBackup } = await import(
+    '../src/core/config-backup.js?v=1.0.23'
+  );
+  const {
+    cleanupDeletedWorldBookFavorites,
+    getChatWorldBooks,
+    migrateRenamedWorldBookInStudio,
+    reconcileManualGlobalWorldBookToggle,
+    resolveWorldInfoActivationState,
+    setChatWorldBookEnabled,
+    syncChatWorldBooksForActiveChat,
+  } = await import('../src/modules/char-world-backend.js?v=1.0.23');
+
+  const wiMod = {
+    world_names: ['常驻全局书', '古风文风', '细节规则', '现代文风', '记忆世界书'],
+    selected_world_info: ['常驻全局书'],
+    world_info: { globalSelect: ['常驻全局书'], charLore: [] },
+  };
+  let activeChatId = 'saveA';
+  let inChat = true;
+  const ctx = {
+    extensionSettings: {},
+    saveSettingsDebounced() {},
+    get characterId() {
+      return inChat ? 0 : undefined;
+    },
+    get chatId() {
+      return inChat ? activeChatId : '';
+    },
+    characters: [{ name: '清砚', avatar: 'qingyan.png', chat: 'saveA', data: { extensions: { world: '' } } }],
+    chatMetadata: { world_info: '记忆世界书' },
+    worldInfo: wiMod.world_info,
+  };
+  const store = createSettingsStore({ getContext: () => ctx });
+  store.hydrate();
+
+  // 1) 为 saveA 绑定 2 本专属世界书（古风文风 + 细节规则），为 saveB 绑定 1 本（现代文风）
+  let ws = normalizeWorldStudio(store.get().worldStudio);
+  ws = setChatWorldBookEnabled(ws, 'char:qingyan.png::saveA', '古风文风', true).worldStudio;
+  ws = setChatWorldBookEnabled(ws, 'char:qingyan.png::saveA', '细节规则', true).worldStudio;
+  ws = setChatWorldBookEnabled(ws, 'char:qingyan.png::saveB', '现代文风', true).worldStudio;
+  store.update({ worldStudio: ws });
+  assert.deepEqual(getChatWorldBooks(store.get().worldStudio, ctx), ['古风文风', '细节规则']);
+
+  // 进入 saveA 同步挂载
+  const syncA = syncChatWorldBooksForActiveChat({ getContext: () => ctx, store, worldInfoModule: wiMod, doc: null });
+  assert.equal(syncA.changed, true);
+  assert.deepEqual(syncA.mounted, ['古风文风', '细节规则']);
+  assert.deepEqual(wiMod.selected_world_info, ['常驻全局书', '古风文风', '细节规则']);
+  assert.equal(ctx.chatMetadata.world_info, '记忆世界书', '绝不可触碰记忆插件占用的原生单槽聊天书');
+
+  // 校验激活状态展示：托管书只显示「本档绑定」不误标「全局开启」，permanentGlobalBooks 仅含玩家常驻全局书
+  const actA = resolveWorldInfoActivationState({
+    getContext: () => ctx,
+    worldInfoModule: wiMod,
+    worldStudio: store.get().worldStudio,
+    doc: null,
+  });
+  const gufengHit = actA.activeBooks.find(b => b.name === '古风文风');
+  assert.deepEqual(gufengHit.sources, ['chat_bound']);
+  assert.equal(gufengHit.badgeLabel, '本档绑定');
+  assert.deepEqual(actA.permanentGlobalBooks, ['常驻全局书']);
+
+  // 2) 切换到 saveB：自动卸载古风文风与细节规则，挂载现代文风，常驻全局书纹丝不动
+  activeChatId = 'saveB';
+  const syncB = syncChatWorldBooksForActiveChat({ getContext: () => ctx, store, worldInfoModule: wiMod, doc: null });
+  assert.equal(syncB.changed, true);
+  assert.deepEqual(syncB.unmounted, ['古风文风', '细节规则']);
+  assert.deepEqual(syncB.mounted, ['现代文风']);
+  assert.deepEqual(wiMod.selected_world_info, ['常驻全局书', '现代文风']);
+
+  // 3) 切回首页（无活跃存档）：卸载现代文风，常驻全局书依然保留
+  inChat = false;
+  const syncHome = syncChatWorldBooksForActiveChat({ getContext: () => ctx, store, worldInfoModule: wiMod, doc: null });
+  assert.deepEqual(syncHome.unmounted, ['现代文风']);
+  assert.deepEqual(wiMod.selected_world_info, ['常驻全局书']);
+
+  // 4) 实战顺手场景：把本来就是常驻全局的书绑进 saveA，再关掉它的「全局启用」-> 自动降级为仅 saveA 托管，切去 saveB 自动卸载
+  inChat = true;
+  activeChatId = 'saveA';
+  syncChatWorldBooksForActiveChat({ getContext: () => ctx, store, worldInfoModule: wiMod, doc: null });
+  const bindPermRes = setChatWorldBookEnabled(store.get().worldStudio, ctx, '常驻全局书', true);
+  store.update({ worldStudio: bindPermRes.worldStudio });
+  syncChatWorldBooksForActiveChat({ getContext: () => ctx, store, worldInfoModule: wiMod, doc: null });
+  assert.equal(
+    store.get().worldStudio.managedGlobalBooks.includes('常驻全局书'),
+    false,
+    '原本永久全局的书在未关闭全局前不应被自动纳管',
+  );
+  const demoteRes = reconcileManualGlobalWorldBookToggle(store.get().worldStudio, ctx, '常驻全局书', false);
+  assert.equal(demoteRes.demotedToChatOnly, true);
+  assert.equal(demoteRes.hostGlobalEnabled, true, '仍在 saveA 内应保持生效');
+  store.update({ worldStudio: demoteRes.worldStudio });
+  activeChatId = 'saveB';
+  syncChatWorldBooksForActiveChat({ getContext: () => ctx, store, worldInfoModule: wiMod, doc: null });
+  assert.equal(
+    wiMod.selected_world_info.includes('常驻全局书'),
+    false,
+    '降级为本档托管后切去 saveB 应自动卸载',
+  );
+
+  // 5) 改名/删除同步迁移 + 配置备份剥离 managedGlobalBooks 但完整保留 chatBindings
+  const renamedWs = migrateRenamedWorldBookInStudio(store.get().worldStudio, '现代文风', '都市文风');
+  assert.deepEqual(getChatWorldBooks(renamedWs, 'char:qingyan.png::saveB'), ['都市文风']);
+  assert.deepEqual(renamedWs.managedGlobalBooks, ['都市文风']);
+  const deletedWs = cleanupDeletedWorldBookFavorites(renamedWs, ['都市文风']);
+  assert.deepEqual(getChatWorldBooks(deletedWs, 'char:qingyan.png::saveB'), []);
+  assert.deepEqual(deletedWs.managedGlobalBooks, []);
+
+  const backup = buildCompanionConfigBackup({ store, getContext: () => ctx, stmVersion: '1.0.23' });
+  assert.deepEqual(backup.stMate.worldStudio.managedGlobalBooks, [], '备份文件不得携带本机运行态托管列表');
+  assert.deepEqual(
+    backup.stMate.worldStudio.chatBindings['char:qingyan.png::saveB'],
+    ['现代文风'],
+    '备份文件须完整保留一档多世界书绑定',
+  );
+  const restoreRes = applyCompanionConfigBackup(backup, { store, getContext: () => ctx });
+  assert.equal(restoreRes.ok, true);
+  assert.equal(restoreRes.summary.chatWorldBindingsCount >= 2, true);
 });

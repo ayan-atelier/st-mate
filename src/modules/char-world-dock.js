@@ -10,7 +10,7 @@
 import { computeDockContentBounds, hasActiveChatSelection } from '../core/env.js?v=1.0.8';
 import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=1.0.8';
 import { createIconNode, svgMarkup } from '../core/icons.js?v=1.0.8';
-import { copyTextSafely } from '../core/suite-guard.js?v=1.0.8';
+import { copyTextSafely } from '../core/suite-guard.js?v=1.0.23';
 import {
   closeAllNativeDrawers,
   isExternalFloatingOverlayTarget,
@@ -33,7 +33,7 @@ import {
   selectHostPresetByName,
   setBoundPresetForEntity,
   syncHostPromptManagerAndSettings,
-} from './preset-backend.js?v=1.0.8';
+} from './preset-backend.js?v=1.0.23';
 import {
   formatCompanionSyncToastNote,
   getAppearanceBindingForEntity,
@@ -117,6 +117,7 @@ import {
   readWorldInfoEntries,
   readWorldInfoEntryGroupToggleMemory,
   readWorldInfoEntryGroups,
+  reconcileManualGlobalWorldBookToggle,
   refreshHostWorldInfoList,
   reimportEmbeddedCharacterBook,
   renameHostWorldBook,
@@ -134,11 +135,13 @@ import {
   setAllWorldInfoEntryGroupsCollapsed,
   setCharacterExtraWorldBookEnabled,
   setCharacterScopedRegexAllowed,
+  setChatWorldBookEnabled,
   setGlobalWorldBookEnabled,
   setWorldInfoEntryGroupCollapsed,
   setWorldInfoEntryGroupEnabled,
   sortWorldInfoEntries,
   summarizeRegexScriptScope,
+  syncChatWorldBooksForActiveChat,
   toggleBookInWorldBookGroup,
   toggleFavoriteWorldBook,
   toggleWorldInfoEntryEnabled,
@@ -147,7 +150,7 @@ import {
   updateWorldInfoBookEntry,
   uploadCharacterGalleryFiles,
   writeCharacterCoverGallery,
-} from './char-world-backend.js?v=1.0.21';
+} from './char-world-backend.js?v=1.0.23';
 
 function appendGroupedBindOptions(doc, select, names, groupsState, { formatLabel, isSelected }) {
   const list = Array.isArray(names) ? names : [];
@@ -408,7 +411,20 @@ export function createCharWorldDock({
       favoriteBooks: Array.isArray(ws?.favoriteBooks) ? ws.favoriteBooks : [],
       entrySortMode: typeof ws?.entrySortMode === 'string' ? ws.entrySortMode : 'default',
       bookGroups: Array.isArray(ws?.bookGroups) ? ws.bookGroups : [],
+      chatBindings:
+        ws?.chatBindings && typeof ws.chatBindings === 'object' && !Array.isArray(ws.chatBindings)
+          ? ws.chatBindings
+          : {},
+      managedGlobalBooks: Array.isArray(ws?.managedGlobalBooks) ? ws.managedGlobalBooks : [],
     };
+  }
+
+  function readWorldActivation(extra = {}) {
+    return resolveWorldInfoActivationState({
+      getContext,
+      worldStudio: getWorldStudioState(),
+      ...extra,
+    });
   }
 
   function updateWorldStudioState(patch) {
@@ -422,6 +438,31 @@ export function createCharWorldDock({
       },
       { silent: true },
     );
+  }
+
+  function toggleBookForActiveChat(bookName, forceEnabled = null) {
+    const ctx = getContext?.();
+    const res = setChatWorldBookEnabled(getWorldStudioState(), ctx, bookName, forceEnabled);
+    if (!res.ok) {
+      toastMessage('当前未进入具体存档，暂无法设置本档专属世界书', 'warning');
+      return { ok: false };
+    }
+    updateWorldStudioState(res.worldStudio);
+    syncChatWorldBooksForActiveChat({ getContext, store, doc });
+    return res;
+  }
+
+  function applyManualGlobalToggle(bookName, nextGlobalEnabled) {
+    const ctx = getContext?.();
+    const rec = reconcileManualGlobalWorldBookToggle(
+      getWorldStudioState(),
+      ctx,
+      bookName,
+      Boolean(nextGlobalEnabled),
+    );
+    updateWorldStudioState(rec.worldStudio);
+    setGlobalWorldBookEnabled(bookName, rec.hostGlobalEnabled, { getContext, doc });
+    return rec;
   }
 
   function isTabTakeoverEnabled(tabName) {
@@ -865,7 +906,7 @@ export function createCharWorldDock({
     const doc = globalThis.document;
     const ctx = getContext?.();
     const profile = readMergedCharProfile(ctx);
-    const activation = resolveWorldInfoActivationState({ getContext });
+    const activation = readWorldActivation();
 
     headerEl.replaceChildren();
 
@@ -1268,7 +1309,7 @@ export function createCharWorldDock({
         } else {
           if (!selectedWorldBook || selectedWorldBook === prevBook) {
             selectedWorldBook =
-              resolveWorldInfoActivationState({ getContext }).defaultBookName || '';
+              readWorldActivation().defaultBookName || '';
           }
           setSaveBadge('ok', '已解除聊天世界书绑定');
           toastMessage('已解除当前聊天的世界书绑定', 'info');
@@ -1977,7 +2018,7 @@ export function createCharWorldDock({
             } else {
               if (!selectedWorldBook || selectedWorldBook === prevWorld) {
                 selectedWorldBook =
-                  resolveWorldInfoActivationState({ getContext }).defaultBookName || '';
+                  readWorldActivation().defaultBookName || '';
               }
               setSaveBadge('ok', '已解除主世界书绑定');
               toastMessage(`已解除「${profile.name}」的主世界书绑定`, 'info');
@@ -3948,7 +3989,7 @@ export function createCharWorldDock({
   function renderCharTab(container) {
     const ctx = getContext?.();
     const profile = readMergedCharProfile(ctx);
-    const activation = resolveWorldInfoActivationState({ getContext });
+    const activation = readWorldActivation();
 
     if (!profile.active || profile.kind === 'none') {
       charSwitcherOpen = false;
@@ -4835,7 +4876,7 @@ export function createCharWorldDock({
         panel.append(panelHead);
 
         if (wiTransferTargetKind === 'worldbook') {
-          const activationNow = resolveWorldInfoActivationState({ getContext, doc });
+          const activationNow = readWorldActivation({ doc });
           const otherBooks = (Array.isArray(activationNow?.worldNames) ? activationNow.worldNames : []).filter(
             n => n && n !== bookName,
           );
@@ -6476,7 +6517,7 @@ export function createCharWorldDock({
     const doc = globalThis.document;
     const ctx = getContext?.();
     const profile = readMergedCharProfile(ctx);
-    const activation = resolveWorldInfoActivationState({ getContext });
+    const activation = readWorldActivation();
 
     // 若尚未选中具体世界书，默认选中角色主书或第一本真生效书
     if (!selectedWorldBook && activation.defaultBookName) {
@@ -6599,7 +6640,7 @@ export function createCharWorldDock({
           loadingBookName = '';
         }
 
-        const refreshedAct = resolveWorldInfoActivationState({ getContext });
+        const refreshedAct = readWorldActivation();
         if (selectedWorldBook && !refreshedAct.worldNames.includes(selectedWorldBook)) {
           selectedWorldBook = refreshedAct.defaultBookName || '';
           expandedEntryUid = null;
@@ -7354,7 +7395,7 @@ export function createCharWorldDock({
         libGroupSlot.replaceChildren();
         batchBarSlot.replaceChildren();
         libList.replaceChildren();
-        const freshAct = resolveWorldInfoActivationState({ getContext });
+        const freshAct = readWorldActivation();
 
         // 自动剔除已不存在的勾选项
         const validSet = new Set(freshAct.worldNames);
@@ -7911,7 +7952,7 @@ export function createCharWorldDock({
               renderLibRows();
             });
 
-            const isGlobOn = freshAct.globalBooks.includes(wName);
+            const isGlobOn = freshAct.permanentGlobalBooks.includes(wName);
             const globToggle = el('label', 'stm-cw-glob-toggle');
             const globCheck = el('input', 'stm-wi-switch-input');
             globCheck.type = 'checkbox';
@@ -7919,10 +7960,41 @@ export function createCharWorldDock({
             const globTrack = el('span', 'stm-wi-switch-track');
             globToggle.append(el('span', 'stm-cw-glob-label', '全局启用'), globCheck, globTrack);
             globCheck.addEventListener('change', () => {
-              setGlobalWorldBookEnabled(wName, globCheck.checked, { getContext });
+              const rec = applyManualGlobalToggle(wName, globCheck.checked);
+              if (rec.demotedToChatOnly) {
+                toastMessage(`已取消「${wName}」全局常驻，保留仅在当前存档生效`, 'info');
+              }
               renderHeader();
               renderBodyPreservingScroll();
             });
+
+            let chatBindBtn = null;
+            if (freshAct.chatKey) {
+              const isChatBound = freshAct.chatBoundBooks.includes(wName);
+              chatBindBtn = el(
+                'button',
+                `stm-cw-mini-btn stm-cw-lib-extra-btn stm-cw-lib-chatbind-btn${isChatBound ? ' is-accent' : ''}`,
+                isChatBound ? '已绑本档' : '本档生效',
+              );
+              chatBindBtn.type = 'button';
+              chatBindBtn.title = isChatBound
+                ? `取消「${wName}」的当前存档专属绑定（切走后不再自动启用）`
+                : `将「${wName}」绑为当前存档专属世界书（支持同档多本、切档自动切换，不占用记忆插件聊天书槽位）`;
+              chatBindBtn.setAttribute('aria-pressed', String(isChatBound));
+              chatBindBtn.addEventListener('click', evt => {
+                evt.stopPropagation();
+                const res = toggleBookForActiveChat(wName, !isChatBound);
+                if (!res.ok) return;
+                toastMessage(
+                  res.enabled
+                    ? `已将「${wName}」绑为当前存档专属（可多本，切档自动切换，不占记忆槽位）`
+                    : `已取消「${wName}」的当前存档专属绑定`,
+                  res.enabled ? 'success' : 'info',
+                );
+                renderHeader();
+                renderBodyPreservingScroll();
+              });
+            }
 
             let extraBookBtn = null;
             if (freshAct.isSingleChar) {
@@ -8007,6 +8079,7 @@ export function createCharWorldDock({
             });
 
             rowActions.append(favBtn);
+            if (chatBindBtn) rowActions.append(chatBindBtn);
             if (extraBookBtn) rowActions.append(extraBookBtn);
             rowActions.append(globToggle);
             if (grpAssignBtn) rowActions.append(grpAssignBtn);
@@ -8370,6 +8443,28 @@ export function createCharWorldDock({
         alertActions.append(bindExtraBtn);
       }
 
+      if (activation.chatKey) {
+        const bindChatSlotBtn = el(
+          'button',
+          'stm-cw-alert-btn stm-cw-bind-chat-slot-btn',
+          '绑为本档专属（可多本）',
+        );
+        bindChatSlotBtn.type = 'button';
+        bindChatSlotBtn.title = '仅在当前这一个存档生效，切走自动卸载；可同时绑多本且不占用记忆插件聊天书槽位';
+        bindChatSlotBtn.addEventListener('click', async () => {
+          await flushAllPendingSaves();
+          const res = toggleBookForActiveChat(selectedWorldBook, true);
+          if (!res.ok) return;
+          toastMessage(
+            `已将「${selectedWorldBook}」绑为本档专属世界书（可多本、切档自动切换，不占记忆槽位）`,
+            'success',
+          );
+          renderHeader();
+          renderBodyPreservingScroll();
+        });
+        alertActions.append(bindChatSlotBtn);
+      }
+
       if (bookDiag.canBindToChat) {
         const bindChatBtn = el('button', 'stm-cw-alert-btn stm-cw-bind-chat-btn', '绑为当前聊天书');
         bindChatBtn.type = 'button';
@@ -8393,7 +8488,7 @@ export function createCharWorldDock({
       const enableGlobalBtn = el('button', 'stm-cw-alert-btn', '开启为全局世界书');
       enableGlobalBtn.type = 'button';
       enableGlobalBtn.addEventListener('click', () => {
-        setGlobalWorldBookEnabled(selectedWorldBook, true, { getContext });
+        applyManualGlobalToggle(selectedWorldBook, true);
         toastMessage(`已开启全局世界书「${selectedWorldBook}」，立即生效！`, 'success');
         renderHeader();
         renderBodyPreservingScroll();
@@ -8402,45 +8497,84 @@ export function createCharWorldDock({
 
       inactiveAlert.append(alertCopy, alertActions);
       container.append(inactiveAlert);
-    } else if (profile.kind === 'char' && selectedWorldBook) {
-      const isExtraBound = activation.extraCharBooks.includes(selectedWorldBook);
-      const isPrimaryBound = activation.primaryCharBook === selectedWorldBook;
-      if (isExtraBound || !isPrimaryBound) {
+    } else if (selectedWorldBook && (profile.kind === 'char' || activation.chatKey)) {
+      const isExtraBound = profile.kind === 'char' && activation.extraCharBooks.includes(selectedWorldBook);
+      const isPrimaryBound = profile.kind === 'char' && activation.primaryCharBook === selectedWorldBook;
+      const isChatBound = Boolean(activation.chatKey && activation.chatBoundBooks.includes(selectedWorldBook));
+      if (isChatBound || isExtraBound || !isPrimaryBound) {
         const auxRow = el('div', 'stm-cw-aux-bind-row');
-        const auxHint = el(
-          'span',
-          'stm-cw-muted-note',
-          isExtraBound
-            ? `「${selectedWorldBook}」已绑为当前角色附加世界书（可同时绑定多本）`
-            : `也可以将「${selectedWorldBook}」额外绑为当前角色附加世界书（切到该角色自动生效）`,
-        );
-        const auxToggleBtn = el(
-          'button',
-          `stm-cw-mini-btn stm-cw-aux-toggle-btn${isExtraBound ? ' is-accent' : ''}`,
-          isExtraBound ? '解绑角色附加书' : '+ 绑为角色附加书',
-        );
-        auxToggleBtn.type = 'button';
-        auxToggleBtn.addEventListener('click', async () => {
-          await flushAllPendingSaves();
-          try {
-            await setCharacterExtraWorldBookEnabled(selectedWorldBook, !isExtraBound, {
-              getContext,
-              chid: profile.chid,
-              doc,
-            });
+        let auxText = '';
+        if (isChatBound) {
+          auxText = `「${selectedWorldBook}」已绑为本档专属（切档自动切换，可多本且不占记忆槽位）`;
+        } else if (isExtraBound) {
+          auxText = `「${selectedWorldBook}」已绑为当前角色附加世界书（可同时绑定多本）`;
+        } else if (activation.chatKey && profile.kind === 'char') {
+          auxText = `可将「${selectedWorldBook}」绑为本档专属（仅当前存档生效）或角色附加书`;
+        } else if (activation.chatKey) {
+          auxText = `可将「${selectedWorldBook}」绑为本档专属（仅当前存档生效、切档自动切换）`;
+        } else {
+          auxText = `也可以将「${selectedWorldBook}」额外绑为当前角色附加世界书（切到该角色自动生效）`;
+        }
+        const auxHint = el('span', 'stm-cw-muted-note', auxText);
+        const auxActions = el('div', 'stm-cw-inline-actions');
+
+        if (activation.chatKey) {
+          const chatToggleBtn = el(
+            'button',
+            `stm-cw-mini-btn stm-cw-aux-chat-toggle-btn${isChatBound ? ' is-accent' : ''}`,
+            isChatBound ? '解绑本档专属' : '+ 绑为本档专属',
+          );
+          chatToggleBtn.type = 'button';
+          chatToggleBtn.title = isChatBound
+            ? '取消当前存档专属绑定（若未开启全局常驻将立即卸载）'
+            : '仅绑定到当前这一个存档（支持多本、切档自动切换，不占用记忆插件单槽）';
+          chatToggleBtn.addEventListener('click', async () => {
+            await flushAllPendingSaves();
+            const res = toggleBookForActiveChat(selectedWorldBook, !isChatBound);
+            if (!res.ok) return;
             toastMessage(
-              !isExtraBound
-                ? `已将「${selectedWorldBook}」绑为当前角色附加世界书`
-                : `已解绑「${selectedWorldBook}」的当前角色附加世界书`,
-              'success',
+              res.enabled
+                ? `已将「${selectedWorldBook}」绑为本档专属世界书`
+                : `已解绑「${selectedWorldBook}」的本档专属绑定`,
+              res.enabled ? 'success' : 'info',
             );
             renderHeader();
             renderBodyPreservingScroll();
-          } catch (err) {
-            toastMessage(err?.message || '操作角色附加世界书失败', 'error');
-          }
-        });
-        auxRow.append(auxHint, auxToggleBtn);
+          });
+          auxActions.append(chatToggleBtn);
+        }
+
+        if (profile.kind === 'char' && (isExtraBound || !isPrimaryBound)) {
+          const auxToggleBtn = el(
+            'button',
+            `stm-cw-mini-btn stm-cw-aux-toggle-btn${isExtraBound ? ' is-accent' : ''}`,
+            isExtraBound ? '解绑角色附加书' : '+ 绑为角色附加书',
+          );
+          auxToggleBtn.type = 'button';
+          auxToggleBtn.addEventListener('click', async () => {
+            await flushAllPendingSaves();
+            try {
+              await setCharacterExtraWorldBookEnabled(selectedWorldBook, !isExtraBound, {
+                getContext,
+                chid: profile.chid,
+                doc,
+              });
+              toastMessage(
+                !isExtraBound
+                  ? `已将「${selectedWorldBook}」绑为当前角色附加世界书`
+                  : `已解绑「${selectedWorldBook}」的当前角色附加世界书`,
+                'success',
+              );
+              renderHeader();
+              renderBodyPreservingScroll();
+            } catch (err) {
+              toastMessage(err?.message || '操作角色附加世界书失败', 'error');
+            }
+          });
+          auxActions.append(auxToggleBtn);
+        }
+
+        auxRow.append(auxHint, auxActions);
         container.append(auxRow);
       }
     }
@@ -8547,7 +8681,7 @@ export function createCharWorldDock({
       exportMenuOpen = false;
       resetScopedRegexUiState();
       expandedEditorIds.clear();
-      const act = resolveWorldInfoActivationState({ getContext });
+      const act = readWorldActivation();
       selectedWorldBook = act.defaultBookName || '';
       expandedEntryUid = null;
       confirmDeleteEntryUid = null;
@@ -8569,7 +8703,7 @@ export function createCharWorldDock({
   function buildDockRefreshSignature(ctx) {
     const doc = globalThis.document;
     const curSessionKey = computeChatSessionKey(ctx);
-    const act = resolveWorldInfoActivationState({ getContext });
+    const act = readWorldActivation();
     const embedded = inspectEmbeddedCharacterBook(ctx);
     const ws = getWorldStudioState();
     const parts = [
@@ -8794,7 +8928,7 @@ export function createCharWorldDock({
       saveBadgeState = { tone: 'idle', text: '自动保存' };
     }
 
-    const activation = resolveWorldInfoActivationState({ getContext });
+    const activation = readWorldActivation();
     if (
       selectedWorldBook &&
       activation.worldNames.length > 0 &&
@@ -8817,7 +8951,7 @@ export function createCharWorldDock({
       activeCharMaybeShallow ? ensureCharacterUnshallowed({ getContext }) : Promise.resolve(null),
     ]).then(async ([, , unshallowed]) => {
       if (!isOpen) return;
-      let refreshed = resolveWorldInfoActivationState({ getContext });
+      let refreshed = readWorldActivation();
       const needsListRefresh =
         Boolean(refreshed.missingPrimaryCharBook) ||
         refreshed.worldNames.length === 0 ||
@@ -8826,7 +8960,7 @@ export function createCharWorldDock({
         const listUpdated = await refreshHostWorldInfoList({ getContext });
         if (!isOpen) return;
         if (listUpdated) {
-          refreshed = resolveWorldInfoActivationState({ getContext });
+          refreshed = readWorldActivation();
         }
       }
 
@@ -8990,11 +9124,11 @@ export function createCharWorldDock({
       await ensureCharacterUnshallowed({ getContext });
     }
 
-    let act = resolveWorldInfoActivationState({ getContext });
+    let act = readWorldActivation();
     if (act.missingPrimaryCharBook || act.worldNames.length === 0) {
       const updated = await refreshHostWorldInfoList({ getContext });
       if (updated) {
-        act = resolveWorldInfoActivationState({ getContext });
+        act = readWorldActivation();
       }
     }
     selectedWorldBook = act.defaultBookName || '';

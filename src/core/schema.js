@@ -273,6 +273,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   presetStudio: Object.freeze({
     defaultPreset: '',
     charBindings: Object.freeze({}),
+    chatBindings: Object.freeze({}),
     archivedPresets: Object.freeze([]),
     importedAt: Object.freeze({}),
   }),
@@ -292,6 +293,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
     favoriteBooks: Object.freeze([]),
     entrySortMode: 'default', // default | order_asc | order_desc | title_asc | enabled_first | position
     bookGroups: Object.freeze([]),
+    chatBindings: Object.freeze({}), // { [chatKey]: string[] } 一档多世界书专属绑定（不占记忆槽位）
+    managedGlobalBooks: Object.freeze([]), // 运行态：当前由「本档绑定」自动挂入全局槽位的书名列表
   }),
   charLibrary: Object.freeze({
     sortMode: 'recent', // recent | added_desc | added_asc | name_asc | fav_first
@@ -598,6 +601,21 @@ export function normalizePresetStudio(raw = {}) {
     }
   }
 
+  const chatBindings = {};
+  if (src.chatBindings && typeof src.chatBindings === 'object' && !Array.isArray(src.chatBindings)) {
+    const entries = Object.entries(src.chatBindings);
+    let count = 0;
+    for (const [rawKey, rawVal] of entries) {
+      if (count >= 2000) break;
+      const key = typeof rawKey === 'string' ? rawKey.trim().slice(0, 360) : '';
+      if (!/^(?:char|group):.+::.+/.test(key)) continue;
+      const val = sanitizeStoredPresetName(rawVal);
+      if (!val) continue;
+      chatBindings[key] = val;
+      count += 1;
+    }
+  }
+
   const archivedPresets = [];
   const seenArchived = new Set();
   if (Array.isArray(src.archivedPresets)) {
@@ -627,6 +645,7 @@ export function normalizePresetStudio(raw = {}) {
   return {
     defaultPreset,
     charBindings,
+    chatBindings,
     archivedPresets,
     importedAt,
   };
@@ -1005,10 +1024,27 @@ export function normalizeWorldStudio(raw = {}) {
       if (bookGroups.length >= 60) break;
     }
   }
+  const chatBindings = {};
+  if (src.chatBindings && typeof src.chatBindings === 'object' && !Array.isArray(src.chatBindings)) {
+    let count = 0;
+    for (const [rawKey, rawBooks] of Object.entries(src.chatBindings)) {
+      if (count >= 600) break;
+      const key = typeof rawKey === 'string' ? rawKey.trim().slice(0, 360) : '';
+      if (!/^(?:char|group):.+::.+/.test(key)) continue;
+      const books = cleanStringList(rawBooks, 24, 200);
+      if (books.length === 0) continue;
+      chatBindings[key] = books;
+      count += 1;
+    }
+  }
+  const managedGlobalBooks = cleanStringList(src.managedGlobalBooks, 60, 200);
+
   return {
     favoriteBooks,
     entrySortMode,
     bookGroups,
+    chatBindings,
+    managedGlobalBooks,
   };
 }
 

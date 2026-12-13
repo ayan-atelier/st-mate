@@ -12,6 +12,7 @@ import { hasActiveChatSelection } from '../core/env.js?v=1.0.8';
 import { saveExportBlob } from '../core/file-saver.js?v=1.0.8';
 import {
   captureCurrentPresetSnapshot,
+  getChatBindingKey,
   getEntityBindingKey,
   getHostPresetState,
   primeHostOpenAiModule,
@@ -19,7 +20,7 @@ import {
   saveHostPreset,
   syncHostPromptManagerAndSettings,
   togglePromptEntryEnabled,
-} from './preset-backend.js?v=1.0.8';
+} from './preset-backend.js?v=1.0.23';
 
 export const WORLD_INFO_AUTO_SAVE_MS = 300;
 export const CHAR_PROFILE_AUTO_SAVE_MS = 350;
@@ -45,6 +46,7 @@ export const WI_SOURCE_LABELS = Object.freeze({
   char_primary: '角色主书',
   char_extra: '角色附加书',
   chat: '当前聊天书',
+  chat_bound: '本档绑定',
   global: '全局开启',
   group_member: '群成员书',
 });
@@ -53,6 +55,7 @@ const WI_SOURCE_PRIORITY = Object.freeze([
   'char_primary',
   'char_extra',
   'chat',
+  'chat_bound',
   'global',
   'group_member',
 ]);
@@ -1600,6 +1603,7 @@ function readWorldSelectStateFromDom(doc = globalThis.document) {
 export function resolveWorldInfoActivationState({
   getContext,
   worldInfoModule = null,
+  worldStudio = null,
   doc = globalThis.document,
 } = {}) {
   const ctx = getContext?.();
@@ -1706,6 +1710,11 @@ export function resolveWorldInfoActivationState({
   }
 
   const chatBook = String(ctx?.chatMetadata?.world_info || '').trim();
+  const chatKey = getChatBindingKey(ctx);
+  const chatBoundBooks = worldStudio && chatKey ? getChatWorldBooks(worldStudio, chatKey) : [];
+  const managedGlobalBooks = Array.isArray(worldStudio?.managedGlobalBooks)
+    ? [...new Set(worldStudio.managedGlobalBooks.map(s => String(s || '').trim()).filter(Boolean))]
+    : [];
 
   // 4. 聚合生效世界书映射表（保留多来源徽章与最高优先级主标签）
   // 关键兼容：当角色卡/聊天记录里的书名含 `<`、`>`、`:` 等非法文件名字符时，服务端落盘与 `world_names`
@@ -1723,6 +1732,17 @@ export function resolveWorldInfoActivationState({
   const rawPrimaryCharBook = primaryCharBook;
   const matchedPrimaryCharBook = rawPrimaryCharBook ? resolveCanonicalName(rawPrimaryCharBook) : '';
   primaryCharBook = matchedPrimaryCharBook || rawPrimaryCharBook;
+
+  const canonicalChatBoundSet = new Set();
+  for (const b of chatBoundBooks) {
+    const c = resolveCanonicalName(b);
+    if (c) canonicalChatBoundSet.add(c);
+  }
+  const canonicalManagedSet = new Set();
+  for (const b of managedGlobalBooks) {
+    const c = resolveCanonicalName(b) || b;
+    if (c) canonicalManagedSet.add(c);
+  }
 
   const recordActive = (bookName, sourceKey) => {
     const clean = typeof bookName === 'string' ? bookName.trim() : '';
@@ -1748,7 +1768,15 @@ export function resolveWorldInfoActivationState({
   if (rawPrimaryCharBook) recordActive(rawPrimaryCharBook, 'char_primary');
   for (const b of extraCharBooks) recordActive(b, 'char_extra');
   if (chatBook) recordActive(chatBook, 'chat');
-  for (const b of globalBooks) recordActive(b, 'global');
+  for (const b of chatBoundBooks) recordActive(b, 'chat_bound');
+  for (const b of globalBooks) {
+    const canonical = resolveCanonicalName(b) || b;
+    // 若该书仅由伴侣「本档绑定」自动挂入全局槽位（并非玩家主动开启的全局常驻书），徽章只展示「本档绑定」不重复显示「全局开启」
+    if (canonicalChatBoundSet.has(canonical) && canonicalManagedSet.has(canonical)) {
+      continue;
+    }
+    recordActive(b, 'global');
+  }
   for (const b of groupMemberBooks) recordActive(b, 'group_member');
 
   const activeBooks = Array.from(activeMap.values()).map(item => {
@@ -1764,6 +1792,7 @@ export function resolveWorldInfoActivationState({
       sourceLabels,
       badgeLabel: sourceLabels[0] || '生效中',
       isPrimaryCharBook: sortedSources.includes('char_primary'),
+      isChatBound: sortedSources.includes('chat_bound'),
       isGlobal: sortedSources.includes('global'),
     };
   });
@@ -1783,11 +1812,20 @@ export function resolveWorldInfoActivationState({
       ? rawPrimaryCharBook
       : '';
 
+  const permanentGlobalBooks = globalBooks.filter(b => {
+    const canonical = resolveCanonicalName(b) || b;
+    return !canonicalManagedSet.has(canonical);
+  });
+
   return {
     isSingleChar,
     isGroup,
+    chatKey,
     worldNames,
     globalBooks,
+    permanentGlobalBooks,
+    managedGlobalBooks,
+    chatBoundBooks,
     primaryCharBook,
     rawPrimaryCharBook,
     missingPrimaryCharBook,
@@ -3776,7 +3814,7 @@ export function toggleFavoriteWorldBook(worldStudio = {}, bookName = '') {
 }
 
 /**
- * 删除世界书后同步清理收藏夹与自定义书本分组里的失效书名。
+ * 删除世界书后同步清理收藏夹、自定义书本分组、一档多世界书绑定与运行态托管记录里的失效书名。
  */
 export function cleanupDeletedWorldBookFavorites(worldStudio = {}, deletedNames = []) {
   const delSet = new Set(
@@ -3786,12 +3824,30 @@ export function cleanupDeletedWorldBookFavorites(worldStudio = {}, deletedNames 
   );
   const prevFavs = Array.isArray(worldStudio?.favoriteBooks) ? worldStudio.favoriteBooks : [];
   const prevGroups = Array.isArray(worldStudio?.bookGroups) ? worldStudio.bookGroups : [];
+  const prevChatBindings =
+    worldStudio?.chatBindings && typeof worldStudio.chatBindings === 'object' && !Array.isArray(worldStudio.chatBindings)
+      ? worldStudio.chatBindings
+      : {};
+  const prevManaged = Array.isArray(worldStudio?.managedGlobalBooks) ? worldStudio.managedGlobalBooks : [];
   if (delSet.size === 0) {
     return {
       ...worldStudio,
       favoriteBooks: [...prevFavs],
       bookGroups: prevGroups.map(g => ({ ...g, books: [...(g.books || [])] })),
+      chatBindings: Object.fromEntries(
+        Object.entries(prevChatBindings).map(([k, v]) => [k, Array.isArray(v) ? [...v] : []]),
+      ),
+      managedGlobalBooks: [...prevManaged],
     };
+  }
+  const nextChatBindings = {};
+  for (const [k, rawList] of Object.entries(prevChatBindings)) {
+    const kept = (Array.isArray(rawList) ? rawList : [])
+      .map(n => String(n || '').trim())
+      .filter(n => n && !delSet.has(n));
+    if (kept.length > 0) {
+      nextChatBindings[k] = kept;
+    }
   }
   return {
     ...worldStudio,
@@ -3800,39 +3856,298 @@ export function cleanupDeletedWorldBookFavorites(worldStudio = {}, deletedNames 
       ...g,
       books: (Array.isArray(g.books) ? g.books : []).filter(n => !delSet.has(String(n || '').trim())),
     })),
+    chatBindings: nextChatBindings,
+    managedGlobalBooks: prevManaged.filter(n => !delSet.has(String(n || '').trim())),
   };
 }
 
 /**
- * 重命名世界书后同步迁移收藏夹与自定义书本分组中的旧书名。
+ * 重命名世界书后同步迁移收藏夹、自定义书本分组、一档多世界书绑定与运行态托管记录中的旧书名。
  */
 export function migrateRenamedWorldBookInStudio(worldStudio = {}, oldName = '', newName = '') {
   const from = String(oldName || '').trim();
   const to = String(newName || '').trim();
   const prevFavs = Array.isArray(worldStudio?.favoriteBooks) ? worldStudio.favoriteBooks : [];
   const prevGroups = Array.isArray(worldStudio?.bookGroups) ? worldStudio.bookGroups : [];
+  const prevChatBindings =
+    worldStudio?.chatBindings && typeof worldStudio.chatBindings === 'object' && !Array.isArray(worldStudio.chatBindings)
+      ? worldStudio.chatBindings
+      : {};
+  const prevManaged = Array.isArray(worldStudio?.managedGlobalBooks) ? worldStudio.managedGlobalBooks : [];
   if (!from || !to || from === to) {
     return {
       ...worldStudio,
       favoriteBooks: [...prevFavs],
       bookGroups: prevGroups.map(g => ({ ...g, books: [...(g.books || [])] })),
+      chatBindings: Object.fromEntries(
+        Object.entries(prevChatBindings).map(([k, v]) => [k, Array.isArray(v) ? [...v] : []]),
+      ),
+      managedGlobalBooks: [...prevManaged],
     };
   }
-  const nextFavs = [...new Set(prevFavs.map(n => (String(n || '').trim() === from ? to : String(n || '').trim())).filter(Boolean))];
+  const renameList = list => [
+    ...new Set(
+      (Array.isArray(list) ? list : [])
+        .map(n => {
+          const clean = String(n || '').trim();
+          return clean === from ? to : clean;
+        })
+        .filter(Boolean),
+    ),
+  ];
+  const nextFavs = renameList(prevFavs);
   const nextGroups = prevGroups.map(g => ({
     ...g,
-    books: [
-      ...new Set(
-        (Array.isArray(g.books) ? g.books : [])
-          .map(n => (String(n || '').trim() === from ? to : String(n || '').trim()))
-          .filter(Boolean),
-      ),
-    ],
+    books: renameList(g.books),
   }));
+  const nextChatBindings = {};
+  for (const [k, rawList] of Object.entries(prevChatBindings)) {
+    const migrated = renameList(rawList);
+    if (migrated.length > 0) {
+      nextChatBindings[k] = migrated;
+    }
+  }
+  const nextManaged = renameList(prevManaged);
   return {
     ...worldStudio,
     favoriteBooks: nextFavs,
     bookGroups: nextGroups,
+    chatBindings: nextChatBindings,
+    managedGlobalBooks: nextManaged,
+  };
+}
+
+/**
+ * 读取指定存档绑定的「一档多世界书」列表（纯函数）。
+ */
+export function getChatWorldBooks(worldStudio = {}, ctxOrKey) {
+  const chatKey = getChatBindingKey(ctxOrKey);
+  if (!chatKey) return [];
+  const raw = worldStudio?.chatBindings?.[chatKey];
+  if (!Array.isArray(raw)) return [];
+  return [...new Set(raw.map(n => String(n || '').trim()).filter(Boolean))];
+}
+
+/**
+ * 为指定存档绑定或解绑一本专属世界书（支持同一存档同时绑定多本，不占用原生单槽聊天世界书 / 记忆槽位）。
+ */
+export function setChatWorldBookEnabled(worldStudio = {}, ctxOrKey, bookName = '', forceEnabled = null) {
+  const chatKey = getChatBindingKey(ctxOrKey);
+  const cleanBook = String(bookName || '').trim().slice(0, 200);
+  const prevBindings =
+    worldStudio?.chatBindings && typeof worldStudio.chatBindings === 'object' && !Array.isArray(worldStudio.chatBindings)
+      ? worldStudio.chatBindings
+      : {};
+
+  if (!chatKey || !cleanBook) {
+    return { ok: false, enabled: false, chatKey, books: [], worldStudio };
+  }
+
+  const prevList = getChatWorldBooks(worldStudio, chatKey);
+  const exists = prevList.includes(cleanBook);
+  const nextFlag = typeof forceEnabled === 'boolean' ? forceEnabled : !exists;
+  const nextList = nextFlag
+    ? exists
+      ? prevList
+      : [...prevList, cleanBook].slice(0, 24)
+    : prevList.filter(b => b !== cleanBook);
+
+  const nextBindings = {};
+  for (const [k, v] of Object.entries(prevBindings)) {
+    if (k === chatKey) continue;
+    if (Array.isArray(v) && v.length > 0) {
+      nextBindings[k] = [...v];
+    }
+  }
+  if (nextList.length > 0) {
+    nextBindings[chatKey] = nextList;
+  }
+
+  return {
+    ok: true,
+    enabled: nextFlag,
+    chatKey,
+    books: nextList,
+    worldStudio: {
+      ...worldStudio,
+      chatBindings: nextBindings,
+    },
+  };
+}
+
+/**
+ * 当玩家手动点击某本世界书的「全局启用」开关时，协调其与「本档绑定」及 `managedGlobalBooks` 的归属关系：
+ * - 手动开启全局：从 `managedGlobalBooks` 移出，升级为玩家永久全局书（切档绝不误关）；
+ * - 手动关闭全局：若当前存档仍绑定了此书，自动降级为仅本档托管（保持当前对话生效、切走自动卸载），否则彻底关闭。
+ */
+export function reconcileManualGlobalWorldBookToggle(
+  worldStudio = {},
+  ctxOrKey,
+  bookName = '',
+  nextGlobalEnabled = false,
+) {
+  const cleanBook = String(bookName || '').trim();
+  const prevManaged = Array.isArray(worldStudio?.managedGlobalBooks)
+    ? [...new Set(worldStudio.managedGlobalBooks.map(s => String(s || '').trim()).filter(Boolean))]
+    : [];
+  if (!cleanBook) {
+    return {
+      worldStudio,
+      hostGlobalEnabled: Boolean(nextGlobalEnabled),
+      demotedToChatOnly: false,
+    };
+  }
+
+  if (nextGlobalEnabled) {
+    return {
+      worldStudio: {
+        ...worldStudio,
+        managedGlobalBooks: prevManaged.filter(b => b !== cleanBook),
+      },
+      hostGlobalEnabled: true,
+      demotedToChatOnly: false,
+    };
+  }
+
+  const currentChatBooks = getChatWorldBooks(worldStudio, ctxOrKey);
+  if (currentChatBooks.includes(cleanBook)) {
+    const nextManaged = prevManaged.includes(cleanBook) ? prevManaged : [...prevManaged, cleanBook];
+    return {
+      worldStudio: {
+        ...worldStudio,
+        managedGlobalBooks: nextManaged,
+      },
+      hostGlobalEnabled: true,
+      demotedToChatOnly: true,
+    };
+  }
+
+  return {
+    worldStudio: {
+      ...worldStudio,
+      managedGlobalBooks: prevManaged.filter(b => b !== cleanBook),
+    },
+    hostGlobalEnabled: false,
+    demotedToChatOnly: false,
+  };
+}
+
+/**
+ * 「一档多世界书」无损切档自动挂卸协调器：
+ * - 切入已绑定世界书的存档：仅将当前尚未全局开启的绑定书挂入酒馆生效列表并记入 `managedGlobalBooks`；
+ * - 切离到其他存档或首页（或伴侣挂起）：仅卸载 `managedGlobalBooks` 中不再属于新存档的书；
+ * - 玩家自己原本开启的常驻全局世界书、角色主书/附加书，以及记忆插件占用的原生单槽聊天书，100% 零干扰、绝不误关！
+ */
+export function syncChatWorldBooksForActiveChat({
+  getContext,
+  store,
+  worldInfoModule = null,
+  doc = globalThis.document,
+  forceUnmountAll = false,
+} = {}) {
+  const settings = store?.get?.();
+  if (!settings) {
+    return { changed: false, reason: 'no_store', mounted: [], unmounted: [], chatKey: '' };
+  }
+  const ws = settings.worldStudio || {};
+  const prevManaged = Array.isArray(ws.managedGlobalBooks)
+    ? [...new Set(ws.managedGlobalBooks.map(s => String(s || '').trim()).filter(Boolean))]
+    : [];
+
+  if (!forceUnmountAll && (!settings.shellEnabled || (!settings.modules?.worldBook && !settings.modules?.charWorld))) {
+    return { changed: false, reason: 'disabled', mounted: [], unmounted: [], chatKey: '' };
+  }
+
+  const ctx = getContext?.();
+  const chatKey = forceUnmountAll ? '' : getChatBindingKey(ctx);
+  const rawDesired = chatKey ? getChatWorldBooks(ws, chatKey) : [];
+
+  // 零开销快路径：既无已托管书也无本档绑定书时直接跳过
+  if (prevManaged.length === 0 && rawDesired.length === 0) {
+    return { changed: false, mounted: [], unmounted: [], managedGlobalBooks: [], chatKey };
+  }
+
+  const act = resolveWorldInfoActivationState({
+    getContext,
+    worldInfoModule,
+    worldStudio: ws,
+    doc,
+  });
+
+  if (rawDesired.length > 0 && act.worldNames.length === 0) {
+    return {
+      changed: false,
+      retryNeeded: true,
+      reason: 'no_worlds_loaded',
+      mounted: [],
+      unmounted: [],
+      managedGlobalBooks: prevManaged,
+      chatKey,
+    };
+  }
+
+  const hasKnownLibrary = act.worldNames.length > 0;
+  const desired = [
+    ...new Set(
+      rawDesired
+        .map(b => (hasKnownLibrary ? matchExistingWorldBookName(b, act.worldNames) : b))
+        .filter(Boolean),
+    ),
+  ];
+  const desiredSet = new Set(desired);
+  const prevManagedSet = new Set(prevManaged);
+  const currentGlobalSet = new Set(act.globalBooks);
+
+  const unmounted = [];
+  const mounted = [];
+
+  // 1) 卸载上一存档由伴侣自动挂载、但新存档不需要的书
+  for (const book of prevManaged) {
+    if (!desiredSet.has(book) && currentGlobalSet.has(book)) {
+      setGlobalWorldBookEnabled(book, false, { getContext, worldInfoModule, doc });
+      currentGlobalSet.delete(book);
+      unmounted.push(book);
+    }
+  }
+
+  // 2) 挂载当前存档绑定的世界书（仅把原本未在全局常驻开启的书纳入 nextManaged）
+  const nextManaged = [];
+  for (const book of desired) {
+    if (prevManagedSet.has(book)) {
+      if (!currentGlobalSet.has(book)) {
+        setGlobalWorldBookEnabled(book, true, { getContext, worldInfoModule, doc });
+        currentGlobalSet.add(book);
+        mounted.push(book);
+      }
+      nextManaged.push(book);
+    } else if (!currentGlobalSet.has(book)) {
+      setGlobalWorldBookEnabled(book, true, { getContext, worldInfoModule, doc });
+      currentGlobalSet.add(book);
+      mounted.push(book);
+      nextManaged.push(book);
+    }
+    // 若 book 本来就不在 prevManagedSet 且已在 currentGlobalSet（玩家自己的永久全局书），绝不纳入 nextManaged！
+  }
+
+  const managedChanged =
+    nextManaged.length !== prevManaged.length ||
+    nextManaged.some((b, idx) => b !== prevManaged[idx]);
+
+  if (managedChanged) {
+    store.update({
+      worldStudio: {
+        ...ws,
+        managedGlobalBooks: nextManaged,
+      },
+    });
+  }
+
+  return {
+    changed: mounted.length > 0 || unmounted.length > 0,
+    mounted,
+    unmounted,
+    managedGlobalBooks: nextManaged,
+    chatKey,
   };
 }
 

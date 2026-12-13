@@ -6674,8 +6674,8 @@ button.stm-preset-save-btn:disabled {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex-wrap: nowrap;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px 8px;
   padding: 6px 10px;
   border-radius: 8px;
   border: 1px solid var(--stm-border);
@@ -6734,8 +6734,11 @@ button.stm-preset-save-btn:disabled {
 .stm-char-bind-actions {
   display: inline-flex;
   align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 5px;
   flex-shrink: 0;
+  margin-left: auto;
 }
 
 .stm-preset-bind-cta {

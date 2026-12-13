@@ -482,6 +482,235 @@ export function collectTavernHelperScriptsSummary({ getContext } = {}) {
 }
 
 /**
+ * 对运行时前端报错文本执行严格脱敏与定长截断，确保零 API 密钥、零私网地址、零本机用户名与零聊天隐私泄露。
+ */
+export function sanitizeDiagnosticErrorText(raw, { maxLen = 180 } = {}) {
+  let text = String(raw ?? '')
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  if (!text) return '';
+  if (/^ResizeObserver loop (?:completed|limit exceeded)/i.test(text)) {
+    return '';
+  }
+
+  // 1. 抹去常见 Bearer / 查询串密钥 / 键值密钥 / 知名模型与平台 Key 前缀
+  text = text
+    .replace(/\bBearer\s+[A-Za-z0-9._\-~+/=]{6,}/gi, 'Bearer [REDACTED]')
+    .replace(
+      /([?&](?:api[_-]?key|apikey|key|token|auth|secret|password|passwd|access_token)=)[^&#\s]+/gi,
+      '$1[REDACTED]',
+    )
+    .replace(
+      /((?:api[_-]?key|apikey|token|secret|password|passwd|authorization|cookie)\s*[:=]\s*["']?)[A-Za-z0-9._\-~+/=]{6,}["']?/gi,
+      '$1[REDACTED]',
+    )
+    .replace(/\b(?:sk|pk|rk|gsk|xai|sk-or-v1)-[A-Za-z0-9_-]{12,}\b/g, '[REDACTED_KEY]')
+    .replace(/\bAIza[A-Za-z0-9_-]{20,}\b/g, '[REDACTED_KEY]')
+    .replace(/\b(?:ghp|gho|ghu|ghs|ghr|github_pat)_[A-Za-z0-9_]{16,}\b/g, '[REDACTED_KEY]')
+    .replace(/\bxox[baprs]-[A-Za-z0-9-]{12,}\b/g, '[REDACTED_KEY]');
+
+  // 2. 剥离站点域名/内网 IP/端口（保留脚本相对路径与行号方便定位）以及本机系统用户名
+  text = text
+    .replace(/\bhttps?:\/\/[^/\s:?#]+(?::\d+)?/gi, '[host]')
+    .replace(/\bwss?:\/\/[^/\s:?#]+(?::\d+)?/gi, '[ws-host]')
+    .replace(/([A-Za-z]:\\Users\\)[^\\/\s"']+/gi, '$1[user]')
+    .replace(/(\/(?:Users|home)\/)[^/\s"']+/g, '$1[user]');
+
+  const limit = Number.isFinite(Number(maxLen)) && Number(maxLen) >= 40 ? Math.round(Number(maxLen)) : 180;
+  if (text.length > limit) {
+    text = `${text.slice(0, limit - 1).trimEnd()}…`;
+  }
+  return text;
+}
+
+function extractFirstStackLocation(stack) {
+  if (typeof stack !== 'string' || !stack) return '';
+  const lines = stack.split(/\r?\n/);
+  for (let i = 0; i < lines.length && i < 8; i += 1) {
+    const line = lines[i].trim();
+    if (!line) continue;
+    // Chrome/V8: "at fn (http://.../scripts/openai.js:945:12)" or "at http://...:12:3"
+    const parenMatch = line.match(/\(([^()\s]+:\d+(?::\d+)?)\)/);
+    if (parenMatch?.[1]) return parenMatch[1];
+    const atMatch = line.match(/(?:^at\s+|@)((?:https?:\/\/|file:\/\/|\/)[^\s)]+:\d+(?::\d+)?)/);
+    if (atMatch?.[1]) return atMatch[1];
+  }
+  return '';
+}
+
+function formatErrorLikeForDiagnostic(err) {
+  if (err === null || err === undefined) return '';
+  if (typeof err === 'string') return err.slice(0, 260);
+  if (typeof err === 'number' || typeof err === 'boolean') return String(err);
+  if (err instanceof Error || (typeof err === 'object' && typeof err.stack === 'string')) {
+    const name = typeof err.name === 'string' && err.name.trim() ? err.name.trim() : 'Error';
+    const msg = typeof err.message === 'string' ? err.message.trim().slice(0, 200) : '';
+    const loc = extractFirstStackLocation(err.stack);
+    const head = msg ? `${name}: ${msg}` : name;
+    return loc ? `${head} @ ${loc}` : head;
+  }
+  if (typeof err === 'object') {
+    // 严禁 JSON.stringify 未知普通对象，杜绝意外带出聊天记录或角色卡正文
+    const parts = [];
+    if (typeof err.name === 'string' && err.name.trim()) parts.push(err.name.trim().slice(0, 40));
+    if (err.status !== undefined && (typeof err.status === 'number' || typeof err.status === 'string')) {
+      parts.push(`status=${String(err.status).slice(0, 16)}`);
+    }
+    if (typeof err.code === 'string' || typeof err.code === 'number') {
+      parts.push(`code=${String(err.code).slice(0, 32)}`);
+    }
+    if (typeof err.message === 'string' && err.message.trim()) {
+      parts.push(err.message.trim().slice(0, 160));
+    } else if (typeof err.statusText === 'string' && err.statusText.trim()) {
+      parts.push(err.statusText.trim().slice(0, 80));
+    }
+    return parts.join(' ');
+  }
+  return '';
+}
+
+/**
+ * 轻量运行时报错环形缓冲区（默认保留最近 5 条脱敏报错，供移动端无法按 F12 时随环境体检单一键上报）。
+ * 卸载/停用时 100% 移除监听并无损恢复 `console.error`。
+ */
+export function createRuntimeErrorRecorder({ root = globalThis, maxEntries = 5 } = {}) {
+  const limit = Number.isFinite(Number(maxEntries)) && Number(maxEntries) >= 1 ? Math.round(Number(maxEntries)) : 5;
+  const entries = [];
+  let installed = false;
+  let inConsoleHook = false;
+  let origConsoleError = null;
+  let wrappedConsoleError = null;
+  let winRef = null;
+  let onWindowError = null;
+  let onUnhandledRejection = null;
+
+  function record(source, rawText) {
+    const clean = sanitizeDiagnosticErrorText(rawText);
+    if (!clean) return;
+    const tag = source === 'rejection' || source === 'console' ? source : 'error';
+    const last = entries[entries.length - 1];
+    if (last && last.source === tag && last.text === clean) {
+      last.count += 1;
+      last.at = Date.now();
+      return;
+    }
+    entries.push({
+      source: tag,
+      text: clean,
+      count: 1,
+      at: Date.now(),
+    });
+    if (entries.length > limit) {
+      entries.splice(0, entries.length - limit);
+    }
+  }
+
+  function install() {
+    if (installed) return;
+    installed = true;
+    winRef = root?.window || root;
+
+    onWindowError = evt => {
+      try {
+        if (!evt) return;
+        let text = '';
+        if (evt.error) {
+          text = formatErrorLikeForDiagnostic(evt.error);
+        }
+        if (!text && typeof evt.message === 'string' && evt.message.trim()) {
+          const loc =
+            typeof evt.filename === 'string' && evt.filename.trim()
+              ? `${evt.filename.trim()}${evt.lineno ? `:${evt.lineno}` : ''}`
+              : '';
+          text = loc ? `${evt.message.trim()} @ ${loc}` : evt.message.trim();
+        }
+        if (text) record('error', text);
+      } catch {
+        // ignore recorder internal failure
+      }
+    };
+
+    onUnhandledRejection = evt => {
+      try {
+        const text = formatErrorLikeForDiagnostic(evt?.reason);
+        if (text) record('rejection', text);
+      } catch {
+        // ignore
+      }
+    };
+
+    if (typeof winRef?.addEventListener === 'function') {
+      winRef.addEventListener('error', onWindowError);
+      winRef.addEventListener('unhandledrejection', onUnhandledRejection);
+    }
+
+    const consoleObj = root?.console;
+    if (consoleObj && typeof consoleObj.error === 'function') {
+      origConsoleError = consoleObj.error;
+      wrappedConsoleError = function stmWrappedConsoleError(...args) {
+        if (!inConsoleHook) {
+          inConsoleHook = true;
+          try {
+            const pieces = [];
+            for (let i = 0; i < args.length && i < 4; i += 1) {
+              const part = formatErrorLikeForDiagnostic(args[i]);
+              if (part) pieces.push(part);
+            }
+            if (pieces.length > 0) {
+              record('console', pieces.join(' | '));
+            }
+          } catch {
+            // ignore
+          } finally {
+            inConsoleHook = false;
+          }
+        }
+        return origConsoleError.apply(this, args);
+      };
+      try {
+        consoleObj.error = wrappedConsoleError;
+      } catch {
+        origConsoleError = null;
+        wrappedConsoleError = null;
+      }
+    }
+  }
+
+  function destroy() {
+    if (!installed) return;
+    installed = false;
+    if (typeof winRef?.removeEventListener === 'function') {
+      if (onWindowError) winRef.removeEventListener('error', onWindowError);
+      if (onUnhandledRejection) winRef.removeEventListener('unhandledrejection', onUnhandledRejection);
+    }
+    const consoleObj = root?.console;
+    if (consoleObj && wrappedConsoleError && consoleObj.error === wrappedConsoleError && origConsoleError) {
+      try {
+        consoleObj.error = origConsoleError;
+      } catch {
+        // ignore
+      }
+    }
+    origConsoleError = null;
+    wrappedConsoleError = null;
+    onWindowError = null;
+    onUnhandledRejection = null;
+    winRef = null;
+  }
+
+  return {
+    install,
+    destroy,
+    record,
+    getEntries: () => entries.map(item => ({ ...item })),
+    clear: () => {
+      entries.length = 0;
+    },
+  };
+}
+
+/**
  * 构建零密钥、零聊天隐私的环境排障体检文本。
  */
 export function buildEnvironmentDiagnosticReport({
@@ -490,6 +719,7 @@ export function buildEnvironmentDiagnosticReport({
   store,
   auditState = null,
   stmVersion = '0.9.52',
+  recentErrors = null,
 } = {}) {
   const ctx = getContext?.();
   const s = store?.get?.() || {};
@@ -588,6 +818,33 @@ export function buildEnvironmentDiagnosticReport({
   );
   if (disabledThirdParty.length > 0) {
     lines.push(`- 已停用扩展: ${disabledThirdParty.join(', ')}`);
+  }
+
+  if (Array.isArray(recentErrors)) {
+    const cleanedErrs = recentErrors
+      .slice(-5)
+      .map(item => {
+        if (typeof item === 'string') {
+          const text = sanitizeDiagnosticErrorText(item);
+          return text ? { source: 'error', text, count: 1 } : null;
+        }
+        if (!item || typeof item !== 'object') return null;
+        const text = sanitizeDiagnosticErrorText(item.text);
+        if (!text) return null;
+        const count = Number.isFinite(Number(item.count)) && Number(item.count) > 1 ? Math.round(Number(item.count)) : 1;
+        const source = item.source === 'rejection' || item.source === 'console' ? item.source : 'error';
+        return { source, text, count };
+      })
+      .filter(Boolean);
+    if (cleanedErrs.length > 0) {
+      lines.push(`- 最近前端报错 (最多 5 条 · 已脱敏):`);
+      cleanedErrs.forEach((item, idx) => {
+        const suffix = item.count > 1 ? ` (×${item.count})` : '';
+        lines.push(`  ${idx + 1}. [${item.source}] ${item.text}${suffix}`);
+      });
+    } else {
+      lines.push('- 最近前端报错: 无');
+    }
   }
 
   return lines.join('\n');
@@ -842,6 +1099,7 @@ export function createSuiteCoordinator({
   stmVersion = '0.8.4',
   fetcher = (...args) => globalThis.fetch?.(...args),
   reloadHostExtensions = null,
+  getRecentErrors = null,
   onStateChange = null,
   notify = null,
 } = {}) {
@@ -1415,12 +1673,14 @@ export function createSuiteCoordinator({
   }
 
   function buildDiagnosticReport() {
+    const recentErrors = typeof getRecentErrors === 'function' ? getRecentErrors() : null;
     return buildEnvironmentDiagnosticReport({
       root,
       getContext,
       store,
       auditState: lastAudit,
       stmVersion,
+      recentErrors,
     });
   }
 

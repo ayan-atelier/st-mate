@@ -6,7 +6,7 @@
  * 3. 导入时全量经由 normalizeSettings() 校验归一化，保留当前设备的 suiteProvisioned / suiteSync 状态，绝不破坏宿主环境。
  */
 
-import { STM_SCHEMA_VERSION, normalizeSettings } from './schema.js?v=1.0.19';
+import { STM_SCHEMA_VERSION, normalizeSettings } from './schema.js?v=1.0.23';
 
 export const CONFIG_BACKUP_FORMAT = 'st-mate-config-backup-v1';
 
@@ -37,9 +37,12 @@ function sanitizeBookshelfBackup(rawShelf) {
 
 function stripSecretsFromSettings(rawSettings) {
   const copy = structuredClone(normalizeSettings(rawSettings));
-  // 清理当前机器安装巡检态，避免覆盖新设备上的插件检测记录
+  // 清理当前机器安装巡检态与运行态挂载跟踪，避免覆盖新设备上的检测与全局世界书状态
   copy.suiteProvisioned = [];
   copy.suiteSync = { lastCheckedVersion: '', lastCheckedAt: 0 };
+  if (copy.worldStudio && Array.isArray(copy.worldStudio.managedGlobalBooks)) {
+    copy.worldStudio.managedGlobalBooks = [];
+  }
   // 确保 API 站子只保留地址/模型/收藏等结构，剥离一切潜在明文密钥与旧机器 secretId 引用
   if (copy.apiStudio && Array.isArray(copy.apiStudio.stations)) {
     copy.apiStudio.stations = copy.apiStudio.stations.map(st => {
@@ -93,10 +96,19 @@ export function applyCompanionConfigBackup(rawInput, { store, getContext } = {})
   }
 
   const prev = store.get();
+  const prevManagedBooks = Array.isArray(prev?.worldStudio?.managedGlobalBooks)
+    ? [...prev.worldStudio.managedGlobalBooks]
+    : [];
   const normalized = normalizeSettings({
     ...parsed.stMate,
     suiteProvisioned: prev.suiteProvisioned,
     suiteSync: prev.suiteSync,
+    worldStudio: {
+      ...(parsed.stMate.worldStudio && typeof parsed.stMate.worldStudio === 'object'
+        ? parsed.stMate.worldStudio
+        : {}),
+      managedGlobalBooks: prevManagedBooks,
+    },
   });
 
   // 整体写入 store，保留所有导入项
@@ -120,7 +132,10 @@ export function applyCompanionConfigBackup(rawInput, { store, getContext } = {})
     stationsCount: normalized.apiStudio?.stations?.length || 0,
     entryLibraryCount: normalized.entryLibrary?.items?.length || 0,
     themeGroupsCount: normalized.appearanceStudio?.themeGroups?.length || 0,
-    presetBindingsCount: Object.keys(normalized.presetStudio?.charBindings || {}).length,
+    presetBindingsCount:
+      Object.keys(normalized.presetStudio?.charBindings || {}).length +
+      Object.keys(normalized.presetStudio?.chatBindings || {}).length,
+    chatWorldBindingsCount: Object.keys(normalized.worldStudio?.chatBindings || {}).length,
     restoredBookshelf,
   };
 
