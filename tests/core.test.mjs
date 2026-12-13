@@ -30750,3 +30750,12 @@ test('v1.0.17 限制发给 AI 的楼层弹窗防蓝晒等主题顶出屏幕外: 
   );
   assert.match(cssText, /body\.stm-turbo-mobile\s+\.stm-cfl-backdrop/);
 });
+
+test('v1.0.18 隐形开关 input 防全局 checkbox 毛玻璃撑大与 GPU 瓦片闪白兜底', () => {
+  const cssText = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  assert.match(
+    cssText,
+    /input\[type="checkbox"\]\.stm-wi-switch-input:checked[\s\S]*?min-width:\s*0\s*!important;[\s\S]*?backdrop-filter:\s*none\s*!important;[\s\S]*?transform:\s*none\s*!important;/,
+    '必须以高于 input[type="checkbox"]:checked 的权重锁死隐藏开关为 0x0 且剥离外部 backdrop-filter/transform',
+  );
+});
