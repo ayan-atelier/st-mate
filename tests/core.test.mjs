@@ -30449,3 +30449,85 @@ test('v1.0.12 theme persistence & version-panel wrap: 切主题即时落盘并�
     globalThis.document = prevDoc;
   }
 });
+
+test('v1.0.13 TT 2.5+ 官方虚拟化楼层跳转入口 jumpBoundedChatSurfaceToMessage: 超大非等高长存档一击精准直达', async () => {
+  const { createReadingTools } = await import('../src/shell/reading-tools.js?v=1.0.13');
+  const { doc } = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  globalThis.document = doc;
+
+  try {
+    const chatEl = doc.createElement('div');
+    chatEl.id = 'chat';
+    chatEl.clientHeight = 800;
+    chatEl.scrollHeight = 427223;
+    chatEl.scrollTop = 426400;
+    chatEl.getBoundingClientRect = () => ({ top: 0, height: 800 });
+    doc.body.append(chatEl);
+
+    const jumpedIds = [];
+    const surfaceScrolls = [];
+    const mockCore = {
+      async jumpBoundedChatSurfaceToMessage(id) {
+        jumpedIds.push(id);
+        // 模拟 TT ChatSurface 异步挂载目标楼层并滚动进视口（非等高 600~9900px 存档）
+        setTimeout(() => {
+          chatEl.replaceChildren();
+          const targetTop = id * 3500;
+          chatEl.scrollTop = Math.max(0, targetTop - 200);
+          const m = doc.createElement('div');
+          m.className = 'mes';
+          m.setAttribute('mesid', String(id));
+          m.offsetTop = targetTop;
+          m.offsetHeight = 6200;
+          m.getBoundingClientRect = () => ({
+            top: targetTop - chatEl.scrollTop,
+            height: 6200,
+          });
+          chatEl.append(m);
+        }, 18);
+        return true;
+      },
+    };
+
+    const ctx = {
+      chat: Array.from({ length: 120 }, (_, i) => ({
+        is_user: i % 2 === 1,
+        name: i % 2 === 1 ? '你' : '角色',
+        mes: `第 ${i} 楼长文内容`,
+      })),
+      chatMetadata: {},
+      scrollChatSurfaceTo({ top }) {
+        surfaceScrolls.push(top);
+        chatEl.scrollTop = top;
+      },
+    };
+    const mockRoot = {
+      document: doc,
+      window: {
+        requestAnimationFrame: fn => setTimeout(fn, 6),
+        getComputedStyle: () => ({ scrollPaddingTop: '0px', paddingTop: '0px' }),
+      },
+    };
+
+    const tools = createReadingTools({
+      root: mockRoot,
+      getContext: () => ctx,
+      coreModule: mockCore,
+    });
+
+    for (const target of [0, 20, 60, 100]) {
+      const ok = await tools.jumpToFloor(target);
+      assert.equal(ok, true, `TT 官方入口应精准定位第 #${target} 楼`);
+      assert.ok(
+        chatEl.querySelectorAll('.mes').some(n => Number(n.getAttribute('mesid')) === target),
+        `第 #${target} 楼应已挂载进视口 DOM`,
+      );
+    }
+    assert.deepEqual(jumpedIds, [0, 20, 60, 100], '应优先直接调用宿主 jumpBoundedChatSurfaceToMessage');
+    assert.ok(surfaceScrolls.length >= 4, '挂载完成后应通过 scrollChatSurfaceTo 对齐目标楼层顶部');
+    tools.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});

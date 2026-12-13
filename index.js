@@ -45,7 +45,7 @@ import { createTapImmersive } from './src/shell/tap-immersive.js?v=1.0.8';
 import { createAtmosphere } from './src/shell/atmosphere.js?v=1.0.9';
 import { createPerfEngine } from './src/shell/perf-engine.js?v=1.0.11';
 import { createReaderDock } from './src/shell/reader-dock.js?v=1.0.12';
-import { createReadingTools } from './src/shell/reading-tools.js?v=1.0.11';
+import { createReadingTools } from './src/shell/reading-tools.js?v=1.0.13';
 import { createContextFloorLimitController } from './src/shell/context-floor-limit.js?v=1.0.8';
 import { readSecretsMap } from './src/modules/api-backend.js?v=1.0.8';
 import {
@@ -82,8 +82,8 @@ import { syncActiveCompanionThemeOnBoot } from './src/core/companion-kit.js?v=1.
 import { createSettingsDialog } from './src/shell/settings-dialog.js?v=1.0.9';
 import { createWelcomeGuide } from './src/shell/welcome-guide.js?v=1.0.8';
 
-const STM_VERSION = '1.0.12';
-const STM_ASSET_REV = '1.0.12';
+const STM_VERSION = '1.0.13';
+const STM_ASSET_REV = '1.0.13';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，

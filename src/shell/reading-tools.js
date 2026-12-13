@@ -321,6 +321,110 @@ export function buildFloorCatalogEntries(
   };
 }
 
+let cachedHostBoundedJumpFn = null;
+let hostBoundedJumpProbeDone = false;
+let hostBoundedJumpProbePromise = null;
+
+/**
+ * 探测 TauriTavern (TT 2.5+) 宿主 `/script.js` 导出的官方虚拟化按楼层跳转入口
+ * `jumpBoundedChatSurfaceToMessage(mesId)`（内部直连 ChatSurface.jumpToMessage -> virtual.force + scrollToIndex，
+ * 且自动解除尾部跟随，彻底绕开超长楼层下 scrollHeight 动态膨胀导致比例估算不收敛的问题）。
+ */
+export async function resolveHostBoundedJumpFn({
+  doc = globalThis.document,
+  ctx = null,
+  root = globalThis,
+  coreModule = null,
+} = {}) {
+  if (typeof coreModule?.jumpBoundedChatSurfaceToMessage === 'function') {
+    return coreModule.jumpBoundedChatSurfaceToMessage;
+  }
+  if (typeof ctx?.jumpBoundedChatSurfaceToMessage === 'function') {
+    return ctx.jumpBoundedChatSurfaceToMessage;
+  }
+  const apiJump = root?.__TAURITAVERN__?.api?.chatSurface?.jumpToMessage;
+  if (typeof apiJump === 'function') {
+    return apiJump.bind(root.__TAURITAVERN__.api.chatSurface);
+  }
+  if (hostBoundedJumpProbeDone) {
+    return cachedHostBoundedJumpFn;
+  }
+  if (!hostBoundedJumpProbePromise) {
+    hostBoundedJumpProbePromise = (async () => {
+      const candidates = [];
+      const base = doc?.baseURI || root?.location?.href || globalThis.location?.href || '';
+      if (base && /^(?:https?|tauri|capacitor|app):\/\//i.test(base)) {
+        try {
+          candidates.push(new URL('script.js', base).href);
+        } catch {
+          // ignore invalid base
+        }
+        candidates.push('/script.js');
+      }
+      const tried = new Set();
+      for (const spec of candidates) {
+        if (!spec || tried.has(spec)) continue;
+        tried.add(spec);
+        try {
+          const mod = await import(spec);
+          if (typeof mod?.jumpBoundedChatSurfaceToMessage === 'function') {
+            cachedHostBoundedJumpFn = mod.jumpBoundedChatSurfaceToMessage;
+            break;
+          }
+        } catch {
+          // try next candidate
+        }
+      }
+      hostBoundedJumpProbeDone = true;
+      return cachedHostBoundedJumpFn;
+    })();
+  }
+  return await hostBoundedJumpProbePromise;
+}
+
+function waitForFloorNodeMount(chatEl, numId, { root = globalThis, timeoutMs = 300 } = {}) {
+  const immediate = queryFloorNodeInChat(chatEl, numId);
+  if (immediate) return Promise.resolve(immediate);
+  const win = root?.window || root || globalThis;
+  const maxWait = Math.max(40, Number(timeoutMs) || 300);
+
+  return new Promise(resolve => {
+    let done = false;
+    let observer = null;
+    let pollTimer = 0;
+    let stopTimer = 0;
+
+    const finish = node => {
+      if (done) return;
+      done = true;
+      observer?.disconnect?.();
+      if (pollTimer) clearInterval(pollTimer);
+      if (stopTimer) clearTimeout(stopTimer);
+      resolve(node || queryFloorNodeInChat(chatEl, numId));
+    };
+
+    const check = () => {
+      const hit = queryFloorNodeInChat(chatEl, numId);
+      if (hit) finish(hit);
+    };
+
+    if (typeof win?.MutationObserver === 'function') {
+      try {
+        observer = new win.MutationObserver(check);
+        observer.observe(chatEl, { childList: true, subtree: true });
+      } catch {
+        observer = null;
+      }
+    }
+
+    pollTimer = setInterval(check, 20);
+    stopTimer = setTimeout(() => finish(null), maxWait);
+    if (typeof win?.requestAnimationFrame === 'function') {
+      win.requestAnimationFrame(check);
+    }
+  });
+}
+
 function queryFloorNodeInChat(chatEl, numId) {
   if (!chatEl || !Number.isInteger(numId) || numId < 0) return null;
   const direct = chatEl.querySelector?.(`.mes[mesid="${numId}"]`);
@@ -756,6 +860,7 @@ export function createReadingTools({
   root = globalThis,
   getContext,
   perfEngine = null,
+  coreModule = null,
   onBeforeOpenCatalog = null,
   onOpenStateChange = null,
   onAutoScrollStateChange = null,
@@ -888,7 +993,7 @@ export function createReadingTools({
     settleJumpAbortCleanup = null;
   }
 
-  function scrollChatToFloorNode(doc, targetEl, mesId = null) {
+  function scrollChatToFloorNode(doc, targetEl, mesId = null, { fromHostBoundedJump = false } = {}) {
     const chatEl = doc?.getElementById?.('chat');
     if (!chatEl || !targetEl) return;
     clearJumpSettleTimer();
@@ -897,7 +1002,7 @@ export function createReadingTools({
     const scrollEl = resolveChatScrollContainer(chatEl);
     const curScrollTop = Number(scrollEl.scrollTop || 0);
     const top = computeFloorScrollTop(scrollEl, targetEl);
-    const longJump = Math.abs(top - curScrollTop) > 1200;
+    const longJump = fromHostBoundedJump || Math.abs(top - curScrollTop) > 1200;
     const behavior = longJump ? 'auto' : 'smooth';
     if (scrollEl === chatEl && typeof ctx?.scrollChatSurfaceTo === 'function') {
       writeChatScrollPosition(scrollEl, chatEl, ctx, top, behavior);
@@ -928,7 +1033,7 @@ export function createReadingTools({
       const parsedMesId = Number.isInteger(Number(mesId))
         ? Number(mesId)
         : Number(targetEl.getAttribute?.('mesid'));
-      const checkDelays = longJump ? [90, 260, 520] : [280, 580];
+      const checkDelays = fromHostBoundedJump ? [140] : longJump ? [90, 260, 520] : [280, 580];
       for (const delay of checkDelays) {
         const id = setTimeout(() => {
           settleJumpTimers = settleJumpTimers.filter(t => t !== id);
@@ -947,7 +1052,7 @@ export function createReadingTools({
           }
           const correctedTop = computeFloorScrollTop(scrollEl, liveTarget);
           const currentScrollTop = Number(scrollEl.scrollTop || 0);
-          if (Math.abs(correctedTop - currentScrollTop) > 16) {
+          if (Math.abs(correctedTop - currentScrollTop) > (fromHostBoundedJump ? 24 : 16)) {
             writeChatScrollPosition(scrollEl, chatEl, getContext?.(), correctedTop, 'auto');
           }
           if (settleJumpTimers.length === 0) {
@@ -976,6 +1081,45 @@ export function createReadingTools({
     if (!doc) return false;
     const chatEl = doc.getElementById?.('chat');
     const numId = Number(mesId);
+    const ctx = getContext?.();
+
+    // 优先走 TauriTavern 2.5+ 官方虚拟化跳转入口 `jumpBoundedChatSurfaceToMessage(mesId)`：
+    // 内部直连 ChatSurface.jumpToMessage -> virtual.force + scrollToIndex 并解除尾部跟随，
+    // 在单楼高达数千像素、scrollHeight 动态变化数倍的长存档里也能一击精准定位！
+    if (chatEl && Number.isInteger(numId) && numId >= 0) {
+      const hostJumpFn = await resolveHostBoundedJumpFn({ doc, ctx, root, coreModule });
+      if (typeof hostJumpFn === 'function') {
+        closeCatalog();
+        try {
+          const jumpRet = await Promise.resolve(hostJumpFn(numId));
+          if (jumpRet !== false) {
+            const mountedNode = await waitForFloorNodeMount(chatEl, numId, {
+              root,
+              timeoutMs: 320,
+            });
+            if (mountedNode) {
+              // 等待一帧让虚拟列表完成挂载后的高度测量，再轻对齐到目标楼层顶部并高亮闪烁
+              const win = root?.window || root || globalThis;
+              await new Promise(resolve => {
+                if (typeof win?.requestAnimationFrame === 'function') {
+                  win.requestAnimationFrame(() => resolve());
+                } else {
+                  setTimeout(resolve, 16);
+                }
+              });
+              const liveNode = mountedNode.isConnected
+                ? mountedNode
+                : queryFloorNodeInChat(chatEl, numId) || mountedNode;
+              scrollChatToFloorNode(doc, liveNode, numId, { fromHostBoundedJump: true });
+              return true;
+            }
+          }
+        } catch {
+          // 宿主入口不可用或异常时自动降级到通用定位链路
+        }
+      }
+    }
+
     let targetEl = null;
     if (typeof perfEngine?.revealFloor === 'function') {
       targetEl = await perfEngine.revealFloor(mesId);
@@ -984,7 +1128,6 @@ export function createReadingTools({
       targetEl = queryFloorNodeInChat(chatEl, numId);
     }
     if (!targetEl && chatEl && Number.isInteger(numId) && numId >= 0) {
-      const ctx = getContext?.();
       const totalFloors = Array.isArray(ctx?.chat) ? ctx.chat.length : 0;
       if (totalFloors === 0 || numId < totalFloors) {
         closeCatalog();

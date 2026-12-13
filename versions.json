@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.0.12",
+  "latest": "1.0.13",
   "releases": [
     {
-      "version": "1.0.12",
+      "version": "1.0.13",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "接入 TauriTavern 2.5+ 官方虚拟化按楼层跳转入口（jumpBoundedChatSurfaceToMessage）：在开启「聊天 DOM 虚拟化」且单楼高度差异极大（数百到近万像素）的长存档里，点楼层目录不再靠滚动比例猜位置，直接调用 TT 原生按楼号挂载并解除尾部跟随，一击精准落到目标楼层顶部；普通酒馆与旧版 TT 保持无缝兼容自动降级。"
+    },
+    {
+      "version": "1.0.12",
+      "branch": "release-1.0.12",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "两项实用修复：①【美化切换即时落盘防刷新跳回旧主题】在美化管理、Aa 排版抽屉或导入新美化中切换主题时，真实浏览器原生派发 #themes change 事件（与原生界面操作 100% 等价）、同步更新伴侣全局默认主题并清理残留绑定态，同时立即落盘酒馆设置（不再傻等 2 秒防抖），彻底解决 TauriTavern (TT) 频繁刷新时跳回旧美化的问题；②【版本与更新弹窗长文不撑宽】修复更新日志含长英文标识符时把手机端设置弹窗横向撑偏的问题，给弹窗内容区与版本卡片统一补齐强折行与横向防溢出约束。"
