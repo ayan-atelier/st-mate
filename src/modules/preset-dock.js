@@ -4607,15 +4607,29 @@ export function createPresetDock({
       const presetToolsRow = el('div', 'stm-el-tools stm-preset-vault-tools-row');
       const presetSearchBox = el('div', 'stm-el-search-wrap');
       presetSearchBox.append(createIconNode(doc, 'search', 'stm-el-search-icon'));
-      const presetSearchInput = el('input', 'stm-el-search-input stm-model-combo-input');
+      const presetSearchInput = el('input', 'stm-el-search-input stm-model-combo-input has-clear');
       presetSearchInput.type = 'text';
       presetSearchInput.placeholder = activeVaultTab === 'archived' ? '搜预设库名称…' : '搜常用预设名称…';
       presetSearchInput.value = presetSearchQuery;
+      const presetSearchClearBtn = el('button', 'stm-el-search-clear');
+      presetSearchClearBtn.type = 'button';
+      presetSearchClearBtn.title = '清空搜索';
+      presetSearchClearBtn.setAttribute('aria-label', '清空预设搜索');
+      presetSearchClearBtn.append(createIconNode(doc, 'close', 'stm-inline-svg'));
+      presetSearchClearBtn.hidden = !presetSearchQuery;
       presetSearchInput.addEventListener('input', () => {
         presetSearchQuery = presetSearchInput.value;
+        presetSearchClearBtn.hidden = !presetSearchQuery;
         renderPresetListOnly();
       });
-      presetSearchBox.append(presetSearchInput);
+      presetSearchClearBtn.addEventListener('click', () => {
+        presetSearchQuery = '';
+        presetSearchInput.value = '';
+        presetSearchClearBtn.hidden = true;
+        renderPresetListOnly();
+        presetSearchInput.focus?.();
+      });
+      presetSearchBox.append(presetSearchInput, presetSearchClearBtn);
       presetToolsRow.append(presetSearchBox);
 
       if (part.totalCount > 1) {
@@ -5036,20 +5050,34 @@ export function createPresetDock({
     secPrompts.append(stitchPanelWrap);
     renderStitchPanelOnly();
 
-    // 搜索框 + 全部 / 仅看已开 / 分组 / + 新增条目
-    const promptFilterBar = el('div', 'stm-preset-vault-bar');
+    // 搜索框独立占满首行（防窄屏被筛选胶囊压扁到 0px）+ 次行 全部 / 仅看已开 / 分组 / + 新增条目
+    const promptFilterBar = el('div', 'stm-preset-vault-bar stm-prompt-filter-bar');
 
-    const pSearchBox = el('div', 'stm-el-search-wrap stm-flex-grow');
+    const pSearchBox = el('div', 'stm-el-search-wrap stm-prompt-search-wrap');
     pSearchBox.append(createIconNode(doc, 'search', 'stm-el-search-icon'));
-    const pSearchInput = el('input', 'stm-el-search-input stm-model-combo-input stm-prompt-search-input');
+    const pSearchInput = el('input', 'stm-el-search-input stm-model-combo-input stm-prompt-search-input has-clear');
     pSearchInput.type = 'text';
     pSearchInput.placeholder = '搜索条目名称或正文关键词…';
     pSearchInput.value = promptSearchQuery;
+    const pSearchClearBtn = el('button', 'stm-el-search-clear');
+    pSearchClearBtn.type = 'button';
+    pSearchClearBtn.title = '清空搜索，恢复全部条目';
+    pSearchClearBtn.setAttribute('aria-label', '清空条目搜索');
+    pSearchClearBtn.append(createIconNode(doc, 'close', 'stm-inline-svg'));
+    pSearchClearBtn.hidden = !promptSearchQuery;
     pSearchInput.addEventListener('input', () => {
       promptSearchQuery = pSearchInput.value;
+      pSearchClearBtn.hidden = !promptSearchQuery;
       renderPromptListOnly();
     });
-    pSearchBox.append(pSearchInput);
+    pSearchClearBtn.addEventListener('click', () => {
+      promptSearchQuery = '';
+      pSearchInput.value = '';
+      pSearchClearBtn.hidden = true;
+      renderPromptListOnly();
+      pSearchInput.focus?.();
+    });
+    pSearchBox.append(pSearchInput, pSearchClearBtn);
 
     const filterPills = el('div', 'stm-preset-filter-pills stm-prompt-tools-row');
     for (const [modeId, label] of [

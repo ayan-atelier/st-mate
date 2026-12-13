@@ -30666,3 +30666,77 @@ test('v1.0.15 TT 角色卡库新开存档防撞保存锁跳旧档: doNewChat 超
     globalThis.document = prevDoc;
   }
 });
+
+test('v1.0.16 手机端预设搜索独占首行+一键清空 & 世界书顶栏保存状态防换行跳动', async () => {
+  const { createPresetDock } = await import('../src/modules/preset-dock.js?v=1.0.16');
+  const { doc } = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  globalThis.document = doc;
+
+  try {
+    const cssText = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+    // 1) 预设搜索栏改为纵向两行（首行搜索框 100% 占宽，次行筛选与新增），杜绝窄屏挤扁为 0px
+    assert.match(cssText, /\.stm-prompt-filter-bar\s*\{[\s\S]*?flex-direction:\s*column;/);
+    assert.match(cssText, /\.stm-prompt-search-wrap\s*\{[\s\S]*?width:\s*100%;/);
+    assert.match(cssText, /\.stm-el-search-clear\s*\{/);
+    // 2) 世界书顶栏锁定单行 + 保存状态胶囊固定最小宽度，杜绝「已保存 ↔ 保存中…」反复换行跳动
+    assert.match(cssText, /\.stm-cw-header\s*\{[\s\S]*?flex-wrap:\s*nowrap;/);
+    assert.match(cssText, /\.stm-cw-header-right\s+\.stm-preset-save-badge\s*\{[\s\S]*?min-width:\s*60px;/);
+
+    // 3) 真实渲染预设工作台，验证搜索过滤 + 点一键清空 × 立即恢复全部条目
+    const ctx = {
+      extensionSettings: { st_mate: {} },
+      chatCompletionSettings: {
+        prompt_order: [
+          {
+            character_id: 100001,
+            order: [
+              { identifier: 'p1', enabled: true },
+              { identifier: 'p2', enabled: true },
+            ],
+          },
+        ],
+        prompts: [
+          { identifier: 'p1', name: '文风准则', role: 'system', content: '细腻温柔的叙事风格' },
+          { identifier: 'p2', name: '防抢话约束', role: 'system', content: '禁止替玩家说话' },
+        ],
+      },
+      saveSettingsDebounced: () => {},
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+
+    const dock = createPresetDock({
+      getContext: () => ctx,
+      store,
+      getHostPresetState: () => ({
+        activePreset: '测试预设',
+        presetNames: ['测试预设'],
+        isOpenAiSource: true,
+      }),
+    });
+    dock.open();
+
+    const searchWrap = doc.querySelector('.stm-prompt-search-wrap');
+    assert.ok(searchWrap, '当前预设条目搜索框应挂载 .stm-prompt-search-wrap 独占首行容器');
+    const searchInput = searchWrap.querySelector('.stm-prompt-search-input');
+    const clearBtn = searchWrap.querySelector('.stm-el-search-clear');
+    assert.ok(searchInput && clearBtn, '预设条目搜索框应带一键清空按钮');
+    assert.equal(clearBtn.hidden, true, '空搜索词时清空按钮默认隐藏');
+
+    // 输入关键词筛选出 1 条
+    searchInput.value = '文风';
+    searchInput.dispatchEvent({ type: 'input', target: searchInput });
+    assert.equal(clearBtn.hidden, false, '输入关键词后应立即可见一键清空按钮');
+    assert.equal(doc.querySelectorAll('.stm-prompt-card').length, 1);
+
+    // 点击清空按钮一键恢复全部条目
+    clearBtn.click();
+    assert.equal(searchInput.value, '');
+    assert.equal(clearBtn.hidden, true);
+    assert.equal(doc.querySelectorAll('.stm-prompt-card').length, 2, '点击清空按钮应立即恢复全部条目');
+    dock.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
