@@ -13772,42 +13772,73 @@ test('world-info double recursion controls: 单条防递归开关与整本世界
     const store = createSettingsStore({ getContext: () => ctx });
     store.hydrate();
 
+    // 预置两条不同的混合递归状态再打开面板：条目0=(true,false)，条目1=(false,true)
+    bookData.entries[0].excludeRecursion = true;
+    bookData.entries[0].preventRecursion = false;
+    bookData.entries[1].excludeRecursion = false;
+    bookData.entries[1].preventRecursion = true;
+
     const cwDock = createCharWorldDock({ getContext: () => ctx, store });
     cwDock.open('world');
     await new Promise(r => setTimeout(r, 40));
 
     const cwEl = doc.getElementById('stm-char-world-dock');
-    const batchBtn = cwEl.querySelector('.stm-wi-recursion-batch-btn');
-    assert.ok(batchBtn, '世界书筛选栏应提供一键双递归按钮');
-    assert.equal(batchBtn.textContent, '一键开双递归');
+    assert.equal(
+      cwEl.querySelector('.stm-wi-recursion-batch-btn'),
+      null,
+      'v1.0.21 起常驻筛选栏不再暴露整本一键双递归按钮，彻底防止手滑统一度量衡',
+    );
 
-    // 点击一键开启整本双递归
-    batchBtn.click();
-    assert.equal(cwEl.querySelector('.stm-wi-recursion-batch-btn')?.textContent, '已开双递归');
-    await cwDock.flushPendingSave();
-    assert.equal(savedBookSnapshot.entries[0].excludeRecursion, true);
-    assert.equal(savedBookSnapshot.entries[0].preventRecursion, true);
-    assert.equal(savedBookSnapshot.entries[1].excludeRecursion, true);
-    assert.equal(savedBookSnapshot.entries[1].preventRecursion, true);
-
-    // 展开第一条并关闭其中一项递归，顶部按钮应即时反映部分状态
+    // 展开第一条并操作单条递归勾选框，再勾回 true 保持混合原始态
     const firstCardHead = cwEl.querySelector('.stm-wi-entry-main');
     firstCardHead.click();
     const recChecks = cwEl.querySelectorAll('.stm-wi-recursion-check');
     assert.equal(recChecks.length, 2, '展开条目应展示「不可递归」与「防止进一步递归」两个勾选框');
     recChecks[0].checked = false;
     recChecks[0].dispatchEvent({ type: 'change', target: recChecks[0] });
-    assert.equal(cwEl.querySelector('.stm-wi-recursion-batch-btn')?.textContent, '双递归 1/2');
     await cwDock.flushPendingSave();
     assert.equal(savedBookSnapshot.entries[0].excludeRecursion, false);
-
-    // 再次点击顶部按钮补齐整本全开，再点一次整本全关
-    cwEl.querySelector('.stm-wi-recursion-batch-btn').click();
-    assert.equal(cwEl.querySelector('.stm-wi-recursion-batch-btn')?.textContent, '已开双递归');
-    cwEl.querySelector('.stm-wi-recursion-batch-btn').click();
-    assert.equal(cwEl.querySelector('.stm-wi-recursion-batch-btn')?.textContent, '一键开双递归');
+    const recChecks2 = cwEl.querySelectorAll('.stm-wi-recursion-check');
+    recChecks2[0].checked = true;
+    recChecks2[0].dispatchEvent({ type: 'change', target: recChecks2[0] });
     await cwDock.flushPendingSave();
-    assert.equal(savedBookSnapshot.entries[1].preventRecursion, false);
+    assert.equal(savedBookSnapshot.entries[0].excludeRecursion, true);
+    assert.equal(savedBookSnapshot.entries[0].preventRecursion, false);
+
+    // 进入「多选」并全选
+    cwEl.querySelector('.stm-wi-batch-btn').click();
+    cwEl.querySelector('.stm-wi-batch-select-all').click();
+
+    // 点「开双递归」必须先出内联二次确认，绝不立刻改写条目
+    cwEl.querySelector('.stm-wi-batch-rec-on-btn').click();
+    assert.equal(savedBookSnapshot.entries[1].excludeRecursion, false, '未点二次确认前绝不可改写条目');
+    const confirmOnBtn = cwEl.querySelector('.stm-wi-batch-rec-confirm-btn');
+    assert.ok(confirmOnBtn && confirmOnBtn.textContent.includes('确认开双递归 (2)'));
+
+    // 点「取消」保持原样
+    cwEl.querySelector('.stm-wi-batch-rec-cancel-btn').click();
+    assert.equal(savedBookSnapshot.entries[1].excludeRecursion, false);
+
+    // 再次点「开双递归」并确认 -> 全部生效且顶部露出「撤销双递归」
+    cwEl.querySelector('.stm-wi-batch-rec-on-btn').click();
+    cwEl.querySelector('.stm-wi-batch-rec-confirm-btn').click();
+    await cwDock.flushPendingSave();
+    assert.equal(savedBookSnapshot.entries[0].excludeRecursion, true);
+    assert.equal(savedBookSnapshot.entries[0].preventRecursion, true);
+    assert.equal(savedBookSnapshot.entries[1].excludeRecursion, true);
+    assert.equal(savedBookSnapshot.entries[1].preventRecursion, true);
+
+    // 即使退出多选模式，顶部「撤销双递归」胶囊仍保留，一点即可还原各自改前原始状态
+    cwEl.querySelector('.stm-wi-batch-btn').click();
+    const undoRecPill = cwEl.querySelector('.stm-wi-rec-undo-pill');
+    assert.ok(undoRecPill, '退出多选后仍保留「撤销双递归」按钮防后悔');
+    undoRecPill.click();
+    await cwDock.flushPendingSave();
+    assert.equal(savedBookSnapshot.entries[0].excludeRecursion, true);
+    assert.equal(savedBookSnapshot.entries[0].preventRecursion, false, '应精准还原条目0原设置');
+    assert.equal(savedBookSnapshot.entries[1].excludeRecursion, false, '应精准还原条目1原设置');
+    assert.equal(savedBookSnapshot.entries[1].preventRecursion, true);
+    assert.equal(cwEl.querySelector('.stm-wi-rec-undo-pill'), null, '撤销完成后自动收起撤销胶囊');
 
     cwDock.destroy();
     await new Promise(r => setTimeout(r, 15));
@@ -30811,4 +30842,111 @@ test('v1.0.20 世界书多选批量变绿灯 / 批量变蓝灯 + 空触发词数
   assert.equal(book.entries[0].constant, true);
   assert.equal(book.entries[1].constant, false, '未选中的条目应保持不变');
   assert.equal(book.entries[2].constant, true);
+});
+
+test('v1.0.21 楼层菜单「查看提示词」派发真实 pointerdown/pointerup/click 全链路（兼容原生监听、TT 与插件）+ 批量双递归逐条快照撤销', async () => {
+  const { createFloorActions } = await import('../src/shell/floor-actions.js?v=1.0.21');
+  const {
+    batchSetWorldInfoEntriesDoubleRecursion,
+    restoreWorldInfoEntriesDoubleRecursion,
+  } = await import('../src/modules/char-world-backend.js?v=1.0.21');
+
+  // 1. 验证「查看提示词」即使存在 window.$，也优先派发真实 DOM PointerEvent(pointerdown/pointerup) 与 click，绝不吞掉原生监听器
+  const { doc } = createMiniDomHarness();
+  const dispatched = [];
+  class FakePointerEvent {
+    constructor(type, init = {}) {
+      this.type = type;
+      this.bubbles = Boolean(init.bubbles);
+      this.cancelable = Boolean(init.cancelable);
+      this.button = init.button;
+      this.isPrimary = init.isPrimary;
+    }
+  }
+  const jqTriggered = [];
+  const win = {
+    innerWidth: 420,
+    innerHeight: 840,
+    document: doc,
+    PointerEvent: FakePointerEvent,
+    $: el => ({
+      trigger(evType) {
+        jqTriggered.push({ el, evType });
+      },
+    }),
+    addEventListener() {},
+    removeEventListener() {},
+  };
+
+  const chatEl = doc.createElement('div');
+  chatEl.id = 'chat';
+  const mes = doc.createElement('div');
+  mes.className = 'mes';
+  mes.setAttribute('mesid', '12');
+  mes.setAttribute('is_system', 'false');
+  const mesBlock = doc.createElement('div');
+  mesBlock.className = 'mes_block';
+  const chName = doc.createElement('div');
+  chName.className = 'ch_name';
+  const mesButtons = doc.createElement('div');
+  mesButtons.className = 'mes_buttons';
+  const extraBtns = doc.createElement('div');
+  extraBtns.className = 'extraMesButtons';
+  const promptBtn = doc.createElement('div');
+  promptBtn.className = 'mes_button mes_prompt';
+  promptBtn.setAttribute('title', 'Prompt');
+  promptBtn.addEventListener('pointerdown', evt => dispatched.push(`pointerdown:${evt.button}:${evt.bubbles}`));
+  promptBtn.addEventListener('pointerup', evt => dispatched.push(`pointerup:${evt.button}:${evt.bubbles}`));
+  promptBtn.addEventListener('click', () => dispatched.push('click'));
+  extraBtns.append(promptBtn);
+  mesButtons.append(extraBtns);
+  chName.append(mesButtons);
+  mesBlock.append(chName);
+  mes.append(mesBlock);
+  chatEl.append(mes);
+  doc.body.append(chatEl);
+
+  const ctx = { extensionSettings: { st_mate: { shellEnabled: true, floorActionsBottom: true } } };
+  const store = createSettingsStore({ getContext: () => ctx });
+  store.hydrate();
+  const floorActions = createFloorActions({ root: win, getContext: () => ctx, store });
+  floorActions.refresh();
+
+  mesBlock.querySelector('.stm-floor-more-btn').click();
+  const menu = doc.getElementById('stm-floor-menu');
+  const promptMenuBtn = menu.findAll(n => n.dataset?.floorAction === 'prompt')[0];
+  assert.ok(promptMenuBtn, '楼层菜单应展示「查看提示词」');
+  promptMenuBtn.click();
+
+  assert.deepEqual(
+    dispatched,
+    ['pointerdown:0:true', 'pointerup:0:true', 'click'],
+    '应按真实点击顺序派发冒泡 pointerdown -> pointerup -> click，兼顾原生酒馆 jQuery 委托、TT 与第三方提示词插件',
+  );
+  assert.equal(jqTriggered.length, 0, '已有真实 PointerEvent 时不再重复调 jQuery.trigger 造成双弹窗');
+  floorActions.destroy();
+
+  // 2. 验证批量双递归后端支持局部勾选、逐条记录改前原始状态并精准还原
+  const book = {
+    entries: {
+      0: { uid: 0, excludeRecursion: true, preventRecursion: false },
+      1: { uid: 1, excludeRecursion: false, preventRecursion: true },
+      2: { uid: 2, excludeRecursion: false, preventRecursion: false },
+    },
+  };
+  const applyRes = batchSetWorldInfoEntriesDoubleRecursion(book, [0, 1], true);
+  assert.equal(applyRes.ok, true);
+  assert.equal(applyRes.updatedCount, 2);
+  assert.equal(applyRes.changedCount, 2);
+  assert.equal(book.entries[0].preventRecursion, true);
+  assert.equal(book.entries[1].excludeRecursion, true);
+  assert.equal(book.entries[2].excludeRecursion, false, '未勾选的条目绝不受影响');
+
+  const undoRes = restoreWorldInfoEntriesDoubleRecursion(book, applyRes.previousStates);
+  assert.equal(undoRes.ok, true);
+  assert.equal(undoRes.restoredCount, 2);
+  assert.equal(book.entries[0].excludeRecursion, true);
+  assert.equal(book.entries[0].preventRecursion, false);
+  assert.equal(book.entries[1].excludeRecursion, false);
+  assert.equal(book.entries[1].preventRecursion, true);
 });

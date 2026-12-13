@@ -68,6 +68,7 @@ import {
   assignWorldInfoEntryToGroup,
   batchAssignWorldInfoEntriesToGroup,
   batchDeleteWorldInfoBookEntries,
+  batchSetWorldInfoEntriesDoubleRecursion,
   batchSetWorldInfoEntriesEnabled,
   batchSetWorldInfoEntriesTriggerMode,
   bindCharacterPrimaryWorldBook,
@@ -125,11 +126,11 @@ import {
   replacePrimaryCharacterAvatarFile,
   resolveGalleryImageHref,
   resolveWorldInfoActivationState,
+  restoreWorldInfoEntriesDoubleRecursion,
   sanitizeHostWorldBookName,
   saveCharacterProfilePatch,
   saveCharacterScopedRegexScripts,
   saveHostWorldBook,
-  setAllWorldInfoEntriesDoubleRecursion,
   setAllWorldInfoEntryGroupsCollapsed,
   setCharacterExtraWorldBookEnabled,
   setCharacterScopedRegexAllowed,
@@ -146,7 +147,7 @@ import {
   updateWorldInfoBookEntry,
   uploadCharacterGalleryFiles,
   writeCharacterCoverGallery,
-} from './char-world-backend.js?v=1.0.20';
+} from './char-world-backend.js?v=1.0.21';
 
 function appendGroupedBindOptions(doc, select, names, groupsState, { formatLabel, isSelected }) {
   const list = Array.isArray(names) ? names : [];
@@ -352,6 +353,8 @@ export function createCharWorldDock({
   let wiBatchMode = false;
   const wiSelectedEntryUids = new Set();
   let confirmBatchDeleteWiEntries = false;
+  let confirmBatchDoubleRecAction = ''; // '' | 'enable' | 'disable'
+  let wiLastDoubleRecUndo = null; // { bookName, enabled, count, previousStates }
   let wiBatchCreateGroupOpen = false;
   let wiBatchNewGroupDraft = '';
   let wiTransferPanelOpen = false;
@@ -836,6 +839,7 @@ export function createCharWorldDock({
     wiBatchMode = false;
     wiSelectedEntryUids.clear();
     confirmBatchDeleteWiEntries = false;
+    confirmBatchDoubleRecAction = '';
     wiBatchCreateGroupOpen = false;
     wiBatchNewGroupDraft = '';
     wiTransferPanelOpen = false;
@@ -4118,6 +4122,7 @@ export function createCharWorldDock({
       wiBatchMode = false;
       wiSelectedEntryUids.clear();
       confirmBatchDeleteWiEntries = false;
+      confirmBatchDoubleRecAction = '';
     }
     const wiGroupState = readWorldInfoEntryGroups(loadedBookData, { getContext, bookName });
     const wiHasGroups = wiGroupState.groups.length > 0;
@@ -4191,48 +4196,17 @@ export function createCharWorldDock({
       filterBarContainer.append(groupTogglePill);
 
       if (stats.totalCount > 0) {
-        const allDoubleRecOn = stats.bothRecursionProtectedCount === stats.totalCount;
-        const partialDoubleRec =
-          stats.bothRecursionProtectedCount > 0 && !allDoubleRecOn;
-        const doubleRecLabel = allDoubleRecOn
-          ? '已开双递归'
-          : partialDoubleRec
-            ? `双递归 ${stats.bothRecursionProtectedCount}/${stats.totalCount}`
-            : '一键开双递归';
-        const doubleRecBtn = el(
-          'button',
-          `stm-cw-filter-pill stm-wi-recursion-batch-btn${allDoubleRecOn ? ' is-active' : ''}`,
-          doubleRecLabel,
-        );
-        doubleRecBtn.type = 'button';
-        doubleRecBtn.title =
-          '一键批量开启或关闭本书全部条目的「不可递归 + 防止进一步递归」（防止世界书连环触发炸 Token）';
-        doubleRecBtn.addEventListener('click', () => {
-          const nextEnabled = !allDoubleRecOn;
-          const res = setAllWorldInfoEntriesDoubleRecursion(loadedBookData, nextEnabled);
-          if (res.ok) {
-            worldAutoSaver.schedule(bookName, loadedBookData);
-            toastMessage(
-              nextEnabled
-                ? `已为「${bookName}」全部 ${res.updatedCount} 条开启双递归（不可递归 + 防止进一步递归）`
-                : `已为「${bookName}」全部 ${res.updatedCount} 条关闭双递归`,
-              'success',
-            );
-            renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
-          }
-        });
-        filterBarContainer.append(doubleRecBtn);
-
         const batchTogglePill = el(
           'button',
           `stm-cw-filter-pill stm-wi-batch-btn${wiBatchMode ? ' is-active' : ''}`,
           wiBatchMode ? '退出多选' : '多选',
         );
         batchTogglePill.type = 'button';
-        batchTogglePill.title = '多选世界书条目进行批量启用、批量禁用、批量变绿灯/蓝灯、批量分组、跨书搬运、缝进预设或批量删除';
+        batchTogglePill.title = '多选世界书条目进行批量启用、批量禁用、批量变绿灯/蓝灯、批量开/关双递归、批量分组、跨书搬运、缝进预设或批量删除';
         batchTogglePill.addEventListener('click', () => {
           wiBatchMode = !wiBatchMode;
           confirmBatchDeleteWiEntries = false;
+          confirmBatchDoubleRecAction = '';
           wiBatchCreateGroupOpen = false;
           wiBatchNewGroupDraft = '';
           if (!wiBatchMode) {
@@ -4260,11 +4234,35 @@ export function createCharWorldDock({
             wiBatchMode = true;
             wiTransferPanelOpen = true;
             confirmBatchDeleteWiEntries = false;
+            confirmBatchDoubleRecAction = '';
             wiBatchCreateGroupOpen = false;
           }
           renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
         });
         filterBarContainer.append(transferQuickPill);
+
+        if (wiLastDoubleRecUndo && wiLastDoubleRecUndo.bookName === bookName) {
+          const undoDoubleRecPill = el(
+            'button',
+            'stm-cw-filter-pill stm-wi-rec-undo-pill',
+            '撤销双递归',
+          );
+          undoDoubleRecPill.type = 'button';
+          undoDoubleRecPill.title = `一键撤销刚才对「${bookName}」${wiLastDoubleRecUndo.count} 条条目的批量${wiLastDoubleRecUndo.enabled ? '开启' : '关闭'}双递归，恢复每条原本的递归设置`;
+          undoDoubleRecPill.addEventListener('click', () => {
+            if (!wiLastDoubleRecUndo || wiLastDoubleRecUndo.bookName !== bookName) return;
+            const snap = wiLastDoubleRecUndo;
+            const res = restoreWorldInfoEntriesDoubleRecursion(loadedBookData, snap.previousStates);
+            if (res.ok) {
+              wiLastDoubleRecUndo = null;
+              confirmBatchDoubleRecAction = '';
+              worldAutoSaver.schedule(bookName, loadedBookData);
+              toastMessage(`已撤销刚才的批量双递归，还原 ${res.restoredCount} 条条目各自的原始设置`, 'success');
+              renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+            }
+          });
+          filterBarContainer.append(undoDoubleRecPill);
+        }
 
         if (wiLastTransferUndo) {
           const undoTransferPill = el(
@@ -4454,6 +4452,7 @@ export function createCharWorldDock({
         selectAllBtn.type = 'button';
         selectAllBtn.addEventListener('click', () => {
           confirmBatchDeleteWiEntries = false;
+          confirmBatchDoubleRecAction = '';
           if (allVisibleSelected) {
             for (const k of visibleUidKeys) wiSelectedEntryUids.delete(k);
           } else {
@@ -4471,6 +4470,7 @@ export function createCharWorldDock({
         clearBtn.addEventListener('click', () => {
           wiSelectedEntryUids.clear();
           confirmBatchDeleteWiEntries = false;
+          confirmBatchDoubleRecAction = '';
           renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
         });
         batchLeft.append(clearBtn);
@@ -4488,6 +4488,7 @@ export function createCharWorldDock({
       enableBtn.addEventListener('click', () => {
         if (wiSelectedEntryUids.size === 0) return;
         confirmBatchDeleteWiEntries = false;
+        confirmBatchDoubleRecAction = '';
         const targetUids = Array.from(wiSelectedEntryUids);
         const res = batchSetWorldInfoEntriesEnabled(loadedBookData, targetUids, true);
         if (res.ok) {
@@ -4503,6 +4504,7 @@ export function createCharWorldDock({
       disableBtn.addEventListener('click', () => {
         if (wiSelectedEntryUids.size === 0) return;
         confirmBatchDeleteWiEntries = false;
+        confirmBatchDoubleRecAction = '';
         const targetUids = Array.from(wiSelectedEntryUids);
         const res = batchSetWorldInfoEntriesEnabled(loadedBookData, targetUids, false);
         if (res.ok) {
@@ -4520,6 +4522,7 @@ export function createCharWorldDock({
       toKeywordBtn.addEventListener('click', () => {
         if (wiSelectedEntryUids.size === 0) return;
         confirmBatchDeleteWiEntries = false;
+        confirmBatchDoubleRecAction = '';
         const targetUids = Array.from(wiSelectedEntryUids);
         const res = batchSetWorldInfoEntriesTriggerMode(loadedBookData, targetUids, 'keyword');
         if (res.ok) {
@@ -4544,6 +4547,7 @@ export function createCharWorldDock({
       toConstantBtn.addEventListener('click', () => {
         if (wiSelectedEntryUids.size === 0) return;
         confirmBatchDeleteWiEntries = false;
+        confirmBatchDoubleRecAction = '';
         const targetUids = Array.from(wiSelectedEntryUids);
         const res = batchSetWorldInfoEntriesTriggerMode(loadedBookData, targetUids, 'constant');
         if (res.ok) {
@@ -4554,6 +4558,89 @@ export function createCharWorldDock({
       });
 
       batchRight.append(enableBtn, disableBtn, toKeywordBtn, toConstantBtn);
+
+      if (confirmBatchDoubleRecAction && selCount > 0) {
+        const nextEnabled = confirmBatchDoubleRecAction === 'enable';
+        const confirmRecBtn = el(
+          'button',
+          'stm-cw-mini-btn is-confirm stm-wi-batch-rec-confirm-btn',
+          nextEnabled ? `确认开双递归 (${selCount})` : `确认关双递归 (${selCount})`,
+        );
+        confirmRecBtn.type = 'button';
+        confirmRecBtn.title = nextEnabled
+          ? `确认将已选 ${selCount} 条条目全部设为「不可递归 + 防止进一步递归」（改后支持一键撤销恢复原设置）`
+          : `确认关闭已选 ${selCount} 条条目的双递归开关（改后支持一键撤销恢复原设置）`;
+        confirmRecBtn.addEventListener('click', () => {
+          const targetUids = Array.from(wiSelectedEntryUids);
+          const res = batchSetWorldInfoEntriesDoubleRecursion(
+            loadedBookData,
+            targetUids,
+            nextEnabled,
+          );
+          confirmBatchDoubleRecAction = '';
+          if (res.ok) {
+            if (res.previousStates.length > 0) {
+              wiLastDoubleRecUndo = {
+                bookName,
+                enabled: nextEnabled,
+                count: res.updatedCount,
+                previousStates: res.previousStates,
+              };
+            }
+            worldAutoSaver.schedule(bookName, loadedBookData);
+            toastMessage(
+              nextEnabled
+                ? `已为 ${res.updatedCount} 条条目开启双递归（误点可随时点上方「撤销双递归」还原）`
+                : `已为 ${res.updatedCount} 条条目关闭双递归（误点可随时点上方「撤销双递归」还原）`,
+              'success',
+            );
+            renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+          }
+        });
+        const cancelRecBtn = el(
+          'button',
+          'stm-cw-mini-btn stm-wi-batch-rec-cancel-btn',
+          '取消',
+        );
+        cancelRecBtn.type = 'button';
+        cancelRecBtn.addEventListener('click', () => {
+          confirmBatchDoubleRecAction = '';
+          renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+        });
+        batchRight.append(confirmRecBtn, cancelRecBtn);
+      } else {
+        const recOnBtn = el(
+          'button',
+          'stm-cw-mini-btn stm-wi-batch-rec-on-btn',
+          '开双递归',
+        );
+        recOnBtn.type = 'button';
+        recOnBtn.disabled = selCount === 0;
+        recOnBtn.title = '将已选条目批量开启「不可递归 + 防止进一步递归」（需二次确认，支持一键撤销）';
+        recOnBtn.addEventListener('click', () => {
+          if (wiSelectedEntryUids.size === 0) return;
+          confirmBatchDeleteWiEntries = false;
+          confirmBatchDoubleRecAction = 'enable';
+          renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+        });
+
+        const recOffBtn = el(
+          'button',
+          'stm-cw-mini-btn stm-wi-batch-rec-off-btn',
+          '关双递归',
+        );
+        recOffBtn.type = 'button';
+        recOffBtn.disabled = selCount === 0;
+        recOffBtn.title = '将已选条目批量关闭「不可递归 + 防止进一步递归」（需二次确认，支持一键撤销）';
+        recOffBtn.addEventListener('click', () => {
+          if (wiSelectedEntryUids.size === 0) return;
+          confirmBatchDeleteWiEntries = false;
+          confirmBatchDoubleRecAction = 'disable';
+          renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+        });
+
+        batchRight.append(recOnBtn, recOffBtn);
+      }
 
       if (!isExternalEntryGroups) {
         const batchGroupSelect = el('select', 'stm-cw-mini-select stm-wi-batch-group-select');
@@ -4586,6 +4673,7 @@ export function createCharWorldDock({
           const val = batchGroupSelect.value;
           if (!val || val === '__placeholder__' || wiSelectedEntryUids.size === 0) return;
           confirmBatchDeleteWiEntries = false;
+          confirmBatchDoubleRecAction = '';
           if (val === '__create_new__') {
             wiBatchCreateGroupOpen = true;
             batchGroupSelect.value = '__placeholder__';
@@ -4623,6 +4711,7 @@ export function createCharWorldDock({
       toBookBtn.title = '将已选条目批量复制到或剪切挪移到另一本世界书（支持现场新建世界书）';
       toBookBtn.addEventListener('click', () => {
         confirmBatchDeleteWiEntries = false;
+        confirmBatchDoubleRecAction = '';
         wiBatchCreateGroupOpen = false;
         if (wiTransferPanelOpen && wiTransferTargetKind === 'worldbook') {
           wiTransferPanelOpen = false;
@@ -4642,6 +4731,7 @@ export function createCharWorldDock({
       toPresetBtn.title = '将已选世界书条目直接转为提示词缝入当前激活预设';
       toPresetBtn.addEventListener('click', () => {
         confirmBatchDeleteWiEntries = false;
+        confirmBatchDoubleRecAction = '';
         wiBatchCreateGroupOpen = false;
         if (wiTransferPanelOpen && wiTransferTargetKind === 'preset') {
           wiTransferPanelOpen = false;
@@ -4692,6 +4782,7 @@ export function createCharWorldDock({
         delBtn.disabled = selCount === 0;
         delBtn.addEventListener('click', () => {
           if (wiSelectedEntryUids.size === 0) return;
+          confirmBatchDoubleRecAction = '';
           confirmBatchDeleteWiEntries = true;
           renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
         });
@@ -5477,6 +5568,7 @@ export function createCharWorldDock({
 
       const toggleEntryBatchSelection = () => {
         confirmBatchDeleteWiEntries = false;
+        confirmBatchDoubleRecAction = '';
         if (wiSelectedEntryUids.has(uidKey)) {
           wiSelectedEntryUids.delete(uidKey);
         } else {
@@ -8462,6 +8554,7 @@ export function createCharWorldDock({
       wiBatchMode = false;
       wiSelectedEntryUids.clear();
       confirmBatchDeleteWiEntries = false;
+      confirmBatchDoubleRecAction = '';
     }
 
     bodyEl.replaceChildren();

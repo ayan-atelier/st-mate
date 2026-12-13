@@ -86,12 +86,37 @@ function isMessageEditing(mesEl, win) {
 
 /**
  * 按酒馆原生绑定方式精准触发原生楼层按钮：
- * `.mes_copy` / `.mes_prompt` 在酒馆中监听 `pointerup`，其余监听 `click`。
+ * - `.mes_copy` / `.mes_prompt` 在酒馆中监听 `pointerup`（部分宿主或第三方插件也可能绑定原生 `addEventListener('pointerup')` 或 `click`）；
+ * - 优先派发真实冒泡的 `PointerEvent('pointerup')`（真浏览器下会同时命中 jQuery 委托与原生 DOM 监听，且携带 `button: 0` 与 `originalEvent`），
+ *   仅在无 `PointerEvent` 的环境回退 `jQuery.trigger('pointerup')` 或通用事件。
  */
 export function triggerNativeFloorButton(targetEl, eventType = 'click', win = globalThis) {
   if (!targetEl) return false;
   const normalizedType = eventType === 'pointerup' ? 'pointerup' : 'click';
   if (normalizedType === 'pointerup') {
+    const canDispatchNativePointer =
+      typeof targetEl.dispatchEvent === 'function' &&
+      typeof win?.PointerEvent === 'function' &&
+      targetEl.isConnected !== false;
+    if (canDispatchNativePointer) {
+      try {
+        targetEl.dispatchEvent(
+          new win.PointerEvent('pointerup', {
+            bubbles: true,
+            cancelable: true,
+            composed: true,
+            button: 0,
+            buttons: 0,
+            isPrimary: true,
+            pointerId: 1,
+            pointerType: 'mouse',
+          }),
+        );
+        return true;
+      } catch {
+        // fallback below
+      }
+    }
     if (typeof win?.$ === 'function') {
       try {
         win.$(targetEl).trigger('pointerup');
@@ -285,6 +310,89 @@ export function createFloorActions({
     }
     if (wasOpen) {
       onOpenStateChange?.(false);
+    }
+  }
+
+  async function triggerFloorPromptInspect(mesEl, fallbackPromptBtn = null) {
+    const doc = getDoc();
+    const btn = mesEl?.querySelector?.('.mes_prompt') || fallbackPromptBtn;
+    const rawMesId = mesEl?.getAttribute?.('mesid') ?? mesEl?.getAttribute?.('mesId');
+    const mesId = rawMesId !== null && rawMesId !== undefined && String(rawMesId).trim() !== ''
+      ? Number(rawMesId)
+      : NaN;
+
+    const countOpenModals = () => {
+      try {
+        return (
+          doc?.querySelectorAll?.(
+            'dialog[open], .popup:not([hidden]), #rawPromptPopup, [role="dialog"]:not([hidden]):not(#stm-char-world-dock):not(#stm-preset-dock):not(#stm-api-dock)',
+          )?.length || 0
+        );
+      } catch {
+        return 0;
+      }
+    };
+    const beforeModalCount = countOpenModals();
+
+    const jq = root?.jQuery || root?.$;
+    const docEvents =
+      typeof jq?._data === 'function' && doc ? jq._data(doc, 'events') : null;
+    const hasJqPromptPointerUp = Boolean(
+      Array.isArray(docEvents?.pointerup) &&
+        docEvents.pointerup.some(
+          h => typeof h?.selector === 'string' && h.selector.includes('.mes_prompt'),
+        ),
+    );
+
+    // 1. 还原真实点击全链路：pointerdown -> pointerup -> click
+    //    - 原生酒馆通过冒泡 pointerup 命中 $(document).on('pointerup', '.mes_prompt', ...)，且 .mes_prompt 无 click 监听不会双弹窗；
+    //    - TauriTavern / 原生 addEventListener / 第三方提示词查看插件监听 pointerdown+pointerup 或 click 时也能 100% 触发。
+    if (btn) {
+      if (typeof btn.dispatchEvent === 'function' && typeof root?.PointerEvent === 'function') {
+        try {
+          btn.dispatchEvent(
+            new root.PointerEvent('pointerdown', {
+              bubbles: true,
+              cancelable: true,
+              composed: true,
+              button: 0,
+              buttons: 1,
+              isPrimary: true,
+              pointerId: 1,
+              pointerType: 'mouse',
+            }),
+          );
+        } catch {
+          // ignore
+        }
+      }
+      triggerNativeFloorButton(btn, 'pointerup', root);
+      triggerNativeFloorButton(btn, 'click', root);
+    }
+
+    // 2. 兜底直调官方 /script.js 导出的 promptItemize(itemizedPrompts, mesId)：
+    //    仅当上述原生事件链未拉起任何弹窗时触发，兼容 jQuery 委托缺失、隐藏容器拦截或 mesId 字符串严格比较失配。
+    if (!Number.isInteger(mesId) || mesId < 0) return;
+    const waitMs = hasJqPromptPointerUp ? 420 : 120;
+    await new Promise(resolve => setTimeout(resolve, waitMs));
+    if (countOpenModals() > beforeModalCount) return;
+
+    try {
+      const coreMod = await primeHostCoreModule({ doc });
+      const prompts = coreMod?.itemizedPrompts;
+      if (typeof coreMod?.promptItemize === 'function' && Array.isArray(prompts) && prompts.length > 0) {
+        const matched = prompts.find(x => Number(x?.mesId) === mesId);
+        if (matched) {
+          if (typeof matched.mesId !== 'number') {
+            matched.mesId = mesId;
+          }
+          if (countOpenModals() <= beforeModalCount) {
+            await coreMod.promptItemize(prompts, mesId);
+          }
+        }
+      }
+    } catch {
+      // ignore fallback failure
     }
   }
 
@@ -485,7 +593,9 @@ export function createFloorActions({
           icon: 'search',
           label: '查看提示词',
           actionKey: 'prompt',
-          onClick: () => triggerNativeFloorButton(nativePrompt, 'pointerup', root),
+          onClick: targetMes => {
+            void triggerFloorPromptInspect(targetMes, nativePrompt);
+          },
         }),
       );
     }

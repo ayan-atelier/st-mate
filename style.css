@@ -20084,9 +20084,17 @@ body.stm-active #toast-container .toast.stm-toast-swiping {
 }
 
 .stm-wi-transfer-undo-pill,
-.stm-wi-preset-undo-pill {
+.stm-wi-preset-undo-pill,
+.stm-wi-rec-undo-pill {
   border-color: color-mix(in srgb, var(--stm-accent) 55%, var(--stm-border));
   color: var(--stm-ink);
+}
+
+.stm-wi-batch-rec-confirm-btn {
+  border-color: color-mix(in srgb, var(--stm-accent) 70%, var(--stm-border));
+  background: color-mix(in srgb, var(--stm-accent) 16%, transparent);
+  color: var(--stm-ink);
+  font-weight: 600;
 }
 
 @media screen and (max-width: 580px) {

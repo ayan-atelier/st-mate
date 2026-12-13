@@ -4200,6 +4200,61 @@ export function setAllWorldInfoEntriesDoubleRecursion(bookData, enabled) {
 }
 
 /**
+ * 批量为指定世界书条目开启或关闭「双递归」（不可递归 excludeRecursion + 防止进一步递归 preventRecursion），
+ * 同时记录每条改前的原始双递归状态快照，便于一键无损撤销恢复各自原设置。
+ */
+export function batchSetWorldInfoEntriesDoubleRecursion(bookData, uids = [], enabled = true) {
+  const nextVal = Boolean(enabled);
+  if (!bookData?.entries || typeof bookData.entries !== 'object') {
+    return { ok: false, enabled: nextVal, updatedCount: 0, changedCount: 0, previousStates: [] };
+  }
+  const seen = new Set();
+  const previousStates = [];
+  let updatedCount = 0;
+  let changedCount = 0;
+  for (const rawUid of Array.isArray(uids) ? uids : []) {
+    const uidKey = String(rawUid ?? '');
+    if (!uidKey || seen.has(uidKey)) continue;
+    seen.add(uidKey);
+    const hit = findRawEntryByUid(bookData, rawUid);
+    if (!hit) continue;
+    const prevExclude = Boolean(hit.entry.excludeRecursion);
+    const prevPrevent = Boolean(hit.entry.preventRecursion);
+    previousStates.push({
+      uid: hit.entry.uid ?? rawUid,
+      excludeRecursion: prevExclude,
+      preventRecursion: prevPrevent,
+    });
+    hit.entry.excludeRecursion = nextVal;
+    hit.entry.preventRecursion = nextVal;
+    updatedCount += 1;
+    if (prevExclude !== nextVal || prevPrevent !== nextVal) {
+      changedCount += 1;
+    }
+  }
+  return { ok: true, enabled: nextVal, updatedCount, changedCount, previousStates };
+}
+
+/**
+ * 按批量改动前保存的逐条快照，精准恢复世界书条目的原始双递归开关状态。
+ */
+export function restoreWorldInfoEntriesDoubleRecursion(bookData, previousStates = []) {
+  if (!bookData?.entries || typeof bookData.entries !== 'object') {
+    return { ok: false, restoredCount: 0 };
+  }
+  let restoredCount = 0;
+  for (const snap of Array.isArray(previousStates) ? previousStates : []) {
+    if (!snap || typeof snap !== 'object') continue;
+    const hit = findRawEntryByUid(bookData, snap.uid);
+    if (!hit) continue;
+    hit.entry.excludeRecursion = Boolean(snap.excludeRecursion);
+    hit.entry.preventRecursion = Boolean(snap.preventRecursion);
+    restoredCount += 1;
+  }
+  return { ok: true, restoredCount };
+}
+
+/**
  * 删除指定世界书条目。
  */
 export function deleteWorldInfoBookEntry(bookData, uid) {
