@@ -18,6 +18,10 @@ import {
   NATIVE_TOPBAR_DRAWER_ITEMS,
 } from '../core/schema.js?v=1.0.8';
 import {
+  primeHostScriptModule,
+  readHostOnlineStatus,
+} from '../modules/api-backend.js?v=1.0.8';
+import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,
   getCurrentPresetMeta,
@@ -180,6 +184,7 @@ export function createTopbar({
   let btnQuietSide = null;
   let btnGames = null;
   let btnApi = null;
+  let btnApiAlert = null;
   let btnPersona = null;
   let btnReader = null;
   let btnExtensions = null;
@@ -196,6 +201,7 @@ export function createTopbar({
   let observedDrawerContents = new WeakSet();
   let observedExtDrawers = new WeakSet();
   let presetSelectObserver = null;
+  let apiOnlineObserver = null;
   let bodyCompatObserver = null;
   let topBarResizeObserver = null;
   let sheldResizeObserver = null;
@@ -1119,6 +1125,12 @@ export function createTopbar({
 
     btnApi = makeIconBtn('plug', 'API连接与模型配置', handleApiClick);
     btnApi.classList.add('stm-topbar-api-btn');
+    btnApiAlert = doc.createElement('span');
+    btnApiAlert.className = 'stm-topbar-api-alert';
+    btnApiAlert.setAttribute('aria-hidden', 'true');
+    btnApiAlert.textContent = '!';
+    btnApiAlert.hidden = true;
+    btnApi.append(btnApiAlert);
     btnPersona = makeIconBtn('user', '人设馆与用户设定', handlePersonaClick);
     btnPersona.classList.add('stm-topbar-persona-btn');
     btnReader = makeIconBtn('typography', '页面排版与背景', () => {
@@ -1261,17 +1273,36 @@ export function createTopbar({
     }
   }
 
+  function syncApiOnlineBadge(doc = globalThis.document) {
+    if (!btnApi) return;
+    const status = readHostOnlineStatus({ getContext, doc });
+    const disconnected = Boolean(status.known && !status.connected);
+    btnApi.classList.toggle('is-disconnected', disconnected);
+    if (btnApiAlert) {
+      btnApiAlert.hidden = !disconnected;
+    }
+    const nextLabel = disconnected
+      ? 'API 未连接 · 点击打开 API 与模型配置'
+      : 'API连接与模型配置';
+    if (btnApi.title !== nextLabel) {
+      btnApi.title = nextLabel;
+      btnApi.setAttribute('aria-label', nextLabel);
+    }
+  }
+
   function observeNativeDrawersAndPresets() {
     drawerObserver?.disconnect();
     holderChildrenObserver?.disconnect();
     extDrawerAttrObserver?.disconnect();
     presetSelectObserver?.disconnect();
+    apiOnlineObserver?.disconnect();
     bodyCompatObserver?.disconnect();
     topBarResizeObserver?.disconnect();
     sheldResizeObserver?.disconnect();
     sheldAttrObserver?.disconnect();
     holderChildrenObserver = null;
     extDrawerAttrObserver = null;
+    apiOnlineObserver = null;
     observedDrawerContents = new WeakSet();
     observedExtDrawers = new WeakSet();
     bodyCompatObserver = null;
@@ -1352,6 +1383,19 @@ export function createTopbar({
         presetSelectObserver.observe(selectEl, { childList: true, attributes: true });
       }
     }
+
+    const onlineIndicator = doc.querySelector?.('.online_status_indicator');
+    if (onlineIndicator) {
+      apiOnlineObserver = new globalThis.MutationObserver(() => {
+        syncApiOnlineBadge(doc);
+      });
+      apiOnlineObserver.observe(onlineIndicator, { attributes: true, attributeFilter: ['class'] });
+    }
+    void primeHostScriptModule().then(mod => {
+      if (mod && rootEl) {
+        syncApiOnlineBadge(globalThis.document);
+      }
+    });
   }
 
   function syncActiveDrawerHighlights() {
@@ -1528,6 +1572,7 @@ export function createTopbar({
     }
 
     syncQuietRoomTopbarBtn(doc);
+    syncApiOnlineBadge(doc);
     applySheldBoundsNow();
     syncActiveDrawerHighlights();
   }
@@ -1547,6 +1592,7 @@ export function createTopbar({
     holderChildrenObserver?.disconnect();
     extDrawerAttrObserver?.disconnect();
     presetSelectObserver?.disconnect();
+    apiOnlineObserver?.disconnect();
     bodyCompatObserver?.disconnect();
     topBarResizeObserver?.disconnect();
     sheldResizeObserver?.disconnect();
@@ -1561,8 +1607,11 @@ export function createTopbar({
     lastExtDrawerSig = '';
     extDrawersWrap = null;
     btnGames = null;
+    btnApi = null;
+    btnApiAlert = null;
     btnBackgrounds = null;
     presetSelectObserver = null;
+    apiOnlineObserver = null;
     bodyCompatObserver = null;
     topBarResizeObserver = null;
     sheldResizeObserver = null;

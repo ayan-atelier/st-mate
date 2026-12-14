@@ -31920,3 +31920,61 @@ test('v1.0.26 预设分组搜索/筛选计数提示与切换预设自动清空�
     globalThis.document = prevDoc;
   }
 });
+
+test('v1.0.27 顶栏插头图标未连接时亮红色感叹号角标，连上后自动隐藏零干扰', async () => {
+  const { createTopbar } = await import('../src/shell/topbar.js?v=1.0.27');
+  const { doc } = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  globalThis.document = doc;
+
+  try {
+    const cssText = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+    assert.match(cssText, /\.stm-topbar-api-btn\s*\{[\s\S]*?position:\s*relative;/);
+    assert.match(cssText, /\.stm-topbar-api-alert\s*\{[\s\S]*?background:\s*#e05252;/);
+
+    const ctx = {
+      onlineStatus: 'no_connection',
+      extensionSettings: { st_mate: { shellEnabled: true, topbarMode: 'rp' } },
+      saveSettingsDebounced: () => {},
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+
+    const topbar = createTopbar({
+      getContext: () => ctx,
+      store,
+      moduleBridge: { listExternal: () => [], get: () => null },
+    });
+    topbar.refresh();
+
+    const apiBtn = doc.querySelector('.stm-topbar-api-btn');
+    const alertBadge = apiBtn?.querySelector('.stm-topbar-api-alert');
+    assert.ok(apiBtn && alertBadge, '插头按钮应挂载 .stm-topbar-api-alert 角标');
+    assert.equal(apiBtn.classList.contains('is-disconnected'), true);
+    assert.equal(alertBadge.hidden, false, 'no_connection 时应显示红色感叹号角标');
+    assert.equal(alertBadge.textContent, '!');
+    assert.match(apiBtn.title, /未连接/);
+
+    // 连接成功后自动清除未连接态并隐藏角标
+    ctx.onlineStatus = 'Valid';
+    topbar.refresh();
+    assert.equal(apiBtn.classList.contains('is-disconnected'), false);
+    assert.equal(alertBadge.hidden, true, '连接正常时感叹号角标必须隐藏');
+    assert.equal(apiBtn.title, 'API连接与模型配置');
+
+    // 回退 DOM 指示灯检测（当 ctx.onlineStatus 不可用时，按 .online_status_indicator.success 判定）
+    ctx.onlineStatus = '';
+    const ind = doc.createElement('div');
+    ind.className = 'online_status_indicator';
+    doc.body.append(ind);
+    topbar.refresh();
+    assert.equal(alertBadge.hidden, false, '原生状态灯无 .success 时应显示感叹号');
+    ind.classList.add('success');
+    topbar.refresh();
+    assert.equal(alertBadge.hidden, true, '原生状态灯恢复 .success 时应隐藏感叹号');
+
+    topbar.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
