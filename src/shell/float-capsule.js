@@ -711,7 +711,7 @@ function buildClutterDescriptor(
   hideHostEl,
   zone,
   seq,
-  { widgetKey = '', fallbackName = '卡片按钮', shadowHost = null, triggerEl = null } = {},
+  { widgetKey = '', bottomKey = '', fallbackName = '卡片按钮', shadowHost = null, triggerEl = null } = {},
 ) {
   const isIframe = isFloatingIframeTag(targetEl);
   const iframeDoc = isIframe ? getSameOriginIframeDoc(targetEl) : null;
@@ -780,6 +780,7 @@ function buildClutterDescriptor(
     iconName,
     zone,
     widgetKey,
+    bottomKey,
     targetEl,
     triggerEl: triggerEl || iframePrimary || shadowPrimary || null,
     hideHostEl: hideHostEl || targetEl,
@@ -1125,26 +1126,114 @@ export function discoverWildFloatingWidgets(doc, root = globalThis) {
 }
 
 /**
+ * 为输入框周边被自动收纳的底栏外挂按钮生成稳定可持久化指纹键，用于「单个放出回原位」并跨刷新/换卡记忆。
+ */
+export function buildBottomItemKey(targetEl, zone = 'bar') {
+  if (!targetEl?.tagName) return '';
+  const z = String(zone || 'bar').trim().toLowerCase() || 'bar';
+  const rawId = String(targetEl.id || '').trim();
+  if (rawId && !/^\d{6,}$/.test(rawId) && !rawId.startsWith('stm_')) {
+    return `bottom:id:${rawId.slice(0, 120)}`;
+  }
+  const attrKey = String(
+    targetEl.getAttribute?.('script_id') ||
+      targetEl.getAttribute?.('data-script-id') ||
+      targetEl.getAttribute?.('data-id') ||
+      targetEl.getAttribute?.('data-action') ||
+      targetEl.getAttribute?.('data-i18n') ||
+      '',
+  ).trim();
+  if (attrKey && !/^\d{6,}$/.test(attrKey)) {
+    return `bottom:attr:${z}:${attrKey.slice(0, 120)}`;
+  }
+  const tag = String(targetEl.tagName).toLowerCase();
+  const classes = extractStableClasses(targetEl);
+  const text = readCleanButtonText(targetEl).replace(/\s+/g, ' ').trim().slice(0, 40);
+  const title = String(
+    targetEl.getAttribute?.('title') ||
+      targetEl.getAttribute?.('aria-label') ||
+      targetEl.title ||
+      '',
+  )
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 48);
+  let iconSig = '';
+  const iconEl = targetEl.querySelector?.('i, svg');
+  if (iconEl) {
+    const rawIconCls =
+      typeof iconEl.className === 'string'
+        ? iconEl.className
+        : String(iconEl.getAttribute?.('class') || '');
+    const iconCls = rawIconCls
+      .split(/\s+/)
+      .map(c => c.trim())
+      .filter(c => c && !c.startsWith('stm-'))
+      .sort()
+      .slice(0, 3)
+      .join('.');
+    const pathEl =
+      String(iconEl.tagName || '').toLowerCase() === 'svg'
+        ? iconEl.querySelector?.('path[d]')
+        : null;
+    const pathHint = String(pathEl?.getAttribute?.('d') || '')
+      .replace(/\s+/g, '')
+      .slice(0, 20);
+    iconSig = iconCls || pathHint;
+  }
+  const sig = [tag, classes, iconSig, text || title].filter(Boolean).join('|');
+  return sig ? `bottom:sig:${z}:${sig}`.slice(0, 210) : '';
+}
+
+/**
  * 扫描输入框周边（#qr--bar、#send_form 附加横条、#leftSendForm / #rightSendForm 外挂图标）的可收纳按钮：
  * - 绝不触碰三横菜单、魔法棒、伴侣发图键、文本框、附件条、批量删除条与右侧发送/中止键；
- * - 返回需折叠的宿主容器数组 `hostNodes` 与供收纳面板渲染的可点击项数组 `items`。
+ * - 支持按 `excludedBottomKeys` 放行玩家单独放回输入框原位的外挂按钮（同容器内其余按钮仍独立收纳）；
+ * - 返回需折叠的宿主容器数组 `hostNodes`、收纳面板项 `items` 与当前页面已放回原位的项 `excludedItems`。
  */
-export function discoverInputClutterItems(doc) {
+export function discoverInputClutterItems(doc, { excludedBottomKeys = null } = {}) {
   if (!doc?.getElementById) {
-    return { hostNodes: [], items: [] };
+    return { hostNodes: [], items: [], excludedItems: [] };
   }
+
+  const excludedSet =
+    excludedBottomKeys instanceof Set
+      ? excludedBottomKeys
+      : Array.isArray(excludedBottomKeys)
+        ? new Set(excludedBottomKeys.filter(Boolean))
+        : null;
+  const hasExcluded = Boolean(excludedSet && excludedSet.size > 0);
 
   const hostNodeSet = new Set();
   const items = [];
+  const excludedItems = [];
   const seenTargets = new Set();
+  const seenExcluded = new Set();
   let seq = 1;
+  let exSeq = 1;
 
-  const pushTarget = (targetEl, hideHostEl, zone) => {
+  const pushTarget = (targetEl, hideHostEl, zone, bottomKey = '') => {
     if (!targetEl || seenTargets.has(targetEl)) return;
     if (isYantaiInternalNode(targetEl) || isIntrinsicallyHidden(targetEl)) return;
     seenTargets.add(targetEl);
-    items.push(buildClutterDescriptor(targetEl, hideHostEl, zone, seq));
+    items.push(
+      buildClutterDescriptor(targetEl, hideHostEl, zone, seq, {
+        bottomKey: bottomKey || buildBottomItemKey(targetEl, zone),
+      }),
+    );
     seq += 1;
+  };
+
+  const pushExcluded = (targetEl, hideHostEl, zone, bottomKey = '') => {
+    if (!targetEl || seenExcluded.has(targetEl)) return;
+    if (isYantaiInternalNode(targetEl) || isIntrinsicallyHidden(targetEl)) return;
+    seenExcluded.add(targetEl);
+    excludedItems.push(
+      buildClutterDescriptor(targetEl, hideHostEl, zone, 2000 + exSeq, {
+        bottomKey: bottomKey || buildBottomItemKey(targetEl, zone),
+      }),
+    );
+    exSeq += 1;
   };
 
   const scanBarContainer = (barNode, zone) => {
@@ -1165,8 +1254,13 @@ export function discoverInputClutterItems(doc) {
     }
 
     if (isClickableControl(barNode) && barNode.id !== 'qr--bar') {
+      const bKey = buildBottomItemKey(barNode, zone);
+      if (bKey && hasExcluded && excludedSet.has(bKey)) {
+        pushExcluded(barNode, barNode, zone, bKey);
+        return;
+      }
       hostNodeSet.add(barNode);
-      pushTarget(barNode, barNode, zone);
+      pushTarget(barNode, barNode, zone, bKey);
       return;
     }
 
@@ -1183,10 +1277,39 @@ export function discoverInputClutterItems(doc) {
       return true;
     });
 
-    // 空的 #qr--bar 容器同样静默压平占高，但只有真正存在可见按钮时才计入 items
-    hostNodeSet.add(barNode);
+    if (!hasExcluded) {
+      // 空的 #qr--bar 容器同样静默压平占高，但只有真正存在可见按钮时才计入 items
+      hostNodeSet.add(barNode);
+      for (const c of candidates) {
+        pushTarget(c, barNode, zone);
+      }
+      return;
+    }
+
+    const stowedCandidates = [];
+    const pinnedCandidates = [];
     for (const c of candidates) {
-      pushTarget(c, barNode, zone);
+      const bKey = buildBottomItemKey(c, zone);
+      if (bKey && excludedSet.has(bKey)) {
+        pinnedCandidates.push({ node: c, bKey });
+      } else {
+        stowedCandidates.push({ node: c, bKey });
+      }
+    }
+
+    if (pinnedCandidates.length === 0) {
+      hostNodeSet.add(barNode);
+      for (const { node, bKey } of stowedCandidates) {
+        pushTarget(node, barNode, zone, bKey);
+      }
+    } else {
+      for (const { node, bKey } of pinnedCandidates) {
+        pushExcluded(node, node, zone, bKey);
+      }
+      for (const { node, bKey } of stowedCandidates) {
+        hostNodeSet.add(node);
+        pushTarget(node, node, zone, bKey);
+      }
     }
   };
 
@@ -1205,10 +1328,14 @@ export function discoverInputClutterItems(doc) {
       }
       if (isIntrinsicallyHidden(child)) continue;
 
-      hostNodeSet.add(child);
-
       if (isClickableControl(child) || !child.children || child.children.length === 0) {
-        pushTarget(child, child, zone);
+        const bKey = buildBottomItemKey(child, zone);
+        if (bKey && hasExcluded && excludedSet.has(bKey)) {
+          pushExcluded(child, child, zone, bKey);
+        } else {
+          hostNodeSet.add(child);
+          pushTarget(child, child, zone, bKey);
+        }
       } else {
         const innerBtns = [];
         walkElements(child, sub => {
@@ -1220,11 +1347,38 @@ export function discoverInputClutterItems(doc) {
           return true;
         });
         if (innerBtns.length > 0) {
+          const stowedBtns = [];
+          const pinnedBtns = [];
           for (const btn of innerBtns) {
-            pushTarget(btn, child, zone);
+            const bKey = buildBottomItemKey(btn, zone);
+            if (bKey && hasExcluded && excludedSet.has(bKey)) {
+              pinnedBtns.push({ btn, bKey });
+            } else {
+              stowedBtns.push({ btn, bKey });
+            }
+          }
+          if (pinnedBtns.length === 0) {
+            hostNodeSet.add(child);
+            for (const { btn, bKey } of stowedBtns) {
+              pushTarget(btn, child, zone, bKey);
+            }
+          } else {
+            for (const { btn, bKey } of pinnedBtns) {
+              pushExcluded(btn, btn, zone, bKey);
+            }
+            for (const { btn, bKey } of stowedBtns) {
+              hostNodeSet.add(btn);
+              pushTarget(btn, btn, zone, bKey);
+            }
           }
         } else {
-          pushTarget(child, child, zone);
+          const bKey = buildBottomItemKey(child, zone);
+          if (bKey && hasExcluded && excludedSet.has(bKey)) {
+            pushExcluded(child, child, zone, bKey);
+          } else {
+            hostNodeSet.add(child);
+            pushTarget(child, child, zone, bKey);
+          }
         }
       }
     }
@@ -1263,6 +1417,7 @@ export function discoverInputClutterItems(doc) {
   return {
     hostNodes: Array.from(hostNodeSet),
     items,
+    excludedItems,
   };
 }
 
@@ -1547,6 +1702,7 @@ export function createFloatCapsule({
   let delayedScanTimers = [];
   let cachedClutterItems = [];
   let cachedUntuckedWildItems = [];
+  let cachedPinnedBottomItems = [];
   let lastPopoverSignature = '';
   let lastPopoverScrollTop = 0;
 
@@ -1608,6 +1764,33 @@ export function createFloatCapsule({
       }
     }
     store.update({ floatTuckedSelectors: nextMap }, { silent: true });
+  }
+
+  function getPinnedBottomKeysSet() {
+    const raw = store.get().floatPinnedBottomKeys;
+    const out = new Set();
+    if (Array.isArray(raw)) {
+      for (const key of raw) {
+        if (typeof key === 'string' && key.trim()) out.add(key.trim());
+      }
+    }
+    return out;
+  }
+
+  function addPinnedBottomKey(bottomKey) {
+    const key = typeof bottomKey === 'string' ? bottomKey.trim() : '';
+    if (!key) return;
+    const current = Array.from(getPinnedBottomKeysSet());
+    if (current.includes(key)) return;
+    current.push(key);
+    store.update({ floatPinnedBottomKeys: current.slice(-120) }, { silent: true });
+  }
+
+  function removePinnedBottomKey(bottomKey) {
+    const key = typeof bottomKey === 'string' ? bottomKey.trim() : '';
+    if (!key) return;
+    const next = Array.from(getPinnedBottomKeysSet()).filter(k => k !== key);
+    store.update({ floatPinnedBottomKeys: next }, { silent: true });
   }
 
   /**
@@ -2249,6 +2432,7 @@ export function createFloatCapsule({
       clearAllClutterMarks();
       cachedClutterItems = [];
       cachedUntuckedWildItems = [];
+      cachedPinnedBottomItems = [];
       return;
     }
 
@@ -2269,9 +2453,14 @@ export function createFloatCapsule({
 
     // 仅在对话内收纳底栏外挂按钮；在首页仍保持第三方悬浮窗常驻收纳，不破坏首页底栏
     const absorbBottom = inChat && store.get()?.floatCapsuleAbsorbBottom !== false;
-    const { hostNodes, items: barItems } = absorbBottom
-      ? discoverInputClutterItems(doc)
-      : { hostNodes: [], items: [] };
+    const pinnedBottomKeys = absorbBottom ? getPinnedBottomKeysSet() : new Set();
+    const {
+      hostNodes,
+      items: barItems,
+      excludedItems: pinnedBottomItems,
+    } = absorbBottom
+      ? discoverInputClutterItems(doc, { excludedBottomKeys: pinnedBottomKeys })
+      : { hostNodes: [], items: [], excludedItems: [] };
     const wildCandidates = discoverWildFloatingWidgets(doc, root);
     const tuckedKeys = getTuckedKeysSetForCurrentChat();
 
@@ -2338,6 +2527,7 @@ export function createFloatCapsule({
 
     cachedClutterItems = [...barItems, ...tuckedWildItems];
     cachedUntuckedWildItems = untuckedWildItems;
+    cachedPinnedBottomItems = pinnedBottomItems;
 
     const currentHostSet = new Set(allHostNodes);
     for (const oldNode of Array.from(markedHiddenNodes)) {
@@ -2367,6 +2557,7 @@ export function createFloatCapsule({
     const shouldShowBagSphere =
       cachedClutterItems.length > 0 ||
       cachedUntuckedWildItems.length > 0 ||
+      cachedPinnedBottomItems.length > 0 ||
       bypassClutterHide ||
       popoverOpen ||
       pickModeActive ||
@@ -2409,7 +2600,7 @@ export function createFloatCapsule({
     const tuckedSig = cachedClutterItems
       .map(
         item =>
-          `${item.id}|${item.zone}|${item.widgetKey || ''}|${item.label || ''}|${item.glyphText || ''}|${item.iconName || ''}`,
+          `${item.id}|${item.zone}|${item.widgetKey || item.bottomKey || ''}|${item.label || ''}|${item.glyphText || ''}|${item.iconName || ''}`,
       )
       .join(';;');
     const untuckedSig = cachedUntuckedWildItems
@@ -2418,7 +2609,13 @@ export function createFloatCapsule({
           `${item.id}|${item.widgetKey || ''}|${item.label || ''}|${item.glyphText || ''}`,
       )
       .join(';;');
-    return `${pickModeActive ? 1 : 0}:${bypassClutterHide ? 1 : 0}:${tuckedSig}::${untuckedSig}`;
+    const pinnedSig = cachedPinnedBottomItems
+      .map(
+        item =>
+          `${item.id}|${item.bottomKey || ''}|${item.label || ''}|${item.glyphText || ''}`,
+      )
+      .join(';;');
+    return `${pickModeActive ? 1 : 0}:${bypassClutterHide ? 1 : 0}:${tuckedSig}::${untuckedSig}::${pinnedSig}`;
   }
 
   const FORM_ATTR_NOISY_IDS = new Set([
@@ -2983,6 +3180,45 @@ export function createFloatCapsule({
 
           group.append(mainBtn, releaseBtn);
           grid.append(group);
+        } else if (item.bottomKey) {
+          const group = el('div', 'stm-float-bottom-chip');
+          const mainBtn = el('button', 'stm-float-pop-item is-bottom-main');
+          mainBtn.type = 'button';
+          mainBtn.title = item.title;
+          if (item.glyphText) {
+            mainBtn.append(el('span', 'stm-float-item-glyph', item.glyphText));
+          } else if (item.iconName) {
+            mainBtn.append(createIconNode(doc, item.iconName, 'stm-float-item-svg'));
+          }
+          mainBtn.append(el('span', 'stm-float-item-label', item.label));
+          mainBtn.addEventListener('click', () => triggerClutterItem(item));
+
+          const releaseBtn = el('button', 'stm-float-bottom-release');
+          releaseBtn.type = 'button';
+          releaseBtn.title = `放出「${item.label}」回到输入框原位（下次也会保留在原位）`;
+          releaseBtn.setAttribute('aria-label', `放出 ${item.label} 回到输入框原位`);
+          releaseBtn.innerHTML = svgMarkup('close');
+          releaseBtn.addEventListener('click', evt => {
+            evt.stopPropagation?.();
+            addPinnedBottomKey(item.bottomKey);
+            unhideClutterNode(item.hideHostEl);
+            if (item.targetEl && item.targetEl !== item.hideHostEl) {
+              unhideClutterNode(item.targetEl);
+            }
+            toastMessage(`已将「${item.label}」放回输入框原位`, 'info');
+            syncClutterNow();
+            if (
+              cachedClutterItems.length === 0 &&
+              cachedUntuckedWildItems.length === 0 &&
+              cachedPinnedBottomItems.length === 0 &&
+              !bypassClutterHide
+            ) {
+              closePopover();
+            }
+          });
+
+          group.append(mainBtn, releaseBtn);
+          grid.append(group);
         } else {
           const pill = el('button', 'stm-float-pop-item');
           pill.type = 'button';
@@ -3024,6 +3260,35 @@ export function createFloatCapsule({
       }
       wildZone.append(wildRow);
       popBody.append(wildZone);
+    }
+
+    if (cachedPinnedBottomItems.length > 0) {
+      const pinnedZone = el('div', 'stm-float-wild-suggest stm-float-pinned-bottom-zone');
+      pinnedZone.append(
+        el('span', 'stm-float-wild-hint', '已放回输入框原位（点此可重新收纳）：'),
+      );
+      const pinnedRow = el('div', 'stm-float-pop-grid');
+      for (const pItem of cachedPinnedBottomItems) {
+        const reabsorbBtn = el('button', 'stm-float-reabsorb-btn');
+        reabsorbBtn.type = 'button';
+        reabsorbBtn.title = `将「${pItem.title}」重新收进收纳仓`;
+        reabsorbBtn.append(
+          createIconNode(doc, 'plus', 'stm-float-item-svg'),
+          el(
+            'span',
+            'stm-float-item-label',
+            pItem.glyphText ? `${pItem.glyphText} ${pItem.label}` : pItem.label,
+          ),
+        );
+        reabsorbBtn.addEventListener('click', () => {
+          removePinnedBottomKey(pItem.bottomKey);
+          toastMessage(`已重新收纳「${pItem.label}」`, 'success');
+          syncClutterNow();
+        });
+        pinnedRow.append(reabsorbBtn);
+      }
+      pinnedZone.append(pinnedRow);
+      popBody.append(pinnedZone);
     }
 
     popoverEl.append(popBody);

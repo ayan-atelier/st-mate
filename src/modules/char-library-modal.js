@@ -9,7 +9,7 @@
  */
 
 import { createIconNode, svgMarkup } from '../core/icons.js?v=1.0.8';
-import { ensureCharacterUnshallowed } from './char-world-backend.js?v=1.0.23';
+import { ensureCharacterUnshallowed } from './char-world-backend.js?v=1.0.25';
 import {
   CHAR_LIBRARY_NO_TAGS,
   CHAR_LIBRARY_SORT_OPTIONS,

@@ -5158,6 +5158,74 @@ body.stm-turbo-mobile .stm-float-slot {
   color: var(--stm-ink) !important;
 }
 
+/* 底栏自动收纳按钮：左点触发，右侧 × 单独放回输入框原位并持久记忆 */
+.stm-float-bottom-chip {
+  display: inline-flex;
+  align-items: stretch;
+  max-width: 100%;
+  border-radius: 8px;
+  border: 1px solid var(--stm-border);
+  background: rgba(128, 128, 128, 0.08);
+  overflow: hidden;
+}
+
+.stm-float-pop-item.is-bottom-main {
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  padding-right: 7px;
+  min-width: 0;
+}
+
+.stm-float-bottom-release {
+  appearance: none;
+  width: 24px;
+  padding: 0;
+  margin: 0;
+  border: 0 !important;
+  border-left: 1px solid rgba(128, 128, 128, 0.2) !important;
+  background: transparent !important;
+  color: var(--stm-muted) !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.stm-float-bottom-release svg {
+  width: 11px;
+  height: 11px;
+}
+
+.stm-float-bottom-release:hover {
+  color: var(--stm-ink) !important;
+  background: rgba(128, 128, 128, 0.16) !important;
+}
+
+.stm-float-reabsorb-btn {
+  appearance: none;
+  min-height: 27px;
+  max-width: 100%;
+  padding: 3px 9px;
+  margin: 0;
+  border-radius: 999px;
+  border: 1px dashed var(--stm-border) !important;
+  background: transparent !important;
+  color: var(--stm-muted) !important;
+  font-size: 11.5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.stm-float-reabsorb-btn:hover {
+  border-style: solid !important;
+  border-color: var(--stm-accent) !important;
+  color: var(--stm-ink) !important;
+}
+
 .stm-float-item-glyph {
   font-size: 13px;
   line-height: 1;
@@ -8049,6 +8117,26 @@ button.stm-preset-save-btn:disabled {
   gap: 4px;
   padding: 4px 6px 6px;
   border-top: 1px dashed color-mix(in srgb, var(--stm-border) 75%, transparent);
+}
+
+.stm-cw-pt-lib-group-head-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-right: 6px;
+}
+
+.stm-cw-pt-lib-group-head-row > .stm-cw-pt-lib-group-head {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+}
+
+.stm-cw-pt-lib-group-glob-btn {
+  flex: 0 0 auto;
+  min-height: 22px;
+  padding: 2px 8px;
+  font-size: 11px;
 }
 
 .stm-wi-recursion-row {

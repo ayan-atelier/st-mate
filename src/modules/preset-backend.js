@@ -8,7 +8,7 @@
  */
 
 import { hasActiveChatSelection } from '../core/env.js?v=1.0.8';
-import { STM_NAMESPACE, normalizePresetStudio } from '../core/schema.js?v=1.0.23';
+import { STM_NAMESPACE, normalizePresetStudio } from '../core/schema.js?v=1.0.25';
 
 export const UNLOCKED_MAX_CONTEXT = 2000000;
 

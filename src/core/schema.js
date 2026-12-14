@@ -169,6 +169,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   floatCapsuleStepFloors: 5, // 单次点击悬浮球上下翻楼步幅（1 ~ 20 楼，默认 5 楼）
   presetOrderLocked: false, // 锁定预设条目排序（隐藏拖拽把手与上下移按钮，防手机误触打乱顺序）
   floatTuckedSelectors: Object.freeze({}), // 全局记忆被玩家拖入/点选收纳的野生悬浮挂件标识（跨角色卡生效）
+  floatPinnedBottomKeys: Object.freeze([]), // 全局记忆被玩家从底栏收纳仓单独放出、保留在输入框原位的外挂按钮标识
   uiTheme: Object.freeze({
     mode: 'follow', // follow (跟随美化) | dark (默认深色) | light (默认浅色) | custom (自定义配色)
     uiScale: 'md', // xs (紧凑 84%) | sm (偏小 92%) | md (标准 100%) | lg (偏大 108%)
@@ -1356,6 +1357,8 @@ export function normalizeSettings(raw = {}) {
     }
   }
 
+  const floatPinnedBottomKeys = cleanStringList(src.floatPinnedBottomKeys, 120, 220);
+
   const uiTheme = {
     mode: pickEnum(rawUiTheme.mode, UI_THEME_MODES, DEFAULT_SETTINGS.uiTheme.mode),
     uiScale: pickEnum(rawUiTheme.uiScale, UI_SCALE_MODES, DEFAULT_SETTINGS.uiTheme.uiScale),
@@ -1401,6 +1404,7 @@ export function normalizeSettings(raw = {}) {
     ),
     presetOrderLocked: pickBool(src.presetOrderLocked, DEFAULT_SETTINGS.presetOrderLocked),
     floatTuckedSelectors,
+    floatPinnedBottomKeys,
     uiTheme,
     tapPureReading: pickBool(src.tapPureReading, DEFAULT_SETTINGS.tapPureReading),
     tapPureReadingScope: 'all',

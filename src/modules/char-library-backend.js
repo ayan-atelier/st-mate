@@ -15,7 +15,7 @@ import {
   primeHostCoreModule,
   primeHostWorldInfoModule,
   resolveWorldInfoActivationState,
-} from './char-world-backend.js?v=1.0.23';
+} from './char-world-backend.js?v=1.0.25';
 
 export const BOOKSHELF_SETTINGS_KEY = 'jingdu_bookshelf';
 export const CHAR_LIBRARY_NO_TAGS = '__NO_TAGS__';

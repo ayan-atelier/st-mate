@@ -140,6 +140,7 @@ import {
   setCharacterScopedRegexAllowed,
   setChatWorldBookEnabled,
   setGlobalWorldBookEnabled,
+  setGlobalWorldBooksBatch,
   setWorldInfoEntryGroupCollapsed,
   setWorldInfoEntryGroupEnabled,
   sortWorldInfoEntries,
@@ -153,7 +154,7 @@ import {
   updateWorldInfoBookEntry,
   uploadCharacterGalleryFiles,
   writeCharacterCoverGallery,
-} from './char-world-backend.js?v=1.0.23';
+} from './char-world-backend.js?v=1.0.25';
 
 function appendGroupedBindOptions(doc, select, names, groupsState, { formatLabel, isSelected }) {
   const list = Array.isArray(names) ? names : [];
@@ -445,6 +446,7 @@ export function createCharWorldDock({
   }
 
   function toggleBookForActiveChat(bookName, forceEnabled = null) {
+    const doc = globalThis.document;
     const ctx = getContext?.();
     const res = setChatWorldBookEnabled(getWorldStudioState(), ctx, bookName, forceEnabled);
     if (!res.ok) {
@@ -457,6 +459,7 @@ export function createCharWorldDock({
   }
 
   function applyManualGlobalToggle(bookName, nextGlobalEnabled) {
+    const doc = globalThis.document;
     const ctx = getContext?.();
     const rec = reconcileManualGlobalWorldBookToggle(
       getWorldStudioState(),
@@ -467,6 +470,45 @@ export function createCharWorldDock({
     updateWorldStudioState(rec.worldStudio);
     setGlobalWorldBookEnabled(bookName, rec.hostGlobalEnabled, { getContext, doc });
     return rec;
+  }
+
+  function applyGroupGlobalToggle(bookNames, nextGlobalEnabled, groupLabel = '') {
+    const doc = globalThis.document;
+    const names = Array.from(
+      new Set((Array.isArray(bookNames) ? bookNames : []).map(n => String(n || '').trim()).filter(Boolean)),
+    );
+    if (names.length === 0) return { ok: false, count: 0 };
+
+    const ctx = getContext?.();
+    const targetFlag = Boolean(nextGlobalEnabled);
+    let nextWs = getWorldStudioState();
+    const hostChanges = [];
+    let demotedCount = 0;
+
+    for (const bookName of names) {
+      const rec = reconcileManualGlobalWorldBookToggle(nextWs, ctx, bookName, targetFlag);
+      nextWs = rec.worldStudio;
+      hostChanges.push({ bookName, enabled: rec.hostGlobalEnabled });
+      if (rec.demotedToChatOnly) demotedCount += 1;
+    }
+
+    updateWorldStudioState(nextWs);
+    setGlobalWorldBooksBatch(hostChanges, { getContext, doc });
+
+    const labelText = groupLabel ? `分组「${groupLabel}」` : '该分组';
+    if (targetFlag) {
+      toastMessage(`已一键全局开启${labelText}全部 ${names.length} 本世界书`, 'success');
+    } else if (demotedCount > 0) {
+      toastMessage(
+        `已取消${labelText} ${names.length} 本全局常驻（其中 ${demotedCount} 本保留仅当前存档生效）`,
+        'info',
+      );
+    } else {
+      toastMessage(`已一键全局关闭${labelText}全部 ${names.length} 本世界书`, 'info');
+    }
+    renderHeader();
+    renderBodyPreservingScroll();
+    return { ok: true, count: names.length, enabled: targetFlag, demotedCount };
   }
 
   function isTabTakeoverEnabled(tabName) {
@@ -7638,6 +7680,28 @@ export function createCharWorldDock({
               });
               manageRow.append(rInput, saveBtn, cancelBtn);
             } else {
+              const validGroupBooks = (activeCustomGroup.books || []).filter(b => validSet.has(b));
+              if (validGroupBooks.length > 0) {
+                const globOnCount = validGroupBooks.filter(b =>
+                  freshAct.permanentGlobalBooks.includes(b),
+                ).length;
+                const allGlobOn = globOnCount === validGroupBooks.length;
+                const groupGlobBtn = el(
+                  'button',
+                  `stm-cw-mini-btn stm-cw-lib-group-glob-btn${allGlobOn ? ' is-accent' : ''}`,
+                  allGlobOn ? '整组全局关闭' : '整组全局开启',
+                );
+                groupGlobBtn.type = 'button';
+                groupGlobBtn.setAttribute('aria-pressed', String(allGlobOn));
+                groupGlobBtn.title = allGlobOn
+                  ? `分组「${activeCustomGroup.name}」全部 ${validGroupBooks.length} 本均已全局启用；点击一键全部关闭`
+                  : `分组「${activeCustomGroup.name}」当前已全局启用 ${globOnCount}/${validGroupBooks.length} 本；点击一键全部开启`;
+                groupGlobBtn.addEventListener('click', () => {
+                  applyGroupGlobalToggle(validGroupBooks, !allGlobOn, activeCustomGroup.name);
+                });
+                manageRow.append(groupGlobBtn);
+              }
+
               const pickMembersBtn = el(
                 'button',
                 `stm-cw-mini-btn stm-cw-lib-group-pick-btn${isPickingMembers ? ' is-accent' : ''}`,
@@ -8202,6 +8266,7 @@ export function createCharWorldDock({
               );
               grpWrap.dataset.stmPtWorldGroup = item.key;
 
+              const grpHeadRow = el('div', 'stm-cw-pt-lib-group-head-row');
               const grpHead = el('button', 'stm-cw-pt-lib-group-head');
               grpHead.type = 'button';
               grpHead.setAttribute('aria-expanded', String(isExpanded));
@@ -8220,7 +8285,28 @@ export function createCharWorldDock({
                 ptLibGroupExpanded.set(item.key, !isExpanded);
                 renderLibRows();
               });
-              grpWrap.append(grpHead);
+
+              const extGlobOnCount = matchedBooks.filter(b =>
+                freshAct.permanentGlobalBooks.includes(b),
+              ).length;
+              const extAllGlobOn = extGlobOnCount === matchedBooks.length;
+              const extGlobBtn = el(
+                'button',
+                `stm-cw-mini-btn stm-cw-pt-lib-group-glob-btn${extAllGlobOn ? ' is-accent' : ''}`,
+                extAllGlobOn ? '全关' : '全开',
+              );
+              extGlobBtn.type = 'button';
+              extGlobBtn.setAttribute('aria-pressed', String(extAllGlobOn));
+              extGlobBtn.title = extAllGlobOn
+                ? `分组「${item.name}」全部 ${matchedBooks.length} 本均已全局启用；点击一键全部关闭`
+                : `分组「${item.name}」当前已全局启用 ${extGlobOnCount}/${matchedBooks.length} 本；点击一键全部开启`;
+              extGlobBtn.addEventListener('click', evt => {
+                evt.stopPropagation();
+                applyGroupGlobalToggle(matchedBooks, !extAllGlobOn, item.name);
+              });
+
+              grpHeadRow.append(grpHead, extGlobBtn);
+              grpWrap.append(grpHeadRow);
 
               if (isExpanded) {
                 const grpBody = el('div', 'stm-cw-pt-lib-group-body');

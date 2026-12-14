@@ -12,7 +12,7 @@ import { getActiveHostThemeName } from '../core/companion-kit.js?v=1.0.8';
 import {
   applyCompanionConfigBackup,
   buildCompanionConfigBackup,
-} from '../core/config-backup.js?v=1.0.23';
+} from '../core/config-backup.js?v=1.0.25';
 import {
   BUILTIN_MINI_GAMES,
   CUSTOM_GAME_AI_PROMPT,
@@ -30,7 +30,7 @@ import {
   NATIVE_TOPBAR_DRAWER_ITEMS,
   RP_TOPBAR_ICON_ITEMS,
   parseHexColorInput,
-} from '../core/schema.js?v=1.0.23';
+} from '../core/schema.js?v=1.0.25';
 import {
   batchCheckExtensionUpdates,
   batchDeleteExtensions,

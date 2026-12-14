@@ -2164,6 +2164,98 @@ export function setGlobalWorldBookEnabled(
 }
 
 /**
+ * 批量勾选或取消多本世界书的「全局启用」状态：
+ * 一次性同步原生 `#world_info` `<select multiple>` 的所有目标 `<option selected>`，仅触发一次 `change` 事件与落盘。
+ */
+export function setGlobalWorldBooksBatch(
+  changes,
+  {
+    getContext,
+    worldInfoModule = null,
+    doc = globalThis.document,
+  } = {},
+) {
+  const list = Array.isArray(changes) ? changes : [];
+  const changeMap = new Map();
+  for (const item of list) {
+    const name = typeof item?.bookName === 'string' ? item.bookName.trim() : '';
+    if (!name) continue;
+    changeMap.set(name, Boolean(item.enabled));
+  }
+  if (changeMap.size === 0) {
+    return { ok: false, reason: 'empty_batch', count: 0 };
+  }
+
+  const ctx = getContext?.();
+  const wiMod = worldInfoModule || cachedHostWorldInfoMod;
+  const selectEl = doc?.getElementById?.('world_info') || null;
+  const EventCtor =
+    globalThis.Event ||
+    class MockEvent {
+      constructor(type) {
+        this.type = type;
+      }
+    };
+
+  for (const [name, nextFlag] of changeMap.entries()) {
+    if (nextFlag) {
+      ensureWorldBookRegisteredInMemoryAndDom(name, { ctx, wiMod, doc });
+    }
+  }
+
+  if (selectEl?.options) {
+    for (let i = 0; i < selectEl.options.length; i += 1) {
+      const opt = selectEl.options[i];
+      const text = String(opt?.textContent ?? opt?.text ?? '').trim();
+      if (changeMap.has(text)) {
+        opt.selected = changeMap.get(text);
+      }
+    }
+  }
+
+  let handledByJQuery = false;
+  if (selectEl && typeof globalThis.$ === 'function') {
+    try {
+      globalThis.$(selectEl).trigger('change');
+      handledByJQuery = true;
+    } catch {
+      handledByJQuery = false;
+    }
+  }
+
+  if (selectEl && !handledByJQuery) {
+    selectEl.dispatchEvent?.(new EventCtor('change', { bubbles: true }));
+  }
+
+  if (!handledByJQuery) {
+    for (const [target, nextFlag] of changeMap.entries()) {
+      if (Array.isArray(wiMod?.selected_world_info)) {
+        const idx = wiMod.selected_world_info.indexOf(target);
+        if (nextFlag && idx === -1) {
+          wiMod.selected_world_info.push(target);
+        } else if (!nextFlag && idx !== -1) {
+          wiMod.selected_world_info.splice(idx, 1);
+        }
+      }
+      if (Array.isArray(ctx?.worldInfo?.globalSelect)) {
+        const idx = ctx.worldInfo.globalSelect.indexOf(target);
+        if (nextFlag && idx === -1) {
+          ctx.worldInfo.globalSelect.push(target);
+        } else if (!nextFlag && idx !== -1) {
+          ctx.worldInfo.globalSelect.splice(idx, 1);
+        }
+      }
+    }
+    ctx?.saveSettingsDebounced?.();
+  }
+
+  return {
+    ok: true,
+    count: changeMap.size,
+  };
+}
+
+/**
  * 为当前单人角色绑定或解绑「角色主世界书」（`bookName = ''` 表示解绑），实时落盘并同步原生表单与高亮状态。
  */
 export async function bindCharacterPrimaryWorldBook(

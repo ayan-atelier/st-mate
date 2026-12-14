@@ -31450,3 +31450,318 @@ test('v1.0.24 角色卡库删卡安全清理专属主世界书（单删+批删�
   assert.equal(openRes.reusedFreshChat, true);
   assert.equal(doNewCalled, 0, '0 存档新卡首次开聊绝不应额外触发 doNewChat 生成第二个档');
 });
+
+test('v1.0.25 世界书分组一键整组全局开/关（伴侣自定义分组 + 外部分组折叠头，单次原生 change 且保留本档绑定）', async () => {
+  const [{ createCharWorldDock }, { setGlobalWorldBooksBatch }] = await Promise.all([
+    import('../src/modules/char-world-dock.js'),
+    import('../src/modules/char-world-backend.js'),
+  ]);
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const { doc } = createMiniDomHarness();
+  globalThis.document = doc;
+  globalThis.window = {
+    innerWidth: 1200,
+    innerHeight: 820,
+    document: doc,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+
+  try {
+    const worldNames = ['文风甲', '文风乙', '通用规则'];
+    const globalSelect = doc.createElement('select');
+    globalSelect.id = 'world_info';
+    globalSelect.multiple = true;
+    const editorSelect = doc.createElement('select');
+    editorSelect.id = 'world_editor_select';
+    for (const wName of worldNames) {
+      const opt1 = doc.createElement('option');
+      opt1.value = wName;
+      opt1.textContent = wName;
+      opt1.selected = false;
+      globalSelect.append(opt1);
+
+      const opt2 = doc.createElement('option');
+      opt2.value = wName;
+      opt2.textContent = wName;
+      editorSelect.append(opt2);
+    }
+    let changeEvents = 0;
+    globalSelect.addEventListener('change', () => {
+      changeEvents += 1;
+    });
+    doc.body.append(globalSelect, editorSelect);
+
+    // 1) 底层批量接口单次触发 change
+    const batchRes = setGlobalWorldBooksBatch(
+      [
+        { bookName: '文风甲', enabled: true },
+        { bookName: '文风乙', enabled: true },
+      ],
+      { getContext: () => ({ worldInfo: { globalSelect: [] } }), doc },
+    );
+    assert.equal(batchRes.ok, true);
+    assert.equal(batchRes.count, 2);
+    assert.equal(changeEvents, 1, '批量全局开关应仅派发一次原生 change 事件');
+    assert.equal(globalSelect.options[0].selected, true);
+    assert.equal(globalSelect.options[1].selected, true);
+
+    // 重置勾选态用于 Dock UI 完整链路验证
+    globalSelect.options[0].selected = false;
+    globalSelect.options[1].selected = false;
+    globalSelect.options[2].selected = false;
+    changeEvents = 0;
+
+    const ctx = {
+      characterId: 0,
+      groupId: null,
+      chatId: 'save-alpha',
+      getCurrentChatId: () => 'save-alpha',
+      characters: [{ name: '测试角', avatar: 'hero.png', data: { extensions: { world: '' } } }],
+      groups: [],
+      extensionSettings: {
+        st_mate: {
+          shellEnabled: true,
+          modules: { worldBook: true, charCard: true },
+          worldStudio: {
+            bookGroups: [{ id: 'grp_style', name: '古风文风组', books: ['文风甲', '文风乙'] }],
+            // 预设「文风甲」已绑为当前存档专属，验证整组关全局时会降级保留仅本档生效
+            chatBindings: { 'char:hero.png::save-alpha': ['文风甲'] },
+            managedGlobalBooks: ['文风甲'],
+          },
+        },
+        presetTransfer: {
+          worldbookGroupingState: {
+            version: 4,
+            prefs: { enabled: { bound: false, unbound: false } },
+            flat: {
+              order: ['g:外部折叠组'],
+              groups: { 外部折叠组: ['文风乙', '通用规则'] },
+            },
+          },
+        },
+      },
+      worldInfo: { globalSelect: ['文风甲'] },
+      loadWorldInfo: async () => ({ entries: {} }),
+      saveWorldInfo: async () => {},
+      saveSettingsDebounced() {},
+    };
+    globalSelect.options[0].selected = true; // 「文风甲」由本档托管挂载中
+
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+    const cwDock = createCharWorldDock({ getContext: () => ctx, store });
+    cwDock.open('world');
+    await new Promise(r => setTimeout(r, 30));
+
+    const cwEl = doc.getElementById('stm-char-world-dock');
+    const libBtn = cwEl
+      .querySelectorAll('button')
+      .find(b => b.classList?.contains?.('stm-cw-lib-btn'));
+    assert.ok(libBtn);
+    libBtn.click();
+
+    // 2) 选中伴侣自定义分组「古风文风组」→ 点击「整组全局开启」
+    const grpPill = cwEl
+      .querySelectorAll('.stm-cw-lib-group-pill')
+      .find(p => p.dataset?.bookGroupId === 'grp_style');
+    assert.ok(grpPill, '应渲染自定义分组药丸');
+    grpPill.click();
+
+    const groupGlobBtn = cwEl.querySelector('.stm-cw-lib-group-glob-btn');
+    assert.ok(groupGlobBtn, '选中自定义分组后应出现清爽的整组全局开关按钮');
+    assert.equal(groupGlobBtn.textContent, '整组全局开启');
+    groupGlobBtn.click();
+
+    assert.equal(changeEvents, 1, '整组全局开启应一次同步两本书');
+    assert.equal(globalSelect.options[0].selected, true);
+    assert.equal(globalSelect.options[1].selected, true);
+    assert.equal(globalSelect.options[2].selected, false, '不在该分组内的书不受影响');
+    assert.deepEqual(
+      store.get().worldStudio.managedGlobalBooks,
+      [],
+      '升级为全局常驻后不再由本档托管列表单独卸除',
+    );
+
+    // 再次点击应显示「整组全局关闭」；关闭后「文风甲」因仍是本档绑定而保留原生挂载，「文风乙」彻底关闭
+    const groupGlobBtnAfter = cwEl.querySelector('.stm-cw-lib-group-glob-btn');
+    assert.equal(groupGlobBtnAfter.textContent, '整组全局关闭');
+    groupGlobBtnAfter.click();
+
+    assert.equal(globalSelect.options[0].selected, true, '已绑本档的「文风甲」取消全局常驻后保留本档生效');
+    assert.equal(globalSelect.options[1].selected, false, '未绑本档的「文风乙」已全局关闭');
+    assert.deepEqual(store.get().worldStudio.managedGlobalBooks, ['文风甲']);
+
+    // 3) 切回「全部书」视图验证外部折叠分组头右侧「全开 / 全关」按钮不触发展开且一键生效
+    const allPill = cwEl
+      .querySelectorAll('.stm-cw-lib-group-pill')
+      .find(p => p.dataset?.bookGroupId === 'all');
+    allPill.click();
+
+    const extGlobBtn = cwEl.querySelector('.stm-cw-pt-lib-group-glob-btn');
+    assert.ok(extGlobBtn, '外部分组折叠头右侧应提供轻量「全开 / 全关」按钮');
+    assert.equal(extGlobBtn.textContent, '全开');
+    assert.equal(cwEl.querySelectorAll('.stm-cw-pt-lib-group.is-open').length, 0);
+    extGlobBtn.click();
+
+    assert.equal(cwEl.querySelectorAll('.stm-cw-pt-lib-group.is-open').length, 0, '点全开按钮绝不误触展开折叠组');
+    assert.equal(globalSelect.options[1].selected, true, '外部分组内「文风乙」已一键全局开启');
+    assert.equal(globalSelect.options[2].selected, true, '外部分组内「通用规则」已一键全局开启');
+    assert.equal(cwEl.querySelector('.stm-cw-pt-lib-group-glob-btn').textContent, '全关');
+
+    // 4) 回归验证单行「本档生效」与「全局启用」点击零 doc ReferenceError
+    const firstChatBindBtn = cwEl.querySelector('.stm-cw-lib-chatbind-btn');
+    assert.ok(firstChatBindBtn);
+    assert.doesNotThrow(() => firstChatBindBtn.click());
+    const firstGlobInput = cwEl
+      .querySelector('.stm-cw-glob-toggle')
+      ?.querySelector('.stm-wi-switch-input');
+    assert.ok(firstGlobInput);
+    firstGlobInput.checked = !firstGlobInput.checked;
+    assert.doesNotThrow(() => firstGlobInput.dispatchEvent({ type: 'change', bubbles: true }));
+
+    cwDock.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});
+
+test('v1.0.25 底栏自动收纳单个按钮放出回原位（持久记忆 + 同容器其余按钮继续独立收纳 + 可一键重收 + 备份迁移）', async () => {
+  const [{ createFloatCapsule, discoverInputClutterItems, buildBottomItemKey }, { buildCompanionConfigBackup, applyCompanionConfigBackup }] =
+    await Promise.all([
+      import('../src/shell/float-capsule.js'),
+      import('../src/core/config-backup.js'),
+    ]);
+
+  const prevDoc = globalThis.document;
+  const { doc } = createMiniDomHarness();
+  globalThis.document = doc;
+
+  try {
+    const formSheld = doc.createElement('div');
+    formSheld.id = 'form_sheld';
+    const sendForm = doc.createElement('form');
+    sendForm.id = 'send_form';
+    const qrBar = doc.createElement('div');
+    qrBar.id = 'qr--bar';
+    const qrBtn1 = doc.createElement('div');
+    qrBtn1.className = 'qr--button menu_button';
+    qrBtn1.textContent = '双马尾插件';
+    const qrBtn2 = doc.createElement('div');
+    qrBtn2.className = 'qr--button menu_button';
+    qrBtn2.textContent = '推进重Roll';
+    qrBar.append(qrBtn1, qrBtn2);
+
+    const nonQR = doc.createElement('div');
+    nonQR.id = 'nonQRFormItems';
+    const leftSend = doc.createElement('div');
+    leftSend.id = 'leftSendForm';
+    const optBtn = doc.createElement('div');
+    optBtn.id = 'options_button';
+    const fullRerollBtn = doc.createElement('div');
+    fullRerollBtn.id = 'full_flow_reroll_btn';
+    fullRerollBtn.className = 'fa-solid fa-rotate-left interactable';
+    fullRerollBtn.setAttribute('title', '全流程重Roll');
+    leftSend.append(optBtn, fullRerollBtn);
+    nonQR.append(leftSend);
+
+    sendForm.append(qrBar, nonQR);
+    formSheld.append(sendForm);
+    const chat = doc.createElement('div');
+    chat.id = 'chat';
+    doc.body.append(chat, formSheld);
+
+    const rerollKey = buildBottomItemKey(fullRerollBtn, 'left');
+    const qr2Key = buildBottomItemKey(qrBtn2, 'qr');
+    assert.equal(rerollKey, 'bottom:id:full_flow_reroll_btn');
+    assert.ok(qr2Key.startsWith('bottom:sig:qr:'));
+
+    // 1) 老用户默认无排除名单：整块 #qr--bar 与 leftSend 外挂按钮均正常折叠
+    const ctx = {
+      characterId: 0,
+      groupId: null,
+      extensionSettings: {
+        st_mate: {
+          shellEnabled: true,
+          floatCapsuleEnabled: true,
+          floatCapsuleAbsorbBottom: true,
+        },
+      },
+      saveSettingsDebounced() {},
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+    assert.deepEqual(store.get().floatPinnedBottomKeys, []);
+
+    const capsule = createFloatCapsule({ getContext: () => ctx, store, root: { document: doc, innerWidth: 400, innerHeight: 800, addEventListener() {}, removeEventListener() {} } });
+    capsule.refresh();
+
+    assert.equal(qrBar.dataset?.stmClutterHidden, '1');
+    assert.equal(fullRerollBtn.dataset?.stmClutterHidden, '1');
+
+    // 2) 展开收纳仓，单独点「全流程重Roll」右侧 × 放回输入框原位
+    const capNode = doc.getElementById('stm-float-capsule');
+    capNode.querySelector('.stm-float-bag').click();
+    const bottomChips = capNode.querySelectorAll('.stm-float-bottom-chip');
+    assert.equal(bottomChips.length, 3, '三个底栏外挂按钮都应带独立放出键');
+
+    const rerollChip = bottomChips.find(c =>
+      /全流程重Roll/.test(c.querySelector('.stm-float-item-label')?.textContent || ''),
+    );
+    assert.ok(rerollChip);
+    rerollChip.querySelector('.stm-float-bottom-release').click();
+
+    assert.equal(fullRerollBtn.dataset?.stmClutterHidden, undefined, '点 × 后全流程重Roll 立即回到输入框原位');
+    assert.equal(qrBar.dataset?.stmClutterHidden, '1', '其余 #qr--bar 按钮继续保持收纳');
+    assert.deepEqual(store.get().floatPinnedBottomKeys, [rerollKey]);
+
+    // 3) 再把 #qr--bar 里的「推进重Roll」也单独放出：验证 #qr--bar 容器自动解封、仅「双马尾插件」独立隐藏！
+    const qr2Chip = capNode
+      .querySelectorAll('.stm-float-bottom-chip')
+      .find(c => /推进重Roll/.test(c.querySelector('.stm-float-item-label')?.textContent || ''));
+    assert.ok(qr2Chip);
+    qr2Chip.querySelector('.stm-float-bottom-release').click();
+
+    assert.equal(qrBar.dataset?.stmClutterHidden, undefined, '同容器有放出按钮时外层 #qr--bar 不再整块隐藏');
+    assert.equal(qrBtn2.dataset?.stmClutterHidden, undefined, '「推进重Roll」保持原位显示');
+    assert.equal(qrBtn1.dataset?.stmClutterHidden, '1', '同容器内其余按钮「双马尾插件」继续独立隐藏收纳');
+
+    // 4) 切卡 / 重新扫描后保持持久化记忆不回弹
+    ctx.characterId = 1;
+    capsule.refresh();
+    assert.equal(fullRerollBtn.dataset?.stmClutterHidden, undefined);
+    assert.equal(qrBtn2.dataset?.stmClutterHidden, undefined);
+    assert.equal(qrBtn1.dataset?.stmClutterHidden, '1');
+
+    // 5) 配置一键备份导入导出完整保留 floatPinnedBottomKeys
+    const backup = buildCompanionConfigBackup({ store, getContext: () => ctx, stmVersion: '1.0.25' });
+    assert.deepEqual(backup.stMate.floatPinnedBottomKeys, [rerollKey, qr2Key]);
+    const freshCtx = { extensionSettings: {}, saveSettingsDebounced() {} };
+    const freshStore = createSettingsStore({ getContext: () => freshCtx });
+    freshStore.hydrate();
+    const restoreRes = applyCompanionConfigBackup(backup, { store: freshStore, getContext: () => freshCtx });
+    assert.equal(restoreRes.ok, true);
+    assert.deepEqual(freshStore.get().floatPinnedBottomKeys, [rerollKey, qr2Key]);
+
+    // 6) 在收纳仓底部「已放回输入框原位」点击「+」一键重新收纳回仓
+    const reabsorbBtns = capNode.querySelectorAll('.stm-float-reabsorb-btn');
+    assert.equal(reabsorbBtns.length, 2, '收纳仓底部应列出 2 个已放回原位的按钮供随时重收');
+    const reabsorbQr2 = reabsorbBtns.find(b =>
+      /推进重Roll/.test(b.querySelector('.stm-float-item-label')?.textContent || ''),
+    );
+    reabsorbQr2.click();
+    assert.equal(qrBar.dataset?.stmClutterHidden, '1', '全部 QR 按钮重新收回后恢复整条收起快路径');
+    assert.equal(fullRerollBtn.dataset?.stmClutterHidden, undefined, '全流程重Roll 依然保持原位');
+
+    const scanCheck = discoverInputClutterItems(doc, { excludedBottomKeys: new Set([rerollKey]) });
+    assert.equal(scanCheck.excludedItems.length, 1);
+    assert.equal(scanCheck.items.length, 2);
+
+    capsule.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});

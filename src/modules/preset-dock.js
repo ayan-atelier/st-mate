@@ -93,7 +93,7 @@ import {
 import {
   loadHostWorldBook,
   resolveWorldInfoActivationState,
-} from './char-world-backend.js?v=1.0.23';
+} from './char-world-backend.js?v=1.0.25';
 import {
   ENTRY_LIBRARY_CHANGED_EVENT,
   buildPresetLibraryDraft,
