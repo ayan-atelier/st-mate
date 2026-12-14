@@ -1705,6 +1705,9 @@ export function createFloatCapsule({
   let cachedPinnedBottomItems = [];
   let lastPopoverSignature = '';
   let lastPopoverScrollTop = 0;
+  let renameModeActive = false;
+  let editingRenameKey = '';
+  let editingRenameDraft = '';
 
   let dragState = null;
   let wildDragState = null;
@@ -1791,6 +1794,72 @@ export function createFloatCapsule({
     if (!key) return;
     const next = Array.from(getPinnedBottomKeysSet()).filter(k => k !== key);
     store.update({ floatPinnedBottomKeys: next }, { silent: true });
+  }
+
+  function getCustomLabelsMap() {
+    const raw = store.get().floatCustomLabels;
+    return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  }
+
+  function setCustomLabelForKey(itemKey, rawLabel) {
+    const key = typeof itemKey === 'string' ? itemKey.trim().slice(0, 220) : '';
+    if (!key) return '';
+    const clean =
+      typeof rawLabel === 'string' ? rawLabel.replace(/\s+/g, ' ').trim().slice(0, 28) : '';
+    const nextMap = { ...getCustomLabelsMap() };
+    if (clean) {
+      nextMap[key] = clean;
+    } else {
+      delete nextMap[key];
+    }
+    store.update({ floatCustomLabels: nextMap }, { silent: true });
+    return clean;
+  }
+
+  function applyCustomLabelToItem(item, labelsMap) {
+    if (!item || typeof item !== 'object') return item;
+    const renameKey = String(item.widgetKey || item.bottomKey || '').trim();
+    const rawLabel = String(item.rawLabel || item.label || '').trim();
+    const customName =
+      renameKey && typeof labelsMap[renameKey] === 'string' ? labelsMap[renameKey].trim() : '';
+    return {
+      ...item,
+      renameKey,
+      rawLabel,
+      customLabel: customName,
+      label: customName || rawLabel,
+    };
+  }
+
+  function syncPopoverScaleClass() {
+    if (!popoverEl) return;
+    const rawScale = store.get().floatPopoverScale;
+    const scale = rawScale === 'lg' || rawScale === 'xl' ? rawScale : 'follow';
+    if (popoverEl.dataset) {
+      popoverEl.dataset.scale = scale;
+    }
+    popoverEl.classList?.toggle?.('is-scale-lg', scale === 'lg');
+    popoverEl.classList?.toggle?.('is-scale-xl', scale === 'xl');
+  }
+
+  function clampPopoverVertical() {
+    if (!popoverEl || popoverEl.hidden) return;
+    popoverEl.style.marginTop = '';
+    if (typeof popoverEl.getBoundingClientRect !== 'function') return;
+    const rect = popoverEl.getBoundingClientRect();
+    const vp = readViewportBox();
+    if (!rect || !Number.isFinite(rect.height) || rect.height <= 0 || !vp.h) return;
+    const safeTop = vp.oy + 56;
+    const safeBottom = vp.oy + vp.h - 14;
+    let shift = 0;
+    if (rect.bottom > safeBottom) {
+      shift = Math.max(safeTop - rect.top, safeBottom - rect.bottom);
+    } else if (rect.top < safeTop) {
+      shift = Math.min(safeBottom - rect.bottom, safeTop - rect.top);
+    }
+    if (Math.abs(shift) >= 1) {
+      popoverEl.style.marginTop = `${Math.round(shift)}px`;
+    }
   }
 
   /**
@@ -2219,6 +2288,9 @@ export function createFloatCapsule({
     const side = s.floatCapsuleSide === 'left' ? 'left' : 'right';
     const topPct = Number.isFinite(Number(s.floatCapsuleTopPct)) ? Number(s.floatCapsuleTopPct) : 62;
     applyVisualPlacement(side, topPct);
+    if (popoverOpen && popoverEl) {
+      clampPopoverVertical();
+    }
   }
 
   function scheduleBoundsSync() {
@@ -2525,9 +2597,16 @@ export function createFloatCapsule({
       }
     }
 
-    cachedClutterItems = [...barItems, ...tuckedWildItems];
-    cachedUntuckedWildItems = untuckedWildItems;
-    cachedPinnedBottomItems = pinnedBottomItems;
+    const customLabelsMap = getCustomLabelsMap();
+    cachedClutterItems = [...barItems, ...tuckedWildItems].map(item =>
+      applyCustomLabelToItem(item, customLabelsMap),
+    );
+    cachedUntuckedWildItems = untuckedWildItems.map(item =>
+      applyCustomLabelToItem(item, customLabelsMap),
+    );
+    cachedPinnedBottomItems = pinnedBottomItems.map(item =>
+      applyCustomLabelToItem(item, customLabelsMap),
+    );
 
     const currentHostSet = new Set(allHostNodes);
     for (const oldNode of Array.from(markedHiddenNodes)) {
@@ -2588,7 +2667,7 @@ export function createFloatCapsule({
       }
     }
 
-    if (popoverOpen) {
+    if (popoverOpen && !editingRenameKey) {
       const nextSig = buildPopoverSignature();
       if (nextSig !== lastPopoverSignature) {
         renderPopoverContent(nextSig);
@@ -2597,6 +2676,7 @@ export function createFloatCapsule({
   }
 
   function buildPopoverSignature() {
+    const scaleTag = store.get().floatPopoverScale || 'follow';
     const tuckedSig = cachedClutterItems
       .map(
         item =>
@@ -2615,7 +2695,7 @@ export function createFloatCapsule({
           `${item.id}|${item.bottomKey || ''}|${item.label || ''}|${item.glyphText || ''}`,
       )
       .join(';;');
-    return `${pickModeActive ? 1 : 0}:${bypassClutterHide ? 1 : 0}:${tuckedSig}::${untuckedSig}::${pinnedSig}`;
+    return `${scaleTag}:${pickModeActive ? 1 : 0}:${bypassClutterHide ? 1 : 0}:${renameModeActive ? 1 : 0}:${editingRenameKey}:${tuckedSig}::${untuckedSig}::${pinnedSig}`;
   }
 
   const FORM_ATTR_NOISY_IDS = new Set([
@@ -3068,16 +3148,130 @@ export function createFloatCapsule({
     }
   }
 
+  function startRenameItem(item) {
+    const key = String(item?.renameKey || item?.widgetKey || item?.bottomKey || '').trim();
+    if (!key) return;
+    editingRenameKey = key;
+    editingRenameDraft = String(item.customLabel || item.label || '');
+    renderPopoverContent();
+    const input = popoverEl?.querySelector?.('.stm-float-rename-input');
+    if (input) {
+      const focusNow = () => {
+        input.focus?.();
+        input.select?.();
+      };
+      focusNow();
+      const req = root?.requestAnimationFrame || (fn => setTimeout(fn, 16));
+      req(focusNow);
+    }
+  }
+
+  function cancelRenameItem() {
+    if (!editingRenameKey) return;
+    editingRenameKey = '';
+    editingRenameDraft = '';
+    renderPopoverContent();
+  }
+
+  function commitRenameItem(item, nextValue) {
+    const key = String(item?.renameKey || item?.widgetKey || item?.bottomKey || editingRenameKey || '').trim();
+    if (!key) {
+      cancelRenameItem();
+      return;
+    }
+    const rawName = String(item?.rawLabel || item?.label || '该项');
+    const saved = setCustomLabelForKey(key, nextValue);
+    editingRenameKey = '';
+    editingRenameDraft = '';
+    toastMessage(saved ? `已改名为「${saved}」` : `已恢复原名「${rawName}」`, 'success');
+    syncClutterNow();
+    if (popoverOpen) {
+      renderPopoverContent();
+    }
+  }
+
+  function bindChipRenameShortcuts(mainBtn, item) {
+    if (!mainBtn || !item?.renameKey) return;
+    let longPressTimer = 0;
+    let longPressTriggered = false;
+    let startX = 0;
+    let startY = 0;
+
+    const clearTimer = () => {
+      if (longPressTimer) {
+        clearTimeout(longPressTimer);
+        longPressTimer = 0;
+      }
+    };
+
+    mainBtn.addEventListener('contextmenu', evt => {
+      evt.preventDefault?.();
+      evt.stopPropagation?.();
+      clearTimer();
+      startRenameItem(item);
+    });
+
+    mainBtn.addEventListener('pointerdown', evt => {
+      if (evt.button !== undefined && evt.button !== 0) return;
+      clearTimer();
+      longPressTriggered = false;
+      startX = Number(evt.clientX) || 0;
+      startY = Number(evt.clientY) || 0;
+      longPressTimer = setTimeout(() => {
+        longPressTimer = 0;
+        longPressTriggered = true;
+        startRenameItem(item);
+      }, 520);
+    });
+
+    mainBtn.addEventListener('pointermove', evt => {
+      if (!longPressTimer) return;
+      const dx = (Number(evt.clientX) || 0) - startX;
+      const dy = (Number(evt.clientY) || 0) - startY;
+      if (Math.hypot(dx, dy) >= 8) {
+        clearTimer();
+      }
+    });
+
+    mainBtn.addEventListener('pointerup', clearTimer);
+    mainBtn.addEventListener('pointercancel', clearTimer);
+    mainBtn.addEventListener('pointerleave', clearTimer);
+
+    mainBtn.addEventListener('click', evt => {
+      if (longPressTriggered) {
+        longPressTriggered = false;
+        evt.preventDefault?.();
+        evt.stopPropagation?.();
+        return;
+      }
+      if (renameModeActive) {
+        evt.preventDefault?.();
+        evt.stopPropagation?.();
+        startRenameItem(item);
+        return;
+      }
+      triggerClutterItem(item);
+    });
+  }
+
   function renderPopoverContent(signatureOverride = null) {
     if (!popoverEl) return;
     const doc = root?.document;
+    syncPopoverScaleClass();
     const prevBody = popoverEl.querySelector?.('.stm-float-pop-body');
     const savedScrollTop = Math.max(
       0,
       Number(prevBody ? prevBody.scrollTop : lastPopoverScrollTop) || 0,
     );
     lastPopoverScrollTop = savedScrollTop;
+
+    const hasRenameableTucked = cachedClutterItems.some(it => Boolean(it.renameKey));
+    if (!hasRenameableTucked && renameModeActive) {
+      renameModeActive = false;
+    }
+
     lastPopoverSignature = signatureOverride ?? buildPopoverSignature();
+    popoverEl.classList?.toggle?.('is-rename-mode', Boolean(renameModeActive));
     popoverEl.replaceChildren();
 
     const head = el('div', 'stm-float-pop-head');
@@ -3102,6 +3296,33 @@ export function createFloatCapsule({
       }
     });
     headActions.append(pickBtn);
+
+    if (hasRenameableTucked) {
+      const renameBtn = el(
+        'button',
+        `stm-float-rename-btn${renameModeActive || editingRenameKey ? ' is-active' : ''}`,
+      );
+      renameBtn.type = 'button';
+      renameBtn.title =
+        renameModeActive || editingRenameKey
+          ? '退出改名模式'
+          : '给已收纳的悬浮球或按钮自定义改名（也可右键或长按条目改名）';
+      renameBtn.setAttribute('aria-label', renameBtn.title);
+      renameBtn.setAttribute('aria-pressed', String(Boolean(renameModeActive || editingRenameKey)));
+      renameBtn.innerHTML = svgMarkup('edit');
+      renameBtn.addEventListener('click', evt => {
+        evt.stopPropagation?.();
+        if (renameModeActive || editingRenameKey) {
+          renameModeActive = false;
+          editingRenameKey = '';
+          editingRenameDraft = '';
+        } else {
+          renameModeActive = true;
+        }
+        renderPopoverContent();
+      });
+      headActions.append(renameBtn);
+    }
 
     const rescanBtn = el('button', 'stm-float-rescan-btn');
     rescanBtn.type = 'button';
@@ -3142,6 +3363,66 @@ export function createFloatCapsule({
       { passive: true },
     );
 
+    if (editingRenameKey) {
+      const editingItem =
+        cachedClutterItems.find(it => it.renameKey === editingRenameKey) ||
+        cachedUntuckedWildItems.find(it => it.renameKey === editingRenameKey) ||
+        cachedPinnedBottomItems.find(it => it.renameKey === editingRenameKey) ||
+        null;
+      if (editingItem) {
+        const renameBar = el('div', 'stm-float-rename-bar');
+        renameBar.append(
+          el('div', 'stm-float-rename-meta', `重命名：${editingItem.rawLabel || editingItem.label}`),
+        );
+        const renameCtrl = el('div', 'stm-float-rename-ctrl');
+        const renameInput = el('input', 'stm-float-rename-input');
+        renameInput.type = 'text';
+        renameInput.maxLength = 28;
+        renameInput.value = editingRenameDraft;
+        renameInput.placeholder = '输入新名称（留空恢复原名）';
+        renameInput.setAttribute('aria-label', '自定义收纳项名称');
+        renameInput.addEventListener('input', () => {
+          editingRenameDraft = renameInput.value;
+        });
+        renameInput.addEventListener('keydown', evt => {
+          if (evt.key === 'Enter') {
+            evt.preventDefault?.();
+            evt.stopPropagation?.();
+            commitRenameItem(editingItem, renameInput.value);
+          } else if (evt.key === 'Escape') {
+            evt.preventDefault?.();
+            evt.stopPropagation?.();
+            cancelRenameItem();
+          }
+        });
+
+        const saveBtn = el('button', 'stm-float-rename-save', '保存');
+        saveBtn.type = 'button';
+        saveBtn.addEventListener('click', evt => {
+          evt.stopPropagation?.();
+          commitRenameItem(editingItem, renameInput.value);
+        });
+
+        const cancelBtn = el('button', 'stm-float-rename-cancel', '取消');
+        cancelBtn.type = 'button';
+        cancelBtn.addEventListener('click', evt => {
+          evt.stopPropagation?.();
+          cancelRenameItem();
+        });
+
+        renameCtrl.append(renameInput, saveBtn, cancelBtn);
+        renameBar.append(renameCtrl);
+        popBody.append(renameBar);
+      } else {
+        editingRenameKey = '';
+        editingRenameDraft = '';
+      }
+    } else if (renameModeActive) {
+      popBody.append(
+        el('div', 'stm-float-rename-hint', '点任意已收纳项改名，留空保存可恢复原名'),
+      );
+    }
+
     if (cachedClutterItems.length === 0) {
       popBody.append(
         el('div', 'stm-float-pop-empty', '可将页面上的悬浮小挂件直接拖进圆球收纳'),
@@ -3149,18 +3430,26 @@ export function createFloatCapsule({
     } else {
       const grid = el('div', 'stm-float-pop-grid');
       for (const item of cachedClutterItems) {
+        const itemTooltip = renameModeActive
+          ? `点击重命名「${item.label}」`
+          : item.customLabel
+            ? `${item.label}（原名：${item.rawLabel}，点击打开）`
+            : `${item.title}（点击打开）`;
         if (item.zone === 'wild' && item.widgetKey) {
-          const group = el('div', 'stm-float-tucked-chip');
+          const group = el(
+            'div',
+            `stm-float-tucked-chip${editingRenameKey === item.renameKey ? ' is-editing' : ''}`,
+          );
           const mainBtn = el('button', 'stm-float-pop-item is-wild-main');
           mainBtn.type = 'button';
-          mainBtn.title = `${item.title}（点击打开）`;
+          mainBtn.title = itemTooltip;
           if (item.glyphText) {
             mainBtn.append(el('span', 'stm-float-item-glyph', item.glyphText));
           } else if (item.iconName) {
             mainBtn.append(createIconNode(doc, item.iconName, 'stm-float-item-svg'));
           }
           mainBtn.append(el('span', 'stm-float-item-label', item.label));
-          mainBtn.addEventListener('click', () => triggerClutterItem(item));
+          bindChipRenameShortcuts(mainBtn, item);
 
           const releaseBtn = el('button', 'stm-float-item-release');
           releaseBtn.type = 'button';
@@ -3168,6 +3457,10 @@ export function createFloatCapsule({
           releaseBtn.innerHTML = svgMarkup('close');
           releaseBtn.addEventListener('click', evt => {
             evt.stopPropagation?.();
+            if (editingRenameKey === item.renameKey) {
+              editingRenameKey = '';
+              editingRenameDraft = '';
+            }
             removeTuckedWidgetKey(item.widgetKey);
             pickedWildMap.delete(item.widgetKey);
             unhideClutterNode(item.hideHostEl);
@@ -3181,17 +3474,20 @@ export function createFloatCapsule({
           group.append(mainBtn, releaseBtn);
           grid.append(group);
         } else if (item.bottomKey) {
-          const group = el('div', 'stm-float-bottom-chip');
+          const group = el(
+            'div',
+            `stm-float-bottom-chip${editingRenameKey === item.renameKey ? ' is-editing' : ''}`,
+          );
           const mainBtn = el('button', 'stm-float-pop-item is-bottom-main');
           mainBtn.type = 'button';
-          mainBtn.title = item.title;
+          mainBtn.title = itemTooltip;
           if (item.glyphText) {
             mainBtn.append(el('span', 'stm-float-item-glyph', item.glyphText));
           } else if (item.iconName) {
             mainBtn.append(createIconNode(doc, item.iconName, 'stm-float-item-svg'));
           }
           mainBtn.append(el('span', 'stm-float-item-label', item.label));
-          mainBtn.addEventListener('click', () => triggerClutterItem(item));
+          bindChipRenameShortcuts(mainBtn, item);
 
           const releaseBtn = el('button', 'stm-float-bottom-release');
           releaseBtn.type = 'button';
@@ -3200,6 +3496,10 @@ export function createFloatCapsule({
           releaseBtn.innerHTML = svgMarkup('close');
           releaseBtn.addEventListener('click', evt => {
             evt.stopPropagation?.();
+            if (editingRenameKey === item.renameKey) {
+              editingRenameKey = '';
+              editingRenameDraft = '';
+            }
             addPinnedBottomKey(item.bottomKey);
             unhideClutterNode(item.hideHostEl);
             if (item.targetEl && item.targetEl !== item.hideHostEl) {
@@ -3323,7 +3623,11 @@ export function createFloatCapsule({
         if (popBody.isConnected !== false) {
           popBody.scrollTop = savedScrollTop;
         }
+        clampPopoverVertical();
       });
+    } else if (popoverOpen) {
+      const req = root?.requestAnimationFrame || (fn => setTimeout(fn, 16));
+      req(() => clampPopoverVertical());
     }
   }
 
@@ -3331,6 +3635,7 @@ export function createFloatCapsule({
     if (!isActiveInChat()) return;
     ensureDom();
     clearQuickJump();
+    syncPopoverScaleClass();
     popoverOpen = true;
     lastOpenedAt = Date.now();
     lastPopoverSignature = '';
@@ -3341,6 +3646,7 @@ export function createFloatCapsule({
         renderPopoverContent();
       }
       popoverEl.hidden = false;
+      clampPopoverVertical();
     }
     capsuleEl?.classList?.add?.('is-open');
     bagBtn?.classList?.add?.('is-active');
@@ -3350,10 +3656,15 @@ export function createFloatCapsule({
   function closePopover() {
     if (!popoverOpen) return;
     popoverOpen = false;
+    renameModeActive = false;
+    editingRenameKey = '';
+    editingRenameDraft = '';
     lastPopoverSignature = '';
     lastPopoverScrollTop = 0;
     if (popoverEl) {
       popoverEl.hidden = true;
+      popoverEl.style.marginTop = '';
+      popoverEl.classList?.remove?.('is-rename-mode');
     }
     capsuleEl?.classList?.remove?.('is-open');
     bagBtn?.classList?.remove?.('is-active');
@@ -4121,6 +4432,17 @@ export function createFloatCapsule({
             stopPickMode();
             return;
           }
+          if (editingRenameKey) {
+            evt.stopPropagation?.();
+            cancelRenameItem();
+            return;
+          }
+          if (renameModeActive) {
+            evt.stopPropagation?.();
+            renameModeActive = false;
+            renderPopoverContent();
+            return;
+          }
           if (popoverOpen) {
             evt.stopPropagation?.();
             closePopover();
@@ -4220,6 +4542,7 @@ export function createFloatCapsule({
       tapTracker.reset();
     }
     syncStepButtonLabels();
+    syncPopoverScaleClass();
     if (musicBtn) {
       const musicOn = Boolean(store.get()?.modules?.musicPlayer);
       musicBtn.hidden = !musicOn;

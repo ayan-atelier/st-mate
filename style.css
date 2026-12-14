@@ -4902,8 +4902,8 @@ body.stm-turbo-mobile .stm-float-slot {
   position: absolute;
   top: 50%;
   transform: translateY(-50%);
-  min-width: 192px;
-  max-width: min(276px, calc(100vw - 58px));
+  min-width: 196px;
+  max-width: min(292px, calc(100vw - 54px));
   max-height: min(360px, 60vh);
   max-height: min(360px, 60dvh);
   padding: 10px 11px;
@@ -4952,7 +4952,8 @@ body.stm-turbo-mobile .stm-float-slot {
   gap: 5px;
 }
 
-.stm-float-rescan-btn {
+.stm-float-rescan-btn,
+.stm-float-rename-btn {
   appearance: none;
   display: inline-flex;
   align-items: center;
@@ -4968,12 +4969,15 @@ body.stm-turbo-mobile .stm-float-slot {
   cursor: pointer;
 }
 
-.stm-float-rescan-btn svg {
+.stm-float-rescan-btn svg,
+.stm-float-rename-btn svg {
   width: 12px;
   height: 12px;
 }
 
-.stm-float-rescan-btn:hover {
+.stm-float-rescan-btn:hover,
+.stm-float-rename-btn:hover,
+.stm-float-rename-btn.is-active {
   border-color: var(--stm-accent) !important;
   color: var(--stm-ink) !important;
   background: color-mix(in srgb, var(--stm-accent) 16%, transparent) !important;
@@ -5301,6 +5305,272 @@ body.stm-turbo-mobile .stm-float-slot {
   gap: 4px;
   cursor: pointer;
   white-space: nowrap;
+}
+
+/* 收纳仓原地改名交互条与改名态轻量提示 */
+.stm-float-rename-hint {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--stm-accent);
+  padding: 4px 8px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--stm-accent) 10%, transparent);
+}
+
+.stm-float-rename-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 8px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--stm-accent) 46%, var(--stm-border));
+  background: color-mix(in srgb, var(--stm-accent) 8%, var(--stm-sub-bg));
+}
+
+.stm-float-rename-meta {
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--stm-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stm-float-rename-ctrl {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.stm-float-rename-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 28px;
+  padding: 4px 8px !important;
+  margin: 0 !important;
+  border-radius: 7px !important;
+  border: 1px solid var(--stm-border) !important;
+  background: var(--stm-field-bg) !important;
+  color: var(--stm-ink) !important;
+  font-size: 12px !important;
+  line-height: 1.3 !important;
+  box-sizing: border-box;
+}
+
+.stm-float-rename-input:focus {
+  outline: none !important;
+  border-color: var(--stm-accent) !important;
+}
+
+.stm-float-rename-save,
+.stm-float-rename-cancel {
+  appearance: none;
+  flex-shrink: 0;
+  min-height: 28px;
+  padding: 3px 9px !important;
+  margin: 0 !important;
+  border-radius: 7px !important;
+  font-size: 11.5px !important;
+  line-height: 1.2 !important;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.stm-float-rename-save {
+  border: 1px solid color-mix(in srgb, var(--stm-accent) 60%, var(--stm-border)) !important;
+  background: color-mix(in srgb, var(--stm-accent) 20%, transparent) !important;
+  color: var(--stm-ink) !important;
+  font-weight: 500;
+}
+
+.stm-float-rename-cancel {
+  border: 1px solid var(--stm-border) !important;
+  background: transparent !important;
+  color: var(--stm-muted) !important;
+}
+
+.stm-float-popover.is-rename-mode .stm-float-tucked-chip,
+.stm-float-popover.is-rename-mode .stm-float-bottom-chip {
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--stm-accent) 55%, var(--stm-border));
+}
+
+.stm-float-tucked-chip.is-editing,
+.stm-float-bottom-chip.is-editing {
+  border-style: solid !important;
+  border-color: var(--stm-accent) !important;
+  background: color-mix(in srgb, var(--stm-accent) 16%, transparent);
+}
+
+/* 收纳仓独立大小档位（偏大 / 大号，适合平板与大屏看字与点按） */
+.stm-float-popover.is-scale-lg {
+  min-width: 244px;
+  max-width: min(344px, calc(100vw - 52px));
+  max-height: min(440px, 68vh);
+  max-height: min(440px, 68dvh);
+  padding: 12px 13px;
+  gap: 10px;
+}
+
+.stm-float-popover.is-scale-lg .stm-float-pop-title {
+  font-size: 14px;
+}
+
+.stm-float-popover.is-scale-lg .stm-float-pick-btn,
+.stm-float-popover.is-scale-lg .stm-float-raw-toggle {
+  padding: 3px 9px;
+  font-size: 12px;
+}
+
+.stm-float-popover.is-scale-lg .stm-float-rescan-btn,
+.stm-float-popover.is-scale-lg .stm-float-rename-btn {
+  width: 27px;
+  height: 27px;
+}
+
+.stm-float-popover.is-scale-lg .stm-float-rescan-btn svg,
+.stm-float-popover.is-scale-lg .stm-float-rename-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+.stm-float-popover.is-scale-lg .stm-float-pop-empty,
+.stm-float-popover.is-scale-lg .stm-float-wild-hint,
+.stm-float-popover.is-scale-lg .stm-float-rename-hint,
+.stm-float-popover.is-scale-lg .stm-float-rename-meta {
+  font-size: 12.5px;
+}
+
+.stm-float-popover.is-scale-lg .stm-float-pop-grid {
+  gap: 8px;
+}
+
+.stm-float-popover.is-scale-lg .stm-float-pop-item {
+  min-height: 36px;
+  padding: 6px 12px;
+  font-size: 14px;
+  gap: 6px;
+}
+
+.stm-float-popover.is-scale-lg .stm-float-item-release,
+.stm-float-popover.is-scale-lg .stm-float-bottom-release {
+  width: 30px;
+}
+
+.stm-float-popover.is-scale-lg .stm-float-item-release svg,
+.stm-float-popover.is-scale-lg .stm-float-bottom-release svg {
+  width: 13px;
+  height: 13px;
+}
+
+.stm-float-popover.is-scale-lg .stm-float-item-glyph {
+  font-size: 15.5px;
+}
+
+.stm-float-popover.is-scale-lg .stm-float-item-svg {
+  width: 16px;
+  height: 16px;
+}
+
+.stm-float-popover.is-scale-lg .stm-float-absorb-btn,
+.stm-float-popover.is-scale-lg .stm-float-reabsorb-btn,
+.stm-float-popover.is-scale-lg .stm-float-foot-btn {
+  min-height: 34px;
+  padding: 5px 11px;
+  font-size: 13.5px;
+  gap: 5px;
+}
+
+.stm-float-popover.is-scale-lg .stm-float-rename-input,
+.stm-float-popover.is-scale-lg .stm-float-rename-save,
+.stm-float-popover.is-scale-lg .stm-float-rename-cancel {
+  min-height: 34px;
+  font-size: 13.5px !important;
+}
+
+.stm-float-popover.is-scale-xl {
+  min-width: 276px;
+  max-width: min(392px, calc(100vw - 50px));
+  max-height: min(500px, 74vh);
+  max-height: min(500px, 74dvh);
+  padding: 14px 15px;
+  gap: 11px;
+}
+
+.stm-float-popover.is-scale-xl .stm-float-pop-title {
+  font-size: 16px;
+}
+
+.stm-float-popover.is-scale-xl .stm-float-pick-btn,
+.stm-float-popover.is-scale-xl .stm-float-raw-toggle {
+  padding: 4px 11px;
+  font-size: 13.5px;
+}
+
+.stm-float-popover.is-scale-xl .stm-float-rescan-btn,
+.stm-float-popover.is-scale-xl .stm-float-rename-btn {
+  width: 31px;
+  height: 31px;
+}
+
+.stm-float-popover.is-scale-xl .stm-float-rescan-btn svg,
+.stm-float-popover.is-scale-xl .stm-float-rename-btn svg {
+  width: 16px;
+  height: 16px;
+}
+
+.stm-float-popover.is-scale-xl .stm-float-pop-empty,
+.stm-float-popover.is-scale-xl .stm-float-wild-hint,
+.stm-float-popover.is-scale-xl .stm-float-rename-hint,
+.stm-float-popover.is-scale-xl .stm-float-rename-meta {
+  font-size: 14px;
+}
+
+.stm-float-popover.is-scale-xl .stm-float-pop-grid {
+  gap: 9px;
+}
+
+.stm-float-popover.is-scale-xl .stm-float-pop-item {
+  min-height: 42px;
+  padding: 7px 14px;
+  font-size: 16px;
+  gap: 7px;
+}
+
+.stm-float-popover.is-scale-xl .stm-float-item-release,
+.stm-float-popover.is-scale-xl .stm-float-bottom-release {
+  width: 36px;
+}
+
+.stm-float-popover.is-scale-xl .stm-float-item-release svg,
+.stm-float-popover.is-scale-xl .stm-float-bottom-release svg {
+  width: 15px;
+  height: 15px;
+}
+
+.stm-float-popover.is-scale-xl .stm-float-item-glyph {
+  font-size: 17.5px;
+}
+
+.stm-float-popover.is-scale-xl .stm-float-item-svg {
+  width: 18px;
+  height: 18px;
+}
+
+.stm-float-popover.is-scale-xl .stm-float-absorb-btn,
+.stm-float-popover.is-scale-xl .stm-float-reabsorb-btn,
+.stm-float-popover.is-scale-xl .stm-float-foot-btn {
+  min-height: 38px;
+  padding: 6px 13px;
+  font-size: 15px;
+  gap: 6px;
+}
+
+.stm-float-popover.is-scale-xl .stm-float-rename-input,
+.stm-float-popover.is-scale-xl .stm-float-rename-save,
+.stm-float-popover.is-scale-xl .stm-float-rename-cancel {
+  min-height: 38px;
+  font-size: 15px !important;
 }
 
 .stm-float-foot-btn:hover,
@@ -13761,6 +14031,15 @@ html[data-stm-ui-tone="light"] .stm-wi-switch-input:checked + .stm-wi-switch-tra
   flex: 1 1 auto;
 }
 
+.stm-float-scale-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 9px;
+  margin-top: 2px;
+  border-top: 1px dashed var(--stm-border);
+}
+
 .stm-float-step-head {
   display: flex;
   align-items: baseline;
@@ -13795,7 +14074,8 @@ html[data-stm-ui-tone="light"] .stm-wi-switch-input:checked + .stm-wi-switch-tra
   gap: 5px;
 }
 
-.stm-float-step-pill {
+.stm-float-step-pill,
+.stm-float-scale-pill {
   appearance: none;
   display: inline-flex;
   align-items: center;
@@ -13814,12 +14094,14 @@ html[data-stm-ui-tone="light"] .stm-wi-switch-input:checked + .stm-wi-switch-tra
   transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
 }
 
-.stm-float-step-pill:hover {
+.stm-float-step-pill:hover,
+.stm-float-scale-pill:hover {
   border-color: var(--stm-accent);
   color: var(--stm-ink);
 }
 
-.stm-float-step-pill.is-active {
+.stm-float-step-pill.is-active,
+.stm-float-scale-pill.is-active {
   border-color: var(--stm-accent);
   background: color-mix(in srgb, var(--stm-accent) 20%, var(--stm-card-bg));
   color: var(--stm-ink);
@@ -14229,6 +14511,8 @@ html[data-stm-ui-tone="light"] .stm-wi-switch-input:checked + .stm-wi-switch-tra
 html[data-stm-ui-scale] :is(.stm-preset-dock, .stm-api-dock, .stm-reader-dock, .stm-char-world-dock, .stm-catalog-dock) > :is(.stm-dock-body, .stm-cw-header, .stm-catalog-header),
 html[data-stm-ui-scale] .stm-charlib-dialog > :is(.stm-charlib-header, .stm-charlib-toolbar, .stm-charlib-tag-strip, .stm-charlib-nav, .stm-charlib-inline-panel, .stm-charlib-batch-bar, .stm-charlib-footer),
 html[data-stm-ui-scale] .stm-charlib-dialog > .stm-charlib-body > *,
+html[data-stm-ui-scale] .stm-float-popover:not(.is-scale-lg):not(.is-scale-xl) > :is(.stm-float-pop-head, .stm-float-pop-foot),
+html[data-stm-ui-scale] .stm-float-popover:not(.is-scale-lg):not(.is-scale-xl) > .stm-float-pop-body > *,
 html[data-stm-ui-scale] .stm-dialog > :is(.stm-dialog-header, .stm-tabs),
 html[data-stm-ui-scale] .stm-dialog > .stm-dialog-body > * {
   zoom: var(--stm-ui-scale, 1);

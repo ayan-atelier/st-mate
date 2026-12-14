@@ -11,6 +11,7 @@ export const TOPBAR_MODES = Object.freeze(['rp', 'native']);
 export const UI_THEME_MODES = Object.freeze(['follow', 'dark', 'light', 'custom']);
 export const UI_SCALE_MODES = Object.freeze(['xs', 'sm', 'md', 'lg']);
 export const FLOAT_CAPSULE_SIDES = Object.freeze(['left', 'right']);
+export const FLOAT_POPOVER_SCALES = Object.freeze(['follow', 'lg', 'xl']);
 export const NATIVE_TOPBAR_DRAWER_ITEMS = Object.freeze([
   { id: 'ai-config-button', label: '预设与参数', icon: 'sliders' },
   { id: 'sys-settings-button', label: 'API 连接', icon: 'plug' },
@@ -167,9 +168,11 @@ export const DEFAULT_SETTINGS = Object.freeze({
   floatCapsuleSide: 'right',
   floatCapsuleTopPct: 62,
   floatCapsuleStepFloors: 5, // 单次点击悬浮球上下翻楼步幅（1 ~ 20 楼，默认 5 楼）
+  floatPopoverScale: 'follow', // 收纳仓大小：follow（跟随面板字号）| lg（偏大，适合平板）| xl（大号）
   presetOrderLocked: false, // 锁定预设条目排序（隐藏拖拽把手与上下移按钮，防手机误触打乱顺序）
   floatTuckedSelectors: Object.freeze({}), // 全局记忆被玩家拖入/点选收纳的野生悬浮挂件标识（跨角色卡生效）
   floatPinnedBottomKeys: Object.freeze([]), // 全局记忆被玩家从底栏收纳仓单独放出、保留在输入框原位的外挂按钮标识
+  floatCustomLabels: Object.freeze({}), // 全局记忆玩家在收纳仓内为已收纳悬浮球 / 底栏按钮设置的自定义名称
   uiTheme: Object.freeze({
     mode: 'follow', // follow (跟随美化) | dark (默认深色) | light (默认浅色) | custom (自定义配色)
     uiScale: 'md', // xs (紧凑 84%) | sm (偏小 92%) | md (标准 100%) | lg (偏大 108%)
@@ -1359,6 +1362,24 @@ export function normalizeSettings(raw = {}) {
 
   const floatPinnedBottomKeys = cleanStringList(src.floatPinnedBottomKeys, 120, 220);
 
+  const floatCustomLabels = {};
+  if (
+    src.floatCustomLabels &&
+    typeof src.floatCustomLabels === 'object' &&
+    !Array.isArray(src.floatCustomLabels)
+  ) {
+    let labelCount = 0;
+    for (const [rawKey, rawVal] of Object.entries(src.floatCustomLabels)) {
+      if (labelCount >= 120) break;
+      const cleanKey = typeof rawKey === 'string' ? rawKey.trim().slice(0, 220) : '';
+      const cleanVal =
+        typeof rawVal === 'string' ? rawVal.replace(/\s+/g, ' ').trim().slice(0, 28) : '';
+      if (!cleanKey || !cleanVal) continue;
+      floatCustomLabels[cleanKey] = cleanVal;
+      labelCount += 1;
+    }
+  }
+
   const uiTheme = {
     mode: pickEnum(rawUiTheme.mode, UI_THEME_MODES, DEFAULT_SETTINGS.uiTheme.mode),
     uiScale: pickEnum(rawUiTheme.uiScale, UI_SCALE_MODES, DEFAULT_SETTINGS.uiTheme.uiScale),
@@ -1402,9 +1423,15 @@ export function normalizeSettings(raw = {}) {
       20,
       DEFAULT_SETTINGS.floatCapsuleStepFloors,
     ),
+    floatPopoverScale: pickEnum(
+      src.floatPopoverScale,
+      FLOAT_POPOVER_SCALES,
+      DEFAULT_SETTINGS.floatPopoverScale,
+    ),
     presetOrderLocked: pickBool(src.presetOrderLocked, DEFAULT_SETTINGS.presetOrderLocked),
     floatTuckedSelectors,
     floatPinnedBottomKeys,
+    floatCustomLabels,
     uiTheme,
     tapPureReading: pickBool(src.tapPureReading, DEFAULT_SETTINGS.tapPureReading),
     tapPureReadingScope: 'all',

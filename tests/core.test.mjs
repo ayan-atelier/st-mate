@@ -31978,3 +31978,273 @@ test('v1.0.27 顶栏插头图标未连接时亮红色感叹号角标，连上后
     globalThis.document = prevDoc;
   }
 });
+
+test('v1.0.28 候场小游戏原生模式点「打开浮窗」防呆提示不静默吞点击，开启态正常弹窗', async () => {
+  const { createSettingsDialog } = await import('../src/shell/settings-dialog.js?v=1.0.28');
+  const { doc } = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  const prevToastr = globalThis.toastr;
+  globalThis.document = doc;
+  const toasts = [];
+  globalThis.toastr = {
+    info(msg) {
+      toasts.push(String(msg));
+    },
+    success(msg) {
+      toasts.push(String(msg));
+    },
+    warning(msg) {
+      toasts.push(String(msg));
+    },
+  };
+
+  try {
+    const ctx = {
+      extensionSettings: {
+        st_mate: {
+          shellEnabled: false,
+          topbarMode: 'rp',
+        },
+      },
+      saveSettingsDebounced() {},
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+
+    let openCalls = 0;
+    const dlg = createSettingsDialog({
+      getContext: () => ctx,
+      store,
+      moduleBridge: { listExternal: () => [], get: () => null, getRegisteredHandle: () => null },
+      stmVersion: '1.0.28',
+      onOpenGamesFloat: () => {
+        openCalls += 1;
+      },
+    });
+
+    // 1) 原生模式下点「打开浮窗」：明确提示打开伴侣总开关，不关闭弹窗、不静默触发
+    dlg.open('games');
+    assert.equal(dlg.isOpen(), true);
+    const openBtn1 = doc.querySelector('.stm-games-open-float-btn');
+    assert.ok(openBtn1, '候场小游戏设置页应渲染「打开浮窗」按钮');
+    openBtn1.click();
+    assert.equal(openCalls, 0, '原生模式下不应触发 onOpenGamesFloat');
+    assert.equal(dlg.isOpen(), true, '原生模式下提示后应保留设置弹窗不意外消失');
+    assert.ok(
+      toasts.some(t => /伴侣开启状态/.test(t) && /SillyTavern 伴侣开关/.test(t)),
+      '原生模式下点击应给出清晰 toast 引导',
+    );
+
+    // 2) 开启伴侣总开关后点击「打开浮窗」：自动启用小游戏、关闭设置窗并呼出浮窗
+    store.update({ shellEnabled: true });
+    dlg.open('games');
+    const openBtn2 = doc.querySelector('.stm-games-open-float-btn');
+    openBtn2.click();
+    assert.equal(openCalls, 1, '伴侣开启状态下点「打开浮窗」应正常呼出');
+    assert.equal(dlg.isOpen(), false, '正常呼出后应关闭设置弹窗');
+    assert.equal(store.get().rpTopbarRightIcons.includes('games'), true, '应自动勾上顶栏小游戏开关');
+
+    dlg.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.toastr = prevToastr;
+  }
+});
+
+test('v1.0.28 收纳仓三档大小调节（含折叠设置与全局字号联动）与已收纳悬浮球/底栏项原地自定义改名', async () => {
+  const [{ createFloatCapsule, buildBottomItemKey }, { createSettingsDialog }, { createSettingsStore: createStore28 }] =
+    await Promise.all([
+      import('../src/shell/float-capsule.js?v=1.0.28'),
+      import('../src/shell/settings-dialog.js?v=1.0.28'),
+      import('../src/core/schema.js?v=1.0.28'),
+    ]);
+
+  const { doc } = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  globalThis.document = doc;
+
+  try {
+    // 1) CSS 校验：收纳仓接入全局字号缩放且具备偏大/大号独立样式
+    const cssText = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+    assert.match(cssText, /html\[data-stm-ui-scale\]\s+\.stm-float-popover:not\(\.is-scale-lg\):not\(\.is-scale-xl\)/);
+    assert.match(cssText, /\.stm-float-popover\.is-scale-lg\s*\{/);
+    assert.match(cssText, /\.stm-float-popover\.is-scale-xl\s*\{/);
+    assert.match(cssText, /\.stm-float-rename-bar\s*\{/);
+
+    // 2) 搭建对话环境：1 个底栏外挂按钮 + 1 个已收纳的野生悬浮球（长提示名）
+    const formSheld = doc.createElement('div');
+    formSheld.id = 'form_sheld';
+    const sendForm = doc.createElement('div');
+    sendForm.id = 'send_form';
+    const nonQR = doc.createElement('div');
+    nonQR.id = 'nonQRFormItems';
+    const leftSend = doc.createElement('div');
+    leftSend.id = 'leftSendForm';
+    const optBtn = doc.createElement('div');
+    optBtn.id = 'options_button';
+    const extBtn = doc.createElement('div');
+    extBtn.id = 'long_hint_ext_btn';
+    extBtn.className = 'fa-solid fa-star interactable';
+    extBtn.setAttribute('title', '点击打开或收起；拖动可贴边');
+    let extClicked = 0;
+    extBtn.addEventListener('click', () => {
+      extClicked += 1;
+    });
+    leftSend.append(optBtn, extBtn);
+    nonQR.append(leftSend);
+    sendForm.append(nonQR);
+    formSheld.append(sendForm);
+
+    const wildBall = doc.createElement('div');
+    wildBall.id = 'wild_long_tooltip_orb';
+    wildBall.setAttribute('title', '当前为正常显示，查看原文（可拖动）');
+    wildBall.style.position = 'fixed';
+    wildBall.style.width = '40px';
+    wildBall.style.height = '40px';
+    wildBall.getBoundingClientRect = () => ({
+      left: 340,
+      top: 300,
+      right: 380,
+      bottom: 340,
+      width: 40,
+      height: 40,
+    });
+    let wildClicked = 0;
+    wildBall.addEventListener('click', () => {
+      wildClicked += 1;
+    });
+
+    const chat = doc.createElement('div');
+    chat.id = 'chat';
+    doc.body.append(chat, formSheld, wildBall);
+
+    const bottomKey = buildBottomItemKey(extBtn, 'left');
+    const wildKey = 'id:wild_long_tooltip_orb';
+
+    const ctx = {
+      characterId: 0,
+      groupId: null,
+      extensionSettings: {
+        st_mate: {
+          shellEnabled: true,
+          floatCapsuleEnabled: true,
+          floatCapsuleAbsorbBottom: true,
+          floatTuckedSelectors: { __global__: [wildKey] },
+        },
+      },
+      saveSettingsDebounced() {},
+    };
+    const store = createStore28({ getContext: () => ctx });
+    store.hydrate();
+
+    // 老配置无缝兼容默认字段
+    assert.equal(store.get().floatPopoverScale, 'follow');
+    assert.deepEqual(store.get().floatCustomLabels, {});
+
+    const capsule = createFloatCapsule({
+      getContext: () => ctx,
+      store,
+      root: {
+        document: doc,
+        innerWidth: 768,
+        innerHeight: 1024,
+        addEventListener() {},
+        removeEventListener() {},
+      },
+    });
+    capsule.refresh();
+
+    // 3) 在设置折叠区切换收纳仓大小「跟随 -> 偏大 -> 大号」
+    const dlg = createSettingsDialog({
+      getContext: () => ctx,
+      store,
+      moduleBridge: { listExternal: () => [], get: () => null, getRegisteredHandle: () => null },
+      stmVersion: '1.0.28',
+    });
+    dlg.open('experience');
+    const floatRowBtn = doc
+      .querySelectorAll('.stm-switch-card')
+      .find(card => /悬浮快捷栏与底栏收纳/.test(card.querySelector('.stm-switch-title')?.textContent || ''))
+      ?.querySelector('.stm-row-inline-btn');
+    assert.ok(floatRowBtn, '悬浮快捷栏开启后应提供「设置」折叠按钮');
+    floatRowBtn.click();
+
+    const scalePills = doc.querySelectorAll('.stm-float-scale-pill');
+    assert.equal(scalePills.length, 3, '折叠区内应展示 跟随 / 偏大 / 大号 三档胶囊');
+    const lgPill = scalePills.find(b => b.dataset.popoverScale === 'lg');
+    const xlPill = scalePills.find(b => b.dataset.popoverScale === 'xl');
+    lgPill.click();
+    assert.equal(store.get().floatPopoverScale, 'lg');
+    capsule.refresh();
+
+    const capNode = doc.getElementById('stm-float-capsule');
+    const popoverNode = capNode.querySelector('.stm-float-popover');
+    assert.equal(popoverNode.classList.contains('is-scale-lg'), true);
+    assert.equal(popoverNode.classList.contains('is-scale-xl'), false);
+
+    // 切到大号
+    const xlPillFresh = doc
+      .querySelectorAll('.stm-float-scale-pill')
+      .find(b => b.dataset.popoverScale === 'xl');
+    xlPillFresh.click();
+    assert.equal(store.get().floatPopoverScale, 'xl');
+    capsule.refresh();
+    assert.equal(popoverNode.classList.contains('is-scale-xl'), true);
+    dlg.close();
+
+    // 4) 展开收纳仓，通过右上角编辑铅笔进入改名模式，给野生悬浮球与底栏按钮改短名
+    capNode.querySelector('.stm-float-bag').click();
+    const renameBtn = popoverNode.querySelector('.stm-float-rename-btn');
+    assert.ok(renameBtn, '有已收纳项时右上角应展示轻巧编辑按钮');
+    renameBtn.click();
+    assert.equal(popoverNode.classList.contains('is-rename-mode'), true);
+
+    // 点击已收纳的野生悬浮球 -> 打开原地改名条，绝不误触发悬浮球点击
+    const wildMainBtn = popoverNode.querySelector('.stm-float-tucked-chip').querySelector('.stm-float-pop-item');
+    wildMainBtn.click();
+    assert.equal(wildClicked, 0, '改名模式下点击条目不得触发原悬浮球');
+    const renameInput = popoverNode.querySelector('.stm-float-rename-input');
+    assert.ok(renameInput, '点击条目后应原地展开改名输入框');
+    renameInput.value = '查看原文';
+    renameInput.dispatchEvent({ type: 'input', target: renameInput });
+    popoverNode.querySelector('.stm-float-rename-save').click();
+
+    assert.equal(store.get().floatCustomLabels[wildKey], '查看原文');
+    const updatedWildLabel = popoverNode
+      .querySelector('.stm-float-tucked-chip')
+      .querySelector('.stm-float-item-label')?.textContent;
+    assert.equal(updatedWildLabel, '查看原文', '保存后收纳仓内应立即显示新名称');
+
+    // 通过桌面右键快捷键直接重命名底栏收纳项（无需先切改名模式）
+    popoverNode.querySelector('.stm-float-rename-btn').click(); // 退出改名模式
+    assert.equal(popoverNode.classList.contains('is-rename-mode'), false);
+    const bottomMainBtn = popoverNode.querySelector('.stm-float-bottom-chip').querySelector('.stm-float-pop-item');
+    bottomMainBtn.dispatchEvent({ type: 'contextmenu', preventDefault() {}, stopPropagation() {} });
+    const renameInput2 = popoverNode.querySelector('.stm-float-rename-input');
+    assert.ok(renameInput2, '右键条目应直接呼出原地改名条');
+    renameInput2.value = '贴边工具';
+    renameInput2.dispatchEvent({ type: 'input', target: renameInput2 });
+    popoverNode.querySelector('.stm-float-rename-save').click();
+    assert.equal(store.get().floatCustomLabels[bottomKey], '贴边工具');
+    assert.equal(extClicked, 0);
+
+    // 留空保存自动恢复原名并清理存储键
+    const wildMainBtn2 = popoverNode.querySelector('.stm-float-tucked-chip').querySelector('.stm-float-pop-item');
+    wildMainBtn2.dispatchEvent({ type: 'contextmenu', preventDefault() {}, stopPropagation() {} });
+    const renameInput3 = popoverNode.querySelector('.stm-float-rename-input');
+    renameInput3.value = '   ';
+    renameInput3.dispatchEvent({ type: 'input', target: renameInput3 });
+    popoverNode.querySelector('.stm-float-rename-save').click();
+    assert.equal(store.get().floatCustomLabels[wildKey], undefined, '留空保存应删除自定义名映射');
+    assert.match(
+      popoverNode.querySelector('.stm-float-tucked-chip').querySelector('.stm-float-item-label')?.textContent || '',
+      /当前为正常显示/,
+      '留空保存后应恢复原始识别名称',
+    );
+
+    dlg.destroy();
+    capsule.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});

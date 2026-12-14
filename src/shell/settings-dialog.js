@@ -30,7 +30,7 @@ import {
   NATIVE_TOPBAR_DRAWER_ITEMS,
   RP_TOPBAR_ICON_ITEMS,
   parseHexColorInput,
-} from '../core/schema.js?v=1.0.25';
+} from '../core/schema.js?v=1.0.28';
 import {
   batchCheckExtensionUpdates,
   batchDeleteExtensions,
@@ -1077,7 +1077,7 @@ export function createSettingsDialog({
         el(
           'div',
           'stm-switch-help-pop',
-          '统一缩放伴侣设置、预设馆、世界书 / 角色档案、API 与排版抽屉内的字号与界面密度（默认「标准」，习惯小巧精致类美化可选「紧凑」或「偏小」；仅作用于伴侣面板，不影响聊天正文与酒馆原生界面）。',
+          '统一缩放伴侣设置、预设馆、世界书 / 角色档案、API、排版抽屉与收纳仓内的字号与界面密度（默认「标准」，习惯小巧精致类美化可选「紧凑」或「偏小」；仅作用于伴侣面板，不影响聊天正文与酒馆原生界面）。',
         ),
       );
     }
@@ -1457,6 +1457,23 @@ export function createSettingsDialog({
       nativeTopbarExtraIcons: [...nextNative],
       rpTopbarRightIcons: [...nextRp],
     });
+  }
+
+  function handleOpenGamesFloatFromSettings(tabId = '') {
+    const latest = store.get();
+    if (!latest.shellEnabled) {
+      toastMessage('候场小游戏浮窗仅在伴侣开启状态下可用，请先在「设置」中打开 SillyTavern 伴侣开关', 'info');
+      return;
+    }
+    if (!isMiniGamesEnabled(latest)) {
+      toggleMiniGamesEnabled(latest, true);
+    }
+    close();
+    if (tabId) {
+      onOpenGamesFloat?.(tabId);
+    } else {
+      onOpenGamesFloat?.();
+    }
   }
 
   function handleOpenPersonaFromSettings() {
@@ -2594,7 +2611,36 @@ export function createSettingsDialog({
       });
       absorbRow.append(absorbCopy, absorbToggle);
 
-      stepFold.append(stepHead, stepCtrl, absorbRow);
+      const currentPopoverScale = current.floatPopoverScale || 'follow';
+      const scaleRow = el('div', 'stm-float-scale-row');
+      const scaleHead = el('div', 'stm-float-step-head');
+      scaleHead.append(
+        el('span', 'stm-float-step-label', '收纳仓大小'),
+        el('span', 'stm-float-step-hint', '默认跟随「面板字号」；平板或大屏可单独调大，文字与点按区同步放大'),
+      );
+      const scalePills = el('div', 'stm-float-step-pills stm-float-scale-pills');
+      for (const opt of [
+        { id: 'follow', label: '跟随' },
+        { id: 'lg', label: '偏大' },
+        { id: 'xl', label: '大号' },
+      ]) {
+        const pill = el(
+          'button',
+          `stm-float-scale-pill${currentPopoverScale === opt.id ? ' is-active' : ''}`,
+          opt.label,
+        );
+        pill.type = 'button';
+        pill.dataset.popoverScale = opt.id;
+        pill.setAttribute('aria-pressed', String(currentPopoverScale === opt.id));
+        pill.addEventListener('click', () => {
+          if (currentPopoverScale === opt.id) return;
+          updateStoreFromDialog({ floatPopoverScale: opt.id });
+        });
+        scalePills.append(pill);
+      }
+      scaleRow.append(scaleHead, scalePills);
+
+      stepFold.append(stepHead, stepCtrl, absorbRow, scaleRow);
       floatCapsuleRow.append(stepFold);
     }
 
@@ -2872,7 +2918,7 @@ export function createSettingsDialog({
         helpKey: 'mod_mini_games',
         icon: 'gamepad',
         title: '候场小游戏',
-        desc: '默认关闭零打扰；开启后在顶栏挂载轻量可拖拽小游戏浮窗（内置 2048、飞鸟、羊了个羊、无限五子棋），点「设置」可勾选隐藏任意内置游戏，或通过开放 HTML 沙箱口子导入自己用 AI 写的 DIY 小游戏。',
+        desc: '默认关闭零打扰；开启后进入角色对话即可在顶栏（插头 / 扩展图标旁）看到游戏手柄图标，点击呼出轻量可拖拽小游戏浮窗（内置 2048、飞鸟、羊了个羊、无限五子棋）；点「设置」可勾选隐藏任意内置游戏，或通过开放 HTML 沙箱口子导入自己用 AI 写的 DIY 小游戏。',
         actionLabel: '设置',
         onAction: () => {
           activeSubView = 'games';
@@ -4802,11 +4848,7 @@ export function createSettingsDialog({
       const openBtn = el('button', 'stm-pill-btn stm-games-open-float-btn', '打开浮窗');
       openBtn.type = 'button';
       openBtn.addEventListener('click', () => {
-        if (!isMiniGamesEnabled(store.get())) {
-          toggleMiniGamesEnabled(store.get(), true);
-        }
-        close();
-        onOpenGamesFloat();
+        handleOpenGamesFloatFromSettings();
       });
       rightSlot.append(openBtn);
     }
@@ -5020,11 +5062,7 @@ export function createSettingsDialog({
           const playBtn = el('button', 'stm-row-inline-btn stm-games-play-custom-btn', '游玩');
           playBtn.type = 'button';
           playBtn.addEventListener('click', () => {
-            if (!isMiniGamesEnabled(store.get())) {
-              toggleMiniGamesEnabled(store.get(), true);
-            }
-            close();
-            onOpenGamesFloat(`custom:${cg.id}`);
+            handleOpenGamesFloatFromSettings(`custom:${cg.id}`);
           });
           rowBtns.append(playBtn);
         }
