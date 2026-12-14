@@ -31765,3 +31765,158 @@ test('v1.0.25 底栏自动收纳单个按钮放出回原位（持久记忆 + 同
     globalThis.document = prevDoc;
   }
 });
+
+test('v1.0.26 预设分组搜索/筛选计数提示与切换预设自动清空搜索词', async () => {
+  const { createPresetDock } = await import('../src/modules/preset-dock.js?v=1.0.26');
+  const { doc } = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  globalThis.document = doc;
+
+  try {
+    const cssText = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+    assert.match(cssText, /\.stm-entry-group-count\.is-filtered\s*\{/);
+
+    const presetSelect = doc.getElementById('settings_preset_openai');
+    presetSelect.options[0].textContent = '预设A';
+    presetSelect.options[1].textContent = '预设B';
+    presetSelect.options[0].selected = true;
+    presetSelect.options[1].selected = false;
+    presetSelect.value = '0';
+
+    let activePresetName = '预设A';
+    const presetPayloads = {
+      预设A: {
+        prompt_order: [
+          {
+            character_id: 100001,
+            order: [
+              { identifier: 'a1', enabled: true },
+              { identifier: 'a2', enabled: false },
+              { identifier: 'a3', enabled: true },
+            ],
+          },
+        ],
+        prompts: [
+          { identifier: 'a1', name: '解读用户输入', role: 'system', content: '分析心理活动与台词边界' },
+          { identifier: 'a2', name: '道德导向', role: 'system', content: '判断角色心理矛盾' },
+          { identifier: 'a3', name: '故事基石', role: 'system', content: '确认世界观与时间线' },
+        ],
+        extensions: {
+          baibaiToolkit: {
+            presetPromptGroups: {
+              groups: [{ id: 'g4', name: 'G4 CoT', order: 0, collapsed: false, enabled: true }],
+              prompts: {
+                a1: { groupId: 'g4' },
+                a2: { groupId: 'g4' },
+                a3: { groupId: 'g4' },
+              },
+            },
+          },
+        },
+      },
+      预设B: {
+        prompt_order: [
+          {
+            character_id: 100001,
+            order: [
+              { identifier: 'b1', enabled: true },
+              { identifier: 'b2', enabled: true },
+            ],
+          },
+        ],
+        prompts: [
+          { identifier: 'b1', name: '世界观底座', role: 'system', content: '架空都市设定' },
+          { identifier: 'b2', name: '节奏控制', role: 'system', content: '平稳推进剧情' },
+        ],
+        extensions: {},
+      },
+    };
+
+    const ctx = {
+      extensionSettings: { st_mate: {} },
+      chatCompletionSettings: {
+        preset_settings_openai: '预设A',
+        ...structuredClone(presetPayloads.预设A),
+      },
+      getPresetManager: () => ({
+        apiId: 'openai',
+        getAllPresets: () => ['预设A', '预设B'],
+        getSelectedPresetName: () => activePresetName,
+        findPreset: name => (name === '预设A' ? '0' : name === '预设B' ? '1' : undefined),
+        getPresetList: () => ({
+          presets: [presetPayloads.预设A, presetPayloads.预设B],
+          preset_names: { 预设A: 0, 预设B: 1 },
+        }),
+      }),
+      saveSettingsDebounced: () => {},
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+
+    const dock = createPresetDock({
+      getContext: () => ctx,
+      store,
+    });
+    dock.open();
+
+    // 1) 未筛选时：分组计数维持清爽的「2/3」，不带 .is-filtered
+    const readCountEl = () => doc.querySelector('.stm-entry-group-count');
+    assert.equal(readCountEl()?.textContent, '2/3');
+    assert.equal(readCountEl()?.classList.contains('is-filtered'), false);
+    assert.equal(doc.querySelectorAll('.stm-prompt-card').length, 3);
+
+    // 2) 输入关键词「心理」命中 2/3 条：分组标题明确标注「筛出 2 条 · 2/3」并挂 .is-filtered
+    const searchInput = doc.querySelector('.stm-prompt-search-input');
+    searchInput.value = '心理';
+    searchInput.dispatchEvent({ type: 'input', target: searchInput });
+    assert.equal(doc.querySelectorAll('.stm-prompt-card').length, 2);
+    assert.equal(readCountEl()?.textContent, '筛出 2 条 · 2/3');
+    assert.equal(readCountEl()?.classList.contains('is-filtered'), true);
+
+    // 3) 清空搜索词后切到「仅看已开」：组内 2/3 开启，标注「仅看已开 · 2/3」
+    doc.querySelector('.stm-prompt-search-wrap').querySelector('.stm-el-search-clear').click();
+    assert.equal(readCountEl()?.textContent, '2/3');
+    assert.equal(readCountEl()?.classList.contains('is-filtered'), false);
+    const enabledPill = doc
+      .querySelector('.stm-preset-filter-pills')
+      .querySelectorAll('.stm-mini-pill')
+      .find(b => b.textContent === '仅看已开');
+    assert.ok(enabledPill);
+    enabledPill.click();
+    assert.equal(doc.querySelectorAll('.stm-prompt-card').length, 2);
+    assert.equal(readCountEl()?.textContent, '仅看已开 · 2/3');
+    assert.equal(readCountEl()?.classList.contains('is-filtered'), true);
+
+    // 4) 再次输入关键词后模拟外部/绑定切换预设至「预设B」：自动清空残留搜索词并展示预设B全部条目
+    const allPill = doc
+      .querySelector('.stm-preset-filter-pills')
+      .querySelectorAll('.stm-mini-pill')
+      .find(b => b.textContent === '全部');
+    allPill.click();
+    const searchInput2 = doc.querySelector('.stm-prompt-search-input');
+    searchInput2.value = '心理';
+    searchInput2.dispatchEvent({ type: 'input', target: searchInput2 });
+    assert.equal(doc.querySelectorAll('.stm-prompt-card').length, 2);
+
+    activePresetName = '预设B';
+    presetSelect.options[0].selected = false;
+    presetSelect.options[1].selected = true;
+    presetSelect.value = '1';
+    ctx.chatCompletionSettings = {
+      preset_settings_openai: '预设B',
+      ...structuredClone(presetPayloads.预设B),
+    };
+    dock.refresh();
+
+    assert.equal(doc.querySelector('.stm-prompt-search-input')?.value, '');
+    assert.equal(
+      doc.querySelector('.stm-prompt-search-wrap').querySelector('.stm-el-search-clear')?.hidden,
+      true,
+    );
+    assert.equal(doc.querySelectorAll('.stm-prompt-card').length, 2, '切预设后应自动清空搜索词，不漏显新预设条目');
+
+    dock.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});

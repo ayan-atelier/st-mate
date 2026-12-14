@@ -7874,6 +7874,11 @@ button.stm-preset-save-btn:disabled {
   font-variant-numeric: tabular-nums;
 }
 
+.stm-entry-group-count.is-filtered {
+  color: var(--stm-accent);
+  font-weight: 500;
+}
+
 .stm-entry-group-actions {
   display: inline-flex;
   align-items: center;

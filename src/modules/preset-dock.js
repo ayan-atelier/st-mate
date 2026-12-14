@@ -605,6 +605,7 @@ export function createPresetDock({
       confirmDeletePresetName = '';
       confirmDeletePromptId = '';
       expandedPromptId = '';
+      promptSearchQuery = '';
       markNativeTokensPending();
       setSaveState('ok', `已启用预设：${targetName}`);
       onPresetChanged?.();
@@ -3037,9 +3038,23 @@ export function createPresetDock({
             ? `恢复「${group.name}」上次开启的 ${m.rememberedCount} 条`
             : `启用「${group.name}」组内全部条目`;
         if (countSpan) {
-          countSpan.textContent = m.hasPartialMemory
-            ? `${m.enabledCount}/${groupAll.length} · 记${m.rememberedCount}条`
-            : `${m.enabledCount}/${groupAll.length}`;
+          const isFilteredSubset =
+            (isSearching || promptFilterMode !== 'all') && groupVisible.length < groupAll.length;
+          if (isFilteredSubset) {
+            countSpan.textContent = isSearching
+              ? `筛出 ${groupVisible.length} 条 · ${m.enabledCount}/${groupAll.length}`
+              : promptFilterMode === 'enabled'
+                ? `仅看已开 · ${m.enabledCount}/${groupAll.length}`
+                : `筛出 ${groupVisible.length} 条 · ${m.enabledCount}/${groupAll.length}`;
+            countSpan.title =
+              '当前仅显示筛选/搜索命中的条目，清空顶部搜索框或切回「全部」可查看本组全部条目';
+          } else {
+            countSpan.textContent = m.hasPartialMemory
+              ? `${m.enabledCount}/${groupAll.length} · 记${m.rememberedCount}条`
+              : `${m.enabledCount}/${groupAll.length}`;
+            countSpan.title = '';
+          }
+          countSpan.classList.toggle('is-filtered', isFilteredSubset);
         }
       };
 
@@ -4304,6 +4319,11 @@ export function createPresetDock({
     const hostState = getHostPresetState({ getContext, doc });
     const ps = store.get().presetStudio;
     const activePreset = hostState.activePreset;
+    if (lastRenderedActivePreset && activePreset && activePreset !== lastRenderedActivePreset) {
+      promptSearchQuery = '';
+      confirmDeletePromptId = '';
+      expandedPromptId = '';
+    }
     lastRenderedActivePreset = activePreset;
 
     const part = partitionPresetsByArchive(hostState.presetNames, ps, {
