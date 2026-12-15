@@ -8,7 +8,8 @@
  */
 
 import { computeDockContentBounds, hasActiveChatSelection } from '../core/env.js?v=1.0.8';
-import { svgMarkup } from '../core/icons.js?v=1.0.8';
+import { createDesktopDockController } from '../core/desktop-dock-layout.js?v=1.0.34';
+import { svgMarkup } from '../core/icons.js?v=1.0.34';
 import { clearLocalFontFile, saveLocalFontFile } from '../core/local-font-store.js?v=1.0.8';
 import {
   LOCAL_FONT_SENTINEL,
@@ -377,11 +378,25 @@ export function createReaderDock({
   onOpenStateChange,
   onToggleAutoScroll = null,
   isAutoScrollActive = null,
+  onDesktopLayoutChange = null,
 }) {
   let dockEl = null;
   let bodyEl = null;
   let purePillBtn = null;
   let isOpen = false;
+
+  const desktopLayout = createDesktopDockController({
+    dockId: 'reader',
+    title: '排版与背景',
+    preferredSide: 'right',
+    store,
+    getDockEl: () => dockEl,
+    isOpen: () => isOpen,
+    onLayoutChange: layout => onDesktopLayoutChange?.(layout),
+    onQuickSave: () => {
+      toastMessage('排版与美化设置已实时保存', 'info');
+    },
+  });
   let activeTab = 'vibe'; // 'vibe' (排版与背景) | 'themes' (主题管理)
   let lastOpenedAt = 0;
   let fontDrawerOpen = false;
@@ -463,6 +478,7 @@ export function createReaderDock({
       dockEl.style.setProperty('--stm-dock-left', `${bounds.left}px`);
       dockEl.style.setProperty('--stm-dock-width', `${bounds.width}px`);
     }
+    desktopLayout.applyGeometry();
   }
 
   function scheduleSheldBounds() {
@@ -3349,6 +3365,7 @@ export function createReaderDock({
 
     bodyEl = el('div', 'stm-dock-body');
     dockEl.append(bodyEl);
+    desktopLayout.mountInto(dockEl);
     doc.body.append(dockEl);
 
     purePillBtn = doc.getElementById('stm-pure-aa-pill') || el('button', 'stm-pure-aa-pill');
@@ -3381,7 +3398,8 @@ export function createReaderDock({
           elTarget.closest(
             '#stm-pure-aa-pill, .stm-topbar-reader-btn, #stm-native-reader-button > .drawer-toggle, .stm-crop-dialog, .stm-fs-editor-overlay',
           ) ||
-          isExternalFloatingOverlayTarget(elTarget, dockEl)
+          isExternalFloatingOverlayTarget(elTarget, dockEl) ||
+          desktopLayout.shouldIgnoreOutsidePointerDown(elTarget)
         ) {
           return;
         }
@@ -3399,6 +3417,7 @@ export function createReaderDock({
       };
       const onDocKeyDown = evt => {
         if (isOpen && evt.key === 'Escape' && !doc.querySelector('.stm-crop-dialog[open]')) {
+          if (desktopLayout.shouldIgnoreEscapeKey(doc.activeElement)) return;
           evt.stopPropagation();
           close();
         }
@@ -3520,6 +3539,7 @@ export function createReaderDock({
       const off = cleanups.pop();
       off?.();
     }
+    desktopLayout.destroy();
     isOpen = false;
     dockEl?.remove();
     purePillBtn?.remove();
@@ -3530,6 +3550,7 @@ export function createReaderDock({
 
   return {
     isOpen: () => isOpen,
+    getDesktopLayout: () => desktopLayout.getLayout(),
     open,
     close,
     toggle,

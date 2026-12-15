@@ -33454,3 +33454,195 @@ test('v1.0.33 原生顶栏不被接管工作台遮挡（层级 3055 + 实测 .dr
     globalThis.getComputedStyle = prevComputed;
   }
 });
+
+test('v1.0.34 电脑端宽屏工作台侧边停靠（左/中/右）、钉住防误关、自由拖动吸附、边缘调宽、双侧并排同开与 Ctrl+S 存盘', async () => {
+  const {
+    createDesktopDockController,
+    shouldKeepOtherDockOpen,
+    resolveDesktopDockLayout,
+  } = await import('../src/core/desktop-dock-layout.js');
+  const { createApiDock } = await import('../src/modules/api-dock.js');
+  const { createPresetDock } = await import('../src/modules/preset-dock.js');
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const harness = createMiniDomHarness();
+  const doc = harness.doc;
+  const win = harness.win || {
+    innerWidth: 1680,
+    innerHeight: 960,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  win.innerWidth = 1680;
+  win.innerHeight = 960;
+  globalThis.document = doc;
+  globalThis.window = win;
+
+  const ctx = {
+    characterId: 0,
+    characters: [{ name: '测试角色', avatar: 'test.png' }],
+    chatCompletionSettings: {
+      preset_settings_openai: '测试预设',
+      prompts: [{ identifier: 'main', name: '主设定', role: 'system', content: '正文' }],
+      prompt_order: [{ character_id: 100001, order: [{ identifier: 'main', enabled: true }] }],
+    },
+    extensionSettings: {
+      st_mate: {
+        shellEnabled: true,
+        topbarMode: 'native',
+        modules: { api: true, presets: true, reader: true, charWorld: true },
+      },
+    },
+    saveSettingsDebounced() {},
+  };
+  const store = createSettingsStore({ getContext: () => ctx });
+  store.hydrate();
+
+  // 1) 默认保持居中，升级零惊吓
+  assert.equal(resolveDesktopDockLayout('api', store.get(), { win, doc }).mode, 'center');
+  assert.equal(resolveDesktopDockLayout('preset', store.get(), { win, doc }).mode, 'center');
+
+  // 2) 宽屏双侧共存判定：>= 1440px 左右互不顶关；同侧/居中/窄屏互斥
+  assert.equal(
+    shouldKeepOtherDockOpen({
+      openingDockId: 'charWorld',
+      openingMode: 'right',
+      otherDockId: 'preset',
+      otherMode: 'left',
+      viewportWidth: 1680,
+    }),
+    true,
+    '1680px 超宽屏下左侧预设馆与右侧角色世界书应允许同时展开',
+  );
+  assert.equal(
+    shouldKeepOtherDockOpen({
+      openingDockId: 'api',
+      openingMode: 'right',
+      otherDockId: 'charWorld',
+      otherMode: 'right',
+      viewportWidth: 1680,
+    }),
+    false,
+    '同在右侧的两个工作台必须互斥收起防重叠',
+  );
+  assert.equal(
+    shouldKeepOtherDockOpen({
+      openingDockId: 'charWorld',
+      openingMode: 'right',
+      otherDockId: 'preset',
+      otherMode: 'left',
+      viewportWidth: 1280,
+    }),
+    false,
+    '小于 1440px 时不并排双开，保障中间聊天栏宽裕',
+  );
+
+  // 3) 测试独立控制器：居中点钉住一步停靠推荐侧、拖动到左边缘自动吸附、边缘调宽、Ctrl+S 拦截、窄屏自动退回居中
+  const mockDock = doc.createElement('aside');
+  mockDock.className = 'stm-api-dock';
+  mockDock.getBoundingClientRect = () => ({ left: 500, top: 60, width: 420, height: 600 });
+  doc.body.appendChild(mockDock);
+  let savedCount = 0;
+  const ctrl = createDesktopDockController({
+    dockId: 'api',
+    title: 'API 工作台',
+    preferredSide: 'right',
+    store,
+    getDockEl: () => mockDock,
+    isOpen: () => true,
+    onQuickSave: () => {
+      savedCount += 1;
+    },
+  });
+
+  const apiDock = createApiDock({ getContext: () => ctx, store });
+  const presetDock = createPresetDock({ getContext: () => ctx, store });
+
+  try {
+    ctrl.mountInto(mockDock);
+    assert.ok(mockDock.querySelector('.stm-dock-desktop-bar'), '宽屏工作台应挂载极简桌面工具条');
+
+    // 居中态直接点「钉住」：自动停靠右侧 + 钉住常驻
+    mockDock.querySelector('.stm-dock-pin-btn').click();
+    assert.equal(mockDock.dataset.stmDesktopMode, 'right');
+    assert.equal(mockDock.dataset.stmPinned, '1');
+    assert.equal(ctrl.shouldIgnoreOutsideDismiss(), true, '钉住侧边态应忽略外部聊天区点击不误关');
+
+    // 拖动到左侧边缘 (<= 28px) 松手 -> 自动吸附为 left
+    const dragZone = mockDock.querySelector('.stm-dock-drag-zone');
+    dragZone.dispatchEvent({ type: 'pointerdown', button: 0, clientX: 600, clientY: 70 });
+    doc.dispatchEvent({ type: 'pointermove', clientX: 110, clientY: 85 });
+    doc.dispatchEvent({ type: 'pointerup' });
+    assert.equal(mockDock.dataset.stmDesktopMode, 'left', '拖近屏幕左边缘松手应自动贴边吸附至左侧');
+
+    // 拖动左侧停靠面板的右边缘调宽
+    const rightHandle = mockDock.querySelector('.stm-dock-resize-handle.is-right');
+    rightHandle.dispatchEvent({ type: 'pointerdown', button: 0, clientX: 430 });
+    doc.dispatchEvent({ type: 'pointermove', clientX: 510 });
+    doc.dispatchEvent({ type: 'pointerup' });
+    assert.equal(mockDock.style.getPropertyValue('--stm-side-width'), '500px', '拖动右边缘应实时调宽并记忆');
+
+    // 拖动到中间区域 -> 进入自由浮窗 float 并记忆坐标
+    mockDock.getBoundingClientRect = () => ({ left: 10, top: 60, width: 500, height: 600 });
+    dragZone.dispatchEvent({ type: 'pointerdown', button: 0, clientX: 100, clientY: 70 });
+    doc.dispatchEvent({ type: 'pointermove', clientX: 460, clientY: 140 });
+    doc.dispatchEvent({ type: 'pointerup' });
+    assert.equal(mockDock.dataset.stmDesktopMode, 'float', '拖至屏幕中部松手应保持自由浮窗定位');
+    assert.equal(mockDock.style.getPropertyValue('--stm-float-left'), '370px');
+
+    // Ctrl+S 拦截保存（焦点在面板内）
+    const innerInput = doc.createElement('input');
+    mockDock.appendChild(innerInput);
+    doc.activeElement = innerInput;
+    let prevented = false;
+    doc.dispatchEvent({
+      type: 'keydown',
+      ctrlKey: true,
+      key: 's',
+      preventDefault() {
+        prevented = true;
+      },
+      stopPropagation() {},
+    });
+    assert.equal(prevented, true, '在面板内按 Ctrl+S 应拦截浏览器另存为网页弹窗');
+    assert.equal(savedCount, 1, '按 Ctrl+S 应立即触发工作台存盘回调');
+
+    // 切回窄屏 (900px) 时自动退回居中不留残余内联位置
+    win.innerWidth = 900;
+    ctrl.applyGeometry();
+    assert.equal(mockDock.dataset.stmDesktopMode, undefined, '窄屏下应自动退回标准布局不丢窗');
+
+    // 4) 验证真实 apiDock 与 presetDock 钉住后点击聊天区不关闭
+    win.innerWidth = 1680;
+    ctrl.destroy();
+    mockDock.remove();
+
+    presetDock.open();
+    const presetEl = doc.getElementById('stm-preset-dock');
+    presetEl.querySelector('.stm-dock-pin-btn').click();
+    assert.equal(presetEl.dataset.stmDesktopMode, 'left', '预设馆点钉住默认停靠左侧');
+    assert.equal(presetEl.dataset.stmPinned, '1');
+    const chatEl = doc.getElementById('chat') || doc.createElement('div');
+    chatEl.id = 'chat';
+    if (!chatEl.parentNode) doc.body.appendChild(chatEl);
+    doc.dispatchEvent({ type: 'pointerdown', target: chatEl });
+    assert.equal(presetDock.isOpen(), true, '钉住态下点击聊天区打字不得自动收起预设馆');
+
+    apiDock.open();
+    const apiEl = doc.getElementById('stm-api-dock');
+    const apiRightBtn = apiEl
+      .querySelectorAll('.stm-dock-mode-btn')
+      .find(b => b.dataset.dockMode === 'right');
+    assert.ok(apiRightBtn, 'API 工作台桌面工具条应包含靠右停靠按钮');
+    apiRightBtn.click();
+    assert.equal(apiEl.dataset.stmDesktopMode, 'right', 'API 工作台应可一键停靠右侧');
+  } finally {
+    ctrl.destroy();
+    mockDock.remove();
+    apiDock.destroy();
+    presetDock.destroy();
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});

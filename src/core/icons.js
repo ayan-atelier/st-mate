@@ -185,6 +185,12 @@ const PATHS = Object.freeze({
   shield:
     '<path d="M12 3.2L5 6.2v5.4c0 4.6 3 8.1 7 9.4 4-1.3 7-4.8 7-9.4V6.2L12 3.2z"/>' +
     '<polyline points="9 12 11.2 14.2 15.4 9.8"/>',
+  dockleft:
+    '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><line x1="9.5" y1="4.5" x2="9.5" y2="19.5"/>',
+  dockcenter:
+    '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><line x1="8" y1="4.5" x2="8" y2="19.5"/><line x1="16" y1="4.5" x2="16" y2="19.5"/>',
+  dockright:
+    '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><line x1="14.5" y1="4.5" x2="14.5" y2="19.5"/>',
 });
 
 export const ICON_NAMES = Object.freeze(Object.keys(PATHS));

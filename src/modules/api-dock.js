@@ -7,7 +7,8 @@
  */
 
 import { computeDockContentBounds } from '../core/env.js?v=1.0.8';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=1.0.8';
+import { createDesktopDockController } from '../core/desktop-dock-layout.js?v=1.0.34';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=1.0.34';
 import { normalizeApiStation, sanitizeEndpointUrl } from '../core/schema.js?v=1.0.8';
 import {
   closeAllNativeDrawers,
@@ -45,12 +46,32 @@ import {
   writeStationSecret,
 } from './api-backend.js?v=1.0.8';
 
-export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOpen }) {
+export function createApiDock({
+  getContext,
+  store,
+  onOpenStateChange,
+  onBeforeOpen,
+  onDesktopLayoutChange = null,
+}) {
   let dockEl = null;
   let bodyEl = null;
   let isOpen = false;
   let lastOpenedAt = 0;
   let boundsRaf = 0;
+
+  const desktopLayout = createDesktopDockController({
+    dockId: 'api',
+    title: 'API 工作台',
+    preferredSide: 'right',
+    store,
+    getDockEl: () => dockEl,
+    isOpen: () => isOpen,
+    onLayoutChange: layout => onDesktopLayoutChange?.(layout),
+    onQuickSave: () => {
+      flushPendingFormInputs({ syncHostIfActive: true });
+      toastMessage('已保存 API 连接设置', 'success');
+    },
+  });
 
   let secretsCache = {};
   let bootstrappedOnce = false;
@@ -196,6 +217,7 @@ export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOp
       dockEl.style.setProperty('--stm-dock-left', `${bounds.left}px`);
       dockEl.style.setProperty('--stm-dock-width', `${bounds.width}px`);
     }
+    desktopLayout.applyGeometry();
   }
 
   function scheduleSheldBounds() {
@@ -2443,6 +2465,7 @@ export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOp
 
     bodyEl = el('div', 'stm-dock-body stm-api-dock-body');
     dockEl.append(bodyEl);
+    desktopLayout.mountInto(dockEl);
     doc.body.append(dockEl);
 
     if (cleanups.length === 0) {
@@ -2470,6 +2493,9 @@ export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOp
         ) {
           return;
         }
+        if (desktopLayout.shouldIgnoreOutsidePointerDown(elTarget)) {
+          return;
+        }
         close();
       };
       const onDocPointerUp = () => {
@@ -2484,6 +2510,7 @@ export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOp
       };
       const onDocKeyDown = evt => {
         if (isOpen && evt.key === 'Escape') {
+          if (desktopLayout.shouldIgnoreEscapeKey(doc.activeElement)) return;
           evt.stopPropagation();
           close();
         }
@@ -2671,6 +2698,7 @@ export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOp
       const off = cleanups.pop();
       off?.();
     }
+    desktopLayout.destroy();
     isOpen = false;
     pendingSecretsByStation.clear();
     dockEl?.remove();
@@ -2680,6 +2708,7 @@ export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOp
 
   return {
     isOpen: () => isOpen,
+    getDesktopLayout: () => desktopLayout.getLayout(),
     open,
     close,
     toggle,

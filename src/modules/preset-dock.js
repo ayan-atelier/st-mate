@@ -8,9 +8,10 @@
  */
 
 import { computeDockContentBounds } from '../core/env.js?v=1.0.8';
+import { createDesktopDockController } from '../core/desktop-dock-layout.js?v=1.0.34';
 import { saveExportBlob } from '../core/file-saver.js?v=1.0.8';
 import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=1.0.8';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=1.0.8';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=1.0.34';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,
@@ -114,12 +115,26 @@ export function createPresetDock({
   onBeforeOpen,
   onPresetChanged,
   onOpenApiDock,
+  onDesktopLayoutChange = null,
 }) {
   let dockEl = null;
   let bodyEl = null;
   let fileInputEl = null;
   let stitchFileInputEl = null;
   let isOpen = false;
+
+  const desktopLayout = createDesktopDockController({
+    dockId: 'preset',
+    title: '预设馆',
+    preferredSide: 'left',
+    store,
+    getDockEl: () => dockEl,
+    isOpen: () => isOpen,
+    onLayoutChange: layout => onDesktopLayoutChange?.(layout),
+    onQuickSave: () => {
+      void manualSaveCurrentPreset();
+    },
+  });
   let assistantOpen = false;
   let lastOpenedAt = 0;
   let lastControlInteractAt = 0;
@@ -743,6 +758,7 @@ export function createPresetDock({
       dockEl.style.setProperty('--stm-dock-left', `${bounds.left}px`);
       dockEl.style.setProperty('--stm-dock-width', `${bounds.width}px`);
     }
+    desktopLayout.applyGeometry();
   }
 
   function scheduleSheldBounds() {
@@ -6035,6 +6051,7 @@ export function createPresetDock({
 
     bodyEl = el('div', 'stm-dock-body stm-preset-dock-body');
     dockEl.append(fileInputEl, stitchFileInputEl, bodyEl);
+    desktopLayout.mountInto(dockEl);
     doc.body.append(dockEl);
 
     if (cleanups.length === 0) {
@@ -6078,6 +6095,9 @@ export function createPresetDock({
           lastControlInteractAt = Date.now();
           return;
         }
+        if (desktopLayout.shouldIgnoreOutsidePointerDown(elTarget)) {
+          return;
+        }
         close();
       };
       const onDocPointerUp = () => {
@@ -6105,6 +6125,9 @@ export function createPresetDock({
           if (renamingPresetName) {
             renamingPresetName = '';
             renderPresetListOnly();
+            return;
+          }
+          if (desktopLayout.shouldIgnoreEscapeKey(doc.activeElement)) {
             return;
           }
           evt.stopPropagation();
@@ -6343,6 +6366,7 @@ export function createPresetDock({
       const off = cleanups.pop();
       off?.();
     }
+    desktopLayout.destroy();
     isOpen = false;
     assistantOpen = false;
     dockEl?.remove();
@@ -6353,6 +6377,7 @@ export function createPresetDock({
 
   return {
     isOpen: () => isOpen,
+    getDesktopLayout: () => desktopLayout.getLayout(),
     open,
     openAssistant,
     close,

@@ -8,8 +8,9 @@
  */
 
 import { computeDockContentBounds, hasActiveChatSelection } from '../core/env.js?v=1.0.8';
+import { createDesktopDockController } from '../core/desktop-dock-layout.js?v=1.0.34';
 import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=1.0.8';
-import { createIconNode, svgMarkup } from '../core/icons.js?v=1.0.8';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=1.0.34';
 import { copyTextSafely } from '../core/suite-guard.js?v=1.0.23';
 import {
   closeAllNativeDrawers,
@@ -256,9 +257,26 @@ export function createCharWorldDock({
   onAppearanceChanged = null,
   onCharacterChanged,
   onOpenCharLibrary = null,
+  onDesktopLayoutChange = null,
 }) {
   let dockEl = null;
   let headerEl = null;
+
+  const desktopLayout = createDesktopDockController({
+    dockId: 'charWorld',
+    title: '角色与世界书',
+    preferredSide: 'right',
+    store,
+    getDockEl: () => dockEl,
+    isOpen: () => isOpen,
+    onLayoutChange: layout => onDesktopLayoutChange?.(layout),
+    onQuickSave: () => {
+      void flushAllPendingSaves().then(() => {
+        setSaveBadge('ok', '已保存');
+        toastMessage('已保存当前角色与世界书改动', 'success');
+      });
+    },
+  });
   let bodyEl = null;
   let lightboxEl = null;
 
@@ -676,6 +694,7 @@ export function createCharWorldDock({
       dockEl.style.setProperty('--stm-dock-left', `${bounds.left}px`);
       dockEl.style.setProperty('--stm-dock-width', `${bounds.width}px`);
     }
+    desktopLayout.applyGeometry();
   }
 
   function scheduleSheldBounds() {
@@ -9302,6 +9321,7 @@ export function createCharWorldDock({
       { capture: true, passive: true },
     );
     dockEl.append(headerEl, bodyEl);
+    desktopLayout.mountInto(dockEl);
     doc.body.append(dockEl);
 
     if (cleanups.length === 0) {
@@ -9321,7 +9341,8 @@ export function createCharWorldDock({
             '.stm-topbar-identity, #rightNavHolder > .drawer-toggle, #WI-SP-button > .drawer-toggle',
           ) ||
           elTarget.closest('.stm-portrait-lightbox, .stm-fs-editor-overlay') ||
-          isExternalFloatingOverlayTarget(elTarget, dockEl)
+          isExternalFloatingOverlayTarget(elTarget, dockEl) ||
+          desktopLayout.shouldIgnoreOutsidePointerDown(elTarget)
         ) {
           return;
         }
@@ -9349,6 +9370,7 @@ export function createCharWorldDock({
           return;
         }
         if (!isOpen) return;
+        if (desktopLayout.shouldIgnoreEscapeKey(doc.activeElement)) return;
         if (renamingCharName || charSwitcherOpen || creatingBookOpen || reimportBookOpen || libraryOpen) {
           evt.stopPropagation();
           renamingCharName = false;
@@ -9765,6 +9787,7 @@ export function createCharWorldDock({
       const off = cleanups.pop();
       off?.();
     }
+    desktopLayout.destroy();
     isOpen = false;
     dockEl?.remove();
     dockEl = null;
@@ -9774,6 +9797,7 @@ export function createCharWorldDock({
 
   return {
     isOpen: () => isOpen,
+    getDesktopLayout: () => desktopLayout.getLayout(),
     isLightboxOpen: () => Boolean(lightboxEl?.isConnected || globalThis.document?.getElementById?.('stm-portrait-lightbox')),
     closeLightbox: closePortraitLightbox,
     getActiveTab: () => activeTab,
