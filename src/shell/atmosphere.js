@@ -554,8 +554,11 @@ ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text p {
       ? Math.min(4, Math.max(1, Math.round(rawIndentEm * 2) / 2))
       : 2;
     rules.push(`
-${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text p:not(.stm-q-solo):not(:is(blockquote p, details p, li p, td p, th p)) {
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text p:not(:is(blockquote p, details p, li p, td p, th p)) {
   text-indent: ${indentEm}em !important;
+}
+${CHAT_OVERRIDE_SCOPE}.stm-has-q-bubbles .mes:not(.smallSysMes) .mes_text p.stm-q-solo {
+  text-indent: 0 !important;
 }
 ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text q {
   text-indent: 0 !important;
@@ -1017,14 +1020,90 @@ export function isStandaloneQuoteParagraph(p) {
   return hasQuote;
 }
 
+function isVisibleCssBackgroundColor(rawBg) {
+  const s = String(rawBg || '')
+    .replace(/\s+/g, '')
+    .toLowerCase();
+  if (!s || s === 'transparent' || s === 'none' || s === 'rgba(0,0,0,0)') return false;
+  const rgbaMatch = s.match(/^rgba?\([^,]+,[^,]+,[^,]+,([0-9.]+)\)$/);
+  if (rgbaMatch) {
+    const alpha = parseFloat(rgbaMatch[1]);
+    return Number.isFinite(alpha) && alpha > 0.02;
+  }
+  return true;
+}
+
+function hasVisibleCssBorder(cs) {
+  if (!cs) return false;
+  for (const side of ['Left', 'Top', 'Right', 'Bottom']) {
+    const styleVal = String(cs[`border${side}Style`] || '').trim().toLowerCase();
+    const widthVal = parseFloat(cs[`border${side}Width`] || '0');
+    if (styleVal && styleVal !== 'none' && styleVal !== 'hidden' && Number.isFinite(widthVal) && widthVal >= 0.5) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * 判断纯对白段落 `p.stm-q-solo` 在当前主题下是否真正以「独立气泡 / 卡片盒子」样式呈现：
+ * - 若主题给 `<q>` 设了非 inline 盒模型（如 inline-block / block / flex）、边框、或带内边距底色气泡，或给 `<p>` 自身加了底色/边框/阴影，返回 true（此时豁免首行缩进避免气泡前空 2 格）；
+ * - 若只是普通小说风纯文字着色（`<q>` 为普通 inline 文本，仅改颜色或行内轻下划线），返回 false（让纯对白段与旁白段保持统一首行缩进）。
+ */
+export function isStandaloneQuoteStyledAsBubble(pEl, win = globalThis.window || globalThis) {
+  if (!pEl || typeof win?.getComputedStyle !== 'function') return false;
+  const qEl =
+    pEl.querySelector?.(':scope > q') ||
+    pEl.querySelector?.('q') ||
+    (Array.isArray(pEl.childNodes)
+      ? pEl.childNodes.find(n => String(n?.tagName || '').toUpperCase() === 'Q')
+      : null);
+  try {
+    if (qEl) {
+      const qCs = win.getComputedStyle(qEl);
+      if (qCs) {
+        const disp = String(qCs.display || 'inline').trim().toLowerCase();
+        if (disp && disp !== 'inline' && disp !== 'contents') {
+          return true;
+        }
+        if (hasVisibleCssBorder(qCs)) return true;
+        const padLeft = parseFloat(qCs.paddingLeft || '0');
+        if (Number.isFinite(padLeft) && padLeft >= 6 && isVisibleCssBackgroundColor(qCs.backgroundColor)) {
+          return true;
+        }
+      }
+    }
+    const pCs = win.getComputedStyle(pEl);
+    if (pCs) {
+      if (isVisibleCssBackgroundColor(pCs.backgroundColor)) return true;
+      if (hasVisibleCssBorder(pCs)) return true;
+      const pBgImg = String(pCs.backgroundImage || '').trim().toLowerCase();
+      if (pBgImg && pBgImg !== 'none') return true;
+      const pShadow = String(pCs.boxShadow || '').trim().toLowerCase();
+      if (pShadow && pShadow !== 'none') return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
 export function stripStandaloneQuoteMarks(rootEl) {
   if (!rootEl || typeof rootEl.querySelectorAll !== 'function') return;
   for (const node of [...rootEl.querySelectorAll('p.stm-q-solo')]) {
     node.classList?.remove?.('stm-q-solo');
   }
+  rootEl.classList?.remove?.('stm-has-q-bubbles');
+  const chatEl = globalThis.document?.getElementById?.('chat');
+  if (chatEl && chatEl !== rootEl) {
+    chatEl.classList?.remove?.('stm-has-q-bubbles');
+  }
 }
 
-export function syncStandaloneQuoteParagraphsInRoot(rootEl, { active = false } = {}) {
+export function syncStandaloneQuoteParagraphsInRoot(
+  rootEl,
+  { active = false, win = globalThis.window || globalThis } = {},
+) {
   if (!rootEl) return 0;
   if (!active) {
     stripStandaloneQuoteMarks(rootEl);
@@ -1037,6 +1116,7 @@ export function syncStandaloneQuoteParagraphsInRoot(rootEl, { active = false } =
     : [...rootEl.querySelectorAll('.mes:not(.smallSysMes)')];
 
   let marked = 0;
+  let sampleSoloP = null;
   for (const mesEl of mesList) {
     if (!mesEl || mesEl.classList?.contains?.('smallSysMes')) continue;
     const mesText = mesEl.querySelector?.('.mes_text');
@@ -1046,12 +1126,24 @@ export function syncStandaloneQuoteParagraphsInRoot(rootEl, { active = false } =
       const solo = isStandaloneQuoteParagraph(p);
       if (solo) {
         if (!p.classList?.contains?.('stm-q-solo')) p.classList?.add?.('stm-q-solo');
+        if (!sampleSoloP) sampleSoloP = p;
         marked += 1;
       } else if (p.classList?.contains?.('stm-q-solo')) {
         p.classList?.remove?.('stm-q-solo');
       }
     }
   }
+
+  const chatHost =
+    rootEl.id === 'chat'
+      ? rootEl
+      : rootEl.closest?.('#chat') || globalThis.document?.getElementById?.('chat') || null;
+  if (chatHost?.classList) {
+    const probeP = sampleSoloP || chatHost.querySelector?.('.mes:not(.smallSysMes) .mes_text p.stm-q-solo') || null;
+    const hasBubbleStyle = probeP ? isStandaloneQuoteStyledAsBubble(probeP, win) : false;
+    chatHost.classList.toggle('stm-has-q-bubbles', hasBubbleStyle);
+  }
+
   return marked;
 }
 

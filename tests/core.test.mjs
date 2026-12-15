@@ -28047,7 +28047,10 @@ test('theme-studio: 5 套版式骨架自动居中电脑版心、对话气泡流�
     { paragraphIndent: 'indent', paragraphIndentEm: 2 },
     { readerActive: true },
   );
-  assert.ok(indentCss.includes('p:not(.stm-q-solo)'), '纯独立气泡段应豁免首行缩进');
+  assert.ok(
+    indentCss.includes('.stm-has-q-bubbles .mes:not(.smallSysMes) .mes_text p.stm-q-solo'),
+    '仅在真气泡主题下豁免纯独立气泡段首行缩进',
+  );
   assert.ok(indentCss.includes('.mes_text q {\n  text-indent: 0 !important;'), '首行缩进绝不继承进气泡内部');
 
   // 主题卡片上直接展示全部已绑角色并支持一键解绑（含非当前对话的卡）
@@ -32244,6 +32247,207 @@ test('v1.0.28 收纳仓三档大小调节（含折叠设置与全局字号联动
 
     dlg.destroy();
     capsule.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test('v1.0.29 API 面板搜索模型点选防失焦 change 抢跑销毁列表（主模型 + 副通道 + 收起键盘 + 手输保底）', async () => {
+  const { createApiDock } = await import('../src/modules/api-dock.js?v=1.0.29');
+  const { doc } = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  globalThis.document = doc;
+
+  try {
+    const ctx = {
+      extensionSettings: {
+        st_mate: {
+          shellEnabled: true,
+          apiStudio: {
+            activeStationId: 'st_main',
+            stations: [
+              {
+                id: 'st_main',
+                name: '主站子',
+                source: 'custom',
+                url: 'https://example.com/v1',
+                model: 'gemini-4-hydrogen',
+                cachedModels: [
+                  'gemini-4-hydrogen',
+                  'gemini-3.6-flash-a',
+                  'gemini-3.6-flash-b',
+                ],
+                favoriteModels: [],
+              },
+            ],
+          },
+          auxApi: {
+            mode: 'station',
+            enabled: true,
+            stationId: 'st_main',
+            model: 'gemini-4-hydrogen',
+          },
+        },
+      },
+      saveSettingsDebounced() {},
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+
+    const dock = createApiDock({ getContext: () => ctx, store });
+    dock.open();
+
+    // 1) 主模型框输入「3」过滤出 2 个 gemini-3.6-flash 模型
+    const mainInput = doc.querySelector('.stm-model-combo-input');
+    const mainDropWrap = doc
+      .querySelectorAll('.stm-model-dropdown')
+      .find(
+        n =>
+          !n.classList.contains('stm-station-dropdown') &&
+          !n.classList.contains('stm-aux-model-dropdown'),
+      );
+    assert.ok(mainDropWrap, '应渲染主模型下拉容器');
+    mainInput.dispatchEvent({ type: 'focus', target: mainInput });
+    mainInput.value = '3';
+    mainInput.dispatchEvent({ type: 'input', target: mainInput });
+    assert.match(mainDropWrap.querySelector('.stm-model-drop-hint')?.textContent || '', /匹配 2 \/ 3/);
+
+    // 2) 模拟手机端收起键盘仅触发 change（未点下拉项）：不得篡改当前模型，不得重置搜索过滤结果
+    mainInput.dispatchEvent({ type: 'change', target: mainInput });
+    assert.equal(store.get().apiStudio.stations[0].model, 'gemini-4-hydrogen', '搜索关键词绝不能被 change 误存为模型名');
+    assert.match(mainDropWrap.querySelector('.stm-model-drop-hint')?.textContent || '', /匹配 2 \/ 3/, '失焦不得重置搜索下拉列表');
+
+    // 3) 模拟移动端真实点选顺序：dropdown pointerdown -> input change -> 目标模型 click
+    const targetBtn = mainDropWrap
+      .querySelectorAll('.stm-model-pick-btn')
+      .find(b => b.querySelector('.stm-model-id-text')?.textContent === 'gemini-3.6-flash-b');
+    assert.ok(targetBtn, '搜索过滤后应能找到目标模型 gemini-3.6-flash-b');
+    mainDropWrap.dispatchEvent({ type: 'pointerdown', target: targetBtn });
+    mainInput.dispatchEvent({ type: 'change', target: mainInput });
+    targetBtn.click();
+    assert.equal(store.get().apiStudio.stations[0].model, 'gemini-3.6-flash-b', '一次点击即可精准选中搜索后的目标模型');
+
+    // 4) 副 API 通道同样防失焦抢跑且 flushPendingSave 不把半截搜索词覆写进 auxApi.model
+    const auxInput = doc.querySelector('.stm-aux-model-input');
+    const auxDropWrap = doc.querySelector('.stm-aux-model-dropdown');
+    auxInput.dispatchEvent({ type: 'focus', target: auxInput });
+    auxInput.value = '3';
+    auxInput.dispatchEvent({ type: 'input', target: auxInput });
+    auxInput.dispatchEvent({ type: 'change', target: auxInput });
+    assert.equal(store.get().auxApi.model, 'gemini-4-hydrogen', '副通道失焦不得把搜索词写入 auxApi.model');
+
+    const auxTargetBtn = auxDropWrap
+      .querySelectorAll('.stm-model-pick-btn')
+      .find(b => b.querySelector('.stm-model-id-text')?.textContent === 'gemini-3.6-flash-a');
+    assert.ok(auxTargetBtn);
+    auxDropWrap.dispatchEvent({ type: 'pointerdown', target: auxTargetBtn });
+    auxInput.dispatchEvent({ type: 'change', target: auxInput });
+    auxTargetBtn.click();
+    assert.equal(store.get().auxApi.model, 'gemini-3.6-flash-a', '副通道搜索后一次点击精准选中');
+
+    // 5) 手输未在列表内的自定义模型名并按 Enter 依然照常生效
+    const freshMainInput = doc.querySelector('.stm-model-combo-input');
+    freshMainInput.value = 'my-custom-model-v9';
+    freshMainInput.dispatchEvent({ type: 'input', target: freshMainInput });
+    freshMainInput.dispatchEvent({ type: 'keydown', key: 'Enter', preventDefault() {} });
+    assert.equal(store.get().apiStudio.stations[0].model, 'my-custom-model-v9', '回车手输自定义模型名依然正常保存');
+
+    dock.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test('v1.0.29 首行缩进自动识别真气泡与纯文字对白：普通小说主题纯对白段统一缩进，真气泡主题照常豁免', async () => {
+  const {
+    buildPageOverrideCss,
+    isStandaloneQuoteStyledAsBubble,
+    syncStandaloneQuoteParagraphsInRoot,
+  } = await import('../src/shell/atmosphere.js?v=1.0.29');
+
+  const { doc } = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  globalThis.document = doc;
+
+  try {
+    const chat = doc.createElement('div');
+    chat.id = 'chat';
+    const mes = doc.createElement('div');
+    mes.className = 'mes';
+    const mesText = doc.createElement('div');
+    mesText.className = 'mes_text';
+    const pNarration = doc.createElement('p');
+    pNarration.textContent = '话音没落，队伍前头忽然炸开一阵骚动。';
+    const pSoloQuote = doc.createElement('p');
+    const qNode = doc.createElement('q');
+    qNode.textContent = '“插什么队！后头排着去！”';
+    pSoloQuote.append(qNode);
+    mesText.append(pNarration, pSoloQuote);
+    mes.append(mesText);
+    chat.append(mes);
+    doc.body.append(chat);
+
+    // 1) 普通纯文字小说风主题：q 是普通 inline 着色，无边框无底色气泡 -> 不挂 stm-has-q-bubbles
+    const plainWin = {
+      getComputedStyle(node) {
+        if (node === qNode) {
+          return {
+            display: 'inline',
+            backgroundColor: 'rgba(0, 0, 0, 0)',
+            borderLeftStyle: 'none',
+            borderLeftWidth: '0px',
+            paddingLeft: '0px',
+          };
+        }
+        return {
+          display: 'block',
+          backgroundColor: 'transparent',
+          backgroundImage: 'none',
+          borderLeftStyle: 'none',
+          borderLeftWidth: '0px',
+          boxShadow: 'none',
+        };
+      },
+    };
+    assert.equal(isStandaloneQuoteStyledAsBubble(pSoloQuote, plainWin), false);
+    syncStandaloneQuoteParagraphsInRoot(mes, { active: true, win: plainWin });
+    assert.equal(pSoloQuote.classList.contains('stm-q-solo'), true, '仍保留 stm-q-solo 标记兼容主题选择器');
+    assert.equal(chat.classList.contains('stm-has-q-bubbles'), false, '纯文字主题不得豁免纯对白段首行缩进');
+
+    // 2) 切换到气泡主题（p.stm-q-solo > q 为 inline-block 气泡卡片）-> 自动挂 stm-has-q-bubbles 豁免气泡缩进
+    const bubbleWin = {
+      getComputedStyle(node) {
+        if (node === qNode) {
+          return {
+            display: 'inline-block',
+            backgroundColor: 'rgba(255, 255, 255, 0.85)',
+            borderLeftStyle: 'solid',
+            borderLeftWidth: '2px',
+            paddingLeft: '14px',
+          };
+        }
+        return {
+          display: 'block',
+          backgroundColor: 'transparent',
+          backgroundImage: 'none',
+          borderLeftStyle: 'none',
+          borderLeftWidth: '0px',
+          boxShadow: 'none',
+        };
+      },
+    };
+    assert.equal(isStandaloneQuoteStyledAsBubble(pSoloQuote, bubbleWin), true);
+    syncStandaloneQuoteParagraphsInRoot(mes, { active: true, win: bubbleWin });
+    assert.equal(chat.classList.contains('stm-has-q-bubbles'), true, '气泡主题应自动豁免纯对白段首行缩进');
+
+    // 3) 切回纯文字主题时自动清除 stm-has-q-bubbles
+    syncStandaloneQuoteParagraphsInRoot(mes, { active: true, win: plainWin });
+    assert.equal(chat.classList.contains('stm-has-q-bubbles'), false);
+
+    // 4) 生成的覆盖 CSS 准确表达「普通全缩进 + 仅 .stm-has-q-bubbles 下 p.stm-q-solo 豁免」
+    const css = buildPageOverrideCss({ paragraphIndent: 'indent', paragraphIndentEm: 2 }, { readerActive: true });
+    assert.equal(css.includes('p:not(.stm-q-solo)'), false, '不可再无条件豁免所有纯对白段');
+    assert.ok(css.includes('.stm-has-q-bubbles .mes:not(.smallSysMes) .mes_text p.stm-q-solo {\n  text-indent: 0 !important;'));
   } finally {
     globalThis.document = prevDoc;
   }

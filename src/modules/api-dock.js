@@ -100,11 +100,15 @@ export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOp
   let modelDropdownOpen = false;
   let modelFilterText = '';
   let modelFilterTouched = false;
+  let mainDropdownPointerActive = false;
+  let mainDropdownPointerTimer = 0;
 
   // 副通道模型下拉与搜索状态
   let auxModelDropdownOpen = false;
   let auxModelFilterText = '';
   let auxModelFilterTouched = false;
+  let auxDropdownPointerActive = false;
+  let auxDropdownPointerTimer = 0;
 
   // 连接状态反馈：{ tone: 'idle' | 'ok' | 'warn' | 'err', text: string }
   let connectionBanner = { tone: 'idle', text: '' };
@@ -253,8 +257,22 @@ export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOp
   function flushPendingFormInputs({ syncHostIfActive = true, commitTypedModelWhenNoList = true } = {}) {
     if (auxModelFilterTouched && liveRefs.auxModelInput) {
       const curAux = store.get().auxApi;
+      const studioForAux = getStudioState();
+      const auxStationForFlush = studioForAux.stations.find(
+        s => s.id === (curAux.stationId || studioForAux.activeStationId),
+      );
+      const auxCandidates = auxStationForFlush
+        ? [
+            ...(auxStationForFlush.favoriteModels || []),
+            ...(auxStationForFlush.cachedModels || []),
+          ]
+        : [];
       const nextAuxModel = liveRefs.auxModelInput.value.trim();
-      if (nextAuxModel !== curAux.model) {
+      const shouldCommitAuxTyped =
+        auxCandidates.length === 0 ||
+        !nextAuxModel ||
+        auxCandidates.includes(nextAuxModel);
+      if (shouldCommitAuxTyped && nextAuxModel !== curAux.model) {
         store.update(
           {
             auxApi: {
@@ -265,7 +283,7 @@ export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOp
           { silent: true },
         );
       }
-      auxModelFilterText = nextAuxModel;
+      auxModelFilterText = shouldCommitAuxTyped ? nextAuxModel : curAux.model || '';
       auxModelFilterTouched = false;
     }
 
@@ -832,6 +850,11 @@ export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOp
     }
     modelFilterText = cleaned;
     modelFilterTouched = false;
+    mainDropdownPointerActive = false;
+    if (mainDropdownPointerTimer) {
+      clearTimeout(mainDropdownPointerTimer);
+      mainDropdownPointerTimer = 0;
+    }
     if (closeDropdown) {
       modelDropdownOpen = false;
     }
@@ -857,6 +880,11 @@ export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOp
     );
     auxModelFilterText = cleaned;
     auxModelFilterTouched = false;
+    auxDropdownPointerActive = false;
+    if (auxDropdownPointerTimer) {
+      clearTimeout(auxDropdownPointerTimer);
+      auxDropdownPointerTimer = 0;
+    }
     if (closeDropdown) {
       auxModelDropdownOpen = false;
     }
@@ -2046,10 +2074,17 @@ export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOp
     });
 
     modelInput.addEventListener('change', () => {
+      // 正在点击下拉候选模型时，严禁让输入框失焦 change 抢跑把半截搜索关键词当成模型名写回并重建下拉 DOM
+      if (mainDropdownPointerActive) return;
+      const latestStation = getActiveStation() || station;
       const val = modelInput.value.trim();
-      if (val && val !== station.model) {
-        applyModelSelection(station, val, { closeDropdown: false, reRenderAll: false });
+      if (!val || val === latestStation.model) return;
+      const cached = Array.isArray(latestStation.cachedModels) ? latestStation.cachedModels : [];
+      // 已有模型列表时：仅当输入值精确命中列表项才在失焦时自动应用；半截搜索词保持过滤态不篡改当前模型、不重置列表
+      if (cached.length > 0 && !cached.includes(val)) {
+        return;
       }
+      applyModelSelection(latestStation, val, { closeDropdown: false, reRenderAll: false });
     });
 
     searchBox.append(modelInput);
@@ -2079,6 +2114,24 @@ export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOp
     secModels.append(comboRow);
 
     const dropdownWrap = el('div', 'stm-model-dropdown');
+    dropdownWrap.addEventListener('pointerdown', () => {
+      mainDropdownPointerActive = true;
+      if (mainDropdownPointerTimer) clearTimeout(mainDropdownPointerTimer);
+      mainDropdownPointerTimer = setTimeout(() => {
+        mainDropdownPointerTimer = 0;
+        mainDropdownPointerActive = false;
+      }, 450);
+    });
+    dropdownWrap.addEventListener('mousedown', evt => {
+      const target = evt?.target;
+      if (
+        target &&
+        typeof target.closest === 'function' &&
+        target.closest('.stm-model-pick-btn, .stm-model-star-btn, .stm-reset-link')
+      ) {
+        evt.preventDefault?.();
+      }
+    });
     liveRefs.modelDropdownWrap = dropdownWrap;
     secModels.append(dropdownWrap);
     renderModelDropdownOnly();
@@ -2249,10 +2302,22 @@ export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOp
       });
 
       auxModelInput.addEventListener('change', () => {
+        if (auxDropdownPointerActive) return;
         const cleanVal = auxModelInput.value.trim();
-        if (cleanVal !== (store.get().auxApi.model || '')) {
-          applyAuxModelSelection(cleanVal, { closeDropdown: false, reRenderAll: false });
+        const curSaved = store.get().auxApi.model || '';
+        if (cleanVal === curSaved) return;
+        const auxCandidates = [
+          ...(boundAuxStation.favoriteModels || []),
+          ...(boundAuxStation.cachedModels || []),
+        ];
+        // 下拉打开且为搜索关键词时，绝不抢跑覆盖已选副模型或重置下拉列表
+        if (auxCandidates.length > 0 && cleanVal && !auxCandidates.includes(cleanVal)) {
+          return;
         }
+        if (auxModelDropdownOpen && !cleanVal) {
+          return;
+        }
+        applyAuxModelSelection(cleanVal, { closeDropdown: false, reRenderAll: false });
       });
 
       auxInputWrap.append(auxModelInput);
@@ -2273,6 +2338,24 @@ export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOp
       auxBody.append(auxFields);
 
       const auxDropWrap = el('div', 'stm-model-dropdown stm-aux-model-dropdown');
+      auxDropWrap.addEventListener('pointerdown', () => {
+        auxDropdownPointerActive = true;
+        if (auxDropdownPointerTimer) clearTimeout(auxDropdownPointerTimer);
+        auxDropdownPointerTimer = setTimeout(() => {
+          auxDropdownPointerTimer = 0;
+          auxDropdownPointerActive = false;
+        }, 450);
+      });
+      auxDropWrap.addEventListener('mousedown', evt => {
+        const target = evt?.target;
+        if (
+          target &&
+          typeof target.closest === 'function' &&
+          target.closest('.stm-model-pick-btn, .stm-reset-link')
+        ) {
+          evt.preventDefault?.();
+        }
+      });
       liveRefs.auxModelDropdownWrap = auxDropWrap;
       auxBody.append(auxDropWrap);
       renderAuxModelDropdownOnly();
@@ -2559,6 +2642,16 @@ export function createApiDock({ getContext, store, onOpenStateChange, onBeforeOp
     busyConnecting = false;
     busyTesting = false;
     busyPullingAux = false;
+    if (mainDropdownPointerTimer) {
+      clearTimeout(mainDropdownPointerTimer);
+      mainDropdownPointerTimer = 0;
+    }
+    if (auxDropdownPointerTimer) {
+      clearTimeout(auxDropdownPointerTimer);
+      auxDropdownPointerTimer = 0;
+    }
+    mainDropdownPointerActive = false;
+    auxDropdownPointerActive = false;
     if (boundsRaf) {
       if (typeof globalThis.cancelAnimationFrame === 'function') {
         globalThis.cancelAnimationFrame(boundsRaf);
