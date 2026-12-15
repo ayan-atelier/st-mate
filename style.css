@@ -27,8 +27,8 @@
    1. 原生顶栏保活折叠 & 零重排全视口接管（严禁对 #top-settings-holder 设 display:none!）
    ========================================================================== */
 
-html:has(> body.stm-shell-active:not(.movingUI)),
-html body.stm-shell-active:not(.movingUI) {
+html:has(> body.stm-shell-active:not(.movingUI):not(.stm-native-home)),
+html body.stm-shell-active:not(.movingUI):not(.stm-native-home) {
   overflow: hidden !important;
   max-width: 100vw !important;
   overscroll-behavior: none;
@@ -283,8 +283,8 @@ html body.stm-shell-active #top-settings-holder #persona-management-button #Pers
 /* 对话态：#sheld 满视口防双滚动条；
    - 默认（未开「轻触全屏纯享阅读」）：#chat 与 #form_sheld 保持原生上下分栏流式占位，绝不把半透明输入框悬空压在正文上导致透字；
    - 开启「轻触全屏纯享阅读」(body.stm-tap-pure-enabled) 时：#chat 满高铺底、#form_sheld 悬浮于底边，切换全屏时 0 像素跳动零重排 */
-html body.stm-shell-active:not(.movingUI):not(.waifuMode):not(.stm-home-cloak) #sheld,
-html body.stm-shell-active:not(.movingUI):not(.waifuMode):not(.stm-home-cloak) #sheld#sheld {
+html body.stm-shell-active:not(.movingUI):not(.waifuMode):not(.stm-home-cloak):not(.stm-native-home) #sheld,
+html body.stm-shell-active:not(.movingUI):not(.waifuMode):not(.stm-home-cloak):not(.stm-native-home) #sheld#sheld {
   top: 0 !important;
   height: 100vh !important;
   height: 100dvh !important;
@@ -293,13 +293,13 @@ html body.stm-shell-active:not(.movingUI):not(.waifuMode):not(.stm-home-cloak) #
   transition: none !important;
 }
 
-html body.stm-shell-active.PWA:not(.movingUI):not(.stm-home-cloak) #sheld,
-html body.stm-shell-active.PWA:not(.movingUI):not(.stm-home-cloak) #sheld#sheld {
+html body.stm-shell-active.PWA:not(.movingUI):not(.stm-home-cloak):not(.stm-native-home) #sheld,
+html body.stm-shell-active.PWA:not(.movingUI):not(.stm-home-cloak):not(.stm-native-home) #sheld#sheld {
   padding-bottom: 0 !important;
 }
 
-html body.stm-shell-active:not(.movingUI):not(.waifuMode):not(.stm-home-cloak) #chat,
-html body.stm-shell-active:not(.movingUI):not(.waifuMode):not(.stm-home-cloak) #chat#chat:not(.jd-bookshelf-home) {
+html body.stm-shell-active:not(.movingUI):not(.waifuMode):not(.stm-home-cloak):not(.stm-native-home) #chat,
+html body.stm-shell-active:not(.movingUI):not(.waifuMode):not(.stm-home-cloak):not(.stm-native-home) #chat#chat:not(.jd-bookshelf-home) {
   flex: 1 1 0% !important;
   min-height: 0 !important;
   max-height: none !important;
@@ -314,16 +314,16 @@ html body.stm-shell-active:not(.movingUI):not(.waifuMode):not(.stm-home-cloak) #
 
 /* 兼容《失物招领》等在 #sheld::before 绘制流式顶栏装饰头的美化主题：
    非纯享态下由 #sheld 自身退让顶栏高度并免除 #chat 重复顶距，防止 #sheld::before / ::after 上移撞进顶部栏 */
-html body.stm-shell-active.stm-sheld-top-header:not(.movingUI):not(.waifuMode):not(.stm-home-cloak):not(.stm-pure-reading) #sheld,
-html body.stm-shell-active.stm-sheld-top-header:not(.movingUI):not(.waifuMode):not(.stm-home-cloak):not(.stm-pure-reading) #sheld#sheld {
+html body.stm-shell-active.stm-sheld-top-header:not(.movingUI):not(.waifuMode):not(.stm-home-cloak):not(.stm-native-home):not(.stm-pure-reading) #sheld,
+html body.stm-shell-active.stm-sheld-top-header:not(.movingUI):not(.waifuMode):not(.stm-home-cloak):not(.stm-native-home):not(.stm-pure-reading) #sheld#sheld {
   top: var(--stm-active-top-offset) !important;
   height: calc(100vh - var(--stm-active-top-offset)) !important;
   height: calc(100dvh - var(--stm-active-top-offset)) !important;
   max-height: calc(100dvh - var(--stm-active-top-offset)) !important;
 }
 
-html body.stm-shell-active.stm-sheld-top-header:not(.movingUI):not(.waifuMode):not(.stm-home-cloak):not(.stm-pure-reading) #chat,
-html body.stm-shell-active.stm-sheld-top-header:not(.movingUI):not(.waifuMode):not(.stm-home-cloak):not(.stm-pure-reading) #chat#chat:not(.jd-bookshelf-home) {
+html body.stm-shell-active.stm-sheld-top-header:not(.movingUI):not(.waifuMode):not(.stm-home-cloak):not(.stm-native-home):not(.stm-pure-reading) #chat,
+html body.stm-shell-active.stm-sheld-top-header:not(.movingUI):not(.waifuMode):not(.stm-home-cloak):not(.stm-native-home):not(.stm-pure-reading) #chat#chat:not(.jd-bookshelf-home) {
   padding-top: 0 !important;
   height: auto !important;
   flex: 1 1 0% !important;
@@ -331,12 +331,12 @@ html body.stm-shell-active.stm-sheld-top-header:not(.movingUI):not(.waifuMode):n
 }
 
 /* 零权重默认定位与安全区兜底：普通主题照常贴底居中；悬浮底栏美化自带的 bottom / margin-bottom / padding-bottom / left / right / width 均 100% 优先保留 */
-:where(html body.stm-shell-active:not(.movingUI):not(.waifuMode):not(.stm-home-cloak) #form_sheld) {
+:where(html body.stm-shell-active:not(.movingUI):not(.waifuMode):not(.stm-home-cloak):not(.stm-native-home) #form_sheld) {
   padding-bottom: var(--stm-safe-bottom);
 }
 
-html body.stm-shell-active:not(.movingUI):not(.waifuMode):not(.stm-home-cloak) #form_sheld,
-html body.stm-shell-active:not(.movingUI):not(.waifuMode):not(.stm-home-cloak) #form_sheld#form_sheld {
+html body.stm-shell-active:not(.movingUI):not(.waifuMode):not(.stm-home-cloak):not(.stm-native-home) #form_sheld,
+html body.stm-shell-active:not(.movingUI):not(.waifuMode):not(.stm-home-cloak):not(.stm-native-home) #form_sheld#form_sheld {
   flex-shrink: 0;
   z-index: 40 !important;
   transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.14s ease;
@@ -376,7 +376,7 @@ html body.stm-shell-active.stm-tap-pure-enabled:not(.movingUI):not(.waifuMode):n
 
 /* 移动端/窄屏无视 PC 端遗留的 body.movingUI 类，确保连同一酒馆服务端的手机浏览器同样满屏沉浸 */
 @media screen and (max-width: 1000px) {
-  html body.stm-shell-active:not(.waifuMode):not(.stm-home-cloak) #sheld#sheld {
+  html body.stm-shell-active:not(.waifuMode):not(.stm-home-cloak):not(.stm-native-home) #sheld#sheld {
     top: 0 !important;
     height: 100vh !important;
     height: 100dvh !important;
@@ -384,7 +384,7 @@ html body.stm-shell-active.stm-tap-pure-enabled:not(.movingUI):not(.waifuMode):n
     overflow: hidden !important;
   }
 
-  html body.stm-shell-active:not(.waifuMode):not(.stm-home-cloak) #chat#chat:not(.jd-bookshelf-home) {
+  html body.stm-shell-active:not(.waifuMode):not(.stm-home-cloak):not(.stm-native-home) #chat#chat:not(.jd-bookshelf-home) {
     flex: 1 1 0% !important;
     min-height: 0 !important;
     max-height: none !important;
@@ -392,14 +392,14 @@ html body.stm-shell-active.stm-tap-pure-enabled:not(.movingUI):not(.waifuMode):n
     margin-bottom: 0 !important;
   }
 
-  html body.stm-shell-active.stm-sheld-top-header:not(.waifuMode):not(.stm-home-cloak):not(.stm-pure-reading) #sheld#sheld {
+  html body.stm-shell-active.stm-sheld-top-header:not(.waifuMode):not(.stm-home-cloak):not(.stm-native-home):not(.stm-pure-reading) #sheld#sheld {
     top: var(--stm-active-top-offset) !important;
     height: calc(100vh - var(--stm-active-top-offset)) !important;
     height: calc(100dvh - var(--stm-active-top-offset)) !important;
     max-height: calc(100dvh - var(--stm-active-top-offset)) !important;
   }
 
-  html body.stm-shell-active.stm-sheld-top-header:not(.waifuMode):not(.stm-home-cloak):not(.stm-pure-reading) #chat#chat:not(.jd-bookshelf-home) {
+  html body.stm-shell-active.stm-sheld-top-header:not(.waifuMode):not(.stm-home-cloak):not(.stm-native-home):not(.stm-pure-reading) #chat#chat:not(.jd-bookshelf-home) {
     padding-top: 0 !important;
     height: auto !important;
     flex: 1 1 0% !important;
@@ -446,7 +446,7 @@ html body.stm-shell-active.stm-native-topbar.stm-home-cloak #chat#chat:not(.jd-b
 
 /* 修正酒馆 mobile-styles.css 在 iOS Safari / WKWebView 下硬编码的 36px 偏移暗坑（保留 stm-sheld-top-header 对 Top Info Bar 与流式装饰头的顶栏退让） */
 @supports (-webkit-touch-callout: none) {
-  body.stm-shell-active:not(.movingUI):not(.waifuMode):not(.stm-home-cloak):not(.stm-sheld-top-header) #sheld {
+  body.stm-shell-active:not(.movingUI):not(.waifuMode):not(.stm-home-cloak):not(.stm-sheld-top-header):not(.stm-native-home) #sheld {
     top: 0 !important;
     height: 100dvh !important;
     max-height: 100dvh !important;
@@ -560,19 +560,19 @@ html body.stm-shell-active #chat > .acu-wrapper.acu-dice-ui-root.acu-mode-fixed 
 
 /* 移动端与触屏设备彻底隐藏占位滚动条，锁死正文排版宽度恒定不拉伸 */
 @media screen and (max-width: 1000px), (pointer: coarse) {
-  html:has(> body.stm-shell-active),
-  body.stm-shell-active,
-  body.stm-shell-active #sheld,
-  body.stm-shell-active #chat {
+  html:has(> body.stm-shell-active:not(.stm-native-home)),
+  body.stm-shell-active:not(.stm-native-home),
+  body.stm-shell-active:not(.stm-native-home) #sheld,
+  body.stm-shell-active:not(.stm-native-home) #chat {
     scrollbar-width: none !important;
     scrollbar-gutter: auto !important;
   }
 
-  html:has(> body.stm-shell-active)::-webkit-scrollbar,
-  body.stm-shell-active::-webkit-scrollbar,
-  body.stm-shell-active #sheld::-webkit-scrollbar,
-  body.stm-shell-active #chat::-webkit-scrollbar,
-  body.stm-shell-active #chat:hover::-webkit-scrollbar {
+  html:has(> body.stm-shell-active:not(.stm-native-home))::-webkit-scrollbar,
+  body.stm-shell-active:not(.stm-native-home)::-webkit-scrollbar,
+  body.stm-shell-active:not(.stm-native-home) #sheld::-webkit-scrollbar,
+  body.stm-shell-active:not(.stm-native-home) #chat::-webkit-scrollbar,
+  body.stm-shell-active:not(.stm-native-home) #chat:hover::-webkit-scrollbar {
     display: none !important;
     width: 0 !important;
     height: 0 !important;

@@ -92,7 +92,13 @@ export async function recoverHomeFromSafetyChat({
   }
 }
 
-export function createHomeCloak({ getContext, store, onOpenSettings, onToggleShell }) {
+export function createHomeCloak({
+  getContext,
+  store,
+  onOpenSettings,
+  onToggleShell,
+  onHomeStateChange,
+}) {
   let bodyObserver = null;
   let chatObserver = null;
   let observedChatEl = null;
@@ -109,6 +115,26 @@ export function createHomeCloak({ getContext, store, onOpenSettings, onToggleShe
       store.update({ hideHomeComposer: nextVal });
     }
   };
+
+  const WELCOME_MES_TYPES = new Set([
+    'welcome',
+    'welcome_prompt',
+    'assistant_message',
+    'assistant_note',
+  ]);
+
+  function hasRealChatMessageNodes(doc) {
+    const chatEl = doc?.getElementById?.('chat');
+    if (!chatEl) return false;
+    const children = Array.from(chatEl.children || []);
+    for (const child of children) {
+      if (!child?.classList?.contains?.('mes')) continue;
+      const mesType = String(child.getAttribute?.('type') || '').trim().toLowerCase();
+      if (mesType && WELCOME_MES_TYPES.has(mesType)) continue;
+      return true;
+    }
+    return false;
+  }
 
   function isBookshelfMountedOnHome() {
     const doc = globalThis.document;
@@ -370,14 +396,31 @@ export function createHomeCloak({ getContext, store, onOpenSettings, onToggleShe
     const shouldHideComposer = Boolean(shouldCloak && effectiveHideComposer);
     const shouldShowComposer = Boolean(shouldCloak && !effectiveHideComposer);
 
+    const prevCloakedClass = doc.body.classList.contains('stm-home-cloak');
     if (cloaked !== shouldCloak) {
       cloaked = shouldCloak;
       doc.body.classList.toggle('stm-home-cloak', shouldCloak);
-    } else if (doc.body.classList.contains('stm-home-cloak') !== shouldCloak) {
+    } else if (prevCloakedClass !== shouldCloak) {
       doc.body.classList.toggle('stm-home-cloak', shouldCloak);
+    }
+    // 玩家关闭伴侣「角色书架」使用原生首页或第三方首页美化（如 Veil 2.0 / 彼方等）时，
+    // 标记 stm-native-home 让对话态的 #sheld/#chat/#form_sheld 强接管 CSS 完全让路，防止空 #chat 被撑高或挤出滚动条
+    const onNativeHome = Boolean(
+      settings.shellEnabled &&
+        !shouldCloak &&
+        !hasActiveChatSelection(ctx) &&
+        !hasRealChatMessageNodes(doc),
+    );
+    const prevNativeHomeClass = doc.body.classList.contains('stm-native-home');
+    if (prevNativeHomeClass !== onNativeHome) {
+      doc.body.classList.toggle('stm-native-home', onNativeHome);
     }
     doc.body.classList.toggle('stm-hide-home-composer', shouldHideComposer);
     doc.body.classList.toggle('stm-show-home-composer', shouldShowComposer);
+
+    if (prevCloakedClass !== shouldCloak || prevNativeHomeClass !== onNativeHome) {
+      onHomeStateChange?.({ cloaked: shouldCloak, nativeHome: onNativeHome });
+    }
 
     enhanceBookshelfToolbar();
     syncNativeWelcomeShortcut();
@@ -494,6 +537,7 @@ export function createHomeCloak({ getContext, store, onOpenSettings, onToggleShe
     cloaked = false;
     globalThis.document?.body.classList.remove(
       'stm-home-cloak',
+      'stm-native-home',
       'stm-hide-home-composer',
       'stm-show-home-composer',
     );
@@ -502,6 +546,7 @@ export function createHomeCloak({ getContext, store, onOpenSettings, onToggleShe
 
   return {
     isHomeCloaked: () => cloaked,
+    isNativeHome: () => Boolean(globalThis.document?.body?.classList?.contains?.('stm-native-home')),
     refresh,
     schedule,
     destroy,

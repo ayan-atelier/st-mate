@@ -26,6 +26,10 @@ export function createTapImmersive({ getContext, store, isHomeCloaked, shouldSup
     }
   }
 
+  function isOnHomeView(doc = globalThis.document) {
+    return Boolean(isHomeCloaked?.() || doc?.body?.classList?.contains?.('stm-native-home'));
+  }
+
   function syncComposerClearance() {
     const doc = globalThis.document;
     if (!doc) return;
@@ -33,7 +37,7 @@ export function createTapImmersive({ getContext, store, isHomeCloaked, shouldSup
     const formSheld = doc.getElementById('form_sheld');
     if (!sheld || !formSheld) return;
 
-    if (!store.get().shellEnabled || isHomeCloaked?.()) {
+    if (!store.get().shellEnabled || isOnHomeView(doc)) {
       if (lastComposerHeight !== 0) {
         lastComposerHeight = 0;
         sheld.style.removeProperty('--stm-composer-space');
@@ -98,7 +102,7 @@ export function createTapImmersive({ getContext, store, isHomeCloaked, shouldSup
   function setPureReading(nextValue) {
     const doc = globalThis.document;
     if (!doc) return;
-    const normalized = Boolean(nextValue && store.get().shellEnabled && !isHomeCloaked?.());
+    const normalized = Boolean(nextValue && store.get().shellEnabled && !isOnHomeView(doc));
     if (active === normalized) {
       if (doc.body.classList.contains('stm-pure-reading') !== normalized) {
         doc.body.classList.toggle('stm-pure-reading', normalized);
@@ -163,7 +167,7 @@ export function createTapImmersive({ getContext, store, isHomeCloaked, shouldSup
 
     const ok = shouldTogglePureReading({
       settings: store.get(),
-      isHomeView: Boolean(isHomeCloaked?.()),
+      isHomeView: isOnHomeView(doc),
       target: event.target,
       chatRoot,
       gesture,
@@ -203,7 +207,7 @@ export function createTapImmersive({ getContext, store, isHomeCloaked, shouldSup
     const canFloatForPureReading = Boolean(
       current.shellEnabled &&
         current.tapPureReading &&
-        !isHomeCloaked?.() &&
+        !isOnHomeView(doc) &&
         !(current.tapPureReadingScope === 'reading' && current.topbarMode !== 'reading'),
     );
     doc.body.classList.toggle('stm-tap-pure-enabled', canFloatForPureReading);
@@ -214,7 +218,7 @@ export function createTapImmersive({ getContext, store, isHomeCloaked, shouldSup
     syncTapPureEnabledClass();
     observeComposer();
     const current = store.get();
-    if (!current.shellEnabled || !current.tapPureReading || isHomeCloaked?.()) {
+    if (!current.shellEnabled || !current.tapPureReading || isOnHomeView(globalThis.document)) {
       setPureReading(false);
     } else if (current.tapPureReadingScope === 'reading' && current.topbarMode !== 'reading') {
       setPureReading(false);

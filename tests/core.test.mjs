@@ -28959,8 +28959,8 @@ test('v1.0.5 Top Info Bar (#extensionTopBar) 兼容: 自动识别流式前置信
   const cssText = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
   assert.match(
     cssText,
-    /body\.stm-shell-active:not\(\.movingUI\):not\(\.waifuMode\):not\(\.stm-home-cloak\):not\(\.stm-sheld-top-header\)\s+#sheld/,
-    'iOS Safari 偏移修正规则应保留 stm-sheld-top-header 退让',
+    /body\.stm-shell-active:not\(\.movingUI\):not\(\.waifuMode\):not\(\.stm-home-cloak\):not\(\.stm-sheld-top-header\):not\(\.stm-native-home\)\s+#sheld/,
+    'iOS Safari 偏移修正规则应保留 stm-sheld-top-header 与 stm-native-home 退让',
   );
   assert.match(
     cssText,
@@ -33166,5 +33166,142 @@ test('v1.0.31 导入预设默认不切走当前预设 + 不切换当前预设离
     dock.destroy();
     globalThis.fetch = prevFetch;
     globalThis.document = prevDoc;
+  }
+});
+
+test('v1.0.32 关闭伴侣角色书架使用原生/第三方首页美化(如 Veil 2.0 + QuietRoom)时自动标记 stm-native-home 让出 #sheld/#chat 布局，进对话立即无损恢复', async () => {
+  const { createHomeCloak } = await import('../src/shell/home-cloak.js');
+  const { createTapImmersive } = await import('../src/shell/tap-immersive.js');
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const { doc, win } = createMiniDomHarness();
+  globalThis.document = doc;
+  globalThis.window = win;
+
+  let sheld = doc.getElementById('sheld');
+  if (!sheld) {
+    sheld = doc.createElement('div');
+    sheld.id = 'sheld';
+    doc.body.appendChild(sheld);
+  }
+  let chat = doc.getElementById('chat');
+  if (!chat) {
+    chat = doc.createElement('div');
+    chat.id = 'chat';
+    sheld.appendChild(chat);
+  }
+  const welcomePanel = doc.createElement('div');
+  welcomePanel.className = 'welcomePanel';
+  chat.appendChild(welcomePanel);
+  let formSheld = doc.getElementById('form_sheld');
+  if (!formSheld) {
+    formSheld = doc.createElement('div');
+    formSheld.id = 'form_sheld';
+    sheld.appendChild(formSheld);
+  }
+  formSheld.offsetHeight = 64;
+
+  let activeCharId = undefined;
+  const settings = {
+    shellEnabled: true,
+    topbarMode: 'native',
+    tapPureReading: true,
+    tapPureReadingScope: 'all',
+    modules: { bookshelf: false },
+  };
+  const store = {
+    get: () => settings,
+    update: patch => Object.assign(settings, patch),
+  };
+
+  let stateChanges = 0;
+  let tapImmersive = null;
+  const homeCloak = createHomeCloak({
+    getContext: () => ({ characterId: activeCharId, groupId: undefined, chat: [] }),
+    store,
+    onOpenSettings: () => {},
+    onToggleShell: () => {},
+    onHomeStateChange: () => {
+      stateChanges += 1;
+      tapImmersive?.refresh();
+    },
+  });
+  tapImmersive = createTapImmersive({
+    getContext: () => ({ characterId: activeCharId, groupId: undefined, chat: [] }),
+    store,
+    isHomeCloaked: () => homeCloak.isHomeCloaked(),
+    shouldSuppressTap: () => false,
+  });
+
+  try {
+    // 1) 关闭角色书架且停留在第三方首页美化/原版欢迎页：标记 stm-native-home，不挂 stm-home-cloak，不挂 stm-tap-pure-enabled
+    homeCloak.refresh();
+    tapImmersive.refresh();
+    assert.equal(homeCloak.isHomeCloaked(), false, '关闭书架时不得误挂 stm-home-cloak');
+    assert.equal(homeCloak.isNativeHome(), true, '关闭书架处于首页时应标记 stm-native-home');
+    assert.equal(doc.body.classList.contains('stm-native-home'), true);
+    assert.equal(doc.body.classList.contains('stm-tap-pure-enabled'), false, '原生/第三方首页态不得悬浮压迫 #form_sheld');
+    assert.equal(sheld.style.getPropertyValue('--stm-composer-space'), '', '原生/第三方首页态不得注入 --stm-composer-space');
+
+    // 2) 即使存在带 type="welcome" 的系统欢迎节点，仍属于首页
+    const welcomeMes = doc.createElement('div');
+    welcomeMes.className = 'mes';
+    welcomeMes.setAttribute('type', 'welcome');
+    chat.appendChild(welcomeMes);
+    homeCloak.refresh();
+    assert.equal(doc.body.classList.contains('stm-native-home'), true, 'welcome 类型节点仍应识别为原生/第三方首页');
+
+    // 3) 玩家点进某个角色对话：立即撤除 stm-native-home，并触发回调恢复对话态轻触全屏纯享支持
+    const changesBeforeEnter = stateChanges;
+    activeCharId = 0;
+    const realMes = doc.createElement('div');
+    realMes.className = 'mes';
+    chat.appendChild(realMes);
+    homeCloak.refresh();
+    assert.equal(doc.body.classList.contains('stm-native-home'), false, '进入角色对话后应立即撤销 stm-native-home');
+    assert.equal(homeCloak.isNativeHome(), false);
+    assert.ok(stateChanges > changesBeforeEnter, '首页态切换应通知 onHomeStateChange');
+    assert.equal(doc.body.classList.contains('stm-tap-pure-enabled'), true, '进入对话后立刻恢复 stm-tap-pure-enabled');
+
+    // 4) 即使暂未同步 characterId，只要 #chat 中已有真实楼层 .mes（例如临时对话），也不得误判成首页
+    activeCharId = undefined;
+    homeCloak.refresh();
+    assert.equal(doc.body.classList.contains('stm-native-home'), false, '存在真实对话楼层时不得误挂 stm-native-home');
+
+    // 5) 清理楼层退回首页：重新自动让出布局
+    realMes.remove();
+    homeCloak.refresh();
+    assert.equal(doc.body.classList.contains('stm-native-home'), true, '退出对话回到第三方首页时应重新挂回 stm-native-home');
+    assert.equal(doc.body.classList.contains('stm-tap-pure-enabled'), false, '退回首页后应自动撤销 stm-tap-pure-enabled');
+
+    // 6) 销毁时彻底清理 stm-native-home
+    homeCloak.destroy();
+    assert.equal(doc.body.classList.contains('stm-native-home'), false, 'destroy 后应干净移除 stm-native-home');
+
+    // 7) 静态守护 style.css：所有对话态 #sheld/#chat/#form_sheld 强接管规则均已放行 :not(.stm-native-home)
+    const cssText = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+    assert.ok(
+      cssText.includes('html:has(> body.stm-shell-active:not(.movingUI):not(.stm-native-home))'),
+      '原生/第三方首页态不应锁死 html/body overflow:hidden',
+    );
+    assert.ok(
+      cssText.includes('html body.stm-shell-active:not(.movingUI):not(.waifuMode):not(.stm-home-cloak):not(.stm-native-home) #sheld#sheld'),
+      '桌面对话态 #sheld 满视口覆盖必须放行 stm-native-home',
+    );
+    assert.ok(
+      cssText.includes('html body.stm-shell-active:not(.movingUI):not(.waifuMode):not(.stm-home-cloak):not(.stm-native-home) #chat#chat:not(.jd-bookshelf-home)'),
+      '桌面对话态 #chat 顶距与 flex 撑高必须放行 stm-native-home',
+    );
+    assert.ok(
+      cssText.includes('html body.stm-shell-active:not(.waifuMode):not(.stm-home-cloak):not(.stm-native-home) #sheld#sheld') &&
+        cssText.includes('html body.stm-shell-active:not(.waifuMode):not(.stm-home-cloak):not(.stm-native-home) #chat#chat:not(.jd-bookshelf-home)'),
+      '移动端对话态 #sheld/#chat 覆盖必须放行 stm-native-home',
+    );
+  } finally {
+    tapImmersive.destroy();
+    homeCloak.destroy();
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
   }
 });
