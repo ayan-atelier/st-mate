@@ -7691,6 +7691,63 @@ button.stm-preset-save-btn:disabled {
   border-top: 1px solid color-mix(in srgb, var(--stm-accent) 28%, var(--stm-border)) !important;
 }
 
+.stm-preset-detail-zone.is-inspecting-other {
+  border-top-color: color-mix(in srgb, var(--stm-accent) 62%, var(--stm-border)) !important;
+}
+
+.stm-preset-import-notice,
+.stm-preset-inspect-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 10px;
+  padding: 8px 10px;
+  margin-bottom: 8px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--stm-accent) 36%, var(--stm-border));
+  background: color-mix(in srgb, var(--stm-accent) 9%, var(--stm-sub-bg));
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--stm-ink);
+}
+
+.stm-preset-import-notice-text,
+.stm-preset-inspect-copy {
+  flex: 1 1 180px;
+  min-width: 0;
+  word-break: break-word;
+}
+
+.stm-preset-import-notice-actions,
+.stm-preset-inspect-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.stm-preset-import-notice-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--stm-muted);
+  cursor: pointer;
+}
+
+.stm-preset-import-notice-close:hover {
+  border-color: var(--stm-border);
+  background: var(--stm-sub-bg);
+  color: var(--stm-ink);
+}
+
 .stm-preset-detail-title {
   display: inline-flex;
   align-items: center;
@@ -15763,6 +15820,13 @@ body.stm-shell-active #user-settings-block:not([data-stm-us-searching="1"]) [dat
   background: color-mix(in srgb, var(--stm-accent) 16%, transparent);
   border-color: color-mix(in srgb, var(--stm-accent) 38%, transparent);
   color: var(--stm-accent);
+  font-weight: 600;
+}
+
+.stm-preset-badge.is-inspecting {
+  background: color-mix(in srgb, var(--stm-accent) 12%, transparent);
+  border-color: color-mix(in srgb, var(--stm-accent) 44%, var(--stm-border));
+  color: var(--stm-ink);
   font-weight: 600;
 }
 

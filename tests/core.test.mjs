@@ -32983,3 +32983,188 @@ test('v1.0.30 预设与世界书编辑保护：单条「撤销本次修改」与
     globalThis.document = prevDoc;
   }
 });
+
+test('v1.0.31 导入预设默认不切走当前预设 + 不切换当前预设离线查看/编辑其他预设且零串写', async () => {
+  const { createPresetDock } = await import('../src/modules/preset-dock.js');
+
+  const prevDoc = globalThis.document;
+  const prevFetch = globalThis.fetch;
+  const { doc } = createMiniDomHarness();
+  globalThis.document = doc;
+
+  const savedRequests = [];
+  const storedPresets = [
+    {
+      prompts: [
+        { identifier: 'main', name: 'A主系统', role: 'system', content: 'A预设原始正文', system_prompt: true },
+      ],
+      prompt_order: [{ character_id: 100001, order: [{ identifier: 'main', enabled: true }] }],
+      extensions: {},
+    },
+    {
+      prompts: [
+        { identifier: 'b_rule', name: 'B文风细则', role: 'system', content: 'B预设原始正文' },
+      ],
+      prompt_order: [{ character_id: 100001, order: [{ identifier: 'b_rule', enabled: true }] }],
+      extensions: {},
+    },
+  ];
+  const storedPresetNames = { 正在聊的预设A: 0, 备用预设B: 1 };
+
+  const presetSelect = doc.createElement('select');
+  presetSelect.id = 'settings_preset_openai';
+  for (const [name, idx] of Object.entries(storedPresetNames)) {
+    const opt = doc.createElement('option');
+    opt.value = String(idx);
+    opt.textContent = name;
+    presetSelect.append(opt);
+  }
+  presetSelect.value = '0';
+  doc.body.append(presetSelect);
+
+  let activePreset = '正在聊的预设A';
+  let selectCalls = 0;
+  const liveOai = {
+    preset_settings_openai: '正在聊的预设A',
+    openai_max_context: 65536,
+    openai_max_tokens: 4096,
+    temperature: 1,
+    stream_openai: true,
+    prompts: structuredClone(storedPresets[0].prompts),
+    prompt_order: structuredClone(storedPresets[0].prompt_order),
+    extensions: {},
+  };
+
+  globalThis.fetch = async (url, init) => {
+    if (String(url).includes('api/presets/save')) {
+      const body = JSON.parse(init?.body || '{}');
+      savedRequests.push(body);
+      return {
+        ok: true,
+        json: async () => ({ name: body.name }),
+      };
+    }
+    return { ok: true, json: async () => ({}) };
+  };
+
+  const ctx = {
+    characterId: 0,
+    characters: [{ name: '测试角色', avatar: 'hero.png' }],
+    chatCompletionSettings: liveOai,
+    getRequestHeaders: () => ({ 'Content-Type': 'application/json' }),
+    getPresetManager: () => ({
+      getSelectedPresetName: () => activePreset,
+      getPresetList: () => ({ presets: storedPresets, preset_names: storedPresetNames }),
+      getCompletionPresetByName: name => {
+        const idx = storedPresetNames[name];
+        return idx !== undefined ? storedPresets[idx] : null;
+      },
+      selectPreset: val => {
+        selectCalls += 1;
+        activePreset = val;
+      },
+    }),
+    extensionSettings: { st_mate: { shellEnabled: true, modules: { presets: true } } },
+    saveSettingsDebounced() {},
+  };
+
+  const store = createSettingsStore({ getContext: () => ctx });
+  store.hydrate();
+  const dock = createPresetDock({ getContext: () => ctx, store });
+
+  try {
+    dock.open();
+    const dockEl = doc.getElementById('stm-preset-dock');
+
+    // 1) 单文件导入新预设：保持当前预设不变，且弹出轻量提示条（立即启用 / 查看编辑）
+    const fileInput = dockEl
+      .findAll(n => n.tagName === 'INPUT')
+      .find(n => n.type === 'file' && n.multiple === true);
+    assert.ok(fileInput, '预设面板应挂载隐藏文件导入器');
+    const newPresetJson = JSON.stringify({
+      prompts: [{ identifier: 'c_intro', name: '新导入条目', role: 'system', content: '新预设C正文' }],
+      prompt_order: [{ character_id: 100001, order: [{ identifier: 'c_intro', enabled: true }] }],
+    });
+    fileInput.files = [
+      {
+        name: '新收集预设C.json',
+        text: async () => newPresetJson,
+      },
+    ];
+    fileInput.dispatchEvent({ type: 'change' });
+    await new Promise(r => setTimeout(r, 30));
+
+    assert.equal(activePreset, '正在聊的预设A', '单文件导入预设后不得自动切走当前正在聊天的预设');
+    assert.equal(selectCalls, 0, '单文件导入预设不得调用 selectPreset');
+    assert.equal(liveOai.prompts[0].content, 'A预设原始正文', '当前对话预设内存数据纹丝不动');
+    const noticeBar = dockEl.querySelector('.stm-preset-import-notice');
+    assert.ok(noticeBar, '导入完成后应展示轻量提示条');
+    assert.ok(noticeBar.querySelector('.stm-import-notice-enable'), '提示条提供一键立即启用入口');
+    assert.ok(noticeBar.querySelector('.stm-import-notice-inspect'), '提示条提供直接查看/编辑入口');
+
+    // 2) 点非当前预设「备用预设B」的「管理 ▾」->「查看/编辑」：不切当前预设，直接编辑 B 并独立落盘
+    const cardB = dockEl
+      .querySelectorAll('.stm-preset-item-wrap')
+      .find(c => c.querySelector('.stm-preset-item-name')?.textContent === '备用预设B');
+    assert.ok(cardB, '预设列表应渲染备用预设B');
+    cardB.querySelector('.stm-preset-manage-toggle').click();
+
+    const inspectBtnB = dockEl.querySelector('.stm-preset-inspect-btn');
+    assert.ok(inspectBtnB, '展开非激活预设管理栏应提供「查看/编辑」按钮');
+    inspectBtnB.click();
+    await new Promise(r => setTimeout(r, 20));
+
+    assert.equal(activePreset, '正在聊的预设A', '离线查看/编辑 B 时当前对话预设仍保持为 A');
+    assert.ok(dockEl.querySelector('.stm-preset-inspect-banner'), '离线编辑态应展示醒目隔离提示横幅');
+    const bPromptCard = dockEl
+      .querySelectorAll('.stm-prompt-card')
+      .find(n => n.dataset.promptId === 'b_rule');
+    assert.ok(bPromptCard, '下半区应展示备用预设B自身的条目');
+
+    // 展开编辑 B 的条目正文，验证保存目标精准锁定备用预设B且零串写 A
+    bPromptCard.querySelector('.stm-prompt-main-btn').click();
+    const bTextarea = bPromptCard.querySelector('.stm-prompt-textarea');
+    assert.equal(bTextarea.value, 'B预设原始正文');
+    bTextarea.value = 'B预设已离线修改后的正文';
+    bTextarea.dispatchEvent({ type: 'input' });
+    await dock.flushPendingSave();
+
+    assert.equal(liveOai.prompts[0].content, 'A预设原始正文', '编辑 B 期间绝不得串写污染当前活跃预设 A');
+    const savedForB = savedRequests.filter(r => r.name === '备用预设B');
+    assert.ok(savedForB.length >= 1, '改动应直接持久化落盘至备用预设B');
+    assert.equal(
+      savedForB[savedForB.length - 1].preset.prompts[0].content,
+      'B预设已离线修改后的正文',
+      '落盘给备用预设B的正文应为最新编辑内容',
+    );
+    assert.equal(
+      storedPresets[1].prompts[0].content,
+      'B预设已离线修改后的正文',
+      '宿主内存中的备用预设B同步更新，后续随时启用即生效',
+    );
+
+    // 验证离线编辑态同样支持「撤回」
+    const undoPill = dockEl.querySelector('.stm-prompt-undo-pill');
+    assert.equal(undoPill.hidden, false, '离线编辑改动后顶部撤回胶囊同步可用');
+    undoPill.click();
+    assert.equal(
+      dockEl.querySelector('.stm-prompt-textarea')?.value,
+      'B预设原始正文',
+      '离线编辑态点击撤回可无损还原备用预设B的正文',
+    );
+    assert.equal(liveOai.prompts[0].content, 'A预设原始正文', '离线编辑态撤回绝不干扰当前活跃预设 A');
+
+    // 点击「回到当前预设」恢复下半区为正在聊的预设A
+    dockEl.querySelector('.stm-inspect-back-btn').click();
+    await new Promise(r => setTimeout(r, 20));
+    assert.equal(dockEl.querySelector('.stm-preset-inspect-banner'), null, '退出离线编辑后横幅消失');
+    const aPromptCard = dockEl
+      .querySelectorAll('.stm-prompt-card')
+      .find(n => n.dataset.promptId === 'main');
+    assert.ok(aPromptCard, '退出离线编辑后下半区恢复展示当前活跃预设 A 的条目');
+  } finally {
+    dock.destroy();
+    globalThis.fetch = prevFetch;
+    globalThis.document = prevDoc;
+  }
+});

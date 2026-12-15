@@ -132,6 +132,9 @@ export function createPresetDock({
   let ttpgGroupedView = true; // 检测到第三方「预设分组 (TT-Preset-Groups)」时默认按分组折叠呈现
   const ttpgExpandedGroups = new Map(); // 会话内分组展开状态记忆（不篡改原插件 collapsed 配置）
   let expandedManagePreset = ''; // 非激活预设按需点「管理」展开动作栏
+  let inspectingPresetName = ''; // 非空表示正在「不切换当前对话预设」的离线查看/编辑模式
+  let inspectingPresetDraft = null; // 离线查看/编辑目标预设的独立内存副本（绝不触碰 ctx.chatCompletionSettings）
+  let recentImportNotice = null; // { names: string[], primaryName: string } 导入完成后的轻量提示条
   let bindingDrawerPreset = ''; // 当前展开一对多绑卡面板的预设名
   let bindingCharQuery = '';
   let bindingPinnedKeys = []; // 展开绑卡面板时锁定的置顶角色顺序（防连续勾选时行乱跳）
@@ -255,14 +258,18 @@ export function createPresetDock({
         store,
         targetMode: 'preset',
         getTargetLabel: () => {
+          if (inspectingPresetName) {
+            return `预设「${inspectingPresetName}」（预览编辑）`;
+          }
           const st = getHostPresetState({ getContext });
-          return st.activePresetName ? `预设「${st.activePresetName}」` : '当前预设';
+          return st.activePreset ? `预设「${st.activePreset}」` : '当前预设';
         },
-        canInsert: () => Boolean(getContext?.()?.chatCompletionSettings),
+        canInsert: () => Boolean(resolveActiveEditTarget(getContext?.(), doc).targetObj),
         cannotInsertReason: () => '当前未检测到可用预设',
         onInsertItems: async items => {
           flushTypingSync({ immediateRender: false });
-          const oaiNow = getContext?.()?.chatCompletionSettings;
+          const editTarget = resolveActiveEditTarget(getContext?.(), doc);
+          const oaiNow = editTarget.targetObj;
           if (!oaiNow) return { ok: false };
           const insertedIds = [];
           for (const item of items) {
@@ -274,24 +281,33 @@ export function createPresetDock({
             }
           }
           if (insertedIds.length === 0) return { ok: false };
-          await syncHostPromptManagerAndSettings({
-            getContext,
+          await syncHostPromptsIfLive({
             immediateRender: true,
             structuralChange: true,
           });
           scheduleAutoPersist();
           renderPromptListOnly();
+          const targetDesc = editTarget.isInspecting ? `「${editTarget.presetName}」` : '当前预设';
           toastMessage(
             insertedIds.length === 1
-              ? `已塞进当前预设：${items[0].title}`
-              : `已批量塞进当前预设（共 ${insertedIds.length} 条）`,
+              ? `已塞进${targetDesc}：${items[0].title}`
+              : `已批量塞进${targetDesc}（共 ${insertedIds.length} 条）`,
             'success',
           );
-          return { ok: true, undoToken: insertedIds };
+          return {
+            ok: true,
+            undoToken: { presetName: editTarget.presetName, ids: insertedIds },
+          };
         },
-        onUndoLastInsert: async insertedIds => {
+        onUndoLastInsert: async token => {
+          const insertedIds = Array.isArray(token) ? token : token?.ids;
           if (!Array.isArray(insertedIds) || insertedIds.length === 0) return;
-          const oaiNow = getContext?.()?.chatCompletionSettings;
+          const editTarget = resolveActiveEditTarget(getContext?.(), doc);
+          if (token?.presetName && token.presetName !== editTarget.presetName) {
+            toastMessage('已切换编辑对象，无法直接撤销刚塞入的条目', 'info');
+            return;
+          }
+          const oaiNow = editTarget.targetObj;
           if (!oaiNow) return;
           let removed = 0;
           for (const id of insertedIds) {
@@ -299,8 +315,7 @@ export function createPresetDock({
             if (res?.ok) removed += 1;
           }
           if (removed > 0) {
-            await syncHostPromptManagerAndSettings({
-              getContext,
+            await syncHostPromptsIfLive({
               immediateRender: true,
               structuralChange: true,
             });
@@ -382,6 +397,130 @@ export function createPresetDock({
       return structuredClone(value);
     } catch {
       return JSON.parse(JSON.stringify(value));
+    }
+  }
+
+  function syncHostPromptsIfLive(opts = {}) {
+    if (inspectingPresetName) return Promise.resolve();
+    return syncHostPromptManagerAndSettings({ getContext, ...opts });
+  }
+
+  function resolveActiveEditTarget(ctx = getContext?.(), doc = globalThis.document) {
+    const hostState = getHostPresetState({ getContext, doc });
+    const liveActiveName = hostState.activePreset || '';
+    if (inspectingPresetName && inspectingPresetName === liveActiveName) {
+      inspectingPresetName = '';
+      inspectingPresetDraft = null;
+    }
+    if (inspectingPresetName) {
+      if (!inspectingPresetDraft) {
+        const stored = readStoredPresetByName(inspectingPresetName, {
+          pm: hostState.presetManager,
+        });
+        if (stored && typeof stored === 'object') {
+          inspectingPresetDraft = safeDeepClone(stored);
+          if (!Array.isArray(inspectingPresetDraft.prompts)) inspectingPresetDraft.prompts = [];
+          if (!Array.isArray(inspectingPresetDraft.prompt_order)) inspectingPresetDraft.prompt_order = [];
+        } else {
+          inspectingPresetName = '';
+          inspectingPresetDraft = null;
+        }
+      }
+      if (inspectingPresetName && inspectingPresetDraft) {
+        return {
+          isInspecting: true,
+          presetName: inspectingPresetName,
+          activePresetName: liveActiveName,
+          targetObj: inspectingPresetDraft,
+          fallbackPreset: null,
+          hostState,
+        };
+      }
+    }
+    const fallbackPreset = liveActiveName
+      ? readStoredPresetByName(liveActiveName, { pm: hostState.presetManager })
+      : null;
+    return {
+      isInspecting: false,
+      presetName: liveActiveName,
+      activePresetName: liveActiveName,
+      targetObj: ctx?.chatCompletionSettings || null,
+      fallbackPreset,
+      hostState,
+    };
+  }
+
+  function captureActiveEditSnapshot() {
+    if (inspectingPresetName && inspectingPresetDraft) {
+      return {
+        presetName: inspectingPresetName,
+        rawPresetName: inspectingPresetName,
+        isGuiPreset: false,
+        payload: safeDeepClone(inspectingPresetDraft),
+      };
+    }
+    return captureCurrentPresetSnapshot({ getContext });
+  }
+
+  async function enterInspectPreset(targetName) {
+    const clean = String(targetName || '').trim();
+    if (!clean) return false;
+    const doc = globalThis.document;
+    const hostState = getHostPresetState({ getContext, doc });
+    if (clean === hostState.activePreset) {
+      await exitInspectPreset({ rerender: true });
+      return true;
+    }
+    if (inspectingPresetName === clean && inspectingPresetDraft) {
+      if (isOpen) renderBodyPreservingVaultScroll();
+      return true;
+    }
+    await flushPendingPersistIfAny();
+    let stored = readStoredPresetByName(clean, { pm: hostState.presetManager });
+    if (!stored) {
+      await primeHostOpenAiModule({ doc }).catch(() => null);
+      const refreshedHost = getHostPresetState({ getContext, doc });
+      stored = readStoredPresetByName(clean, { pm: refreshedHost.presetManager });
+    }
+    if (!stored || typeof stored !== 'object') {
+      toastMessage(`未读取到预设「${clean}」的数据，请刷新页面后重试`, 'warning');
+      return false;
+    }
+    inspectingPresetName = clean;
+    inspectingPresetDraft = safeDeepClone(stored);
+    if (!Array.isArray(inspectingPresetDraft.prompts)) inspectingPresetDraft.prompts = [];
+    if (!Array.isArray(inspectingPresetDraft.prompt_order)) inspectingPresetDraft.prompt_order = [];
+    promptSearchQuery = '';
+    expandedPromptId = '';
+    confirmDeletePromptId = '';
+    promptOpenSnapshot = null;
+    promptGroupManageOpen = false;
+    stitchPanelOpen = false;
+    paramsExpanded = false;
+    if (recentImportNotice?.primaryName === clean) {
+      recentImportNotice = null;
+    }
+    toastMessage(`已打开「${clean}」进行离线编辑（不影响当前正在使用的预设）`, 'info');
+    if (isOpen) {
+      renderBody();
+      const detailZone = dockEl?.querySelector?.('.stm-preset-detail-zone');
+      detailZone?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
+    }
+    return true;
+  }
+
+  async function exitInspectPreset({ rerender = true } = {}) {
+    if (!inspectingPresetName) return;
+    await flushPendingPersistIfAny();
+    inspectingPresetName = '';
+    inspectingPresetDraft = null;
+    promptSearchQuery = '';
+    expandedPromptId = '';
+    confirmDeletePromptId = '';
+    promptOpenSnapshot = null;
+    promptGroupManageOpen = false;
+    if (rerender && isOpen) {
+      renderBody();
     }
   }
 
@@ -542,8 +681,7 @@ export function createPresetDock({
     promptOpenSnapshot.dirty = false;
     promptOpenSnapshot.undoStepId = 0;
     promptOpenSnapshot.structureSnap = captureOaiStructureSnapshot(oai);
-    void syncHostPromptManagerAndSettings({
-      getContext,
+    void syncHostPromptsIfLive({
       changedPromptId: cleanId,
       immediateRender: true,
     });
@@ -554,10 +692,10 @@ export function createPresetDock({
 
   function undoLastPresetEdit() {
     const doc = globalThis.document;
-    const oai = getContext?.()?.chatCompletionSettings;
+    const editTarget = resolveActiveEditTarget(getContext?.(), doc);
+    const oai = editTarget.targetObj;
     if (!oai || typeof oai !== 'object') return;
-    const hostState = getHostPresetState({ getContext, doc });
-    const key = String(hostState.activePreset || '');
+    const key = String(editTarget.presetName || '');
     const idx = presetEditUndoStack.map(s => s.presetName).lastIndexOf(key);
     if (idx < 0) return;
     cancelPendingTypingTimer();
@@ -577,8 +715,7 @@ export function createPresetDock({
     } else {
       expandedPromptId = '';
     }
-    void syncHostPromptManagerAndSettings({
-      getContext,
+    void syncHostPromptsIfLive({
       immediateRender: true,
       structuralChange: true,
     });
@@ -650,7 +787,7 @@ export function createPresetDock({
 
   const autoSaver = createPresetAutoSaver({
     debounceMs: AUTO_SAVE_DEBOUNCE_MS,
-    captureSnapshot: () => captureCurrentPresetSnapshot({ getContext }),
+    captureSnapshot: () => captureActiveEditSnapshot(),
     persistSnapshot: async (targetPresetName, snapshotPayload, meta = {}) => {
       internalBusy = true;
       try {
@@ -676,8 +813,9 @@ export function createPresetDock({
 
   async function manualSaveCurrentPreset() {
     if (manualSaveBusy) return false;
+    const isInspecting = Boolean(inspectingPresetName && inspectingPresetDraft);
     const hostState = getHostPresetState({ getContext });
-    if (hostState.isGuiPreset || !hostState.activePreset) {
+    if (!isInspecting && (hostState.isGuiPreset || !hostState.activePreset)) {
       setSaveState('warn', '仅内存（点另存建档）');
       toastMessage('默认预设无法直接覆写，请点左侧「另存副本」保存为独立预设', 'info');
       return false;
@@ -686,7 +824,7 @@ export function createPresetDock({
     updateSaveBadgeVisual();
     try {
       flushTypingSync({ immediateRender: false });
-      const snap = captureCurrentPresetSnapshot({ getContext });
+      const snap = captureActiveEditSnapshot();
       if (!snap || snap.isGuiPreset || !snap.presetName) {
         setSaveState('warn', '仅内存（点另存建档）');
         return false;
@@ -723,8 +861,7 @@ export function createPresetDock({
     const changedId = typingPendingPromptId;
     typingPendingPromptId = '';
     refreshPromptCounterHeader();
-    void syncHostPromptManagerAndSettings({
-      getContext,
+    void syncHostPromptsIfLive({
       changedPromptId: changedId,
       immediateRender,
     });
@@ -820,9 +957,13 @@ export function createPresetDock({
       }
       renamingPresetName = '';
       expandedManagePreset = '';
+      inspectingPresetName = '';
+      inspectingPresetDraft = null;
+      recentImportNotice = null;
       confirmDeletePresetName = '';
       confirmDeletePromptId = '';
       expandedPromptId = '';
+      promptOpenSnapshot = null;
       promptSearchQuery = '';
       markNativeTokensPending();
       setSaveState('ok', `已启用预设：${targetName}`);
@@ -871,6 +1012,7 @@ export function createPresetDock({
       : '';
     return [
       hostState.activePreset || '',
+      inspectingPresetName || '',
       hostState.isGuiPreset ? '1' : '0',
       (hostState.presetNames || []).join('\u0001'),
       entityKey,
@@ -1053,6 +1195,13 @@ export function createPresetDock({
           }
           if (expandedManagePreset === name) expandedManagePreset = '';
           if (renamingPresetName === name) renamingPresetName = '';
+          if (inspectingPresetName === name) {
+            inspectingPresetName = '';
+            inspectingPresetDraft = null;
+          }
+          if (recentImportNotice?.names?.includes(name)) {
+            recentImportNotice = null;
+          }
         } else {
           skippedNames.push(name);
         }
@@ -1443,6 +1592,10 @@ export function createPresetDock({
             vaultBatchMode ? '使用中 · 已锁定' : '使用中',
           ),
         );
+      } else if (inspectingPresetName === item.name) {
+        rightMeta.append(
+          el('span', 'stm-preset-badge is-inspecting', '预览编辑中'),
+        );
       }
       if (!vaultBatchMode && ttpg.available && supportsFavorites) {
         const isFav = ttpg.favoriteSet.has(item.name);
@@ -1501,9 +1654,34 @@ export function createPresetDock({
       mainRow.append(pickBtn, rightMeta);
       card.append(mainRow);
 
-      // 仅「当前使用中」或手动点「管理」时展开 5 项低频操作栏，保持列表清爽高密度
+      // 仅「当前使用中」或手动点「管理」时展开操作栏，保持列表清爽高密度
       if (showManageBar) {
         const actions = el('div', 'stm-preset-item-actions');
+
+        // 0) 非激活预设提供「查看/编辑」入口（不切换当前对话预设，离线预览与编辑条目）
+        if (!item.isActive) {
+          const isInspectingThis = inspectingPresetName === item.name;
+          const inspectBtn = el(
+            'button',
+            `stm-preset-mini-btn stm-preset-inspect-btn${isInspectingThis ? ' is-active' : ''}`,
+          );
+          inspectBtn.type = 'button';
+          inspectBtn.title = isInspectingThis
+            ? '退出离线编辑，回到当前对话预设'
+            : `不切换当前对话预设，直接查看并编辑「${item.name}」的条目（修改自动保存到该预设）`;
+          inspectBtn.append(
+            createIconNode(doc, 'eye', 'stm-inline-svg'),
+            el('span', '', isInspectingThis ? '退出编辑' : '查看/编辑'),
+          );
+          inspectBtn.addEventListener('click', () => {
+            if (isInspectingThis) {
+              void exitInspectPreset({ rerender: true });
+            } else {
+              void enterInspectPreset(item.name);
+            }
+          });
+          actions.append(inspectBtn);
+        }
 
         // 1) 一对多绑卡按钮
         const bindBtn = el(
@@ -1671,6 +1849,13 @@ export function createPresetDock({
             if (renamingPresetName === item.name) {
               renamingPresetName = '';
             }
+            if (inspectingPresetName === item.name) {
+              inspectingPresetName = '';
+              inspectingPresetDraft = null;
+            }
+            if (recentImportNotice?.names?.includes(item.name)) {
+              recentImportNotice = null;
+            }
             onPresetChanged?.();
             if (isOpen) renderBodyPreservingVaultScroll();
           });
@@ -1706,6 +1891,12 @@ export function createPresetDock({
             renamingPresetName = '';
             if (expandedManagePreset === item.name) {
               expandedManagePreset = res.name || '';
+            }
+            if (inspectingPresetName === item.name && res.ok && res.name) {
+              inspectingPresetName = res.name;
+            }
+            if (recentImportNotice?.primaryName === item.name && res.ok && res.name) {
+              recentImportNotice.primaryName = res.name;
             }
             if (res.ok) {
               toastMessage(`已重命名为「${res.name}」（角色绑定已自动同步）`, 'success');
@@ -1950,13 +2141,13 @@ export function createPresetDock({
     return `${presetLine}${totalLine} · 已启用 ${formatStatNumber(stats.enabledChars)} / 预设总计 ${formatStatNumber(stats.totalChars)} 字符`;
   }
 
-  function syncPresetTextMetrics(oaiSettings) {
+  function syncPresetTextMetrics(oaiSettings, { isInspecting = false } = {}) {
     const ctx = getContext?.();
-    const inActiveChat = Boolean(getCurrentEntityMeta(ctx).active);
+    const inActiveChat = !isInspecting && Boolean(getCurrentEntityMeta(ctx).active);
     const syncingTotal = Boolean(inActiveChat && nativeTokensPending);
     const allowNativeCounts = Boolean(inActiveChat && !nativeTokensPending);
     const stats = computePresetTextStats(oaiSettings || {}, {
-      promptManager: ctx?.promptManager || undefined,
+      promptManager: isInspecting ? undefined : ctx?.promptManager || undefined,
       allowNativeCounts,
     });
     const fmtOpts = { inActiveChat, syncingTotal };
@@ -2045,8 +2236,8 @@ export function createPresetDock({
   }
 
   function refreshPromptCounterHeader() {
-    const oai = getContext?.()?.chatCompletionSettings || {};
-    syncPresetTextMetrics(oai);
+    const editTarget = resolveActiveEditTarget(getContext?.(), globalThis.document);
+    syncPresetTextMetrics(editTarget.targetObj || {}, { isInspecting: editTarget.isInspecting });
   }
 
   function renderPromptListOnly() {
@@ -2068,20 +2259,18 @@ export function createPresetDock({
     wrap.replaceChildren();
 
     const ctx = getContext?.();
-    const oai = ctx?.chatCompletionSettings;
+    const editTarget = resolveActiveEditTarget(ctx, doc);
+    const oai = editTarget.targetObj;
     if (!oai || typeof oai !== 'object') {
       wrap.append(el('div', 'stm-preset-empty-note', '当前尚未加载聊天补全预设数据'));
       return;
     }
 
-    const hostState = getHostPresetState({ getContext, doc });
-    const activePresetName = hostState.activePreset || '';
-    const fallbackPreset = hostState.activePreset
-      ? readStoredPresetByName(hostState.activePreset, { pm: hostState.presetManager })
-      : null;
+    const activePresetName = editTarget.presetName || '';
+    const fallbackPreset = editTarget.fallbackPreset;
 
     const { entries, totalCount } = readOrderedPromptEntries(oai);
-    syncPresetTextMetrics(oai);
+    syncPresetTextMetrics(oai, { isInspecting: editTarget.isInspecting });
 
     const groupState = readPresetPromptGroups(oai, { fallbackPreset });
     if (liveRefs.promptGroupBtn) {
@@ -2112,7 +2301,7 @@ export function createPresetDock({
         const res = createPresetPromptGroup(oai, clean, { fallbackPreset });
         if (res.ok) {
           newPromptGroupDraft = '';
-          void syncHostPromptManagerAndSettings({ getContext, immediateRender: false });
+          void syncHostPromptsIfLive({ immediateRender: false });
           scheduleAutoPersist();
           toastMessage(`已新建分组「${res.group.name}」`, 'success');
           renderPromptListOnly();
@@ -2486,7 +2675,7 @@ export function createPresetDock({
               promptGroupCollapseOverrides.delete(`${activePresetName}::${cleanedStitch.groupId}`);
             }
           }
-          void syncHostPromptManagerAndSettings({ getContext, immediateRender: false });
+          void syncHostPromptsIfLive({ immediateRender: false });
           scheduleAutoPersist();
           if (cleanedStitch.cleaned) {
             toastMessage(`已调整顺序，并自动清理空缝合分组「${cleanedStitch.groupName}」`, 'info');
@@ -2551,8 +2740,7 @@ export function createPresetDock({
           { structureSnap: preToggleSnap, expandedId: expandedPromptId },
         );
         entry.enabled = nowEnabled;
-        void syncHostPromptManagerAndSettings({
-          getContext,
+        void syncHostPromptsIfLive({
           changedPromptId: entry.identifier,
           immediateRender: false,
         });
@@ -2642,8 +2830,7 @@ export function createPresetDock({
             expandedPromptId = '';
             promptOpenSnapshot = null;
             confirmDeletePromptId = '';
-            void syncHostPromptManagerAndSettings({
-              getContext,
+            void syncHostPromptsIfLive({
               immediateRender: true,
               structuralChange: true,
             });
@@ -2681,8 +2868,7 @@ export function createPresetDock({
         confirmDeletePromptId = '';
         expandedPromptId = res.prompt.identifier;
         capturePromptOpenSnapshot(oai, activePresetName, res.prompt.identifier);
-        void syncHostPromptManagerAndSettings({
-          getContext,
+        void syncHostPromptsIfLive({
           changedPromptId: res.prompt.identifier,
           immediateRender: true,
           structuralChange: true,
@@ -2744,7 +2930,7 @@ export function createPresetDock({
               structureSnap: preUpSnap,
               expandedId: expandedPromptId,
             });
-            void syncHostPromptManagerAndSettings({ getContext, immediateRender: false });
+            void syncHostPromptsIfLive({ immediateRender: false });
             scheduleAutoPersist();
             renderPromptListOnly();
           }
@@ -2770,7 +2956,7 @@ export function createPresetDock({
               structureSnap: preDownSnap,
               expandedId: expandedPromptId,
             });
-            void syncHostPromptManagerAndSettings({ getContext, immediateRender: false });
+            void syncHostPromptsIfLive({ immediateRender: false });
             scheduleAutoPersist();
             renderPromptListOnly();
           }
@@ -2850,7 +3036,7 @@ export function createPresetDock({
                 promptGroupCollapseOverrides.delete(`${activePresetName}::${cleanedStitch.groupId}`);
               }
             }
-            void syncHostPromptManagerAndSettings({ getContext, immediateRender: false });
+            void syncHostPromptsIfLive({ immediateRender: false });
             scheduleAutoPersist();
             if (cleanedStitch.cleaned) {
               toastMessage(`已调整分组，并自动清理空缝合分组「${cleanedStitch.groupName}」`, 'info');
@@ -2921,8 +3107,7 @@ export function createPresetDock({
             flushTypingSync({ immediateRender: false });
             markPromptEntryDirty(oai, activePresetName, entry);
             updatePromptEntryFields(oai, entry.identifier, { role: roleSelect.value });
-            void syncHostPromptManagerAndSettings({
-              getContext,
+            void syncHostPromptsIfLive({
               changedPromptId: entry.identifier,
               immediateRender: false,
             });
@@ -2949,8 +3134,7 @@ export function createPresetDock({
             updatePromptEntryFields(oai, entry.identifier, {
               injectionPosition: Number(posSelect.value),
             });
-            void syncHostPromptManagerAndSettings({
-              getContext,
+            void syncHostPromptsIfLive({
               changedPromptId: entry.identifier,
               immediateRender: false,
             });
@@ -3197,8 +3381,7 @@ export function createPresetDock({
                 expandedPromptId = '';
                 promptOpenSnapshot = null;
                 confirmDeletePromptId = '';
-                void syncHostPromptManagerAndSettings({
-                  getContext,
+                void syncHostPromptsIfLive({
                   immediateRender: true,
                   structuralChange: true,
                 });
@@ -3375,7 +3558,7 @@ export function createPresetDock({
         flushTypingSync({ immediateRender: false });
         const curMetrics = readGroupHeaderMetrics();
         setPresetPromptGroupEnabled(oai, group.id, !curMetrics.anyOnNow, { fallbackPreset });
-        void syncHostPromptManagerAndSettings({ getContext, immediateRender: false });
+        void syncHostPromptsIfLive({ immediateRender: false });
         scheduleAutoPersist();
         renderPromptListOnly();
       });
@@ -3487,7 +3670,7 @@ export function createPresetDock({
               evt.stopPropagation();
               flushTypingSync({ immediateRender: false });
               if (movePresetPromptGroupOrder(oai, group.id, 'up', { fallbackPreset })) {
-                void syncHostPromptManagerAndSettings({ getContext, immediateRender: false });
+                void syncHostPromptsIfLive({ immediateRender: false });
                 scheduleAutoPersist();
                 renderPromptListOnly();
               }
@@ -3501,7 +3684,7 @@ export function createPresetDock({
               evt.stopPropagation();
               flushTypingSync({ immediateRender: false });
               if (movePresetPromptGroupOrder(oai, group.id, 'down', { fallbackPreset })) {
-                void syncHostPromptManagerAndSettings({ getContext, immediateRender: false });
+                void syncHostPromptsIfLive({ immediateRender: false });
                 scheduleAutoPersist();
                 renderPromptListOnly();
               }
@@ -4948,6 +5131,53 @@ export function createPresetDock({
       }
     }
 
+    // 导入完成后的轻量提示条（不自动切换当前预设，可一键启用或直接离线预览编辑）
+    if (recentImportNotice && recentImportNotice.primaryName) {
+      const noticeBar = el('div', 'stm-preset-import-notice');
+      const noticeText = el(
+        'span',
+        'stm-preset-import-notice-text',
+        recentImportNotice.names.length > 1
+          ? `已导入 ${recentImportNotice.names.length} 套预设（含「${recentImportNotice.primaryName}」等），当前预设未切换`
+          : `已导入「${recentImportNotice.primaryName}」，当前预设保持不变`,
+      );
+      const noticeActions = el('div', 'stm-preset-import-notice-actions');
+      const enableImportedBtn = el(
+        'button',
+        'stm-preset-mini-btn is-highlight stm-import-notice-enable',
+        recentImportNotice.names.length > 1 ? '启用首套' : '立即启用',
+      );
+      enableImportedBtn.type = 'button';
+      enableImportedBtn.addEventListener('click', () => {
+        const target = recentImportNotice?.primaryName || '';
+        recentImportNotice = null;
+        if (target) void handleSelectPreset(target);
+      });
+      const inspectImportedBtn = el(
+        'button',
+        'stm-preset-mini-btn stm-import-notice-inspect',
+        '查看/编辑',
+      );
+      inspectImportedBtn.type = 'button';
+      inspectImportedBtn.addEventListener('click', () => {
+        const target = recentImportNotice?.primaryName || '';
+        recentImportNotice = null;
+        if (target) void enterInspectPreset(target);
+      });
+      const dismissBtn = el('button', 'stm-preset-import-notice-close');
+      dismissBtn.type = 'button';
+      dismissBtn.title = '关闭提示';
+      dismissBtn.setAttribute('aria-label', '关闭导入提示');
+      dismissBtn.append(createIconNode(doc, 'close', 'stm-inline-svg'));
+      dismissBtn.addEventListener('click', () => {
+        recentImportNotice = null;
+        renderBodyPreservingVaultScroll();
+      });
+      noticeActions.append(enableImportedBtn, inspectImportedBtn, dismissBtn);
+      noticeBar.append(noticeText, noticeActions);
+      secVault.append(noticeBar);
+    }
+
     const vaultToolbar = el(
       'div',
       `stm-preset-vault-bar stm-preset-vault-top-row${vaultListCollapsed ? ' is-collapsed' : ''}`,
@@ -5102,52 +5332,110 @@ export function createPresetDock({
     bodyEl.append(secVault);
 
     // =========================================================================
-    // 下半区（当前预设内部内容）：精简三行头（标题+生成设置 / 条数+Token / 搜索+筛选分组新增）
+    // 下半区（当前预设或离线预览编辑中的非激活预设内部内容）
     // =========================================================================
-    const secPrompts = el('section', 'stm-dock-section stm-preset-detail-zone');
+    const editTarget = resolveActiveEditTarget(ctx, doc);
+    const isInspectingOther = editTarget.isInspecting;
+    const editingPresetName = editTarget.presetName || activePreset;
+    const secPrompts = el(
+      'section',
+      `stm-dock-section stm-preset-detail-zone${isInspectingOther ? ' is-inspecting-other' : ''}`,
+    );
 
     const genParams = readGenerationParams(ctx);
     const promptHead = el('div', 'stm-sec-head stm-preset-detail-head');
-    promptHead.append(el('span', 'stm-sec-title stm-preset-detail-title', '当前预设条目'));
+    promptHead.append(
+      el(
+        'span',
+        'stm-sec-title stm-preset-detail-title',
+        isInspectingOther ? `离线编辑：${editingPresetName}` : '当前预设条目',
+      ),
+    );
 
     const promptHeadActions = el('div', 'stm-preset-head-actions');
 
-    const stitchToggleBtn = el(
-      'button',
-      `stm-stitch-head-btn${stitchPanelOpen ? ' is-open' : ''}`,
-    );
-    stitchToggleBtn.type = 'button';
-    stitchToggleBtn.setAttribute('aria-expanded', String(stitchPanelOpen));
-    stitchToggleBtn.title = '同预设新旧对比，或从其他预设、世界书与本地 JSON 挑选条目缝入当前预设';
-    stitchToggleBtn.append(
-      createIconNode(doc, 'branch', 'stm-inline-svg'),
-      el('span', '', stitchPanelOpen ? '收起缝合 ▴' : '对比 / 缝合'),
-    );
-    stitchToggleBtn.addEventListener('click', () => {
-      stitchPanelOpen = !stitchPanelOpen;
-      renderBodyPreservingVaultScroll();
-    });
+    let paramToggleBar = null;
+    if (isInspectingOther) {
+      const quickBackBtn = el(
+        'button',
+        'stm-preset-mini-btn stm-inspect-exit-btn',
+        '回到当前预设',
+      );
+      quickBackBtn.type = 'button';
+      quickBackBtn.title = '保存并退出离线编辑，切回当前正在对话使用的预设';
+      quickBackBtn.addEventListener('click', () => {
+        void exitInspectPreset({ rerender: true });
+      });
+      promptHeadActions.append(quickBackBtn);
+    } else {
+      const stitchToggleBtn = el(
+        'button',
+        `stm-stitch-head-btn${stitchPanelOpen ? ' is-open' : ''}`,
+      );
+      stitchToggleBtn.type = 'button';
+      stitchToggleBtn.setAttribute('aria-expanded', String(stitchPanelOpen));
+      stitchToggleBtn.title = '同预设新旧对比，或从其他预设、世界书与本地 JSON 挑选条目缝入当前预设';
+      stitchToggleBtn.append(
+        createIconNode(doc, 'branch', 'stm-inline-svg'),
+        el('span', '', stitchPanelOpen ? '收起缝合 ▴' : '对比 / 缝合'),
+      );
+      stitchToggleBtn.addEventListener('click', () => {
+        stitchPanelOpen = !stitchPanelOpen;
+        renderBodyPreservingVaultScroll();
+      });
 
-    // 生成设置收合按钮（原「新增条目」位置）：展开即调节上下文、回复长度、温度与流式开关
-    const paramToggleBar = el(
-      'button',
-      `stm-param-summary-bar stm-param-head-btn${paramsExpanded ? ' is-open' : ''}`,
-    );
-    paramToggleBar.type = 'button';
-    paramToggleBar.setAttribute('aria-expanded', String(paramsExpanded));
-    paramToggleBar.title = `${formatGenParamsSummary(genParams)}（点击${paramsExpanded ? '收起' : '展开'}调节）`;
-    paramToggleBar.append(
-      createIconNode(doc, 'sliders', 'stm-inline-svg'),
-      el('span', '', paramsExpanded ? '收起设置 ▴' : '生成设置 ▾'),
-    );
-    paramToggleBar.addEventListener('click', () => {
-      paramsExpanded = !paramsExpanded;
-      renderBodyPreservingVaultScroll();
-    });
+      // 生成设置收合按钮（原「新增条目」位置）：展开即调节上下文、回复长度、温度与流式开关
+      paramToggleBar = el(
+        'button',
+        `stm-param-summary-bar stm-param-head-btn${paramsExpanded ? ' is-open' : ''}`,
+      );
+      paramToggleBar.type = 'button';
+      paramToggleBar.setAttribute('aria-expanded', String(paramsExpanded));
+      paramToggleBar.title = `${formatGenParamsSummary(genParams)}（点击${paramsExpanded ? '收起' : '展开'}调节）`;
+      paramToggleBar.append(
+        createIconNode(doc, 'sliders', 'stm-inline-svg'),
+        el('span', '', paramsExpanded ? '收起设置 ▴' : '生成设置 ▾'),
+      );
+      paramToggleBar.addEventListener('click', () => {
+        paramsExpanded = !paramsExpanded;
+        renderBodyPreservingVaultScroll();
+      });
 
-    promptHeadActions.append(stitchToggleBtn, paramToggleBar);
+      promptHeadActions.append(stitchToggleBtn, paramToggleBar);
+    }
     promptHead.append(promptHeadActions);
     secPrompts.append(promptHead);
+
+    if (isInspectingOther) {
+      const inspectBanner = el('div', 'stm-preset-inspect-banner');
+      const bannerCopy = el(
+        'span',
+        'stm-preset-inspect-copy',
+        `正在不切换对话预设的情况下编辑「${editingPresetName}」（当前对话仍使用「${activePreset || '未命名预设'}」，改动会自动保存到此预设文件）`,
+      );
+      const bannerActions = el('div', 'stm-preset-inspect-actions');
+      const applyNowBtn = el(
+        'button',
+        'stm-preset-mini-btn is-highlight stm-inspect-apply-btn',
+        '立即启用此预设',
+      );
+      applyNowBtn.type = 'button';
+      applyNowBtn.addEventListener('click', () => {
+        void handleSelectPreset(editingPresetName);
+      });
+      const backBtn = el(
+        'button',
+        'stm-preset-mini-btn stm-inspect-back-btn',
+        '回到当前预设',
+      );
+      backBtn.type = 'button';
+      backBtn.addEventListener('click', () => {
+        void exitInspectPreset({ rerender: true });
+      });
+      bannerActions.append(applyNowBtn, backBtn);
+      inspectBanner.append(bannerCopy, bannerActions);
+      secPrompts.append(inspectBanner);
+    }
 
     const metricsBar = el('div', 'stm-preset-metrics-bar');
     const countBadge = el('span', 'stm-preset-badge is-subtle', '');
@@ -5186,13 +5474,15 @@ export function createPresetDock({
 
     const syncParamSummaryDisplay = updated => {
       const text = formatGenParamsSummary(updated);
-      paramToggleBar.title = `${text}（点击${paramsExpanded ? '收起' : '展开'}调节）`;
+      if (paramToggleBar) {
+        paramToggleBar.title = `${text}（点击${paramsExpanded ? '收起' : '展开'}调节）`;
+      }
       if (liveRefs.paramSummaryEl) {
         liveRefs.paramSummaryEl.textContent = text;
       }
     };
 
-    if (paramsExpanded) {
+    if (!isInspectingOther && paramsExpanded) {
       const paramCard = el('div', 'stm-preset-param-card');
       const cardSummary = el('div', 'stm-param-card-summary', formatGenParamsSummary(genParams));
       liveRefs.paramSummaryEl = cardSummary;
@@ -5464,10 +5754,12 @@ export function createPresetDock({
       secPrompts.append(paramCard);
     }
 
-    const stitchPanelWrap = el('div', 'stm-preset-stitch-wrap');
-    liveRefs.stitchPanelWrap = stitchPanelWrap;
-    secPrompts.append(stitchPanelWrap);
-    renderStitchPanelOnly();
+    if (!isInspectingOther) {
+      const stitchPanelWrap = el('div', 'stm-preset-stitch-wrap');
+      liveRefs.stitchPanelWrap = stitchPanelWrap;
+      secPrompts.append(stitchPanelWrap);
+      renderStitchPanelOnly();
+    }
 
     // 搜索框独立占满首行（防窄屏被筛选胶囊压扁到 0px）+ 次行 全部 / 仅看已开 / 分组 / + 新增条目
     const promptFilterBar = el('div', 'stm-preset-vault-bar stm-prompt-filter-bar');
@@ -5534,8 +5826,10 @@ export function createPresetDock({
     addPromptBtn.title = '在当前预设末尾新增一条自定义提示词';
     addPromptBtn.append(createIconNode(doc, 'plus', 'stm-inline-svg'), el('span', '', '新增条目'));
     addPromptBtn.addEventListener('click', () => {
-      const oai = getContext?.()?.chatCompletionSettings;
+      const curTarget = resolveActiveEditTarget(getContext?.(), doc);
+      const oai = curTarget.targetObj;
       if (!oai) return;
+      const targetName = curTarget.presetName || '';
       const preCreateSnap = captureOaiStructureSnapshot(oai);
       const created = createCustomPromptEntry(oai, {
         name: '自定义提示词',
@@ -5544,16 +5838,15 @@ export function createPresetDock({
         content: '',
       });
       if (created) {
-        pushPresetEditUndoStep(oai, activePreset, '新增条目', {
+        pushPresetEditUndoStep(oai, targetName, '新增条目', {
           structureSnap: preCreateSnap,
           expandedId: '',
         });
         promptFilterMode = 'all';
         promptSearchQuery = '';
         expandedPromptId = created.identifier;
-        capturePromptOpenSnapshot(oai, activePreset, created.identifier);
-        void syncHostPromptManagerAndSettings({
-          getContext,
+        capturePromptOpenSnapshot(oai, targetName, created.identifier);
+        void syncHostPromptsIfLive({
           changedPromptId: created.identifier,
           immediateRender: true,
           structuralChange: true,
@@ -5577,7 +5870,7 @@ export function createPresetDock({
     });
     filterPills.append(addPromptBtn);
 
-    const presetUndoSteps = getPresetUndoStepsForName(activePreset);
+    const presetUndoSteps = getPresetUndoStepsForName(editingPresetName);
     const promptUndoPill = el('button', 'stm-mini-pill stm-prompt-undo-pill');
     promptUndoPill.type = 'button';
     promptUndoPill.hidden = presetUndoSteps.length === 0;
@@ -5651,7 +5944,7 @@ export function createPresetDock({
       await flushPendingPersistIfAny();
       const { imported, failed } = await importPresetItems(files, {
         getContext,
-        selectFirstImported: files.length === 1,
+        selectFirstImported: false,
       });
 
       if (imported.length > 0) {
@@ -5661,10 +5954,14 @@ export function createPresetDock({
         );
         activeVaultTab = 'common';
         presetSearchQuery = '';
+        recentImportNotice = {
+          names: [...imported],
+          primaryName: imported[0],
+        };
         toastMessage(
-          files.length === 1
-            ? `已导入并启用预设：${imported[0]}`
-            : `已成功批量导入 ${imported.length} 套预设`,
+          imported.length === 1
+            ? `已导入预设「${imported[0]}」（当前预设保持不变）`
+            : `已成功批量导入 ${imported.length} 套预设（当前预设保持不变）`,
           'success',
         );
         onPresetChanged?.();
@@ -5897,11 +6194,15 @@ export function createPresetDock({
   function close() {
     if (!isOpen) return;
     cancelPromptDrag();
-    void flushPendingPersistIfAny();
+    flushTypingSync({ immediateRender: false });
+    void autoSaver.flush();
     isOpen = false;
     pointerInsideDown = false;
     pendingRefreshAfterPointerUp = false;
     renamingPresetName = '';
+    inspectingPresetName = '';
+    inspectingPresetDraft = null;
+    recentImportNotice = null;
     confirmDeletePresetName = '';
     confirmDeletePromptId = '';
     vaultBatchMode = false;
