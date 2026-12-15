@@ -8,7 +8,7 @@
  */
 
 import { computeDockContentBounds } from '../core/env.js?v=1.0.8';
-import { createDesktopDockController } from '../core/desktop-dock-layout.js?v=1.0.34';
+import { createDesktopDockController } from '../core/desktop-dock-layout.js?v=1.0.35';
 import { saveExportBlob } from '../core/file-saver.js?v=1.0.8';
 import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=1.0.8';
 import { createIconNode, svgMarkup } from '../core/icons.js?v=1.0.34';

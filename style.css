@@ -10281,6 +10281,7 @@ body.stm-shell-active.stm-pure-reading .stm-char-world-dock {
   justify-content: space-between;
   gap: 4px;
   min-width: 0;
+  overflow: hidden;
 }
 
 .stm-cw-bind-head-actions {
@@ -10310,6 +10311,10 @@ body.stm-shell-active.stm-pure-reading .stm-char-world-dock {
 .stm-cw-inline-binds .stm-cw-inline-bind-label {
   font-size: 11.5px;
   gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .stm-cw-inline-binds .stm-cw-inline-bind-label .stm-row-icon {
@@ -23814,5 +23819,80 @@ input[type="checkbox"].stm-param-stream-input:checked {
   .stm-dock-resize-handle:hover::after,
   :is(.stm-reader-dock, .stm-api-dock, .stm-preset-dock, .stm-char-world-dock).is-stm-resizing .stm-dock-resize-handle::after {
     background: color-mix(in srgb, var(--stm-accent) 72%, transparent);
+  }
+
+  :is(.stm-reader-dock, .stm-api-dock, .stm-preset-dock, .stm-char-world-dock).is-stm-front {
+    z-index: 3054 !important;
+  }
+
+  /* 桌面侧边/浮窗竖条态下，角色档案改为紧凑纵向舞台排布，让四格世界书/预设/美化绑定独享全宽，彻底消除「查看›」与相邻标题重叠 */
+  .stm-char-world-dock[data-stm-desktop-mode] .stm-cw-hero.is-char-showcase {
+    flex-direction: column;
+    gap: 10px;
+    padding: 0;
+    overflow: visible;
+  }
+
+  .stm-char-world-dock[data-stm-desktop-mode] .stm-cw-hero.is-char-showcase .stm-cw-portrait-stage {
+    width: 100%;
+    padding: 12px 10px 10px;
+    border-radius: 10px;
+    overflow: hidden;
+    background: rgba(0, 0, 0, 0.22);
+  }
+
+  .stm-char-world-dock[data-stm-desktop-mode] .stm-cw-hero.is-char-showcase .stm-cw-portrait-ambient {
+    display: block;
+    position: absolute;
+    inset: -24px;
+    background-image: var(--stm-char-art, none);
+    background-size: cover;
+    background-position: 50% 20%;
+    background-repeat: no-repeat;
+    filter: blur(20px) brightness(0.45) saturate(1.12);
+    transform: scale(1.08) translateZ(0);
+    pointer-events: none;
+    z-index: 0;
+  }
+
+  .stm-char-world-dock[data-stm-desktop-mode] .stm-cw-portrait-btn.is-showcase {
+    z-index: 1;
+    width: 146px !important;
+    min-width: 146px !important;
+    height: 194px !important;
+    border-radius: 10px;
+    border: 1px solid rgba(255, 255, 255, 0.2) !important;
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.48) !important;
+  }
+
+  .stm-char-world-dock[data-stm-desktop-mode] .stm-cw-hero.is-char-showcase .stm-cw-hero-meta {
+    width: 100%;
+    gap: 8px;
+  }
+
+  .stm-char-world-dock[data-stm-desktop-mode] .stm-cw-hero.is-char-showcase .stm-cw-hero-headblock {
+    align-items: center;
+    text-align: center;
+  }
+
+  .stm-char-world-dock[data-stm-desktop-mode] .stm-cw-hero.is-char-showcase .stm-cw-hero-title-row,
+  .stm-char-world-dock[data-stm-desktop-mode] .stm-cw-hero.is-char-showcase .stm-cw-tags-row,
+  .stm-char-world-dock[data-stm-desktop-mode] .stm-cw-hero.is-char-showcase .stm-cw-export-row {
+    justify-content: center;
+  }
+
+  .stm-char-world-dock[data-stm-desktop-mode] .stm-cw-native-fallback {
+    margin-left: 0;
+  }
+
+  .stm-char-world-dock[data-stm-desktop-mode] .stm-cw-inline-binds {
+    width: 100%;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 7px;
+  }
+
+  .stm-char-world-dock[data-stm-desktop-mode] .stm-cw-bind-grid,
+  .stm-char-world-dock[data-stm-desktop-mode] .stm-wi-form-grid {
+    grid-template-columns: 1fr;
   }
 }

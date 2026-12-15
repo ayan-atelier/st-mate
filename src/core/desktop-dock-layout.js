@@ -11,7 +11,7 @@
 import { svgMarkup } from './icons.js?v=1.0.34';
 
 export const DESKTOP_DOCK_MIN_VIEWPORT = 1200;
-export const DESKTOP_DUAL_SIDE_MIN_VIEWPORT = 1440;
+export const DESKTOP_DUAL_SIDE_MIN_VIEWPORT = 1200;
 export const DESKTOP_DOCK_DEFAULT_WIDTH = 420;
 export const DESKTOP_DOCK_MIN_WIDTH = 320;
 export const DESKTOP_DOCK_MAX_WIDTH = 680;
@@ -68,10 +68,12 @@ export function resolveDesktopDockLayout(
 }
 
 /**
- * 宽屏双栏防互关判定：
- * - 在 >= 1440px 的桌面宽屏上，若正在打开的面板与另一个已打开面板位于互不重叠的左右两侧（或对方已钉住在异侧），
- *   允许两者同时并排展开（例如左侧预设馆 + 右侧角色/世界书），中间完整露出聊天正文与输入框；
- * - 其余情况（窄屏、同侧、居中态）一律互斥收起，绝不重叠堆叠。
+ * 桌面宽屏多面板共存判定：
+ * - 在 >= 1200px 桌面宽屏（兼容 125%/150% Windows 缩放笔记本）下：
+ *   1) 若对方工作台已「钉住」(otherPinned && otherMode !== 'center')：除非新面板强行停靠在完全相同的左/右边缘墙，
+ *      否则一律保留已钉住面板继续常驻（哪怕新面板居中打开或两者都拖成自由浮窗也互不顶关）；
+ *   2) 未钉住时：只要两者分别位于互不重叠的左/右侧，或至少一方是自由浮窗（且双方均非居中），同样允许同时并排展开；
+ * - 窄屏 (< 1200px) 或同侧重叠时一律互斥收起，绝不堆叠遮挡。
  */
 export function shouldKeepOtherDockOpen({
   openingDockId,
@@ -83,10 +85,17 @@ export function shouldKeepOtherDockOpen({
 } = {}) {
   if (!openingDockId || !otherDockId || openingDockId === otherDockId) return false;
   if (Number(viewportWidth) < DESKTOP_DUAL_SIDE_MIN_VIEWPORT) return false;
-  if (!openingMode || openingMode === 'center' || !otherMode || otherMode === 'center') return false;
+  if (!otherMode || otherMode === 'center') return false;
+  if (otherPinned) {
+    const sameAnchoredWall =
+      (openingMode === 'left' && otherMode === 'left') ||
+      (openingMode === 'right' && otherMode === 'right');
+    return !sameAnchoredWall;
+  }
+  if (!openingMode || openingMode === 'center') return false;
   if (openingMode === 'left' && otherMode === 'right') return true;
   if (openingMode === 'right' && otherMode === 'left') return true;
-  if (otherPinned && openingMode !== otherMode) return true;
+  if (openingMode === 'float' || otherMode === 'float') return true;
   return false;
 }
 
@@ -209,6 +218,20 @@ export function createDesktopDockController({
     }
   }
 
+  function bringToFront() {
+    const selfDock = getDockEl?.() || mountedDockEl;
+    const doc = globalThis.document;
+    if (!selfDock || !doc) return;
+    const all = doc.querySelectorAll?.(
+      '.stm-api-dock, .stm-preset-dock, .stm-char-world-dock, .stm-reader-dock',
+    );
+    if (all) {
+      for (const node of all) {
+        node?.classList?.toggle?.('is-stm-front', node === selfDock);
+      }
+    }
+  }
+
   function applyGeometry() {
     const dockEl = getDockEl?.() || mountedDockEl;
     const doc = globalThis.document;
@@ -224,6 +247,7 @@ export function createDesktopDockController({
       dockEl.style.removeProperty('--stm-side-width');
       dockEl.style.removeProperty('--stm-float-left');
       dockEl.style.removeProperty('--stm-float-top');
+      if (isOpen?.()) bringToFront();
       return;
     }
 
@@ -249,6 +273,7 @@ export function createDesktopDockController({
       dockEl.style.removeProperty('--stm-float-left');
       dockEl.style.removeProperty('--stm-float-top');
     }
+    if (isOpen?.()) bringToFront();
   }
 
   function startDrag(evt) {
@@ -450,6 +475,12 @@ export function createDesktopDockController({
     if (!doc || !dockEl) return;
     mountedDockEl = dockEl;
     bindGlobalListeners();
+    if (!dockEl.dataset.stmFrontFocusBound) {
+      dockEl.dataset.stmFrontFocusBound = '1';
+      dockEl.addEventListener('pointerdown', () => {
+        if (isOpen?.()) bringToFront();
+      });
+    }
 
     if (!barEl || barEl.parentNode !== dockEl) {
       barEl = doc.createElement('div');
@@ -554,13 +585,21 @@ export function createDesktopDockController({
     if (!layout.active || layout.vw < DESKTOP_DUAL_SIDE_MIN_VIEWPORT || layout.mode === 'center') {
       return false;
     }
+    // 点击顶栏切换其他伴侣工作台按钮时，交由 onBeforeOpen -> closeConflictingDocks 决定是否并排共存，不在 pointerdown 抢先误杀
+    if (
+      elTarget?.closest?.(
+        '#ai-config-button > .drawer-toggle, #sys-settings-button > .drawer-toggle, #rightNavHolder > .drawer-toggle, #WI-SP-button > .drawer-toggle, #stm-native-reader-button > .drawer-toggle, .stm-topbar-preset, .stm-topbar-api-btn, .stm-topbar-identity, .stm-topbar-reader-btn',
+      )
+    ) {
+      return true;
+    }
     const otherDock = elTarget?.closest?.(
       '.stm-api-dock, .stm-preset-dock, .stm-char-world-dock, .stm-reader-dock',
     );
     const selfDock = getDockEl?.() || mountedDockEl;
     if (otherDock && selfDock && otherDock !== selfDock) {
       const otherMode = otherDock.dataset?.stmDesktopMode || 'center';
-      if (otherMode !== 'center' && otherMode !== layout.mode) {
+      if (otherMode !== 'center' && (otherMode !== layout.mode || otherMode === 'float')) {
         return true;
       }
     }
@@ -606,6 +645,7 @@ export function createDesktopDockController({
     dockId,
     mountInto,
     applyGeometry,
+    bringToFront,
     getLayout,
     setMode,
     togglePinned,

@@ -33532,10 +33532,34 @@ test('v1.0.34 电脑端宽屏工作台侧边停靠（左/中/右）、钉住防�
       openingMode: 'right',
       otherDockId: 'preset',
       otherMode: 'left',
-      viewportWidth: 1280,
+      viewportWidth: 1100,
     }),
     false,
-    '小于 1440px 时不并排双开，保障中间聊天栏宽裕',
+    '小于 1200px 窄屏时不并排双开，保障中间聊天栏宽裕',
+  );
+  assert.equal(
+    shouldKeepOtherDockOpen({
+      openingDockId: 'preset',
+      openingMode: 'center',
+      otherDockId: 'charWorld',
+      otherMode: 'float',
+      otherPinned: true,
+      viewportWidth: 1280,
+    }),
+    true,
+    '1280px 宽屏下已钉住的自由浮窗工作台在打开预设馆时不得被自动关闭',
+  );
+  assert.equal(
+    shouldKeepOtherDockOpen({
+      openingDockId: 'preset',
+      openingMode: 'float',
+      otherDockId: 'charWorld',
+      otherMode: 'float',
+      otherPinned: true,
+      viewportWidth: 1280,
+    }),
+    true,
+    '两个自由浮窗工作台（如预设馆 + 角色与世界书）应支持同屏共存',
   );
 
   // 3) 测试独立控制器：居中点钉住一步停靠推荐侧、拖动到左边缘自动吸附、边缘调宽、Ctrl+S 拦截、窄屏自动退回居中
@@ -33637,6 +33661,16 @@ test('v1.0.34 电脑端宽屏工作台侧边停靠（左/中/右）、钉住防�
     assert.ok(apiRightBtn, 'API 工作台桌面工具条应包含靠右停靠按钮');
     apiRightBtn.click();
     assert.equal(apiEl.dataset.stmDesktopMode, 'right', 'API 工作台应可一键停靠右侧');
+
+    // v1.0.35 回归守卫：角色档案侧栏竖条态自动切换纵向舞台布局，防止「查看›」与「聊天世界书」重叠，且点击置前 is-stm-front 严格位于顶栏 3055 之下
+    const cssText = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+    assert.ok(
+      cssText.includes('.stm-char-world-dock[data-stm-desktop-mode] .stm-cw-hero.is-char-showcase') &&
+        cssText.includes('flex-direction: column;') &&
+        cssText.includes('is-stm-front') &&
+        cssText.includes('z-index: 3054 !important;'),
+      '侧栏竖条态角色档案应切换纵向舞台排版防重叠，且面板点击置前层级严格低于顶栏 3055',
+    );
   } finally {
     ctrl.destroy();
     mockDock.remove();
