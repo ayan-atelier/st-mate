@@ -568,6 +568,42 @@ export function createTopbar({
     doc.body.classList.toggle('stm-sheld-top-header', hasHeader);
   }
 
+  function measureVisibleNativeToggleBottom(doc, win, holder) {
+    if (!holder?.children) return 0;
+    const vh = Number(win?.innerHeight || doc?.documentElement?.clientHeight || 0);
+    const maxTopZone = vh > 0 ? Math.min(220, Math.round(vh * 0.42)) : 220;
+    let maxBottom = 0;
+    const kids = Array.from(holder.children || []);
+    for (const drawer of kids) {
+      if (!drawer || drawer.getAttribute?.('data-stm-native-hidden') === '1') continue;
+      const drawerKids = Array.from(drawer.children || []);
+      const toggle =
+        drawerKids.find(c => c?.classList?.contains?.('drawer-toggle')) ||
+        drawer.querySelector?.('.drawer-toggle') ||
+        drawer;
+      if (!toggle || typeof toggle.getBoundingClientRect !== 'function') continue;
+      if (typeof win?.getComputedStyle === 'function') {
+        try {
+          const cs = win.getComputedStyle(toggle);
+          if (cs && (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) === 0)) {
+            continue;
+          }
+        } catch {
+          // 忽略只读宿主样式异常
+        }
+      }
+      const rect = toggle.getBoundingClientRect();
+      const rTop = Number(rect?.top || 0);
+      const rBottom = Number(rect?.bottom || 0);
+      const rHeight = Number(rect?.height || Math.max(0, rBottom - rTop) || 0);
+      if (rHeight < 8 || rBottom <= 0) continue;
+      // 忽略移到底栏/侧栏中下部的图标，只采集位于顶部区域的原生顶栏按钮真实底边
+      if (rTop > maxTopZone || rBottom > maxTopZone) continue;
+      if (rBottom > maxBottom) maxBottom = rBottom;
+    }
+    return maxBottom;
+  }
+
   function syncNativeBarOffsetNow(doc) {
     if (!doc?.documentElement?.style) return;
     if (doc.body?.classList?.contains?.('stm-pure-reading')) return;
@@ -586,6 +622,8 @@ export function createTopbar({
     const holderTop = Number(holderRect?.top || 0);
     const holderBottom = Number(holderRect?.bottom || 0);
     const holderHeight = Number(holderRect?.height || Math.max(0, holderBottom - holderTop) || 0);
+    const toggleBottom = measureVisibleNativeToggleBottom(doc, win, holder);
+    const effectiveHolderBottom = Math.max(holderBottom, toggleBottom);
     const barTop = Number(barRect?.top || 0);
     const barBottom = Number(barRect?.bottom || 0);
     const barHeight = Number(barRect?.height || Math.max(0, barBottom - barTop) || 0);
@@ -593,35 +631,36 @@ export function createTopbar({
     // 给 #top-bar 修复塌缩用的纯自身高度 (--stm-native-bar-height) 严禁取含 top 偏移的 barBottom，
     // 否则在主题设了 `#top-bar { top: var(--sl-tauri-top) }` (top > 0) 时会触发 ResizeObserver 滚雪球膨胀。
     const holderSpanFromBarTop =
-      holderBottom > 0 ? Math.max(0, holderBottom - Math.max(0, barTop)) : 0;
+      effectiveHolderBottom > 0 ? Math.max(0, effectiveHolderBottom - Math.max(0, barTop)) : 0;
     const barOwnHeightPx = Math.round(
-      holderBottom > 0 ? Math.max(holderHeight, holderSpanFromBarTop) : barHeight,
+      effectiveHolderBottom > 0 ? Math.max(holderHeight, holderSpanFromBarTop) : barHeight,
     );
-    // 兼容字号缩放较小（如 font_scale: 0.76 时 --topBarBlockSize ≈ 26.6px）的紧凑原版顶栏，统一下限至 16px
-    if (barOwnHeightPx >= 16 && barOwnHeightPx <= 180) {
+    // 兼容字号缩放较小（如 font_scale: 0.76 时 --topBarBlockSize ≈ 26.6px）的紧凑原版顶栏，统一下限至 16px，上限放宽至 220px 适配双行高顶栏
+    if (barOwnHeightPx >= 16 && barOwnHeightPx <= 220) {
       doc.documentElement.style.setProperty('--stm-native-bar-height', `${barOwnHeightPx}px`);
     }
 
     const topBarPaints = isBarElementPaintingBox(win, topBar);
     const visibleBarBottom = topBarPaints
-      ? Math.max(holderBottom, barBottom)
-      : holderBottom > 0
-        ? holderBottom
+      ? Math.max(effectiveHolderBottom, barBottom)
+      : effectiveHolderBottom > 0
+        ? effectiveHolderBottom
         : barBottom;
     // 透明 #top-bar 的区分策略：
     // 1) 悬浮胶囊顶栏（如观月札记，#top-bar 仅比 #top-settings-holder 下沿多出 <=16px 呼吸边距）：正文/书架保留完整呼吸边距；
     // 2) 超高透明装饰层（如漫画蕾丝系 `background: none; pointer-events: none; height: 100px` 超出 >16px）：
     //    不再把超额透明高度算入避让偏移，避免顶部空出一大块，且抽屉顶边始终精准贴齐可见顶栏底边。
-    const transparentOverhang = !topBarPaints && holderBottom > 0 ? barBottom - holderBottom : 0;
+    const transparentOverhang =
+      !topBarPaints && effectiveHolderBottom > 0 ? barBottom - effectiveHolderBottom : 0;
     const clearancePx = Math.round(
-      transparentOverhang > 16 ? visibleBarBottom : Math.max(holderBottom, barBottom),
+      transparentOverhang > 16 ? visibleBarBottom : Math.max(effectiveHolderBottom, barBottom),
     );
     const drawerTopPx = Math.round(visibleBarBottom);
 
-    if (clearancePx >= 16 && clearancePx <= 180) {
+    if (clearancePx >= 16 && clearancePx <= 220) {
       doc.documentElement.style.setProperty('--stm-native-bar-offset', `${clearancePx}px`);
     }
-    if (drawerTopPx >= 16 && drawerTopPx <= 180) {
+    if (drawerTopPx >= 16 && drawerTopPx <= 220) {
       doc.documentElement.style.setProperty('--stm-native-drawer-top', `${drawerTopPx}px`);
     }
   }
@@ -933,6 +972,7 @@ export function createTopbar({
       event.stopPropagation?.();
       event.stopImmediatePropagation?.();
       onExitPureReading?.();
+      syncNativeBarOffsetNow(globalThis.document);
     };
 
     if (drawerId === 'ai-config-button' && current.modules.presets && typeof onTogglePresetDock === 'function') {
@@ -1645,6 +1685,12 @@ export function createTopbar({
 
   return {
     openPersona: () => openPersonaStudio({ toggleIfAlreadyOpen: false }),
+    syncNativeBarOffset: () => {
+      const cur = store.get();
+      if (cur?.shellEnabled && cur?.topbarMode === 'native') {
+        syncNativeBarOffsetNow(globalThis.document);
+      }
+    },
     refresh,
     destroy,
   };

@@ -4942,7 +4942,13 @@ export function createPresetDock({
     });
     liveRefs.saveBadgeEl = saveBadge;
     updateSaveBadgeVisual();
-    rightSaveStatus.append(saveBadge);
+    const closeBtn = el('button', 'stm-dock-close-btn stm-preset-dock-close');
+    closeBtn.type = 'button';
+    closeBtn.title = '收起面板';
+    closeBtn.setAttribute('aria-label', '收起预设馆工作台');
+    closeBtn.innerHTML = svgMarkup('close');
+    closeBtn.addEventListener('click', () => close());
+    rightSaveStatus.append(saveBadge, closeBtn);
 
     topHead.append(fileActions, rightSaveStatus);
     secVault.append(topHead);

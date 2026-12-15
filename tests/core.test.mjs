@@ -33305,3 +33305,152 @@ test('v1.0.32 关闭伴侣角色书架使用原生/第三方首页美化(如 Vei
     globalThis.window = prevWin;
   }
 });
+
+test('v1.0.33 原生顶栏不被接管工作台遮挡（层级 3055 + 实测 .drawer-toggle 底边防 0px 压顶）+ API/预设/排版面板统一补齐右上角关闭键', async () => {
+  const { createTopbar } = await import('../src/shell/topbar.js');
+  const { createApiDock } = await import('../src/modules/api-dock.js');
+  const { createPresetDock } = await import('../src/modules/preset-dock.js');
+  const { createReaderDock } = await import('../src/shell/reader-dock.js');
+
+  const cssText = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  assert.match(
+    cssText,
+    /html body\.stm-shell-active\.stm-native-topbar:not\(\.stm-pure-reading\) #top-bar,\s*html body\.stm-shell-active\.stm-native-topbar:not\(\.stm-pure-reading\) #top-settings-holder:not\(:has\(\.drawer-content\.openDrawer\)\)\s*\{\s*z-index:\s*3055 !important;/,
+    '原版顶栏非纯享态应抬至 3055 置于四个下拉工作台之上，避免任何主题下遮挡顶栏',
+  );
+  assert.match(
+    cssText,
+    /\.stm-topbar\s*\{[\s\S]*?z-index:\s*3055;/,
+    '伴侣顶栏层级应同步置于四个下拉工作台 (3050~3053) 之上',
+  );
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevComputed = globalThis.getComputedStyle;
+  const harness = createMiniDomHarness();
+  const doc = harness.doc;
+  const win = harness.win || {
+    innerHeight: 840,
+    innerWidth: 400,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  globalThis.document = doc;
+  globalThis.window = win;
+  win.innerHeight = 840;
+
+  // 1) 验证外框 height:0 但内部 .drawer-toggle 真实伸到 54px 的美化顶栏能被精准测出，同时忽略掉移到屏幕底部的按钮 (760px)
+  const topBar = doc.getElementById('top-bar') || doc.createElement('div');
+  topBar.id = 'top-bar';
+  if (!topBar.parentNode) doc.body.appendChild(topBar);
+  const holder = doc.getElementById('top-settings-holder') || doc.createElement('div');
+  holder.id = 'top-settings-holder';
+  if (!holder.parentNode) doc.body.appendChild(holder);
+
+  const drawerTop = doc.createElement('div');
+  drawerTop.id = 'ai-config-button';
+  drawerTop.className = 'drawer';
+  const toggleTop = doc.createElement('div');
+  toggleTop.className = 'drawer-toggle';
+  toggleTop.getBoundingClientRect = () => ({ top: 10, bottom: 54, height: 44, width: 36, left: 0, right: 36 });
+  drawerTop.appendChild(toggleTop);
+  holder.appendChild(drawerTop);
+
+  const drawerBottom = doc.createElement('div');
+  drawerBottom.id = 'sys-settings-button';
+  drawerBottom.className = 'drawer';
+  const toggleBottom = doc.createElement('div');
+  toggleBottom.className = 'drawer-toggle';
+  toggleBottom.getBoundingClientRect = () => ({ top: 760, bottom: 804, height: 44, width: 36, left: 0, right: 36 });
+  drawerBottom.appendChild(toggleBottom);
+  holder.appendChild(drawerBottom);
+
+  topBar.getBoundingClientRect = () => ({ top: 0, bottom: 0, height: 0, width: 400, left: 0, right: 400 });
+  holder.getBoundingClientRect = () => ({ top: 0, bottom: 0, height: 0, width: 400, left: 0, right: 400 });
+  const fakeStyle = () => ({
+    display: 'flex',
+    visibility: 'visible',
+    opacity: '1',
+    backgroundColor: 'transparent',
+    backgroundImage: 'none',
+    borderBottomWidth: '0px',
+  });
+  win.getComputedStyle = fakeStyle;
+  globalThis.getComputedStyle = fakeStyle;
+
+  const ctx = {
+    characterId: 0,
+    characters: [{ name: '测试角色', avatar: 'test.png' }],
+    chatCompletionSettings: {
+      preset_settings_openai: '默认预设',
+      prompts: [{ identifier: 'main', name: '主设定', role: 'system', content: '正文' }],
+      prompt_order: [{ character_id: 100001, order: [{ identifier: 'main', enabled: true }] }],
+    },
+    extensionSettings: {
+      st_mate: {
+        shellEnabled: true,
+        topbarMode: 'native',
+        modules: { api: true, presets: true, reader: true, charWorld: true },
+      },
+    },
+    saveSettingsDebounced() {},
+  };
+  const store = createSettingsStore({ getContext: () => ctx });
+  store.hydrate();
+
+  const topbar = createTopbar({
+    getContext: () => ctx,
+    store,
+    moduleBridge: { getRegisteredHandle: () => null },
+  });
+  const apiDock = createApiDock({ getContext: () => ctx, store });
+  const presetDock = createPresetDock({ getContext: () => ctx, store });
+  const readerDock = createReaderDock({ getContext: () => ctx, store });
+
+  try {
+    topbar.refresh();
+    assert.equal(
+      doc.documentElement.style.getPropertyValue('--stm-native-drawer-top'),
+      '54px',
+      '当主题把 #top-settings-holder 外框压成 0px 时，应精准测出顶部可见 .drawer-toggle 真实底边 54px 且忽略 760px 底栏按钮',
+    );
+    // 验证 syncNativeBarOffset 公开方法可在打开面板前实时重测
+    toggleTop.getBoundingClientRect = () => ({ top: 12, bottom: 62, height: 50, width: 36, left: 0, right: 36 });
+    topbar.syncNativeBarOffset();
+    assert.equal(
+      doc.documentElement.style.getPropertyValue('--stm-native-drawer-top'),
+      '62px',
+      'topbar.syncNativeBarOffset() 应即时刷新最新原生顶栏底边',
+    );
+
+    // 2) 验证 API 工作台、预设馆、页面排版与背景 (Aa) 三个面板均统一拥有右上角 .stm-dock-close-btn 且可一键收起
+    apiDock.open();
+    const apiCloseBtn = doc.getElementById('stm-api-dock')?.querySelector('.stm-dock-close-btn.stm-api-dock-close');
+    assert.ok(apiCloseBtn, 'API 与模型工作台应具备右上角统一关闭键');
+    apiCloseBtn.click();
+    assert.equal(apiDock.isOpen(), false, '点击 API 工作台关闭键应直接收起面板');
+
+    presetDock.open();
+    const presetCloseBtn = doc
+      .getElementById('stm-preset-dock')
+      ?.querySelector('.stm-dock-close-btn.stm-preset-dock-close');
+    assert.ok(presetCloseBtn, '预设馆工作台应具备右上角统一关闭键');
+    presetCloseBtn.click();
+    assert.equal(presetDock.isOpen(), false, '点击预设馆关闭键应直接收起面板');
+
+    readerDock.open();
+    const readerNavRow = doc.getElementById('stm-reader-dock')?.querySelector('.stm-reader-nav-row');
+    const readerCloseBtn = readerNavRow?.querySelector('.stm-dock-close-btn.stm-reader-dock-close');
+    assert.ok(readerNavRow && readerCloseBtn, '页面排版与背景 (Aa) 顶栏行右侧应具备统一关闭键');
+    readerCloseBtn.click();
+    assert.equal(readerDock.isOpen(), false, '点击排版与背景关闭键应直接收起面板');
+  } finally {
+    readerDock.destroy();
+    presetDock.destroy();
+    apiDock.destroy();
+    topbar.destroy();
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.getComputedStyle = prevComputed;
+  }
+});

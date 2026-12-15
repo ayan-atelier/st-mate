@@ -43,12 +43,12 @@ import { createFloatCapsule } from './src/shell/float-capsule.js?v=1.0.28';
 import { createGamesFloat } from './src/shell/games-float.js?v=1.0.8';
 import { createMusicEngine } from './src/core/music-engine.js?v=1.0.8';
 import { createMusicFloat } from './src/shell/music-float.js?v=1.0.8';
-import { createTopbar } from './src/shell/topbar.js?v=1.0.27';
+import { createTopbar } from './src/shell/topbar.js?v=1.0.33';
 import { createHomeCloak } from './src/shell/home-cloak.js?v=1.0.32';
 import { createTapImmersive } from './src/shell/tap-immersive.js?v=1.0.32';
 import { createAtmosphere } from './src/shell/atmosphere.js?v=1.0.29';
 import { createPerfEngine } from './src/shell/perf-engine.js?v=1.0.19';
-import { createReaderDock } from './src/shell/reader-dock.js?v=1.0.15';
+import { createReaderDock } from './src/shell/reader-dock.js?v=1.0.33';
 import { createReadingTools } from './src/shell/reading-tools.js?v=1.0.13';
 import { createContextFloorLimitController } from './src/shell/context-floor-limit.js?v=1.0.8';
 import { readSecretsMap } from './src/modules/api-backend.js?v=1.0.8';
@@ -56,7 +56,7 @@ import {
   requestAssistantCompletion,
   resolveAssistantRuntimeChannel,
 } from './src/modules/assistant-core.js?v=1.0.8';
-import { createApiDock } from './src/modules/api-dock.js?v=1.0.29';
+import { createApiDock } from './src/modules/api-dock.js?v=1.0.33';
 import {
   createActiveChatPresetSyncScheduler,
   evaluateChatChangedPresetSync,
@@ -73,7 +73,7 @@ import {
   syncAppearanceForActiveChat,
   syncThemeCompanionsForActiveTheme,
 } from './src/modules/theme-binding.js?v=1.0.15';
-import { createPresetDock } from './src/modules/preset-dock.js?v=1.0.31';
+import { createPresetDock } from './src/modules/preset-dock.js?v=1.0.33';
 import {
   primeHostWorldInfoModule,
   refreshHostWorldInfoList,
@@ -88,8 +88,8 @@ import { syncActiveCompanionThemeOnBoot } from './src/core/companion-kit.js?v=1.
 import { createSettingsDialog } from './src/shell/settings-dialog.js?v=1.0.28';
 import { createWelcomeGuide } from './src/shell/welcome-guide.js?v=1.0.8';
 
-const STM_VERSION = '1.0.32';
-const STM_ASSET_REV = '1.0.32';
+const STM_VERSION = '1.0.33';
+const STM_ASSET_REV = '1.0.33';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，
@@ -966,6 +966,7 @@ function createStMateRuntime() {
       isAutoScrollActive: () => Boolean(readingTools?.isAutoScrollActive?.()),
       onOpenStateChange: opened => {
         if (opened) {
+          topbar?.syncNativeBarOffset?.();
           syncUiThemeAndSurface();
           apiDock?.close();
           presetDock?.close();
@@ -985,6 +986,8 @@ function createStMateRuntime() {
       getContext,
       store,
       onBeforeOpen: () => {
+        tapImmersive?.exit();
+        topbar?.syncNativeBarOffset?.();
         syncUiThemeAndSurface();
         readerDock?.close();
         presetDock?.close();
@@ -1006,6 +1009,8 @@ function createStMateRuntime() {
       getContext,
       store,
       onBeforeOpen: () => {
+        tapImmersive?.exit();
+        topbar?.syncNativeBarOffset?.();
         syncUiThemeAndSurface();
         readerDock?.close();
         apiDock?.close();
@@ -1145,6 +1150,8 @@ function createStMateRuntime() {
       store,
       baselineTracker: appearanceBaselineTracker,
       onBeforeOpen: () => {
+        tapImmersive?.exit();
+        topbar?.syncNativeBarOffset?.();
         syncUiThemeAndSurface();
         readerDock?.close();
         apiDock?.close();

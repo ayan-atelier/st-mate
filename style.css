@@ -74,6 +74,14 @@ html body.stm-shell-active.stm-native-topbar.stm-home-cloak #top-bar {
   height: var(--stm-native-bar-height, var(--topBarBlockSize, 44px)) !important;
 }
 
+/* 原版顶栏模式非纯享态：将原生顶栏层级温和置于四个伴侣下拉工作台 (3050~3053) 之上，
+   仍让位于伴侣全屏弹窗 (3065/3070/3200/20500) 与已展开的原生抽屉 (4005)，
+   确保在任意美化主题（含高顶栏/悬浮顶栏/底栏/侧栏）下展开接管面板后原生顶栏不被遮挡，随时可一键切换其他面板 */
+html body.stm-shell-active.stm-native-topbar:not(.stm-pure-reading) #top-bar,
+html body.stm-shell-active.stm-native-topbar:not(.stm-pure-reading) #top-settings-holder:not(:has(.drawer-content.openDrawer)) {
+  z-index: 3055 !important;
+}
+
 html body.stm-shell-active:not(.stm-native-topbar) #top-bar,
 html body.stm-shell-active:not(.stm-native-topbar).no-blur #top-bar {
   top: 0 !important;
@@ -824,7 +832,7 @@ body.stm-shell-active.jd-bookshelf-home-active #chat.jd-bookshelf-home:has(> .hp
   right: var(--stm-sheld-right, 0px);
   width: var(--stm-sheld-width, var(--sheldWidth, 100%));
   max-width: 100vw;
-  z-index: 3020;
+  z-index: 3055;
   height: calc(var(--stm-bar-core-height) + var(--stm-safe-top));
   padding-top: var(--stm-safe-top);
   padding-inline: max(8px, env(safe-area-inset-left, 0px)) max(8px, env(safe-area-inset-right, 0px));
@@ -5841,8 +5849,15 @@ body.stm-shell-active.stm-pure-reading .stm-api-dock {
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 8px;
   flex-shrink: 0;
+}
+
+.stm-api-head-links .stm-dock-close-btn,
+.stm-preset-save-inline .stm-dock-close-btn {
+  flex-shrink: 0;
+  width: 26px;
+  height: 26px;
 }
 
 .stm-ghost-link,
@@ -18304,6 +18319,26 @@ html[data-stm-ui-tone="light"] .stm-gsheep-slot.is-filled {
    ============================================================================ */
 .stm-reader-dock.is-themes-tab {
   max-height: min(74dvh, 660px, calc(100dvh - var(--stm-drawer-top) - 16px));
+}
+
+.stm-reader-nav-row {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.stm-reader-nav-row .stm-reader-nav-tabs {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin-bottom: 0;
+}
+
+.stm-reader-nav-row .stm-dock-close-btn {
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
 }
 
 .stm-reader-nav-tabs {

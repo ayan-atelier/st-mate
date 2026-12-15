@@ -673,7 +673,15 @@ export function createReaderDock({
       nav.append(btn);
     }
 
-    return nav;
+    const navRow = el('div', 'stm-reader-nav-row');
+    const closeBtn = el('button', 'stm-dock-close-btn stm-reader-dock-close');
+    closeBtn.type = 'button';
+    closeBtn.title = '收起面板';
+    closeBtn.setAttribute('aria-label', '收起页面排版与背景');
+    closeBtn.innerHTML = svgMarkup('close');
+    closeBtn.addEventListener('click', () => close());
+    navRow.append(nav, closeBtn);
+    return navRow;
   }
 
   function renderThemeListOnly() {
