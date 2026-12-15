@@ -23931,3 +23931,15 @@ input[type="checkbox"].stm-param-stream-input:checked {
   font-size: 11px;
   opacity: 0.84;
 }
+
+/* =========================================================================
+ * v1.0.38 随卡 User 人设内嵌头像缩略预览
+ * ========================================================================= */
+.stm-cw-embedded-persona-thumb {
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+  object-fit: cover;
+  flex-shrink: 0;
+  border: 1px solid color-mix(in srgb, var(--stm-border) 80%, transparent);
+}

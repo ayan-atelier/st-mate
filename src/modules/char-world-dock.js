@@ -103,6 +103,7 @@ import {
   exportWorldInfoBookToJsonFile,
   filterWorldInfoEntries,
   formatWorldInfoKeywords,
+  getCachedHostWorldInfoModule,
   getCoverCacheRevision,
   importAndBindEmbeddedPersona,
   importScopedRegexScriptsToCharacter,
@@ -158,7 +159,7 @@ import {
   updateWorldInfoBookEntry,
   uploadCharacterGalleryFiles,
   writeCharacterCoverGallery,
-} from './char-world-backend.js?v=1.0.30';
+} from './char-world-backend.js?v=1.0.38';
 
 function appendGroupedBindOptions(doc, select, names, groupsState, { formatLabel, isSelected }) {
   const list = Array.isArray(names) ? names : [];
@@ -2079,7 +2080,7 @@ export function createCharWorldDock({
         });
         if (!res.cancelled && res.saveMode !== 'tauri-fallback') {
           const personaSuffix = res.includedPersonaName
-            ? `（已附带 User 人设「${res.includedPersonaName}」）`
+            ? `（已附带 User 人设「${res.includedPersonaName}」${res.includedPersonaAvatar ? '及头像' : ''}）`
             : '';
           toastMessage(
             `已导出 ${fmt.toUpperCase()} 角色卡${personaSuffix}：${res.fileName}`,
@@ -2138,7 +2139,7 @@ export function createCharWorldDock({
       if (exportPersonaInfo.found) {
         const personaOptLabel = el('label', 'stm-cw-export-persona-opt');
         personaOptLabel.title =
-          '勾选后会把该 User 人设打包写入角色卡扩展字段（不影响原版酒馆导入），在另一台设备打开此卡即可一键导入并绑定；公开分享给他人时建议保持不勾选';
+          '勾选后会把该 User 人设（含名称、设定与自动压缩后的头像）打包写入角色卡扩展字段，不影响原版酒馆导入，在另一台设备打开此卡即可一键导入并绑定；公开分享给他人时建议保持不勾选';
         const personaCb = el('input', 'stm-cw-export-persona-check');
         personaCb.type = 'checkbox';
         personaCb.checked = Boolean(exportIncludePersona);
@@ -2151,7 +2152,7 @@ export function createCharWorldDock({
           el(
             'span',
             'stm-cw-export-persona-text',
-            `附带${personaScopeText} User 人设「${exportPersonaInfo.name}」（跨设备自用）`,
+            `附带${personaScopeText} User 人设「${exportPersonaInfo.name}」（含设定与头像 · 跨设备自用）`,
           ),
         );
         choicesWrap.append(personaOptLabel);
@@ -2562,13 +2563,19 @@ export function createCharWorldDock({
     if (embeddedPersona.hasEmbedded && !embeddedPersona.alreadyBound && embeddedPersona.persona) {
       const personaAlert = el('div', 'stm-cw-alert is-inactive-book stm-cw-embedded-persona-alert');
       const alertText = el('div', 'stm-cw-alert-text');
+      const hasEmbeddedAvatar = Boolean(embeddedPersona.persona.avatarDataUrl);
       const hintCopy = embeddedPersona.matchedExistingAvatarId
         ? `此角色卡附带 User 人设「${embeddedPersona.persona.name}」（本机已有同名同内容人设，可直接一键绑定）`
-        : `此角色卡附带 User 人设「${embeddedPersona.persona.name}」，可一键导入本机并绑定到当前角色`;
-      alertText.append(
-        createIconNode(doc, 'user', 'stm-row-icon'),
-        el('span', '', hintCopy),
-      );
+        : `此角色卡附带 User 人设「${embeddedPersona.persona.name}」${hasEmbeddedAvatar ? '（含头像）' : ''}，可一键导入本机并绑定到当前角色`;
+      if (hasEmbeddedAvatar) {
+        const thumb = el('img', 'stm-cw-embedded-persona-thumb');
+        thumb.src = embeddedPersona.persona.avatarDataUrl;
+        thumb.alt = embeddedPersona.persona.name;
+        alertText.append(thumb);
+      } else {
+        alertText.append(createIconNode(doc, 'user', 'stm-row-icon'));
+      }
+      alertText.append(el('span', '', hintCopy));
       const importPersonaBtn = el(
         'button',
         'stm-cw-alert-btn stm-cw-import-persona-btn',
@@ -2590,7 +2597,7 @@ export function createCharWorldDock({
             toastMessage(
               res.reused
                 ? `已将本机现有 User 人设「${res.name}」绑定并切换到当前角色`
-                : `已导入 User 人设「${res.name}」并绑定到当前角色`,
+                : `已导入 User 人设「${res.name}」${res.includedAvatar ? '（含头像）' : ''}并绑定到当前角色`,
               'success',
             );
           }
@@ -7432,8 +7439,13 @@ export function createCharWorldDock({
           closeGlobalBtn.append(createIconNode(doc, 'close', 'stm-inline-svg'));
           closeGlobalBtn.addEventListener('click', evt => {
             evt.stopPropagation();
-            setGlobalWorldBookEnabled(b.name, false, { getContext });
-            toastMessage(`已关闭全局世界书「${b.name}」`, 'info');
+            const rec = applyManualGlobalToggle(b.name, false);
+            toastMessage(
+              rec.demotedToChatOnly
+                ? `已取消「${b.name}」全局常驻，保留仅在当前存档生效`
+                : `已关闭全局世界书「${b.name}」`,
+              'info',
+            );
             renderHeader();
             renderBodyPreservingScroll();
           });
@@ -8998,7 +9010,10 @@ export function createCharWorldDock({
 
       const enableGlobalBtn = el('button', 'stm-cw-alert-btn', '开启为全局世界书');
       enableGlobalBtn.type = 'button';
-      enableGlobalBtn.addEventListener('click', () => {
+      enableGlobalBtn.addEventListener('click', async () => {
+        if (!getCachedHostWorldInfoModule()) {
+          await primeHostWorldInfoModule({ doc }).catch(() => null);
+        }
         applyManualGlobalToggle(selectedWorldBook, true);
         toastMessage(`已开启全局世界书「${selectedWorldBook}」，立即生效！`, 'success');
         renderHeader();

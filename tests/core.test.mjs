@@ -33986,3 +33986,233 @@ test('v1.0.36 regex-batch-manager: 批量管理三页签补齐「正则」（全
     globalThis.document = prevDoc;
   }
 });
+
+test('v1.0.38 随卡 User 人设打包与导入真实头像（含预览与旧卡兜底）+ 全局世界书防第三方插件劫持加固', async () => {
+  const {
+    decodeEmbeddedPersonaAvatarDataUrl,
+    detectEmbeddedCharacterPersona,
+    exportActiveCharacterCard,
+    importAndBindEmbeddedPersona,
+    sanitizeEmbeddedPersonaAvatarDataUrl,
+    setGlobalWorldBookEnabled,
+    setGlobalWorldBooksBatch,
+  } = await import('../src/modules/char-world-backend.js?v=1.0.38');
+
+  // 1) avatarDataUrl 校验与安全过滤（拒绝 webp / 非图片 / 超大字符串）
+  const tinyPngBytes = new Uint8Array([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53,
+    0xde, 0x00, 0x00, 0x00, 0x0c, 0x49, 0x44, 0x41, 0x54, 0x08, 0xd7, 0x63, 0xf8, 0xcf, 0xc0, 0x00,
+    0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xdd, 0x8d, 0xb0, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e,
+    0x44, 0xae, 0x42, 0x60, 0x82,
+  ]);
+  const tinyPngB64 = Buffer.from(tinyPngBytes).toString('base64');
+  const validDataUrl = `data:image/png;base64,${tinyPngB64}`;
+
+  assert.equal(sanitizeEmbeddedPersonaAvatarDataUrl(validDataUrl), validDataUrl);
+  assert.equal(sanitizeEmbeddedPersonaAvatarDataUrl('data:image/webp;base64,AAAA'), '', '应拒绝 Jimp 不稳认的 webp');
+  assert.equal(sanitizeEmbeddedPersonaAvatarDataUrl('javascript:alert(1)'), '', '应拒绝非 data:image 协议');
+  assert.equal(
+    sanitizeEmbeddedPersonaAvatarDataUrl(`data:image/png;base64,${'A'.repeat(600000)}`),
+    '',
+    '超过安全体积上限应拒绝写入',
+  );
+  const decoded = decodeEmbeddedPersonaAvatarDataUrl(validDataUrl);
+  assert.ok(decoded?.blob && decoded.bytes.length === tinyPngBytes.length, '纯前端解码应还原精确字节与 Blob');
+
+  // 2) 导出角色卡勾选附带 User 人设 -> 自动抓取 User Avatars/<id> 并打进 JSON 扩展字段
+  const srcCtx = {
+    characterId: 0,
+    characters: [
+      {
+        name: '蔚野',
+        avatar: 'weiye.png',
+        data: { name: '蔚野', description: '角色设定', extensions: {} },
+      },
+    ],
+    powerUserSettings: {
+      personas: { '1734000-mangmang.png': '芒芒星自设' },
+      persona_descriptions: {
+        '1734000-mangmang.png': {
+          description: '喜欢双端切换玩的自设正文',
+          title: '双端同步自设',
+          position: 0,
+          depth: 2,
+          role: 0,
+          lorebook: '',
+          connections: [{ type: 'character', id: 'weiye.png' }],
+        },
+      },
+    },
+    getRequestHeaders: () => ({ 'Content-Type': 'application/json' }),
+    saveSettingsDebounced() {},
+  };
+
+  let exportedText = '';
+  const exportFetch = async url => {
+    const href = String(url);
+    if (href.includes('api/characters/export')) {
+      return {
+        ok: true,
+        blob: async () =>
+          new Blob([JSON.stringify({ spec: 'chara_card_v2', data: { name: '蔚野', extensions: {} } })], {
+            type: 'application/json',
+          }),
+      };
+    }
+    if (href.includes('User%20Avatars/1734000-mangmang.png') || href.includes('User Avatars/1734000-mangmang.png')) {
+      return {
+        ok: true,
+        blob: async () => new Blob([tinyPngBytes], { type: 'image/png' }),
+      };
+    }
+    return { ok: false, status: 404 };
+  };
+
+  const expRes = await exportActiveCharacterCard('json', {
+    getContext: () => srcCtx,
+    fetchImpl: exportFetch,
+    includeBoundPersona: true,
+    triggerDownload: async blob => {
+      exportedText = await blob.text();
+    },
+  });
+  assert.equal(expRes.ok, true);
+  assert.equal(expRes.includedPersonaName, '芒芒星自设');
+  assert.equal(expRes.includedPersonaAvatar, true, '导出结果应标记已附带真实 User 头像');
+
+  const exportedCard = JSON.parse(exportedText);
+  const embeddedPayload = exportedCard.data.extensions.yantai_bound_persona;
+  assert.equal(embeddedPayload.name, '芒芒星自设');
+  assert.equal(embeddedPayload.avatarDataUrl, validDataUrl, '导出的扩展字段应携带完整 avatarDataUrl');
+
+  // 3) 另一台设备导入带头像的卡 -> 上传真实内嵌头像至 /api/avatars/upload（绝不退回 user-default.png）
+  const uploadedPayloads = [];
+  let defaultAvatarFetched = false;
+  const targetCtx = {
+    characterId: 0,
+    characters: [
+      {
+        name: '蔚野',
+        avatar: 'weiye.png',
+        data: exportedCard.data,
+      },
+    ],
+    powerUserSettings: {
+      personas: {},
+      persona_descriptions: {},
+    },
+    getRequestHeaders: () => ({ 'Content-Type': 'application/json', 'X-CSRF-Token': 'tk' }),
+    saveSettingsDebounced() {},
+    setUserName() {},
+  };
+
+  const detected = detectEmbeddedCharacterPersona(targetCtx);
+  assert.equal(detected.hasEmbedded, true);
+  assert.equal(detected.persona.avatarDataUrl, validDataUrl);
+
+  const importFetch = async (url, init) => {
+    const href = String(url);
+    if (href.includes('img/user-default.png')) {
+      defaultAvatarFetched = true;
+      return { ok: true, blob: async () => new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' }) };
+    }
+    if (href.includes('api/avatars/upload')) {
+      const fd = init?.body;
+      const file = fd?.get?.('avatar');
+      const overwrite = fd?.get?.('overwrite_name');
+      const bytes = file ? new Uint8Array(await file.arrayBuffer()) : new Uint8Array(0);
+      uploadedPayloads.push({ overwrite, size: bytes.length, bytes });
+      return {
+        ok: true,
+        json: async () => ({ path: String(overwrite || 'uploaded.png') }),
+      };
+    }
+    return { ok: false, status: 404 };
+  };
+
+  const impRes = await importAndBindEmbeddedPersona({
+    getContext: () => targetCtx,
+    fetchImpl: importFetch,
+  });
+  assert.equal(impRes.ok, true);
+  assert.equal(impRes.includedAvatar, true, '带头像的卡导入后应上报 includedAvatar=true');
+  assert.equal(defaultAvatarFetched, false, '有随卡头像时不得降级去拉取默认灰头像');
+  assert.equal(uploadedPayloads.length, 1);
+  assert.equal(uploadedPayloads[0].size, tinyPngBytes.length, '上传至 /api/avatars/upload 的字节应与随卡头像一致');
+  assert.equal(targetCtx.powerUserSettings.personas[impRes.avatarId], '芒芒星自设');
+
+  // 4) 全局世界书防第三方插件劫持加固：
+  //    (a) 第三方插件给 #world_info <option> 文本加了分组前缀，且真实书名带尾部空格，仍应按 worldIdx 精准匹配不重复建项；
+  //    (b) 若外部插件拦截/架空了 jQuery change 导致 selected_world_info 没变化，写后核验应自动兜底写入并落盘发事件。
+  const { doc } = createMiniDomHarness();
+  const prevDollar = globalThis.$;
+  try {
+    const sel = doc.createElement('select');
+    sel.id = 'world_info';
+    sel.multiple = true;
+    const opt0 = doc.createElement('option');
+    opt0.value = '0';
+    opt0.textContent = '原生书A';
+    const opt1 = doc.createElement('option');
+    opt1.value = '1';
+    opt1.textContent = '★ [通用组] -GM2.30-gemini'; // 模拟第三方世界书插件改写显示文本
+    sel.appendChild(opt0);
+    sel.appendChild(opt1);
+    doc.body.appendChild(sel);
+
+    let savedCalls = 0;
+    let emittedWiEvents = 0;
+    const wiModMock = {
+      world_names: ['原生书A', '-GM2.30-gemini '], // 模拟带尾部空格的真实磁盘名
+      selected_world_info: [],
+      world_info: { globalSelect: [] },
+      onWorldInfoChange() {
+        // 模拟外部插件阻断/失效的空回调
+      },
+    };
+    const wiCtx = {
+      saveSettingsDebounced() {
+        savedCalls += 1;
+      },
+      eventTypes: { WORLDINFO_SETTINGS_UPDATED: 'worldinfo_settings_updated' },
+      eventSource: {
+        emit(evt) {
+          if (evt === 'worldinfo_settings_updated') emittedWiEvents += 1;
+        },
+      },
+    };
+    // 模拟 jQuery 存在但外部插件劫持了 change 未能改写 selected_world_info
+    globalThis.$ = () => ({ trigger() {} });
+
+    const toggleRes = setGlobalWorldBookEnabled('-GM2.30-gemini', true, {
+      getContext: () => wiCtx,
+      worldInfoModule: wiModMock,
+      doc,
+    });
+    assert.equal(toggleRes.ok, true);
+    assert.equal(wiModMock.world_names.length, 2, '真实书名带空格时不得重复向 world_names 塞入假副本');
+    assert.equal(sel.options.length, 2, '第三方插件改写 option 文本时应按 worldIdx 命中原 option，不重复追加');
+    assert.equal(opt1.selected, true, '命中下标的原 option 应置为 selected=true');
+    assert.deepEqual(
+      wiModMock.selected_world_info,
+      ['-GM2.30-gemini '],
+      'change 遭劫持未更新时，写后核验应兜底直写规范书名进 selected_world_info',
+    );
+    assert.equal(savedCalls, 1);
+    assert.equal(emittedWiEvents, 1);
+
+    // 批量关闭同样走写后核验兜底清理
+    const batchOff = setGlobalWorldBooksBatch([{ bookName: '-GM2.30-gemini', enabled: false }], {
+      getContext: () => wiCtx,
+      worldInfoModule: wiModMock,
+      doc,
+    });
+    assert.equal(batchOff.ok, true);
+    assert.equal(opt1.selected, false);
+    assert.deepEqual(wiModMock.selected_world_info, [], '批量关闭被劫持时亦应兜底清空 selected_world_info');
+  } finally {
+    if (prevDollar === undefined) delete globalThis.$;
+    else globalThis.$ = prevDollar;
+  }
+});

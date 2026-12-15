@@ -1553,6 +1553,195 @@ function decodeLatin1Bytes(bytes) {
   return out;
 }
 
+function encodeBytesToBase64(bytes) {
+  const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || []);
+  if (arr.length === 0) return '';
+  if (typeof globalThis.Buffer === 'function') {
+    return globalThis.Buffer.from(arr).toString('base64');
+  }
+  let bin = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < arr.length; i += chunkSize) {
+    bin += String.fromCharCode(...arr.subarray(i, i + chunkSize));
+  }
+  return globalThis.btoa(bin);
+}
+
+function decodeBase64ToBytes(b64) {
+  const clean = String(b64 || '').replace(/\s+/g, '');
+  if (!clean) return new Uint8Array(0);
+  if (typeof globalThis.Buffer === 'function') {
+    const buf = globalThis.Buffer.from(clean, 'base64');
+    return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+  }
+  const bin = globalThis.atob(clean);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  return bytes;
+}
+
+const MAX_EMBEDDED_PERSONA_AVATAR_DATA_URL_LEN = 520_000;
+
+export function sanitizeEmbeddedPersonaAvatarDataUrl(raw) {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > MAX_EMBEDDED_PERSONA_AVATAR_DATA_URL_LEN) return '';
+  const match = trimmed.match(/^data:image\/(jpeg|jpg|png|gif|bmp);base64,([A-Za-z0-9+/=\s]+)$/i);
+  if (!match) return '';
+  const rawSubtype = match[1].toLowerCase();
+  const mime = rawSubtype === 'jpg' ? 'image/jpeg' : `image/${rawSubtype}`;
+  const cleanB64 = match[2].replace(/\s+/g, '');
+  if (!cleanB64) return '';
+  const normalized = `data:${mime};base64,${cleanB64}`;
+  if (normalized.length > MAX_EMBEDDED_PERSONA_AVATAR_DATA_URL_LEN) return '';
+  return normalized;
+}
+
+export function decodeEmbeddedPersonaAvatarDataUrl(rawDataUrl) {
+  const safe = sanitizeEmbeddedPersonaAvatarDataUrl(rawDataUrl);
+  if (!safe) return null;
+  const commaIdx = safe.indexOf(',');
+  if (commaIdx <= 0) return null;
+  const header = safe.slice(0, commaIdx);
+  const mimeMatch = header.match(/^data:(image\/[a-z]+);base64$/i);
+  const mime = mimeMatch ? mimeMatch[1].toLowerCase() : 'image/jpeg';
+  const b64 = safe.slice(commaIdx + 1);
+  try {
+    const bytes = decodeBase64ToBytes(b64);
+    if (!bytes || bytes.length === 0) return null;
+    const ext = mime === 'image/png' ? 'png' : mime === 'image/gif' ? 'gif' : mime === 'image/bmp' ? 'bmp' : 'jpg';
+    const blob =
+      typeof globalThis.Blob === 'function' ? new globalThis.Blob([bytes], { type: mime }) : null;
+    return { mime, ext, bytes, blob };
+  } catch {
+    return null;
+  }
+}
+
+async function compressPersonaAvatarBlobToDataUrl(
+  blob,
+  { doc = globalThis.document, root = globalThis } = {},
+) {
+  if (!blob || typeof blob.arrayBuffer !== 'function' || Number(blob.size || 0) <= 0) return '';
+  const rawMime = String(blob.type || '').toLowerCase().trim();
+  const isJimpSafeMime =
+    rawMime === 'image/png' ||
+    rawMime === 'image/jpeg' ||
+    rawMime === 'image/jpg' ||
+    rawMime === 'image/gif' ||
+    rawMime === 'image/bmp';
+
+  // 若原图已是紧凑的 PNG/JPEG/GIF/BMP（<= 120KB），无损保留原始画质与透明通道
+  if (isJimpSafeMime && Number(blob.size || 0) <= 120_000) {
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    const mime = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
+    const direct = sanitizeEmbeddedPersonaAvatarDataUrl(`data:${mime};base64,${encodeBytesToBase64(bytes)}`);
+    if (direct) return direct;
+  }
+
+  // 浏览器环境：通过 Canvas 等比缩放至最长边 480px（必要时降档至 384px）并转为 Jimp 100% 兼容的高清 JPEG
+  if (typeof doc?.createElement === 'function') {
+    let sourceImg = null;
+    let revokeUrl = '';
+    let closeBitmap = false;
+    try {
+      if (typeof root?.createImageBitmap === 'function') {
+        sourceImg = await root.createImageBitmap(blob);
+        closeBitmap = true;
+      } else if (typeof root?.Image === 'function' && typeof root?.URL?.createObjectURL === 'function') {
+        revokeUrl = root.URL.createObjectURL(blob);
+        sourceImg = await new Promise((resolve, reject) => {
+          const img = new root.Image();
+          img.onload = () => resolve(img);
+          img.onerror = reject;
+          img.src = revokeUrl;
+        });
+      }
+      const srcW = Number(sourceImg?.width || sourceImg?.naturalWidth || 0);
+      const srcH = Number(sourceImg?.height || sourceImg?.naturalHeight || 0);
+      if (srcW > 0 && srcH > 0) {
+        const attempts = [
+          { maxSide: 480, quality: 0.86 },
+          { maxSide: 384, quality: 0.78 },
+          { maxSide: 288, quality: 0.72 },
+        ];
+        for (const { maxSide, quality } of attempts) {
+          const scale = Math.min(1, maxSide / Math.max(srcW, srcH));
+          const targetW = Math.max(1, Math.round(srcW * scale));
+          const targetH = Math.max(1, Math.round(srcH * scale));
+          const canvas = doc.createElement('canvas');
+          canvas.width = targetW;
+          canvas.height = targetH;
+          const ctx2d = canvas.getContext?.('2d');
+          if (!ctx2d) break;
+          ctx2d.fillStyle = '#ffffff';
+          ctx2d.fillRect(0, 0, targetW, targetH);
+          ctx2d.drawImage(sourceImg, 0, 0, targetW, targetH);
+          const candidate = sanitizeEmbeddedPersonaAvatarDataUrl(
+            canvas.toDataURL?.('image/jpeg', quality) || '',
+          );
+          if (candidate && candidate.length <= 320_000) {
+            return candidate;
+          }
+          if (candidate && maxSide === 288) {
+            return candidate;
+          }
+        }
+      }
+    } catch {
+      // Canvas 不可用时继续尝试直转兜底
+    } finally {
+      if (closeBitmap && typeof sourceImg?.close === 'function') {
+        try {
+          sourceImg.close();
+        } catch {
+          // ignore
+        }
+      }
+      if (revokeUrl && typeof root?.URL?.revokeObjectURL === 'function') {
+        try {
+          root.URL.revokeObjectURL(revokeUrl);
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }
+
+  // 非 Canvas / 离线环境保底：在安全体积内直接封装 Jimp 原生支持的 PNG/JPEG/GIF/BMP
+  if (isJimpSafeMime && Number(blob.size || 0) <= 360_000) {
+    try {
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      const mime = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
+      return sanitizeEmbeddedPersonaAvatarDataUrl(`data:${mime};base64,${encodeBytesToBase64(bytes)}`);
+    } catch {
+      return '';
+    }
+  }
+  return '';
+}
+
+async function fetchBoundPersonaAvatarDataUrl(
+  avatarId,
+  { fetchImpl = globalThis.fetch, doc = globalThis.document, root = globalThis } = {},
+) {
+  const cleanId = String(avatarId || '').trim();
+  if (!cleanId || cleanId === 'user-default.png' || typeof fetchImpl !== 'function') return '';
+  try {
+    const res = await fetchImpl(
+      resolveEndpointHref(`User Avatars/${encodeURIComponent(cleanId)}`, doc),
+      { cache: 'no-cache' },
+    );
+    if (!res?.ok) return '';
+    const blob = await res.blob();
+    return await compressPersonaAvatarBlobToDataUrl(blob, { doc, root });
+  } catch {
+    return '';
+  }
+}
+
 function normalizeEmbeddedPersonaFields(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const name = String(raw.name || '').trim().slice(0, 80);
@@ -1563,6 +1752,7 @@ function normalizeEmbeddedPersonaFields(raw) {
   const posNum = Number(raw.position);
   const depthNum = Number(raw.depth);
   const roleNum = Number(raw.role);
+  const avatarDataUrl = sanitizeEmbeddedPersonaAvatarDataUrl(raw.avatarDataUrl);
   return {
     version: 1,
     name: name || '随卡 User 人设',
@@ -1572,6 +1762,7 @@ function normalizeEmbeddedPersonaFields(raw) {
     depth: Number.isFinite(depthNum) ? Math.max(0, Math.round(depthNum)) : 2,
     role: Number.isFinite(roleNum) ? Math.round(roleNum) : 0,
     lorebook,
+    ...(avatarDataUrl ? { avatarDataUrl } : {}),
   };
 }
 
@@ -1904,6 +2095,7 @@ export async function importAndBindEmbeddedPersona({
 
   let avatarId = info.matchedExistingAvatarId;
   const reused = Boolean(avatarId);
+  let usedEmbeddedAvatar = false;
 
   if (!avatarId) {
     const slug =
@@ -1915,31 +2107,61 @@ export async function importAndBindEmbeddedPersona({
       avatarId = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}-${slug}.png`;
     }
 
-    // 尽力为新导入的人设落盘一枚标准默认头像文件，避免酒馆原生面板报缺图
+    // 优先将随卡自带的 User 头像上传落盘；未携带头像或上传异常时自动回退酒馆默认占位头像
     if (typeof fetchImpl === 'function' && typeof globalThis.FormData === 'function') {
-      try {
-        const defRes = await fetchImpl(resolveEndpointHref('img/user-default.png', doc), {
-          cache: 'no-cache',
+      const rawHeaders =
+        typeof ctx?.getRequestHeaders === 'function' ? ctx.getRequestHeaders() : {};
+      const uploadHeaders = {};
+      for (const [k, v] of Object.entries(rawHeaders || {})) {
+        if (k.toLowerCase() !== 'content-type') uploadHeaders[k] = v;
+      }
+
+      const uploadAvatarBlob = async (blobToSend, fileLabel) => {
+        if (!blobToSend) return false;
+        const fd = new globalThis.FormData();
+        fd.append('avatar', blobToSend, fileLabel);
+        fd.append('overwrite_name', avatarId);
+        const upRes = await fetchImpl(resolveEndpointHref('api/avatars/upload', doc), {
+          method: 'POST',
+          headers: uploadHeaders,
+          body: fd,
         });
-        if (defRes?.ok) {
-          const defBlob = await defRes.blob();
-          const fd = new globalThis.FormData();
-          fd.append('avatar', defBlob, avatarId);
-          fd.append('overwrite_name', avatarId);
-          const rawHeaders =
-            typeof ctx?.getRequestHeaders === 'function' ? ctx.getRequestHeaders() : {};
-          const uploadHeaders = {};
-          for (const [k, v] of Object.entries(rawHeaders || {})) {
-            if (k.toLowerCase() !== 'content-type') uploadHeaders[k] = v;
+        if (!upRes?.ok) return false;
+        try {
+          const upJson = typeof upRes.json === 'function' ? await upRes.json() : null;
+          if (upJson && typeof upJson.path === 'string' && upJson.path.trim()) {
+            avatarId = upJson.path.trim();
           }
-          await fetchImpl(resolveEndpointHref('api/avatars/upload', doc), {
-            method: 'POST',
-            headers: uploadHeaders,
-            body: fd,
-          });
+        } catch {
+          // 保留本地生成的 avatarId
         }
-      } catch {
-        // 离线/单测环境跳过头像上传，继续落盘人设正文
+        return true;
+      };
+
+      const decodedAvatar = decodeEmbeddedPersonaAvatarDataUrl(info.persona.avatarDataUrl);
+      if (decodedAvatar?.blob) {
+        try {
+          usedEmbeddedAvatar = await uploadAvatarBlob(
+            decodedAvatar.blob,
+            `avatar.${decodedAvatar.ext}`,
+          );
+        } catch {
+          usedEmbeddedAvatar = false;
+        }
+      }
+
+      if (!usedEmbeddedAvatar) {
+        try {
+          const defRes = await fetchImpl(resolveEndpointHref('img/user-default.png', doc), {
+            cache: 'no-cache',
+          });
+          if (defRes?.ok) {
+            const defBlob = await defRes.blob();
+            await uploadAvatarBlob(defBlob, avatarId);
+          }
+        } catch {
+          // 离线/单测环境跳过头像上传，继续落盘人设正文
+        }
       }
     }
 
@@ -2010,6 +2232,7 @@ export async function importAndBindEmbeddedPersona({
   return {
     ok: true,
     reused,
+    includedAvatar: usedEmbeddedAvatar,
     avatarId,
     name: info.persona.name,
     charAvatar: info.charAvatar,
@@ -2071,22 +2294,41 @@ export async function exportActiveCharacterCard(
 
   let blob = await res.blob();
   let includedPersonaName = '';
+  let includedPersonaAvatar = false;
 
   if (includeBoundPersona) {
     const rawPersona =
       boundPersonaOverride || readBoundPersonaForCharacter(ctx, { avatar: profile.avatar, doc });
-    const personaPayload = buildEmbeddedPersonaPayload(rawPersona);
+    let enrichedPersona = rawPersona;
+    if (
+      rawPersona &&
+      typeof rawPersona === 'object' &&
+      !sanitizeEmbeddedPersonaAvatarDataUrl(rawPersona.avatarDataUrl) &&
+      rawPersona.avatarId
+    ) {
+      const avatarDataUrl = await fetchBoundPersonaAvatarDataUrl(rawPersona.avatarId, {
+        fetchImpl,
+        doc,
+        root,
+      });
+      if (avatarDataUrl) {
+        enrichedPersona = { ...rawPersona, avatarDataUrl };
+      }
+    }
+    const personaPayload = buildEmbeddedPersonaPayload(enrichedPersona);
     if (personaPayload) {
       if (fmt === 'json') {
         const origText = await blob.text();
         const nextText = injectBoundPersonaIntoCharacterJson(origText, personaPayload);
         blob = new globalThis.Blob([nextText], { type: 'application/json;charset=utf-8' });
         includedPersonaName = personaPayload.name;
+        includedPersonaAvatar = Boolean(personaPayload.avatarDataUrl);
       } else {
         const origBytes = new Uint8Array(await blob.arrayBuffer());
         const nextBytes = injectBoundPersonaIntoCharacterPng(origBytes, personaPayload);
         blob = new globalThis.Blob([nextBytes], { type: 'image/png' });
         includedPersonaName = personaPayload.name;
+        includedPersonaAvatar = Boolean(personaPayload.avatarDataUrl);
       }
     }
   }
@@ -2110,6 +2352,7 @@ export async function exportActiveCharacterCard(
     avatar: profile.avatar,
     size: Number(blob?.size || 0),
     includedPersonaName,
+    includedPersonaAvatar,
   };
 }
 
@@ -2575,6 +2818,113 @@ export async function enablePresetWorldInfoSlots({
  * 确保新创建或引用的世界书已在内存 `world_names` 与原生 `#world_info` / `#world_editor_select` 下拉框中建立一致下标，
  * 对齐 `D:\ST\SillyTavern\public\scripts\world-info.js` 中 `world_names.includes(name)` 与 `onWorldInfoChange` 下标查表契约。
  */
+function findCanonicalWorldIndexAndName(target, { ctx = null, wiMod = null } = {}) {
+  const clean = typeof target === 'string' ? target.trim() : '';
+  if (!clean) return { worldIdx: -1, canonicalName: '' };
+
+  const searchList = list => {
+    if (!Array.isArray(list)) return null;
+    const exactIdx = list.indexOf(clean);
+    if (exactIdx !== -1) return { worldIdx: exactIdx, canonicalName: list[exactIdx] };
+    for (let i = 0; i < list.length; i += 1) {
+      if (typeof list[i] === 'string' && list[i].trim() === clean) {
+        return { worldIdx: i, canonicalName: list[i] };
+      }
+    }
+    return null;
+  };
+
+  const fromWiMod = searchList(wiMod?.world_names);
+  if (fromWiMod) return fromWiMod;
+
+  if (typeof ctx?.getWorldInfoNames === 'function') {
+    try {
+      const fromHost = searchList(ctx.getWorldInfoNames());
+      if (fromHost) return fromHost;
+    } catch {
+      // ignore
+    }
+  }
+
+  const fromCtx = searchList(ctx?.worldNames);
+  if (fromCtx) return fromCtx;
+
+  return { worldIdx: -1, canonicalName: clean };
+}
+
+function findMatchingWorldOption(selectEl, target, worldIdx = -1) {
+  if (!selectEl?.options) return null;
+  const idxStr = worldIdx >= 0 ? String(worldIdx) : '';
+  let byText = null;
+  for (let i = 0; i < selectEl.options.length; i += 1) {
+    const opt = selectEl.options[i];
+    const val = String(opt?.value ?? '');
+    if (idxStr && val === idxStr) {
+      return opt;
+    }
+    if (!byText) {
+      const text = String(opt?.textContent ?? opt?.text ?? '').trim();
+      if (text === target) {
+        byText = opt;
+      }
+    }
+  }
+  return byText;
+}
+
+function syncGlobalSelectedArraysDirect(entries, { ctx = null, wiMod = null } = {}) {
+  const syncArray = arr => {
+    if (!Array.isArray(arr)) return false;
+    let mutated = false;
+    for (const { target, canonicalName, enabled } of entries) {
+      const existingIndices = [];
+      for (let i = 0; i < arr.length; i += 1) {
+        if (String(arr[i] || '').trim() === target) {
+          existingIndices.push(i);
+        }
+      }
+      if (enabled && existingIndices.length === 0) {
+        arr.push(canonicalName || target);
+        mutated = true;
+      } else if (!enabled && existingIndices.length > 0) {
+        for (let k = existingIndices.length - 1; k >= 0; k -= 1) {
+          arr.splice(existingIndices[k], 1);
+        }
+        mutated = true;
+      }
+    }
+    return mutated;
+  };
+
+  let changed = false;
+  if (Array.isArray(wiMod?.selected_world_info)) {
+    changed = syncArray(wiMod.selected_world_info) || changed;
+  }
+  if (
+    Array.isArray(wiMod?.world_info?.globalSelect) &&
+    wiMod.world_info.globalSelect !== wiMod?.selected_world_info
+  ) {
+    changed = syncArray(wiMod.world_info.globalSelect) || changed;
+  }
+  if (
+    Array.isArray(ctx?.worldInfo?.globalSelect) &&
+    ctx.worldInfo.globalSelect !== wiMod?.selected_world_info &&
+    ctx.worldInfo.globalSelect !== wiMod?.world_info?.globalSelect
+  ) {
+    changed = syncArray(ctx.worldInfo.globalSelect) || changed;
+  }
+  return changed;
+}
+
+function areEntriesAlignedInSelected(entries, wiMod) {
+  if (!Array.isArray(wiMod?.selected_world_info)) return true;
+  for (const { target, enabled } of entries) {
+    const present = wiMod.selected_world_info.some(n => String(n || '').trim() === target);
+    if (present !== Boolean(enabled)) return false;
+  }
+  return true;
+}
+
 function ensureWorldBookRegisteredInMemoryAndDom(
   bookName,
   { ctx = null, wiMod = null, doc = globalThis.document } = {},
@@ -2582,25 +2932,22 @@ function ensureWorldBookRegisteredInMemoryAndDom(
   const target = typeof bookName === 'string' ? bookName.trim() : '';
   if (!target) return -1;
 
-  if (Array.isArray(wiMod?.world_names) && !wiMod.world_names.includes(target)) {
-    wiMod.world_names.push(target);
-  }
-  if (Array.isArray(ctx?.worldNames) && !ctx.worldNames.includes(target)) {
-    ctx.worldNames.push(target);
-  }
+  let { worldIdx, canonicalName } = findCanonicalWorldIndexAndName(target, { ctx, wiMod });
 
-  let worldIdx = -1;
-  if (Array.isArray(wiMod?.world_names)) {
-    worldIdx = wiMod.world_names.indexOf(target);
-  } else if (typeof ctx?.getWorldInfoNames === 'function') {
-    try {
-      const hostNames = ctx.getWorldInfoNames();
-      if (Array.isArray(hostNames)) {
-        worldIdx = hostNames.indexOf(target);
-      }
-    } catch {
-      worldIdx = -1;
+  if (worldIdx === -1) {
+    if (Array.isArray(wiMod?.world_names)) {
+      wiMod.world_names.push(target);
+      worldIdx = wiMod.world_names.length - 1;
+      canonicalName = target;
     }
+    if (Array.isArray(ctx?.worldNames) && !ctx.worldNames.some(n => String(n || '').trim() === target)) {
+      ctx.worldNames.push(canonicalName || target);
+    }
+  } else if (
+    Array.isArray(ctx?.worldNames) &&
+    !ctx.worldNames.some(n => String(n || '').trim() === target)
+  ) {
+    ctx.worldNames.push(canonicalName || target);
   }
 
   if (!doc || typeof doc.getElementById !== 'function' || typeof doc.createElement !== 'function') {
@@ -2610,23 +2957,17 @@ function ensureWorldBookRegisteredInMemoryAndDom(
   for (const selectId of ['world_info', 'world_editor_select']) {
     const selectEl = doc.getElementById(selectId);
     if (!selectEl?.options) continue;
-    let matchedOpt = null;
+    let matchedOpt = findMatchingWorldOption(selectEl, target, worldIdx);
     let nonEmptyCount = 0;
     for (let i = 0; i < selectEl.options.length; i += 1) {
       const opt = selectEl.options[i];
-      const val = String(opt?.value ?? '');
-      const text = String(opt?.textContent ?? opt?.text ?? '').trim();
-      if (val !== '') nonEmptyCount += 1;
-      if (text === target) {
-        matchedOpt = opt;
-        break;
-      }
+      if (String(opt?.value ?? '') !== '') nonEmptyCount += 1;
     }
     const resolvedVal = String(worldIdx >= 0 ? worldIdx : nonEmptyCount);
     if (!matchedOpt) {
       const opt = doc.createElement('option');
       opt.value = resolvedVal;
-      opt.textContent = target;
+      opt.textContent = canonicalName || target;
       opt.selected = false;
       selectEl.appendChild?.(opt);
     } else if (worldIdx >= 0 && String(matchedOpt.value) !== String(worldIdx)) {
@@ -2639,7 +2980,9 @@ function ensureWorldBookRegisteredInMemoryAndDom(
 
 /**
  * 一键勾选或取消某本世界书的「全局启用」状态：
- * 精准同步原生 `#world_info` `<select multiple>` 的 `<option selected>` 并触发 `change` 事件，使酒馆 `selected_world_info` 100% 实时更新！
+ * 精准同步原生 `#world_info` `<select multiple>` 的 `<option selected>` 并触发 `change` 事件；
+ * 触发后实时校验酒馆 `selected_world_info` 落盘结果，若第三方插件改写/拦截 `#world_info` 导致未生效，
+ * 自动降级直调 `onWorldInfoChange` 或直写 `selected_world_info` + 落盘，彻底杜绝“点了没反应”！
  */
 export function setGlobalWorldBookEnabled(
   bookName,
@@ -2669,17 +3012,10 @@ export function setGlobalWorldBookEnabled(
     ensureWorldBookRegisteredInMemoryAndDom(target, { ctx, wiMod, doc });
   }
 
-  let matchedOption = null;
-  if (selectEl?.options) {
-    for (let i = 0; i < selectEl.options.length; i += 1) {
-      const opt = selectEl.options[i];
-      const text = String(opt?.textContent ?? opt?.text ?? '').trim();
-      if (text === target) {
-        matchedOption = opt;
-        opt.selected = nextFlag;
-        break;
-      }
-    }
+  const { worldIdx, canonicalName } = findCanonicalWorldIndexAndName(target, { ctx, wiMod });
+  const matchedOption = findMatchingWorldOption(selectEl, target, worldIdx);
+  if (matchedOption) {
+    matchedOption.selected = nextFlag;
   }
 
   let handledByJQuery = false;
@@ -2696,25 +3032,33 @@ export function setGlobalWorldBookEnabled(
     selectEl.dispatchEvent?.(new EventCtor('change', { bubbles: true }));
   }
 
-  // 无 jQuery / 离线单测兜底：同步维护 wiMod.selected_world_info 与 ctx.worldInfo.globalSelect
-  if (!handledByJQuery) {
-    if (Array.isArray(wiMod?.selected_world_info)) {
-      const idx = wiMod.selected_world_info.indexOf(target);
-      if (nextFlag && idx === -1) {
-        wiMod.selected_world_info.push(target);
-      } else if (!nextFlag && idx !== -1) {
-        wiMod.selected_world_info.splice(idx, 1);
+  const entries = [{ target, canonicalName, enabled: nextFlag }];
+  let needsDirectSync = !handledByJQuery;
+
+  // 写后实时核验：防止第三方世界书插件劫持/替换 #world_info 或拦截 change 导致假成功
+  if (!needsDirectSync && Array.isArray(wiMod?.selected_world_info) && !areEntriesAlignedInSelected(entries, wiMod)) {
+    if (matchedOption && typeof wiMod?.onWorldInfoChange === 'function') {
+      try {
+        wiMod.onWorldInfoChange('__notSlashCommand__');
+      } catch {
+        // fallback below
       }
     }
-    if (Array.isArray(ctx?.worldInfo?.globalSelect)) {
-      const idx = ctx.worldInfo.globalSelect.indexOf(target);
-      if (nextFlag && idx === -1) {
-        ctx.worldInfo.globalSelect.push(target);
-      } else if (!nextFlag && idx !== -1) {
-        ctx.worldInfo.globalSelect.splice(idx, 1);
-      }
+    if (!areEntriesAlignedInSelected(entries, wiMod)) {
+      needsDirectSync = true;
     }
+  }
+
+  if (needsDirectSync) {
+    const mutated = syncGlobalSelectedArraysDirect(entries, { ctx, wiMod });
     ctx?.saveSettingsDebounced?.();
+    if (mutated && ctx?.eventTypes?.WORLDINFO_SETTINGS_UPDATED && typeof ctx?.eventSource?.emit === 'function') {
+      try {
+        void ctx.eventSource.emit(ctx.eventTypes.WORLDINFO_SETTINGS_UPDATED);
+      } catch {
+        // ignore
+      }
+    }
   }
 
   return {
@@ -2726,7 +3070,8 @@ export function setGlobalWorldBookEnabled(
 
 /**
  * 批量勾选或取消多本世界书的「全局启用」状态：
- * 一次性同步原生 `#world_info` `<select multiple>` 的所有目标 `<option selected>`，仅触发一次 `change` 事件与落盘。
+ * 一次性同步原生 `#world_info` `<select multiple>` 的所有目标 `<option selected>`，仅触发一次 `change` 事件与落盘，
+ * 并带写后核验与防第三方插件劫持兜底。
  */
 export function setGlobalWorldBooksBatch(
   changes,
@@ -2758,20 +3103,19 @@ export function setGlobalWorldBooksBatch(
       }
     };
 
+  const entries = [];
+  let matchedAnyOption = false;
   for (const [name, nextFlag] of changeMap.entries()) {
     if (nextFlag) {
       ensureWorldBookRegisteredInMemoryAndDom(name, { ctx, wiMod, doc });
     }
-  }
-
-  if (selectEl?.options) {
-    for (let i = 0; i < selectEl.options.length; i += 1) {
-      const opt = selectEl.options[i];
-      const text = String(opt?.textContent ?? opt?.text ?? '').trim();
-      if (changeMap.has(text)) {
-        opt.selected = changeMap.get(text);
-      }
+    const { worldIdx, canonicalName } = findCanonicalWorldIndexAndName(name, { ctx, wiMod });
+    const matchedOpt = findMatchingWorldOption(selectEl, name, worldIdx);
+    if (matchedOpt) {
+      matchedOpt.selected = nextFlag;
+      matchedAnyOption = true;
     }
+    entries.push({ target: name, canonicalName, enabled: nextFlag });
   }
 
   let handledByJQuery = false;
@@ -2788,26 +3132,30 @@ export function setGlobalWorldBooksBatch(
     selectEl.dispatchEvent?.(new EventCtor('change', { bubbles: true }));
   }
 
-  if (!handledByJQuery) {
-    for (const [target, nextFlag] of changeMap.entries()) {
-      if (Array.isArray(wiMod?.selected_world_info)) {
-        const idx = wiMod.selected_world_info.indexOf(target);
-        if (nextFlag && idx === -1) {
-          wiMod.selected_world_info.push(target);
-        } else if (!nextFlag && idx !== -1) {
-          wiMod.selected_world_info.splice(idx, 1);
-        }
-      }
-      if (Array.isArray(ctx?.worldInfo?.globalSelect)) {
-        const idx = ctx.worldInfo.globalSelect.indexOf(target);
-        if (nextFlag && idx === -1) {
-          ctx.worldInfo.globalSelect.push(target);
-        } else if (!nextFlag && idx !== -1) {
-          ctx.worldInfo.globalSelect.splice(idx, 1);
-        }
+  let needsDirectSync = !handledByJQuery;
+  if (!needsDirectSync && Array.isArray(wiMod?.selected_world_info) && !areEntriesAlignedInSelected(entries, wiMod)) {
+    if (matchedAnyOption && typeof wiMod?.onWorldInfoChange === 'function') {
+      try {
+        wiMod.onWorldInfoChange('__notSlashCommand__');
+      } catch {
+        // fallback below
       }
     }
+    if (!areEntriesAlignedInSelected(entries, wiMod)) {
+      needsDirectSync = true;
+    }
+  }
+
+  if (needsDirectSync) {
+    const mutated = syncGlobalSelectedArraysDirect(entries, { ctx, wiMod });
     ctx?.saveSettingsDebounced?.();
+    if (mutated && ctx?.eventTypes?.WORLDINFO_SETTINGS_UPDATED && typeof ctx?.eventSource?.emit === 'function') {
+      try {
+        void ctx.eventSource.emit(ctx.eventTypes.WORLDINFO_SETTINGS_UPDATED);
+      } catch {
+        // ignore
+      }
+    }
   }
 
   return {
