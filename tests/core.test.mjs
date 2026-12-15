@@ -33315,8 +33315,18 @@ test('v1.0.33 原生顶栏不被接管工作台遮挡（层级 3055 + 实测 .dr
   const cssText = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
   assert.match(
     cssText,
-    /html body\.stm-shell-active\.stm-native-topbar:not\(\.stm-pure-reading\) #top-bar,\s*html body\.stm-shell-active\.stm-native-topbar:not\(\.stm-pure-reading\) #top-settings-holder:not\(:has\(\.drawer-content\.openDrawer\)\)\s*\{\s*z-index:\s*3055 !important;/,
-    '原版顶栏非纯享态应抬至 3055 置于四个下拉工作台之上，避免任何主题下遮挡顶栏',
+    /html body\.stm-shell-active\.stm-native-topbar:not\(\.stm-pure-reading\) #top-bar\s*\{\s*z-index:\s*3055 !important;/,
+    '原版顶栏底板非纯享态应抬至 3055 置于四个下拉工作台之上，避免任何主题下遮挡顶栏',
+  );
+  assert.match(
+    cssText,
+    /html body\.stm-shell-active\.stm-native-topbar:not\(\.stm-pure-reading\) #top-settings-holder\s*\{\s*z-index:\s*3056 !important;/,
+    '原版顶栏图标与抽屉容器 (#top-settings-holder) 必须始终严格高于 #top-bar (3055)，防止点开原生抽屉 (.openDrawer) 时顶栏黑框反盖图标',
+  );
+  assert.doesNotMatch(
+    cssText,
+    /#top-settings-holder:not\(:has\(\.drawer-content\.openDrawer\)\)\s*\{\s*z-index:\s*3055/,
+    '严禁在展开 .openDrawer 时让 #top-settings-holder 回落到 #top-bar (3055) 之下',
   );
   assert.match(
     cssText,

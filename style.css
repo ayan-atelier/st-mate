@@ -74,12 +74,20 @@ html body.stm-shell-active.stm-native-topbar.stm-home-cloak #top-bar {
   height: var(--stm-native-bar-height, var(--topBarBlockSize, 44px)) !important;
 }
 
-/* 原版顶栏模式非纯享态：将原生顶栏层级温和置于四个伴侣下拉工作台 (3050~3053) 之上，
-   仍让位于伴侣全屏弹窗 (3065/3070/3200/20500) 与已展开的原生抽屉 (4005)，
-   确保在任意美化主题（含高顶栏/悬浮顶栏/底栏/侧栏）下展开接管面板后原生顶栏不被遮挡，随时可一键切换其他面板 */
-html body.stm-shell-active.stm-native-topbar:not(.stm-pure-reading) #top-bar,
-html body.stm-shell-active.stm-native-topbar:not(.stm-pure-reading) #top-settings-holder:not(:has(.drawer-content.openDrawer)) {
+/* 原版顶栏模式非纯享态：将原生顶栏底板 (#top-bar = 3055) 与图标/抽屉容器 (#top-settings-holder = 3056)
+   温和置于四个伴侣下拉工作台 (3050~3054) 之上，确保展开任意普通原生抽屉 (.openDrawer) 时
+   #top-settings-holder 始终严格高于 #top-bar，彻底杜绝 #top-bar 黑框反盖顶栏图标；
+   最大化/浮层态原生抽屉保留酒馆原生 4005 层级，其余状态继续让位于伴侣全屏弹窗 (3065/3070/3200/20500) */
+html body.stm-shell-active.stm-native-topbar:not(.stm-pure-reading) #top-bar {
   z-index: 3055 !important;
+}
+
+html body.stm-shell-active.stm-native-topbar:not(.stm-pure-reading) #top-settings-holder {
+  z-index: 3056 !important;
+}
+
+html body.stm-shell-active.stm-native-topbar:not(.stm-pure-reading):is(:has(.drawer-content.maximized), :has(.drawer-content.open), :has(#character_popup.open)) #top-settings-holder:has(.drawer-content.openDrawer:not(.fillLeft):not(.fillRight)) {
+  z-index: 4005 !important;
 }
 
 html body.stm-shell-active:not(.stm-native-topbar) #top-bar,
