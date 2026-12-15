@@ -23896,3 +23896,30 @@ input[type="checkbox"].stm-param-stream-input:checked {
     grid-template-columns: 1fr;
   }
 }
+
+/* =========================================================================
+ * v1.0.36 批量管理「正则」页签微调（作用域总开关提示条 + 匹配表达式等宽预览）
+ * ========================================================================= */
+.stm-rxmgr-allow-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.stm-rxmgr-allow-text {
+  flex: 1 1 180px;
+  min-width: 0;
+  line-height: 1.45;
+}
+
+.stm-rxmgr-allow-scope-btn {
+  flex-shrink: 0;
+}
+
+.stm-rxmgr-pattern {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  opacity: 0.84;
+}

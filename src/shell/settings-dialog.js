@@ -46,6 +46,16 @@ import {
   collectTavernHelperScriptsForExport,
   readTavernHelperScopeScripts,
 } from '../core/script-batch-manager.js?v=1.0.8';
+import {
+  REGEX_BATCH_SCOPES,
+  batchAssignGlobalRegexGroup,
+  batchDeleteRegexScripts,
+  batchToggleRegexScripts,
+  collectRegexScriptsForExport,
+  primeHostRegexEngineModule,
+  readRegexScopeScripts,
+  setRegexScopeAllowed,
+} from '../core/regex-batch-manager.js?v=1.0.36';
 import { getContextLimitChatKey, resolveEffectiveContextLimit } from './context-floor-limit.js?v=1.0.8';
 import { copyTextSafely, openDiagnosticCopyFallback } from '../core/suite-guard.js?v=1.0.23';
 import { createVersionManager } from '../core/version-manager.js?v=1.0.8';
@@ -267,7 +277,7 @@ export function createSettingsDialog({
     pendingTarget: null,
     appliedInfo: null,
   };
-  let batchMgrTab = 'extensions'; // 'extensions' | 'scripts'
+  let batchMgrTab = 'extensions'; // 'extensions' | 'regex' | 'scripts'
   const extMgrUi = {
     loaded: false,
     loading: false,
@@ -292,6 +302,20 @@ export function createSettingsDialog({
     moveBoxOpen: false,
     moveTarget: '__new__',
     newFolderName: '',
+    notice: '',
+    error: '',
+  };
+  const regexMgrUi = {
+    scope: 'global', // 'global' | 'preset' | 'scoped'
+    query: '',
+    filter: 'all', // 'all' | 'enabled' | 'disabled'
+    groupFilter: 'all', // 'all' | '__ungroup__' | groupId
+    selected: new Set(),
+    confirmDelete: false,
+    groupBoxOpen: false,
+    groupTarget: '__new__',
+    newGroupName: '',
+    busy: false,
     notice: '',
     error: '',
   };
@@ -3138,7 +3162,10 @@ export function createSettingsDialog({
         activeSubView = 'extensions';
         expandedHelpKey = '';
         extMgrUi.confirmDelete = false;
+        regexMgrUi.confirmDelete = false;
+        regexMgrUi.groupBoxOpen = false;
         void ensureExtMgrLoaded();
+        void primeHostRegexEngineModule({ doc: globalThis.document, root: globalThis });
         render();
       });
     }
@@ -3157,7 +3184,7 @@ export function createSettingsDialog({
         drawerId: 'extensions-settings-button',
         icon: 'grid',
         title: '扩展程序、正则、酒馆助手',
-        desc: '打开酒馆扩展管理抽屉（已按「正则 -> 酒馆助手 -> 快速回复 -> 第三方插件」置顶排好）。若玩前端美化角色卡，请确保已安装《酒馆助手》；点右侧「批量管理」可一次批量管理第三方扩展与《酒馆助手》全局/预设/局部脚本。',
+        desc: '打开酒馆扩展管理抽屉（已按「正则 -> 酒馆助手 -> 快速回复 -> 第三方插件」置顶排好）。若玩前端美化角色卡，请确保已安装《酒馆助手》；点右侧「批量管理」可一次批量管理第三方扩展、全局/预设/局部正则与《酒馆助手》脚本。',
         trailingActionNode: extRowTrailingBtn,
       }),
       makeNativeShortcutRow(doc, {
@@ -3210,8 +3237,8 @@ export function createSettingsDialog({
     const extBatchHead = el('div', 'stm-switch-head');
     extBatchHead.append(
       createIconNode(doc, 'layers', 'stm-row-icon'),
-      el('strong', 'stm-switch-title', '扩展与脚本批量管理'),
-      makeHelpTriggerButton(extBatchHelpKey, '扩展与脚本批量管理'),
+      el('strong', 'stm-switch-title', '扩展、正则与脚本批量管理'),
+      makeHelpTriggerButton(extBatchHelpKey, '扩展、正则与脚本批量管理'),
     );
     extBatchBar.append(extBatchHead, el('span', 'stm-shortcut-arrow', '›'));
     extBatchBar.addEventListener('click', evt => {
@@ -3222,7 +3249,10 @@ export function createSettingsDialog({
       activeSubView = 'extensions';
       expandedHelpKey = '';
       extMgrUi.confirmDelete = false;
+      regexMgrUi.confirmDelete = false;
+      regexMgrUi.groupBoxOpen = false;
       void ensureExtMgrLoaded();
+      void primeHostRegexEngineModule({ doc: globalThis.document, root: globalThis });
       render();
     });
     extBatchWrap.append(extBatchBar);
@@ -3231,7 +3261,7 @@ export function createSettingsDialog({
         el(
           'div',
           'stm-switch-help-pop',
-          '一键批量检查更新、批量更新、批量启停与批量卸载第三方扩展（绝不触碰酒馆系统内置扩展），并内置《酒馆助手》全局/预设/局部脚本批量启停、归入文件夹、导出与删除，全部单次原子保存不连环重载。',
+          '一键批量检查更新、批量更新、批量启停与批量卸载第三方扩展（绝不触碰酒馆系统内置扩展），并内置酒馆全局/预设/局部正则与《酒馆助手》脚本的批量启停、分组归档、导出与删除，全部单次合并保存不连环重载。',
         ),
       );
     }
@@ -3709,7 +3739,7 @@ export function createSettingsDialog({
 
   function renderExtensionsSubView(container) {
     const doc = globalThis.document;
-    const isBusy = Boolean(extMgrUi.busyAction);
+    const isBusy = Boolean(extMgrUi.busyAction) || Boolean(regexMgrUi.busy);
 
     const navRow = el('div', 'stm-subview-bar');
     const backBtn = el('button', 'stm-subview-back-btn');
@@ -3719,6 +3749,8 @@ export function createSettingsDialog({
       extMgrUi.abortController?.abort?.();
       extMgrUi.abortController = null;
       extMgrUi.confirmDelete = false;
+      regexMgrUi.confirmDelete = false;
+      regexMgrUi.groupBoxOpen = false;
       activeSubView = '';
       expandedHelpKey = '';
       render();
@@ -3726,9 +3758,13 @@ export function createSettingsDialog({
 
     const refreshBtn = el('button', 'stm-pill-btn stm-extmgr-refresh-btn');
     refreshBtn.type = 'button';
-    refreshBtn.disabled = batchMgrTab === 'extensions' ? extMgrUi.loading || isBusy : false;
+    refreshBtn.disabled = batchMgrTab === 'extensions' ? extMgrUi.loading || isBusy : isBusy;
     refreshBtn.title =
-      batchMgrTab === 'scripts' ? '重新读取酒馆助手脚本列表' : '重新扫描已安装的第三方扩展';
+      batchMgrTab === 'scripts'
+        ? '重新读取酒馆助手脚本列表'
+        : batchMgrTab === 'regex'
+          ? '重新读取当前正则列表'
+          : '重新扫描已安装的第三方扩展';
     refreshBtn.append(
       createIconNode(doc, 'refresh', 'stm-inline-svg'),
       el('span', '', batchMgrTab === 'extensions' && extMgrUi.loading ? '扫描中…' : '刷新'),
@@ -3740,17 +3776,25 @@ export function createSettingsDialog({
         render();
         return;
       }
+      if (batchMgrTab === 'regex') {
+        regexMgrUi.notice = '';
+        regexMgrUi.error = '';
+        void primeHostRegexEngineModule({ doc, root: globalThis });
+        render();
+        return;
+      }
       void ensureExtMgrLoaded({ force: true });
     });
 
-    navRow.append(backBtn, el('strong', 'stm-subview-title', '扩展与脚本批量管理'), refreshBtn);
+    navRow.append(backBtn, el('strong', 'stm-subview-title', '扩展、正则与脚本批量管理'), refreshBtn);
     container.append(navRow);
 
-    // 双页签切换：酒馆扩展 | 酒馆助手脚本
+    // 三页签切换：酒馆扩展 | 正则 | 酒馆助手脚本
     const modeTabs = el('div', 'stm-tidy-subtabs stm-batchmgr-tabs');
     modeTabs.setAttribute('role', 'tablist');
     for (const [tabKey, label] of [
       ['extensions', '酒馆扩展'],
+      ['regex', '正则'],
       ['scripts', '酒馆助手脚本'],
     ]) {
       const active = batchMgrTab === tabKey;
@@ -3770,8 +3814,12 @@ export function createSettingsDialog({
         extMgrUi.confirmDelete = false;
         scriptMgrUi.confirmDelete = false;
         scriptMgrUi.moveBoxOpen = false;
+        regexMgrUi.confirmDelete = false;
+        regexMgrUi.groupBoxOpen = false;
         if (tabKey === 'extensions' && !extMgrUi.loaded) {
           void ensureExtMgrLoaded();
+        } else if (tabKey === 'regex') {
+          void primeHostRegexEngineModule({ doc, root: globalThis });
         }
         render();
       });
@@ -3779,6 +3827,10 @@ export function createSettingsDialog({
     }
     container.append(modeTabs);
 
+    if (batchMgrTab === 'regex') {
+      renderRegexBatchSection(container);
+      return;
+    }
     if (batchMgrTab === 'scripts') {
       renderScriptsBatchSection(container);
       return;
@@ -4822,6 +4874,606 @@ export function createSettingsDialog({
     renderScriptDynamicParts();
   }
 
+  function renderRegexBatchSection(container) {
+    const readRegexGroups = () => {
+      const cur = store?.get?.();
+      return Array.isArray(cur?.tidy?.regexGroups) ? cur.tidy.regexGroups : [];
+    };
+
+    const formatScopeBadge = snap => {
+      if (snap.unavailableReason === 'no_character') return '未进卡';
+      if (snap.unavailableReason === 'group_chat') return '群聊不支持';
+      if (snap.unavailableReason === 'no_preset') return '未就绪';
+      return `${snap.enabledCount}/${snap.totalCount}`;
+    };
+
+    const scopeSnapshots = {};
+    for (const sc of REGEX_BATCH_SCOPES) {
+      scopeSnapshots[sc.id] = readRegexScopeScripts(sc.id, {
+        getContext,
+        regexGroups: sc.id === 'global' ? readRegexGroups() : [],
+      });
+    }
+
+    const globalSnap = scopeSnapshots.global;
+    if (!globalSnap.available) {
+      container.append(
+        el(
+          'div',
+          'stm-extmgr-empty stm-rxmgr-unavailable',
+          '暂未读取到酒馆正则上下文，请稍后点右上角「刷新」重试。',
+        ),
+      );
+      return;
+    }
+
+    // 1. 作用域切换条（全局正则 / 预设正则 / 局部正则）
+    const scopeTabs = el('div', 'stm-scrmgr-scopes stm-rxmgr-scopes');
+    for (const sc of REGEX_BATCH_SCOPES) {
+      const snap = scopeSnapshots[sc.id];
+      const active = regexMgrUi.scope === sc.id;
+      const btn = el(
+        'button',
+        `stm-pill-btn stm-scrmgr-scope-btn stm-rxmgr-scope-btn${active ? ' is-active' : ''}`,
+      );
+      btn.type = 'button';
+      btn.dataset.regexScope = sc.id;
+      btn.append(
+        el('span', '', sc.label),
+        el('span', 'stm-scrmgr-scope-count stm-rxmgr-scope-count', formatScopeBadge(snap)),
+      );
+      btn.addEventListener('click', () => {
+        if (regexMgrUi.scope === sc.id || regexMgrUi.busy) return;
+        regexMgrUi.scope = sc.id;
+        regexMgrUi.selected.clear();
+        regexMgrUi.groupFilter = 'all';
+        regexMgrUi.confirmDelete = false;
+        regexMgrUi.groupBoxOpen = false;
+        regexMgrUi.notice = '';
+        regexMgrUi.error = '';
+        render();
+      });
+      scopeTabs.append(btn);
+    }
+    container.append(scopeTabs);
+
+    const bannerSlot = el('div', 'stm-extmgr-banner-slot');
+    const searchRow = el('div', 'stm-extmgr-search-row');
+    const searchInput = el('input', 'stm-api-input stm-compact-input stm-rxmgr-search-input');
+    searchInput.type = 'search';
+    searchInput.placeholder = '搜索正则名称、匹配表达式或分组…';
+    searchInput.value = regexMgrUi.query;
+    searchInput.addEventListener('input', () => {
+      regexMgrUi.query = searchInput.value;
+      renderRegexDynamicParts();
+    });
+    searchRow.append(searchInput);
+
+    const toolbarSlot = el('div', 'stm-extmgr-toolbar-slot');
+    const actionSlot = el('div', 'stm-extmgr-confirm-slot');
+    const listSlot = el('div', 'stm-extmgr-list-slot');
+    container.append(bannerSlot, searchRow, toolbarSlot, actionSlot, listSlot);
+
+    const refreshScopeTabBadges = () => {
+      const groups = readRegexGroups();
+      for (const sc of REGEX_BATCH_SCOPES) {
+        const fresh = readRegexScopeScripts(sc.id, {
+          getContext,
+          regexGroups: sc.id === 'global' ? groups : [],
+        });
+        scopeSnapshots[sc.id] = fresh;
+        const btn =
+          scopeTabs.querySelector?.(`[data-regex-scope="${sc.id}"]`) ||
+          [...(scopeTabs.children || [])].find(n => n?.dataset?.regexScope === sc.id);
+        const badge = btn?.querySelector?.('.stm-rxmgr-scope-count');
+        if (badge) {
+          badge.textContent = formatScopeBadge(fresh);
+        }
+      }
+    };
+
+    const renderRegexDynamicParts = ({ reloadFromHost = false } = {}) => {
+      if (reloadFromHost) {
+        refreshScopeTabBadges();
+      }
+      const snap =
+        scopeSnapshots[regexMgrUi.scope] ||
+        readRegexScopeScripts(regexMgrUi.scope, {
+          getContext,
+          regexGroups: regexMgrUi.scope === 'global' ? readRegexGroups() : [],
+        });
+      const validIds = new Set(snap.scripts.map(s => s.id));
+      for (const id of [...regexMgrUi.selected]) {
+        if (!validIds.has(id)) regexMgrUi.selected.delete(id);
+      }
+      if (
+        regexMgrUi.scope !== 'global' ||
+        (regexMgrUi.groupFilter !== 'all' &&
+          regexMgrUi.groupFilter !== '__ungroup__' &&
+          !snap.groups.some(g => g.id === regexMgrUi.groupFilter))
+      ) {
+        regexMgrUi.groupFilter = 'all';
+      }
+
+      const q = String(regexMgrUi.query || '').trim().toLowerCase();
+      const filtered = snap.scripts.filter(item => {
+        if (regexMgrUi.filter === 'enabled' && !item.enabled) return false;
+        if (regexMgrUi.filter === 'disabled' && item.enabled) return false;
+        if (regexMgrUi.scope === 'global') {
+          if (regexMgrUi.groupFilter === '__ungroup__' && item.groupIds.length > 0) return false;
+          if (
+            regexMgrUi.groupFilter !== 'all' &&
+            regexMgrUi.groupFilter !== '__ungroup__' &&
+            !item.groupIds.includes(regexMgrUi.groupFilter)
+          ) {
+            return false;
+          }
+        }
+        if (q) {
+          const hay = `${item.name} ${item.findRegex} ${item.groupNames.join(' ')} ${item.modeLabel} ${item.placementLabels.join(' ')}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+
+      const selectedItems = snap.scripts.filter(s => regexMgrUi.selected.has(s.id));
+      const selCount = selectedItems.length;
+      const disabledCount = snap.totalCount - snap.enabledCount;
+      const scopeLabel =
+        REGEX_BATCH_SCOPES.find(s => s.id === regexMgrUi.scope)?.label || '正则';
+
+      // 2. 通知栏 + 预设/局部正则总开关提醒
+      bannerSlot.replaceChildren();
+      if (regexMgrUi.scope !== 'global' && !snap.unavailableReason && !snap.scopeAllowed) {
+        const allowBanner = el('div', 'stm-extmgr-banner stm-rxmgr-allow-banner');
+        const targetTip = snap.scopeTargetName ? `「${snap.scopeTargetName}」` : '';
+        allowBanner.append(
+          el(
+            'span',
+            'stm-rxmgr-allow-text',
+            `当前${regexMgrUi.scope === 'preset' ? '预设' : '角色'}${targetTip}未开启「允许${scopeLabel}」总开关，以下勾选启用暂不会生效。`,
+          ),
+        );
+        const allowBtn = el(
+          'button',
+          'stm-pill-btn is-primary stm-rxmgr-allow-scope-btn',
+          `开启${scopeLabel}`,
+        );
+        allowBtn.type = 'button';
+        allowBtn.addEventListener('click', () => {
+          const res = setRegexScopeAllowed(regexMgrUi.scope, true, {
+            getContext,
+            doc: globalThis.document,
+          });
+          if (res.ok) {
+            regexMgrUi.error = '';
+            regexMgrUi.notice = `已开启当前${scopeLabel}总开关。`;
+            toastMessage(regexMgrUi.notice, 'success');
+          } else {
+            regexMgrUi.error = `开启${scopeLabel}总开关失败，请在酒馆原生正则面板确认。`;
+          }
+          renderRegexDynamicParts({ reloadFromHost: true });
+        });
+        allowBanner.append(allowBtn);
+        bannerSlot.append(allowBanner);
+      }
+      if (regexMgrUi.error) {
+        bannerSlot.append(el('div', 'stm-extmgr-banner is-error', regexMgrUi.error));
+      } else if (regexMgrUi.notice) {
+        bannerSlot.append(el('div', 'stm-extmgr-banner', regexMgrUi.notice));
+      }
+
+      // 3. 筛选与批量工具条
+      toolbarSlot.replaceChildren();
+      const filterRow = el('div', 'stm-extmgr-filter-row');
+      for (const [fid, label] of [
+        ['all', `全部 (${snap.totalCount})`],
+        ['enabled', `已启用 (${snap.enabledCount})`],
+        ['disabled', `已停用 (${disabledCount})`],
+      ]) {
+        const fBtn = el(
+          'button',
+          `stm-pill-btn stm-rxmgr-filter-btn${regexMgrUi.filter === fid ? ' is-active' : ''}`,
+          label,
+        );
+        fBtn.type = 'button';
+        fBtn.dataset.regexFilter = fid;
+        fBtn.addEventListener('click', () => {
+          regexMgrUi.filter = fid;
+          renderRegexDynamicParts();
+        });
+        filterRow.append(fBtn);
+      }
+
+      if (regexMgrUi.scope === 'global' && snap.groups.length > 0) {
+        const groupSel = el('select', 'stm-api-select stm-scrmgr-folder-select stm-rxmgr-group-select');
+        groupSel.setAttribute('aria-label', '按全局正则分组筛选');
+        const addOpt = (val, text) => {
+          const o = el('option', '', text);
+          o.value = val;
+          o.selected = regexMgrUi.groupFilter === val;
+          groupSel.append(o);
+        };
+        addOpt('all', '全部分组');
+        addOpt('__ungroup__', '未分组');
+        for (const g of snap.groups) {
+          addOpt(g.id, `${g.name} (${g.scriptCount})`);
+        }
+        groupSel.value = regexMgrUi.groupFilter;
+        groupSel.addEventListener('change', () => {
+          regexMgrUi.groupFilter = groupSel.value;
+          renderRegexDynamicParts();
+        });
+        filterRow.append(groupSel);
+      }
+      toolbarSlot.append(filterRow);
+
+      const batchBar = el('div', 'stm-extmgr-batch-bar');
+      const batchLeft = el('div', 'stm-extmgr-batch-group');
+      const allFilteredSelected =
+        filtered.length > 0 && filtered.every(s => regexMgrUi.selected.has(s.id));
+      const selectAllBtn = el(
+        'button',
+        'stm-pill-btn stm-rxmgr-select-all-btn',
+        allFilteredSelected ? '取消全选' : `全选当前 (${filtered.length})`,
+      );
+      selectAllBtn.type = 'button';
+      selectAllBtn.disabled = filtered.length === 0 || regexMgrUi.busy;
+      selectAllBtn.addEventListener('click', () => {
+        regexMgrUi.confirmDelete = false;
+        if (allFilteredSelected) {
+          for (const s of filtered) regexMgrUi.selected.delete(s.id);
+        } else {
+          for (const s of filtered) regexMgrUi.selected.add(s.id);
+        }
+        renderRegexDynamicParts();
+      });
+      batchLeft.append(selectAllBtn);
+      if (selCount > 0) {
+        batchLeft.append(el('span', 'stm-extmgr-sel-count', `已选 ${selCount} 条`));
+      }
+
+      const batchRight = el('div', 'stm-extmgr-batch-group');
+
+      const runToggle = async targetEnabled => {
+        if (regexMgrUi.busy || selCount === 0) return;
+        regexMgrUi.confirmDelete = false;
+        regexMgrUi.groupBoxOpen = false;
+        regexMgrUi.busy = true;
+        renderRegexDynamicParts();
+        try {
+          const res = await batchToggleRegexScripts(
+            regexMgrUi.scope,
+            [...regexMgrUi.selected],
+            targetEnabled,
+            { getContext, doc: globalThis.document },
+          );
+          if (!res.ok) {
+            regexMgrUi.error = `批量${targetEnabled ? '启用' : '停用'}${scopeLabel}失败，请稍后重试。`;
+          } else {
+            regexMgrUi.error = '';
+            regexMgrUi.notice =
+              res.affectedCount > 0
+                ? `已批量${targetEnabled ? '启用' : '停用'} ${res.affectedCount} 条${scopeLabel}。`
+                : `所选${scopeLabel}均已处于${targetEnabled ? '启用' : '停用'}状态。`;
+            toastMessage(regexMgrUi.notice, res.affectedCount > 0 ? 'success' : 'info');
+          }
+        } finally {
+          regexMgrUi.busy = false;
+          renderRegexDynamicParts({ reloadFromHost: true });
+        }
+      };
+
+      const enableBtn = el('button', 'stm-pill-btn is-primary stm-rxmgr-batch-enable-btn', '批量启用');
+      enableBtn.type = 'button';
+      enableBtn.disabled = !snap.writable || selCount === 0 || regexMgrUi.busy;
+      enableBtn.addEventListener('click', () => {
+        void runToggle(true);
+      });
+
+      const disableBtn = el('button', 'stm-pill-btn stm-rxmgr-batch-disable-btn', '批量停用');
+      disableBtn.type = 'button';
+      disableBtn.disabled = !snap.writable || selCount === 0 || regexMgrUi.busy;
+      disableBtn.addEventListener('click', () => {
+        void runToggle(false);
+      });
+
+      batchRight.append(enableBtn, disableBtn);
+
+      if (regexMgrUi.scope === 'global') {
+        const groupBtn = el(
+          'button',
+          `stm-pill-btn stm-rxmgr-batch-group-btn${regexMgrUi.groupBoxOpen ? ' is-active' : ''}`,
+          '归入分组',
+        );
+        groupBtn.type = 'button';
+        groupBtn.disabled = selCount === 0 || regexMgrUi.busy;
+        groupBtn.addEventListener('click', () => {
+          regexMgrUi.confirmDelete = false;
+          regexMgrUi.groupBoxOpen = !regexMgrUi.groupBoxOpen;
+          if (regexMgrUi.groupBoxOpen) {
+            regexMgrUi.groupTarget = snap.groups.length > 0 ? snap.groups[0].id : '__new__';
+          }
+          renderRegexDynamicParts();
+        });
+        batchRight.append(groupBtn);
+      }
+
+      const exportBtn = el('button', 'stm-pill-btn stm-rxmgr-batch-export-btn', '批量导出');
+      exportBtn.type = 'button';
+      exportBtn.disabled = selCount === 0 || regexMgrUi.busy;
+      exportBtn.addEventListener('click', () => {
+        const list = collectRegexScriptsForExport(regexMgrUi.scope, [...regexMgrUi.selected], {
+          getContext,
+        });
+        if (list.length === 0) return;
+        const payload = list.length === 1 ? list[0] : list;
+        const filename = `sillytavern-${regexMgrUi.scope}-regex-${list.length}.json`;
+        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+        void saveExportBlob(blob, filename, {
+          doc: globalThis.document,
+          root: globalThis,
+          fallbackTitle: '导出酒馆正则',
+        });
+        regexMgrUi.error = '';
+        regexMgrUi.notice = `已导出 ${list.length} 条${scopeLabel}至 ${filename}`;
+        renderRegexDynamicParts();
+      });
+
+      const delBtn = el('button', 'stm-pill-btn is-danger stm-rxmgr-batch-delete-btn', '批量删除');
+      delBtn.type = 'button';
+      delBtn.disabled = !snap.writable || selCount === 0 || regexMgrUi.busy;
+      delBtn.addEventListener('click', () => {
+        regexMgrUi.groupBoxOpen = false;
+        regexMgrUi.confirmDelete = !regexMgrUi.confirmDelete;
+        renderRegexDynamicParts();
+      });
+
+      batchRight.append(exportBtn, delBtn);
+      batchBar.append(batchLeft, batchRight);
+      toolbarSlot.append(batchBar);
+
+      // 4. 内联归入分组 / 删除二次确认
+      actionSlot.replaceChildren();
+      if (regexMgrUi.scope === 'global' && regexMgrUi.groupBoxOpen && selCount > 0) {
+        const groupBox = el('div', 'stm-extmgr-confirm-box stm-rxmgr-group-box');
+        groupBox.append(
+          el('div', 'stm-extmgr-confirm-title', `将已选的 ${selCount} 条全局正则归入分组`),
+        );
+        const groupCtrl = el('div', 'stm-scrmgr-move-row');
+        const targetSel = el('select', 'stm-api-select stm-scrmgr-move-select');
+        const appendTargetOpt = (val, text) => {
+          const o = el('option', '', text);
+          o.value = val;
+          o.selected = regexMgrUi.groupTarget === val;
+          targetSel.append(o);
+        };
+        for (const g of snap.groups) {
+          appendTargetOpt(g.id, `分组：${g.name}`);
+        }
+        appendTargetOpt('__new__', '+ 新建分组…');
+        appendTargetOpt('__ungroup__', '移出所有分组（改为未分组）');
+        targetSel.value = regexMgrUi.groupTarget;
+        targetSel.addEventListener('change', () => {
+          regexMgrUi.groupTarget = targetSel.value;
+          renderRegexDynamicParts();
+        });
+        groupCtrl.append(targetSel);
+
+        if (regexMgrUi.groupTarget === '__new__') {
+          const newNameInput = el(
+            'input',
+            'stm-api-input stm-compact-input stm-rxmgr-new-group-input',
+          );
+          newNameInput.type = 'text';
+          newNameInput.placeholder = '输入新分组名（如：美化配套 / 思维链清理）';
+          newNameInput.maxLength = 24;
+          newNameInput.value = regexMgrUi.newGroupName;
+          newNameInput.addEventListener('input', () => {
+            regexMgrUi.newGroupName = newNameInput.value;
+          });
+          groupCtrl.append(newNameInput);
+        }
+        groupBox.append(groupCtrl);
+
+        const groupActions = el('div', 'stm-extmgr-confirm-actions');
+        const okGroupBtn = el(
+          'button',
+          'stm-pill-btn is-primary stm-rxmgr-confirm-group-btn',
+          `确认归入 (${selCount})`,
+        );
+        okGroupBtn.type = 'button';
+        okGroupBtn.addEventListener('click', () => {
+          const isNew = regexMgrUi.groupTarget === '__new__';
+          if (isNew && !String(regexMgrUi.newGroupName || '').trim()) {
+            toastMessage('请先输入新分组名称', 'warning');
+            return;
+          }
+          const curState = store?.get?.() || {};
+          const curTidy = curState.tidy || {};
+          const res = batchAssignGlobalRegexGroup(
+            curTidy.regexGroups,
+            [...regexMgrUi.selected],
+            isNew ? '' : regexMgrUi.groupTarget,
+            { newGroupName: isNew ? regexMgrUi.newGroupName : '' },
+          );
+          if (!res.ok) {
+            regexMgrUi.error =
+              res.reason === 'limit' ? '自定义分组最多支持 40 个。' : '归入分组失败，请重试。';
+          } else {
+            updateStoreFromDialog({ tidy: { ...curTidy, regexGroups: res.groups } }, { reRender: false });
+            regexMgrUi.error = '';
+            regexMgrUi.groupBoxOpen = false;
+            regexMgrUi.newGroupName = '';
+            regexMgrUi.selected.clear();
+            regexMgrUi.notice =
+              res.targetName === '未分组'
+                ? `已将 ${res.movedCount} 条全局正则移出所有分组。`
+                : `已将 ${res.movedCount} 条全局正则归入「${res.targetName}」（与原生正则面板分组同步）。`;
+            toastMessage(regexMgrUi.notice, 'success');
+          }
+          renderRegexDynamicParts({ reloadFromHost: true });
+        });
+        const cancelGroupBtn = el('button', 'stm-pill-btn', '取消');
+        cancelGroupBtn.type = 'button';
+        cancelGroupBtn.addEventListener('click', () => {
+          regexMgrUi.groupBoxOpen = false;
+          renderRegexDynamicParts();
+        });
+        groupActions.append(okGroupBtn, cancelGroupBtn);
+        groupBox.append(groupActions);
+        actionSlot.append(groupBox);
+      } else if (regexMgrUi.confirmDelete && selCount > 0) {
+        const box = el('div', 'stm-extmgr-confirm-box');
+        box.append(
+          el('div', 'stm-extmgr-confirm-title', `确认永久删除这 ${selCount} 条${scopeLabel}？`),
+          el('div', 'stm-extmgr-confirm-list', selectedItems.map(s => s.name).join('、')),
+        );
+        const actions = el('div', 'stm-extmgr-confirm-actions');
+        const confirmBtn = el(
+          'button',
+          'stm-pill-btn is-danger stm-rxmgr-confirm-del-btn',
+          `确认删除 (${selCount})`,
+        );
+        confirmBtn.type = 'button';
+        confirmBtn.disabled = regexMgrUi.busy;
+        confirmBtn.addEventListener('click', async () => {
+          if (regexMgrUi.busy) return;
+          regexMgrUi.busy = true;
+          renderRegexDynamicParts();
+          try {
+            const res = await batchDeleteRegexScripts(
+              regexMgrUi.scope,
+              [...regexMgrUi.selected],
+              { getContext, doc: globalThis.document },
+            );
+            regexMgrUi.confirmDelete = false;
+            if (!res.ok) {
+              regexMgrUi.error = `批量删除${scopeLabel}失败，请稍后重试。`;
+            } else {
+              regexMgrUi.error = '';
+              regexMgrUi.selected.clear();
+              regexMgrUi.notice = `已批量删除 ${res.deletedCount} 条${scopeLabel}。`;
+              toastMessage(regexMgrUi.notice, 'success');
+            }
+          } finally {
+            regexMgrUi.busy = false;
+            renderRegexDynamicParts({ reloadFromHost: true });
+          }
+        });
+        const cancelBtn = el('button', 'stm-pill-btn', '取消');
+        cancelBtn.type = 'button';
+        cancelBtn.addEventListener('click', () => {
+          regexMgrUi.confirmDelete = false;
+          renderRegexDynamicParts();
+        });
+        actions.append(confirmBtn, cancelBtn);
+        box.append(actions);
+        actionSlot.append(box);
+      }
+
+      // 5. 正则清单
+      listSlot.replaceChildren();
+      if (snap.unavailableReason === 'no_character') {
+        listSlot.append(
+          el(
+            'div',
+            'stm-extmgr-empty',
+            '当前未进入角色卡对话，进入任意角色聊天后即可在此批量管理该角色的局部正则。',
+          ),
+        );
+        return;
+      }
+      if (snap.unavailableReason === 'group_chat') {
+        listSlot.append(
+          el(
+            'div',
+            'stm-extmgr-empty',
+            '酒馆原生限制群聊不支持编辑局部正则，请切回单人角色卡对话后再管理局部正则。',
+          ),
+        );
+        return;
+      }
+      if (snap.unavailableReason === 'no_preset') {
+        listSlot.append(
+          el(
+            'div',
+            'stm-extmgr-empty',
+            '当前接口未就绪或未选中预设，请先在「预设与参数」中选择一个预设。',
+          ),
+        );
+        return;
+      }
+      if (snap.scripts.length === 0) {
+        listSlot.append(el('div', 'stm-extmgr-empty', `「${scopeLabel}」暂无正则条目。`));
+        return;
+      }
+      if (filtered.length === 0) {
+        listSlot.append(el('div', 'stm-extmgr-empty', '没有符合当前筛选条件的正则。'));
+        return;
+      }
+
+      const listEl = el('div', 'stm-extmgr-list');
+      for (const item of filtered) {
+        const checked = regexMgrUi.selected.has(item.id);
+        const row = el(
+          'label',
+          `stm-extmgr-row stm-rxmgr-row${checked ? ' is-selected' : ''}${item.enabled ? '' : ' is-disabled'}`,
+        );
+        row.dataset.regexId = item.id;
+
+        const cb = el('input', 'stm-extmgr-check');
+        cb.type = 'checkbox';
+        cb.checked = checked;
+        cb.addEventListener('change', () => {
+          regexMgrUi.confirmDelete = false;
+          if (cb.checked) regexMgrUi.selected.add(item.id);
+          else regexMgrUi.selected.delete(item.id);
+          renderRegexDynamicParts();
+        });
+
+        const info = el('div', 'stm-extmgr-row-info');
+        const head = el('div', 'stm-extmgr-row-head');
+        head.append(el('strong', 'stm-extmgr-row-name', item.name));
+        for (const gName of item.groupNames) {
+          head.append(el('span', 'stm-extmgr-tag', gName));
+        }
+        if (item.modeLabel) {
+          head.append(el('span', 'stm-extmgr-tag', item.modeLabel));
+        }
+        if (item.placementLabels.length > 0) {
+          head.append(el('span', 'stm-extmgr-tag', item.placementLabels.join(' · ')));
+        }
+        head.append(
+          el(
+            'span',
+            `stm-extmgr-tag ${item.enabled ? 'is-on' : 'is-off'}`,
+            item.enabled ? '已启用' : '已停用',
+          ),
+        );
+        info.append(head);
+
+        if (item.findRegex) {
+          info.append(el('div', 'stm-extmgr-row-sub stm-rxmgr-pattern', item.findRegex));
+        }
+
+        row.append(cb, info);
+        listEl.append(row);
+      }
+      listSlot.append(listEl);
+
+      listSlot.append(
+        el(
+          'p',
+          'stm-ver-foot-hint',
+          '直接读写酒馆官方正则数据（单次合并保存 + 原生正则面板静默对齐 + 单次防抖重载聊天）；批量导出为标准酒馆 JSON，可在原生正则面板直接回导。',
+        ),
+      );
+    };
+
+    renderRegexDynamicParts();
+  }
+
   function renderGamesSubView(container, current) {
     const doc = globalThis.document;
     const cfg = current.gamesConfig || { hiddenBuiltins: [], customGames: [] };
@@ -5202,6 +5854,11 @@ export function createSettingsDialog({
       activeSubView = 'extensions';
       batchMgrTab = 'extensions';
       void ensureExtMgrLoaded();
+    } else if (tabId === 'regex') {
+      activeTab = 'settings';
+      activeSubView = 'extensions';
+      batchMgrTab = 'regex';
+      void primeHostRegexEngineModule({ doc: globalThis.document, root: globalThis });
     } else if (tabId === 'scripts') {
       activeTab = 'settings';
       activeSubView = 'extensions';

@@ -33680,3 +33680,299 @@ test('v1.0.34 电脑端宽屏工作台侧边停靠（左/中/右）、钉住防�
     globalThis.window = prevWin;
   }
 });
+
+test('v1.0.36 regex-batch-manager: 批量管理三页签补齐「正则」（全局/预设/局部批量启停、分组、导出、删除与总开关一键开启）', async () => {
+  const {
+    REGEX_BATCH_SCOPES,
+    batchAssignGlobalRegexGroup,
+    batchDeleteRegexScripts,
+    batchToggleRegexScripts,
+    collectRegexScriptsForExport,
+    readRegexScopeScripts,
+    setRegexScopeAllowed,
+  } = await import('../src/core/regex-batch-manager.js?v=1.0.36');
+  const { createSettingsDialog } = await import('../src/shell/settings-dialog.js?v=1.0.36');
+
+  assert.deepEqual(
+    REGEX_BATCH_SCOPES.map(s => s.id),
+    ['global', 'preset', 'scoped'],
+    '应完整覆盖全局/预设/局部三个正则作用域',
+  );
+
+  let saveCount = 0;
+  let reloadCount = 0;
+  let presetWrites = 0;
+  let charWrites = 0;
+
+  let presetScriptsStore = [
+    {
+      id: 'pr_1',
+      scriptName: '预设隐藏思考块',
+      findRegex: '/<think>[\\s\\S]*?<\\/think>/g',
+      replaceString: '',
+      placement: [2],
+      disabled: false,
+      markdownOnly: true,
+      promptOnly: false,
+    },
+  ];
+  const globalScriptsStore = [
+    {
+      id: 'gl_1',
+      scriptName: '美化状态栏渲染',
+      findRegex: '/<status>[\\s\\S]*?<\\/status>/g',
+      replaceString: '<div>$1</div>',
+      placement: [2],
+      disabled: false,
+      markdownOnly: true,
+      promptOnly: false,
+    },
+    {
+      id: 'gl_2',
+      scriptName: '清除多余空行',
+      findRegex: '/\\n{3,}/g',
+      replaceString: '\\n\\n',
+      placement: [1, 2],
+      disabled: true,
+      markdownOnly: false,
+      promptOnly: true,
+    },
+  ];
+  const scopedScriptsStore = [
+    {
+      id: 'sc_1',
+      scriptName: '角色专属气泡',
+      findRegex: '/\\[bubble\\](.*?)\\[\\/bubble\\]/g',
+      replaceString: '<span>$1</span>',
+      placement: [2],
+      disabled: false,
+      markdownOnly: true,
+      promptOnly: false,
+    },
+  ];
+
+  const ctx = {
+    chatId: 'chat_rx_test',
+    characterId: 0,
+    groupId: null,
+    characters: [
+      {
+        name: '测试角色',
+        avatar: 'test-char.png',
+        data: { extensions: { regex_scripts: scopedScriptsStore } },
+      },
+    ],
+    extensionSettings: {
+      st_mate: {},
+      regex: globalScriptsStore,
+      character_allowed_regex: [],
+      preset_allowed_regex: { openai: [] },
+    },
+    getPresetManager() {
+      return {
+        apiId: 'openai',
+        getSelectedPresetName: () => '砚台预设',
+        readPresetExtensionField({ path }) {
+          return path === 'regex_scripts' ? presetScriptsStore : undefined;
+        },
+        async writePresetExtensionField({ path, value }) {
+          if (path === 'regex_scripts') {
+            presetWrites += 1;
+            presetScriptsStore = value;
+          }
+        },
+      };
+    },
+    async writeExtensionField(chid, key, value) {
+      if (key === 'regex_scripts' && ctx.characters[chid]) {
+        charWrites += 1;
+        ctx.characters[chid].data.extensions.regex_scripts = value;
+      }
+    },
+    saveSettingsDebounced() {
+      saveCount += 1;
+    },
+    reloadCurrentChat() {
+      reloadCount += 1;
+    },
+  };
+
+  // 1) 后端读写与 DOM 静默对齐验证
+  const { doc } = createMiniDomHarness();
+  const makeNativeRow = (containerId, id, disabled) => {
+    let cont = doc.getElementById(containerId);
+    if (!cont) {
+      cont = doc.createElement('div');
+      cont.id = containerId;
+      doc.body.appendChild(cont);
+    }
+    const row = doc.createElement('div');
+    row.className = 'regex-script-label';
+    row.id = id;
+    const cb = doc.createElement('input');
+    cb.type = 'checkbox';
+    cb.className = 'disable_regex';
+    cb.checked = disabled;
+    row.appendChild(cb);
+    cont.appendChild(row);
+    return { row, cb };
+  };
+  const gl1Native = makeNativeRow('saved_regex_scripts', 'gl_1', false);
+  const gl2Native = makeNativeRow('saved_regex_scripts', 'gl_2', true);
+  const pr1Native = makeNativeRow('saved_preset_scripts', 'pr_1', false);
+  const sc1Native = makeNativeRow('saved_scoped_scripts', 'sc_1', false);
+
+  const presetToggleEl = doc.createElement('input');
+  presetToggleEl.id = 'regex_preset_toggle';
+  presetToggleEl.type = 'checkbox';
+  presetToggleEl.checked = false;
+  doc.body.appendChild(presetToggleEl);
+
+  const gSnap = readRegexScopeScripts('global', {
+    getContext: () => ctx,
+    regexGroups: [{ id: 'g_ui', name: '美化组', members: ['gl_1'] }],
+  });
+  assert.equal(gSnap.totalCount, 2);
+  assert.equal(gSnap.enabledCount, 1);
+  assert.deepEqual(gSnap.scripts[0].groupNames, ['美化组']);
+  assert.equal(gSnap.scripts[0].modeLabel, '仅显示');
+  assert.equal(gSnap.scripts[1].modeLabel, '仅提示词');
+
+  const pSnap = readRegexScopeScripts('preset', { getContext: () => ctx });
+  assert.equal(pSnap.totalCount, 1);
+  assert.equal(pSnap.scopeAllowed, false, '未加入 preset_allowed_regex 时应识别出总开关未开启');
+
+  // 批量启用全局正则 gl_2 -> 原生 DOM .disable_regex 同步取消勾选
+  const toggleRes = await batchToggleRegexScripts('global', ['gl_1', 'gl_2'], true, {
+    getContext: () => ctx,
+    doc,
+    debounceMs: 0,
+  });
+  assert.equal(toggleRes.ok, true);
+  assert.equal(toggleRes.affectedCount, 1);
+  assert.equal(ctx.extensionSettings.regex[1].disabled, false);
+  assert.equal(gl2Native.cb.checked, false, '原生正则面板勾选框应静默对齐为未禁用');
+  assert.equal(gl1Native.cb.checked, false);
+  assert.equal(saveCount, 1);
+  assert.equal(reloadCount, 1);
+
+  // 批量导出纯净 JSON
+  const exported = collectRegexScriptsForExport('global', ['gl_1', 'gl_2'], {
+    getContext: () => ctx,
+  });
+  assert.equal(exported.length, 2);
+  assert.equal(exported[0].scriptName, '美化状态栏渲染');
+  assert.equal('groupNames' in exported[0], false, '导出 JSON 不得混入伴侣私有辅助字段');
+
+  // 一键开启预设正则总开关
+  const allowRes = setRegexScopeAllowed('preset', true, {
+    getContext: () => ctx,
+    doc,
+    debounceMs: 0,
+  });
+  assert.equal(allowRes.ok, true);
+  assert.equal(ctx.extensionSettings.preset_allowed_regex.openai.includes('砚台预设'), true);
+  assert.equal(presetToggleEl.checked, true);
+
+  // 预设正则批量停用 + 局部正则批量停用
+  const pToggle = await batchToggleRegexScripts('preset', ['pr_1'], false, {
+    getContext: () => ctx,
+    doc,
+    debounceMs: 0,
+  });
+  assert.equal(pToggle.ok, true);
+  assert.equal(presetWrites, 1);
+  assert.equal(pr1Native.cb.checked, true);
+
+  const sToggle = await batchToggleRegexScripts('scoped', ['sc_1'], false, {
+    getContext: () => ctx,
+    doc,
+    debounceMs: 0,
+  });
+  assert.equal(sToggle.ok, true);
+  assert.equal(charWrites, 1);
+  assert.equal(sc1Native.cb.checked, true);
+
+  // 全局正则批量归入分组（新建 + 移出所有分组）
+  const grpCreate = batchAssignGlobalRegexGroup([], ['gl_1', 'gl_2'], '', {
+    newGroupName: '状态栏套件',
+  });
+  assert.equal(grpCreate.ok, true);
+  assert.equal(grpCreate.groups.length, 1);
+  assert.deepEqual(grpCreate.groups[0].members, ['gl_1', 'gl_2']);
+
+  const grpClear = batchAssignGlobalRegexGroup(grpCreate.groups, ['gl_2'], '__ungroup__');
+  assert.equal(grpClear.ok, true);
+  assert.deepEqual(grpClear.groups[0].members, ['gl_1']);
+
+  // 群聊与未进卡局部正则不可用态检测
+  ctx.groupId = 'grp_1';
+  assert.equal(readRegexScopeScripts('scoped', { getContext: () => ctx }).unavailableReason, 'group_chat');
+  ctx.groupId = null;
+  ctx.characterId = undefined;
+  assert.equal(readRegexScopeScripts('scoped', { getContext: () => ctx }).unavailableReason, 'no_character');
+  ctx.characterId = 0;
+
+  // 批量删除局部正则并同步移除原生 DOM 节点
+  const delScoped = await batchDeleteRegexScripts('scoped', ['sc_1'], {
+    getContext: () => ctx,
+    doc,
+    debounceMs: 0,
+  });
+  assert.equal(delScoped.ok, true);
+  assert.equal(delScoped.deletedCount, 1);
+  assert.equal(ctx.characters[0].data.extensions.regex_scripts.length, 0);
+  assert.equal(doc.getElementById('saved_scoped_scripts').querySelectorAll('.regex-script-label').length, 0);
+
+  // 2) 设置中心 UI 三页签「酒馆扩展 | 正则 | 酒馆助手脚本」交互验证
+  const prevDoc = globalThis.document;
+  globalThis.document = doc;
+  try {
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+    const sDlg = createSettingsDialog({
+      getContext: () => ctx,
+      store,
+      stmVersion: '1.0.36',
+    });
+    sDlg.open('regex');
+    const sEl = doc.getElementById('stm-settings-dialog');
+    const tabBtns = sEl.querySelectorAll('.stm-batchmgr-tab-btn');
+    assert.deepEqual(
+      tabBtns.map(b => b.dataset.batchTab),
+      ['extensions', 'regex', 'scripts'],
+      '批量管理页顶部应完整呈现酒馆扩展、正则、酒馆助手脚本三页签',
+    );
+    assert.equal(sEl.querySelectorAll('.stm-rxmgr-scope-btn').length, 3, '正则页应展示全局/预设/局部三区');
+    assert.equal(sEl.querySelectorAll('.stm-rxmgr-row').length, 2, '全局正则默认应列出 2 条正则');
+
+    // 全选 -> 批量停用 -> 验证两条全局正则全部停用
+    sEl.querySelector('.stm-rxmgr-select-all-btn').click();
+    sEl.querySelector('.stm-rxmgr-batch-disable-btn').click();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(
+      readRegexScopeScripts('global', { getContext: () => ctx }).enabledCount,
+      0,
+      '点批量停用后全局正则应全部停用',
+    );
+
+    // 切到预设正则 -> 勾选 -> 点批量删除出现二次确认 -> 点确认删除
+    const presetScopeBtn = sEl
+      .querySelectorAll('.stm-rxmgr-scope-btn')
+      .find(b => b.dataset.regexScope === 'preset');
+    assert.ok(presetScopeBtn);
+    presetScopeBtn.click();
+    assert.equal(sEl.querySelectorAll('.stm-rxmgr-row').length, 1);
+    sEl.querySelector('.stm-rxmgr-select-all-btn').click();
+    sEl.querySelector('.stm-rxmgr-batch-delete-btn').click();
+    const confirmDel = sEl.querySelector('.stm-rxmgr-confirm-del-btn');
+    assert.ok(confirmDel, '批量删除正则应展示内联二次确认');
+    confirmDel.click();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(presetScriptsStore.length, 0, '确认后预设正则应被彻底删除');
+
+    sDlg.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
