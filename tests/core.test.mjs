@@ -32452,3 +32452,534 @@ test('v1.0.29 首行缩进自动识别真气泡与纯文字对白：普通小说
     globalThis.document = prevDoc;
   }
 });
+
+test('v1.0.30 角色卡导出可选附带 User 人设：PNG 无损 tEXt 写入/读取、默认隐私不勾选与跨设备一键导入防重', async () => {
+  const {
+    BOUND_PERSONA_EXT_KEY,
+    buildEmbeddedPersonaPayload,
+    detectEmbeddedCharacterPersona,
+    exportActiveCharacterCard,
+    importAndBindEmbeddedPersona,
+    injectBoundPersonaIntoCharacterJson,
+    injectBoundPersonaIntoCharacterPng,
+    readBoundPersonaForCharacter,
+  } = await import('../src/modules/char-world-backend.js');
+  const { createCharWorldDock } = await import('../src/modules/char-world-dock.js');
+
+  // 辅助：构造包含真实 PNG 签名 + IHDR + IDAT + chara tEXt + IEND 的合法最小 PNG 字节流
+  const makePngChunk = (typeStr, dataBytes) => {
+    const out = new Uint8Array(12 + dataBytes.length);
+    const view = new DataView(out.buffer);
+    view.setUint32(0, dataBytes.length, false);
+    for (let i = 0; i < 4; i += 1) out[4 + i] = typeStr.charCodeAt(i);
+    out.set(dataBytes, 8);
+    // 计算标准 IEEE 802.3 CRC32
+    let crc = 0xffffffff;
+    for (let i = 4; i < 8 + dataBytes.length; i += 1) {
+      crc ^= out[i];
+      for (let b = 0; b < 8; b += 1) {
+        crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+      }
+    }
+    view.setUint32(8 + dataBytes.length, (crc ^ 0xffffffff) >>> 0, false);
+    return out;
+  };
+  const concatBytes = parts => {
+    const total = parts.reduce((sum, p) => sum + p.length, 0);
+    const out = new Uint8Array(total);
+    let offset = 0;
+    for (const p of parts) {
+      out.set(p, offset);
+      offset += p.length;
+    }
+    return out;
+  };
+  const baseCard = {
+    spec: 'chara_card_v2',
+    spec_version: '2.0',
+    name: '江临',
+    data: {
+      name: '江临',
+      description: '白衣剑客',
+      extensions: { world: '剑门世界书' },
+    },
+  };
+  const b64Card = Buffer.from(JSON.stringify(baseCard), 'utf8').toString('base64');
+  const textPayload = Buffer.from(`chara\0${b64Card}`, 'latin1');
+  const pngSig = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+  const ihdrData = new Uint8Array([0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0]);
+  const idatData = new Uint8Array([0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01]);
+  const originalPng = concatBytes([
+    pngSig,
+    makePngChunk('IHDR', ihdrData),
+    makePngChunk('IDAT', idatData),
+    makePngChunk('tEXt', textPayload),
+    makePngChunk('IEND', new Uint8Array(0)),
+  ]);
+
+  // 1) 读取当前角色卡绑定的 User 人设（显式绑定优先于当前活跃人设）
+  const srcCtx = {
+    characterId: 0,
+    characters: [structuredClone({ ...baseCard, avatar: 'jianglin.png' })],
+    powerUserSettings: {
+      personas: {
+        'active_u.png': '日常默认设',
+        'bound_u.png': '林清砚',
+      },
+      persona_descriptions: {
+        'active_u.png': { description: '默认人设简介', position: 0, depth: 2, role: 0 },
+        'bound_u.png': {
+          description: '青云宗外门弟子，腰悬折扇，喜饮桂花酿。',
+          title: '外门师弟',
+          position: 0,
+          depth: 2,
+          role: 0,
+          connections: [{ type: 'character', id: 'jianglin.png' }],
+        },
+      },
+    },
+    user_avatar: 'active_u.png',
+    getRequestHeaders: () => ({ 'X-CSRF-Token': 'test-token' }),
+  };
+
+  const boundInfo = readBoundPersonaForCharacter(srcCtx, { avatar: 'jianglin.png' });
+  assert.equal(boundInfo.found, true);
+  assert.equal(boundInfo.isBoundToChar, true);
+  assert.equal(boundInfo.name, '林清砚');
+  assert.equal(boundInfo.title, '外门师弟');
+
+  // 2) JSON & PNG 无损注入测试（保留原始像素块与扩展字段，中文 UTF-8 零乱码）
+  const payload = buildEmbeddedPersonaPayload(boundInfo);
+  const injectedJsonStr = injectBoundPersonaIntoCharacterJson(JSON.stringify(baseCard), payload);
+  const injectedJson = JSON.parse(injectedJsonStr);
+  assert.equal(injectedJson.data.extensions.world, '剑门世界书', '原有角色卡扩展字段完整保留');
+  assert.equal(injectedJson.data.extensions[BOUND_PERSONA_EXT_KEY].name, '林清砚');
+  assert.equal(
+    injectedJson.data.extensions[BOUND_PERSONA_EXT_KEY].description,
+    '青云宗外门弟子，腰悬折扇，喜饮桂花酿。',
+  );
+
+  const injectedPng = injectBoundPersonaIntoCharacterPng(originalPng, payload);
+  assert.ok(injectedPng.length > originalPng.length, 'PNG 应成功写入附带 User 人设数据');
+  // 解析重写后的 PNG 验证像素块无损、CRC32 合法且 chara 含中文人设
+  const pngView = new DataView(injectedPng.buffer, injectedPng.byteOffset, injectedPng.byteLength);
+  let cursor = 8;
+  let foundIdat = false;
+  let decodedChara = null;
+  while (cursor + 12 <= injectedPng.length) {
+    const len = pngView.getUint32(cursor, false);
+    const type = String.fromCharCode(
+      injectedPng[cursor + 4],
+      injectedPng[cursor + 5],
+      injectedPng[cursor + 6],
+      injectedPng[cursor + 7],
+    );
+    const chunkData = injectedPng.subarray(cursor + 8, cursor + 8 + len);
+    if (type === 'IDAT') {
+      assert.deepEqual(Array.from(chunkData), Array.from(idatData), 'IDAT 像素块逐字节原样无损保留');
+      foundIdat = true;
+    }
+    if (type === 'tEXt') {
+      const zeroIdx = chunkData.indexOf(0);
+      const kw = Buffer.from(chunkData.subarray(0, zeroIdx)).toString('latin1');
+      if (kw === 'chara') {
+        const b64 = Buffer.from(chunkData.subarray(zeroIdx + 1)).toString('latin1');
+        decodedChara = JSON.parse(Buffer.from(b64, 'base64').toString('utf8'));
+      }
+    }
+    cursor += 12 + len;
+  }
+  assert.equal(foundIdat, true);
+  assert.equal(decodedChara?.data?.extensions?.[BOUND_PERSONA_EXT_KEY]?.name, '林清砚');
+  assert.equal(
+    decodedChara?.data?.extensions?.[BOUND_PERSONA_EXT_KEY]?.description,
+    '青云宗外门弟子，腰悬折扇，喜饮桂花酿。',
+  );
+
+  // 3) 导出函数默认 includeBoundPersona=false 绝不偷偷附带隐私人设；显式 true 时才写入（覆盖 JSON 与 PNG）
+  const savedBlobs = [];
+  const mockTriggerDownload = async blob => {
+    savedBlobs.push(blob);
+  };
+  const mockFetch = async (_url, init) => {
+    const body = JSON.parse(init?.body || '{}');
+    if (body.format === 'png') {
+      return {
+        ok: true,
+        blob: async () => new Blob([originalPng], { type: 'image/png' }),
+      };
+    }
+    return {
+      ok: true,
+      blob: async () => new Blob([JSON.stringify(baseCard)], { type: 'application/json' }),
+    };
+  };
+  const resDefault = await exportActiveCharacterCard('json', {
+    getContext: () => srcCtx,
+    fetchImpl: mockFetch,
+    triggerDownload: mockTriggerDownload,
+  });
+  assert.equal(resDefault.includedPersonaName, '');
+  assert.equal(
+    JSON.parse(await savedBlobs[0].text()).data.extensions[BOUND_PERSONA_EXT_KEY],
+    undefined,
+    '默认导出必须不附带 User 人设，严守隐私安全',
+  );
+
+  const resIncluded = await exportActiveCharacterCard('json', {
+    getContext: () => srcCtx,
+    fetchImpl: mockFetch,
+    triggerDownload: mockTriggerDownload,
+    includeBoundPersona: true,
+  });
+  assert.equal(resIncluded.includedPersonaName, '林清砚');
+  assert.equal(
+    JSON.parse(await savedBlobs[1].text()).data.extensions[BOUND_PERSONA_EXT_KEY].name,
+    '林清砚',
+    '显式勾选附带后应将 User 人设写入 JSON 导出文件',
+  );
+
+  const resIncludedPng = await exportActiveCharacterCard('png', {
+    getContext: () => srcCtx,
+    fetchImpl: mockFetch,
+    triggerDownload: mockTriggerDownload,
+    includeBoundPersona: true,
+  });
+  assert.equal(resIncludedPng.includedPersonaName, '林清砚');
+  assert.ok(savedBlobs[2].size > originalPng.length, '显式勾选附带后 PNG 导出文件应写入 User 人设');
+
+  // 4) 另一台设备导入检测 + 一键新建并绑定 + 已有同名同内容人设复用防重
+  let saveSettingsCount = 0;
+  const uploadedFiles = [];
+  const targetCtx = {
+    characterId: 0,
+    characters: [
+      {
+        name: '江临',
+        avatar: 'jianglin.png',
+        data: {
+          name: '江临',
+          extensions: {
+            [BOUND_PERSONA_EXT_KEY]: payload,
+          },
+        },
+      },
+    ],
+    powerUserSettings: {
+      personas: { 'default_user.png': '默认用户' },
+      persona_descriptions: { 'default_user.png': { description: '空' } },
+    },
+    user_avatar: 'default_user.png',
+    getRequestHeaders: () => ({ 'X-CSRF-Token': 'tok' }),
+    saveSettingsDebounced: () => {
+      saveSettingsCount += 1;
+    },
+  };
+  const detFresh = detectEmbeddedCharacterPersona(targetCtx);
+  assert.equal(detFresh.hasEmbedded, true);
+  assert.equal(detFresh.alreadyBound, false);
+  assert.equal(detFresh.matchedExistingAvatarId, '');
+
+  const importRes1 = await importAndBindEmbeddedPersona({
+    getContext: () => targetCtx,
+    fetchImpl: async (url, init) => {
+      if (String(url).includes('api/avatars/upload')) {
+        uploadedFiles.push(init?.body);
+        return { ok: true };
+      }
+      return {
+        ok: true,
+        blob: async () => new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' }),
+      };
+    },
+    nativePersonaModule: {},
+  });
+  assert.equal(importRes1.ok, true);
+  assert.equal(importRes1.reused, false);
+  assert.equal(importRes1.name, '林清砚');
+  assert.equal(uploadedFiles.length, 1, '新建人设应自动上传默认头像占位以保持原生人设列表正常显示');
+  assert.equal(targetCtx.powerUserSettings.personas[importRes1.avatarId], '林清砚');
+  assert.equal(
+    targetCtx.powerUserSettings.persona_descriptions[importRes1.avatarId].connections[0].id,
+    'jianglin.png',
+  );
+  assert.equal(saveSettingsCount >= 1, true);
+  assert.equal(detectEmbeddedCharacterPersona(targetCtx).alreadyBound, true, '绑定完成后提示横幅自动消退');
+
+  // 模拟另一台设备已有同名同内容人设（未绑给江临）-> 直接复用绑定不重复建档
+  const reuseCtx = {
+    characterId: 0,
+    characters: structuredClone(targetCtx.characters),
+    powerUserSettings: {
+      personas: { 'existing_lin.png': '林清砚' },
+      persona_descriptions: {
+        'existing_lin.png': {
+          description: '青云宗外门弟子，腰悬折扇，喜饮桂花酿。',
+          title: '外门师弟',
+          connections: [],
+        },
+      },
+    },
+    user_avatar: 'other.png',
+    saveSettingsDebounced: () => {},
+  };
+  const detReuse = detectEmbeddedCharacterPersona(reuseCtx);
+  assert.equal(detReuse.matchedExistingAvatarId, 'existing_lin.png');
+  const importRes2 = await importAndBindEmbeddedPersona({
+    getContext: () => reuseCtx,
+    nativePersonaModule: {},
+  });
+  assert.equal(importRes2.ok, true);
+  assert.equal(importRes2.reused, true);
+  assert.equal(importRes2.avatarId, 'existing_lin.png');
+  assert.equal(Object.keys(reuseCtx.powerUserSettings.personas).length, 1, '复用已有同名同内容人设不得重复建档');
+
+  // 5) UI 面板验证：导出菜单复选框默认不勾选 + 导入后卡面出现「一键绑定此卡」提示横幅
+  const prevDoc = globalThis.document;
+  const { doc } = createMiniDomHarness();
+  globalThis.document = doc;
+  const uiCtx = {
+    characterId: 0,
+    characters: [
+      {
+        name: '江临',
+        avatar: 'jianglin.png',
+        description: '白衣剑客',
+        first_mes: '你好',
+        data: {
+          name: '江临',
+          description: '白衣剑客',
+          first_mes: '你好',
+          extensions: { [BOUND_PERSONA_EXT_KEY]: payload },
+        },
+      },
+    ],
+    powerUserSettings: {
+      personas: { 'existing_lin.png': '林清砚' },
+      persona_descriptions: {
+        'existing_lin.png': {
+          description: '青云宗外门弟子，腰悬折扇，喜饮桂花酿。',
+          title: '外门师弟',
+          connections: [],
+        },
+      },
+    },
+    user_avatar: 'existing_lin.png',
+    extensionSettings: { st_mate: { shellEnabled: true } },
+    saveSettingsDebounced: () => {},
+  };
+  const store = createSettingsStore({ getContext: () => uiCtx });
+  store.hydrate();
+  const dock = createCharWorldDock({ getContext: () => uiCtx, store });
+  try {
+    await dock.open('character');
+    const dockEl = doc.getElementById('stm-char-world-dock');
+    const alertBox = dockEl.querySelector('.stm-cw-embedded-persona-alert');
+    assert.ok(alertBox, '检测到附带未绑定 User 人设时，角色档案页应展示轻巧提醒横幅');
+    const importBtn = alertBox.querySelector('.stm-cw-import-persona-btn');
+    assert.equal(importBtn?.textContent, '一键绑定此卡');
+
+    // 展开导出菜单验证隐私复选框默认不勾选
+    const exportBtn = dockEl.querySelector('.stm-cw-export-trigger');
+    exportBtn.click();
+    const personaCb = dockEl.querySelector('.stm-cw-export-persona-check');
+    assert.ok(personaCb, '存在可用 User 人设时导出菜单应提供附带人设复选框');
+    assert.equal(personaCb.checked, false, '附带 User 人设复选框必须默认不勾选以保护隐私');
+  } finally {
+    dock.destroy();
+    globalThis.document = prevDoc;
+  }
+});
+
+test('v1.0.30 预设与世界书编辑保护：单条「撤销本次修改」与顶部 15 步「撤回」栈（编辑/误删一键恢复）', async () => {
+  const { createPresetDock } = await import('../src/modules/preset-dock.js');
+  const { createCharWorldDock } = await import('../src/modules/char-world-dock.js');
+
+  const prevDoc = globalThis.document;
+  const prevFetch = globalThis.fetch;
+  const { doc } = createMiniDomHarness();
+  globalThis.document = doc;
+
+  // ---------- Part A: 预设馆「撤销本次修改」 + 「撤回 (N)」 ----------
+  const oai = {
+    preset_settings_openai: '砚台缝合预设',
+    openai_max_context: 65536,
+    openai_max_tokens: 4096,
+    temperature: 1,
+    stream_openai: true,
+    prompts: [
+      { identifier: 'main', name: '主系统', role: 'system', content: '基础规则', system_prompt: true },
+      { identifier: 'custom_style', name: '文风细则', role: 'system', content: '原版第一行\n原版第二行' },
+    ],
+    prompt_order: [
+      {
+        character_id: 100001,
+        order: [
+          { identifier: 'main', enabled: true },
+          { identifier: 'custom_style', enabled: true },
+        ],
+      },
+    ],
+    extensions: {},
+  };
+  const presetCtx = {
+    characterId: 0,
+    characters: [{ name: '测试角色', avatar: 'hero.png' }],
+    chatCompletionSettings: oai,
+    getPresetManager: () => ({
+      getSelectedPresetName: () => '砚台缝合预设',
+      getPresetList: () => ({ preset_names: { 砚台缝合预设: 0 } }),
+      getCompletionPresetByName: () => ({ name: '砚台缝合预设' }),
+    }),
+    extensionSettings: { st_mate: { shellEnabled: true, modules: { presets: true } } },
+    saveSettingsDebounced() {},
+  };
+  const presetStore = createSettingsStore({ getContext: () => presetCtx });
+  presetStore.hydrate();
+  const presetDock = createPresetDock({ getContext: () => presetCtx, store: presetStore });
+
+  // ---------- Part B: 世界书「撤销本次修改」 + 「撤回 (N)」 ----------
+  const worldBookData = {
+    entries: {
+      0: {
+        uid: 0,
+        comment: '门派设定',
+        key: ['青云宗'],
+        keysecondary: [],
+        content: '青云宗位于东海之滨，以剑闻名。',
+        constant: true,
+        disable: false,
+        order: 100,
+        position: 0,
+      },
+    },
+  };
+  const worldSelect = doc.createElement('select');
+  worldSelect.id = 'world_info';
+  const wOpt = doc.createElement('option');
+  wOpt.value = '0';
+  wOpt.textContent = '修仙录';
+  wOpt.selected = true;
+  worldSelect.append(wOpt);
+  doc.body.append(worldSelect);
+
+  const worldCtx = {
+    characterId: 0,
+    characters: [{ name: '江临', avatar: 'jianglin.png', data: { extensions: { world: '修仙录' } } }],
+    worldInfoSettings: { world_info: ['修仙录'] },
+    extensionSettings: { st_mate: { shellEnabled: true } },
+    getRequestHeaders: () => ({}),
+    saveSettingsDebounced() {},
+  };
+  globalThis.fetch = async url => {
+    if (String(url).includes('/api/worldinfo/get')) {
+      return { ok: true, json: async () => structuredClone(worldBookData) };
+    }
+    return { ok: true, json: async () => ({}) };
+  };
+  const worldStore = createSettingsStore({ getContext: () => worldCtx });
+  worldStore.hydrate();
+  const worldDock = createCharWorldDock({ getContext: () => worldCtx, store: worldStore });
+
+  try {
+    // 1) 验证预设馆编辑撤销与误删撤回
+    presetDock.open();
+    const pDockEl = doc.getElementById('stm-preset-dock');
+    const pUndoPill = pDockEl.querySelector('.stm-prompt-undo-pill');
+    assert.ok(pUndoPill, '预设顶部工具栏应挂载撤回胶囊');
+    assert.equal(pUndoPill.hidden, true, '初始无修改时预设撤回胶囊保持隐藏不占视线');
+
+    const styleCard = pDockEl
+      .querySelectorAll('.stm-prompt-card')
+      .find(n => n.dataset.promptId === 'custom_style');
+    assert.ok(styleCard, '应渲染自定义提示词条目');
+    styleCard.querySelector('.stm-prompt-main-btn').click();
+
+    const pRevertBtn = styleCard.querySelector('.stm-prompt-revert-btn');
+    assert.ok(pRevertBtn, '展开预设条目后底部挂载撤销本次修改按钮');
+    assert.equal(pRevertBtn.hidden, true, '刚展开未改动时撤销本次修改保持隐藏');
+
+    const pTextarea = styleCard.querySelector('.stm-prompt-textarea');
+    pTextarea.value = '手滑把重要规则全删错了';
+    pTextarea.dispatchEvent({ type: 'input' });
+    assert.equal(oai.prompts[1].content, '手滑把重要规则全删错了', '保持顺手实时更新不强加保存确认');
+    assert.equal(pRevertBtn.hidden, false, '改动后原地浮现「撤销本次修改」且不打断输入焦点');
+    assert.equal(pUndoPill.hidden, false, '顶部「撤回 (1)」同步亮起');
+
+    // 点击单条「撤销本次修改」一键还原
+    pRevertBtn.click();
+    assert.equal(oai.prompts[1].content, '原版第一行\n原版第二行', '点击撤销本次修改完整还原展开前正文');
+    assert.equal(pUndoPill.hidden, true, '撤销本次修改后自动清理对应单步栈');
+
+    // 再次展开并误删该自定义条目 -> 点击顶部「撤回」完整救回
+    const styleCardAfter = pDockEl
+      .querySelectorAll('.stm-prompt-card')
+      .find(n => n.dataset.promptId === 'custom_style');
+    const delBtn = styleCardAfter.querySelector('.stm-danger-link');
+    delBtn.click(); // 第一次点击进入二次确认
+    delBtn.click(); // 第二次点击真正删除
+    assert.equal(oai.prompts.length, 1, '条目已被删除');
+    assert.equal(pUndoPill.hidden, false, '删除条目后顶部「撤回」立即可用');
+
+    pUndoPill.click();
+    assert.equal(oai.prompts.length, 2, '点击顶部撤回完整救回误删的预设条目');
+    assert.equal(oai.prompts[1].identifier, 'custom_style');
+    assert.equal(oai.prompts[1].content, '原版第一行\n原版第二行');
+    presetDock.close();
+
+    // 2) 验证世界书编辑撤销与误删撤回
+    worldDock.open('world');
+    await new Promise(r => setTimeout(r, 30));
+    const wDockEl = doc.getElementById('stm-char-world-dock');
+    const getWiUndoPill = () => wDockEl.querySelector('.stm-wi-edit-undo-pill');
+    assert.ok(getWiUndoPill(), '世界书筛选栏应挂载撤回胶囊');
+    assert.equal(getWiUndoPill().hidden, true, '初始无修改时世界书撤回胶囊保持隐藏');
+
+    const wiCard = wDockEl.querySelector('.stm-wi-entry-card');
+    assert.ok(wiCard, '应渲染世界书条目');
+    wiCard.querySelector('.stm-wi-entry-main').click();
+
+    const wRevertBtn = wDockEl.querySelector('.stm-wi-entry-revert-btn');
+    assert.ok(wRevertBtn, '展开世界书条目后底部挂载撤销本次修改按钮');
+    assert.equal(wRevertBtn.hidden, true, '未改动时保持隐藏');
+
+    const wTextarea = wDockEl.querySelector('.stm-cw-textarea');
+    wTextarea.value = '不小心把门派设定删空了';
+    wTextarea.dispatchEvent({ type: 'input' });
+    assert.equal(wRevertBtn.hidden, false, '修改正文后原地显示撤销本次修改');
+    assert.equal(getWiUndoPill().hidden, false, '顶部世界书撤回胶囊同步亮起');
+
+    // 点击「撤销本次修改」还原正文
+    wRevertBtn.click();
+    assert.equal(
+      wDockEl.querySelector('.stm-cw-textarea').value,
+      '青云宗位于东海之滨，以剑闻名。',
+      '点击撤销本次修改完整还原世界书条目正文',
+    );
+    assert.equal(getWiUndoPill().hidden, true);
+
+    // 误删世界书条目 -> 点击顶部「撤回」完整救回
+    const findWiDelBtn = () =>
+      wDockEl
+        .querySelector('.stm-wi-editor-foot-actions')
+        .querySelectorAll('.stm-cw-mini-btn')
+        .find(btn => btn.findAll(n => n.tagName === 'SPAN').some(s => s.textContent.includes('删除')));
+    findWiDelBtn().click();
+    findWiDelBtn().click();
+    assert.equal(wDockEl.querySelectorAll('.stm-wi-entry-card').length, 0, '世界书条目已被删除');
+    assert.equal(getWiUndoPill().hidden, false, '删除后顶部撤回胶囊亮起');
+
+    getWiUndoPill().click();
+    assert.equal(wDockEl.querySelectorAll('.stm-wi-entry-card').length, 1, '点击撤回完整救回误删世界书条目');
+    assert.equal(
+      wDockEl.querySelector('.stm-cw-textarea')?.value,
+      '青云宗位于东海之滨，以剑闻名。',
+      '救回后的条目正文分毫不差',
+    );
+  } finally {
+    presetDock.destroy();
+    worldDock.destroy();
+    globalThis.fetch = prevFetch;
+    globalThis.document = prevDoc;
+  }
+});

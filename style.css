@@ -10108,8 +10108,44 @@ body.stm-shell-active.stm-pure-reading .stm-char-world-dock {
 
 .stm-cw-export-choices {
   display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.stm-cw-export-choice-btns {
+  display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 5px;
+}
+
+.stm-cw-export-persona-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--stm-muted);
+  cursor: pointer;
+  user-select: none;
+}
+
+.stm-cw-export-persona-check {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--stm-accent);
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+
+.stm-cw-export-persona-text {
+  word-break: break-word;
+}
+
+.stm-cw-embedded-persona-alert {
+  margin-top: 2px;
 }
 
 .stm-cw-export-choice-btn {
@@ -20497,9 +20533,33 @@ body.stm-active #toast-container .toast.stm-toast-swiping {
 
 .stm-wi-transfer-undo-pill,
 .stm-wi-preset-undo-pill,
-.stm-wi-rec-undo-pill {
+.stm-wi-rec-undo-pill,
+.stm-wi-edit-undo-pill,
+.stm-prompt-undo-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   border-color: color-mix(in srgb, var(--stm-accent) 55%, var(--stm-border));
   color: var(--stm-ink);
+}
+
+.stm-wi-entry-revert-btn,
+.stm-prompt-revert-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--stm-accent);
+}
+
+.stm-wi-entry-revert-btn {
+  border-color: color-mix(in srgb, var(--stm-accent) 45%, var(--stm-border));
+}
+
+.stm-wi-edit-undo-pill[hidden],
+.stm-prompt-undo-pill[hidden],
+.stm-wi-entry-revert-btn[hidden],
+.stm-prompt-revert-btn[hidden] {
+  display: none !important;
 }
 
 .stm-wi-batch-rec-confirm-btn {

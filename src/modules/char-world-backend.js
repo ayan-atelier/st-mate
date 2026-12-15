@@ -1480,10 +1480,547 @@ export async function applyGreetingToFirstChatFloor(
   };
 }
 
+export const BOUND_PERSONA_EXT_KEY = 'yantai_bound_persona';
+
+const PNG_SIG_BYTES = [137, 80, 78, 71, 13, 10, 26, 10];
+let cachedCrc32Table = null;
+
+function getCrc32Table() {
+  if (cachedCrc32Table) return cachedCrc32Table;
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i += 1) {
+    let c = i;
+    for (let k = 0; k < 8; k += 1) {
+      c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    }
+    table[i] = c >>> 0;
+  }
+  cachedCrc32Table = table;
+  return table;
+}
+
+function computeCrc32(bytes) {
+  const table = getCrc32Table();
+  let crc = 0xffffffff;
+  for (let i = 0; i < bytes.length; i += 1) {
+    crc = table[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function encodeUtf8ToBase64(text) {
+  const utf8 = new TextEncoder().encode(String(text || ''));
+  if (typeof globalThis.Buffer === 'function') {
+    return globalThis.Buffer.from(utf8).toString('base64');
+  }
+  let bin = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < utf8.length; i += chunkSize) {
+    bin += String.fromCharCode(...utf8.subarray(i, i + chunkSize));
+  }
+  return globalThis.btoa(bin);
+}
+
+function decodeBase64ToUtf8(b64) {
+  const clean = String(b64 || '').replace(/\s+/g, '');
+  if (!clean) return '';
+  if (typeof globalThis.Buffer === 'function') {
+    return globalThis.Buffer.from(clean, 'base64').toString('utf8');
+  }
+  const bin = globalThis.atob(clean);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  return new TextDecoder('utf-8').decode(bytes);
+}
+
+function encodeLatin1Bytes(str) {
+  const s = String(str || '');
+  const out = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i += 1) {
+    out[i] = s.charCodeAt(i) & 0xff;
+  }
+  return out;
+}
+
+function decodeLatin1Bytes(bytes) {
+  let out = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    out += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return out;
+}
+
+function normalizeEmbeddedPersonaFields(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const name = String(raw.name || '').trim().slice(0, 80);
+  const description = String(raw.description ?? '');
+  const title = String(raw.title || '').trim().slice(0, 120);
+  const lorebook = String(raw.lorebook || '').trim().slice(0, 160);
+  if (!name && !description.trim()) return null;
+  const posNum = Number(raw.position);
+  const depthNum = Number(raw.depth);
+  const roleNum = Number(raw.role);
+  return {
+    version: 1,
+    name: name || '随卡 User 人设',
+    title,
+    description,
+    position: Number.isFinite(posNum) ? Math.round(posNum) : 0,
+    depth: Number.isFinite(depthNum) ? Math.max(0, Math.round(depthNum)) : 2,
+    role: Number.isFinite(roleNum) ? Math.round(roleNum) : 0,
+    lorebook,
+  };
+}
+
+/**
+ * 读取当前角色已绑定的 User 人设（若未绑定则回退读取当前生效的 User 人设），
+ * 供「导出角色卡时可选附带 User 人设」展示与打包。
+ */
+export function readBoundPersonaForCharacter(
+  ctx,
+  { avatar = '', doc = globalThis.document } = {},
+) {
+  const pu = ctx?.powerUserSettings;
+  if (!pu || typeof pu !== 'object') {
+    return { found: false, isBoundToChar: false, avatarId: '', name: '', title: '', description: '' };
+  }
+  const personas = pu.personas && typeof pu.personas === 'object' ? pu.personas : {};
+  const descriptions =
+    pu.persona_descriptions && typeof pu.persona_descriptions === 'object'
+      ? pu.persona_descriptions
+      : {};
+
+  const targetAvatar = String(
+    avatar || ctx?.characters?.[ctx?.characterId]?.avatar || '',
+  ).trim();
+
+  const matchesCharId = rawId => {
+    const clean = String(rawId || '').trim();
+    if (!clean || !targetAvatar) return false;
+    return clean === targetAvatar;
+  };
+
+  let matchedAvatarId = '';
+  let isBoundToChar = false;
+
+  if (targetAvatar) {
+    for (const [pId, desc] of Object.entries(descriptions)) {
+      if (!desc || !Array.isArray(desc.connections)) continue;
+      if (desc.connections.some(c => c && c.type === 'character' && matchesCharId(c.id))) {
+        matchedAvatarId = pId;
+        isBoundToChar = true;
+        break;
+      }
+    }
+  }
+
+  if (!matchedAvatarId) {
+    const domSelected =
+      doc
+        ?.querySelector?.('#user_avatar_block .avatar-container.selected')
+        ?.getAttribute?.('data-avatar-id') || '';
+    const activeId = String(
+      ctx?.user_avatar || pu.user_avatar || domSelected || pu.default_persona || '',
+    ).trim();
+    if (activeId && (personas[activeId] || descriptions[activeId])) {
+      matchedAvatarId = activeId;
+    }
+  }
+
+  if (!matchedAvatarId) {
+    return { found: false, isBoundToChar: false, avatarId: '', name: '', title: '', description: '' };
+  }
+
+  const descRec = descriptions[matchedAvatarId] || {};
+  const rawName = String(personas[matchedAvatarId] || '').trim();
+  const normalized = normalizeEmbeddedPersonaFields({
+    name: rawName && rawName !== '[Unnamed Persona]' ? rawName : '',
+    title: descRec.title || '',
+    description: descRec.description ?? '',
+    position: descRec.position,
+    depth: descRec.depth,
+    role: descRec.role,
+    lorebook: descRec.lorebook || '',
+  });
+  if (!normalized) {
+    return { found: false, isBoundToChar: false, avatarId: '', name: '', title: '', description: '' };
+  }
+
+  return {
+    found: true,
+    isBoundToChar,
+    avatarId: matchedAvatarId,
+    ...normalized,
+  };
+}
+
+export function buildEmbeddedPersonaPayload(personaInfo) {
+  const normalized = normalizeEmbeddedPersonaFields(personaInfo);
+  if (!normalized) return null;
+  return {
+    ...normalized,
+    exportedAt: Date.now(),
+  };
+}
+
+function attachBoundPersonaToCardObject(cardObj, boundPersonaPayload) {
+  if (!cardObj || typeof cardObj !== 'object') return cardObj;
+  const cloned = { ...cardObj };
+  if (cloned.data && typeof cloned.data === 'object') {
+    cloned.data = {
+      ...cloned.data,
+      extensions: {
+        ...(cloned.data.extensions && typeof cloned.data.extensions === 'object'
+          ? cloned.data.extensions
+          : {}),
+        [BOUND_PERSONA_EXT_KEY]: boundPersonaPayload,
+      },
+    };
+  } else {
+    cloned.extensions = {
+      ...(cloned.extensions && typeof cloned.extensions === 'object' ? cloned.extensions : {}),
+      [BOUND_PERSONA_EXT_KEY]: boundPersonaPayload,
+    };
+  }
+  return cloned;
+}
+
+/**
+ * 将绑定的 User 人设无损写入角色卡 JSON 字符串的 `data.extensions.yantai_bound_persona`。
+ */
+export function injectBoundPersonaIntoCharacterJson(rawJsonText, boundPersonaPayload) {
+  const cleanPayload = normalizeEmbeddedPersonaFields(boundPersonaPayload);
+  if (!cleanPayload) return String(rawJsonText || '');
+  const parsed = JSON.parse(String(rawJsonText || '{}'));
+  const nextObj = attachBoundPersonaToCardObject(parsed, {
+    ...cleanPayload,
+    exportedAt: Number(boundPersonaPayload?.exportedAt) || Date.now(),
+  });
+  return JSON.stringify(nextObj, null, 2);
+}
+
+/**
+ * 纯前端无损改写角色卡 PNG 的 `chara` / `ccv3` tEXt 文本块，写入 `data.extensions.yantai_bound_persona`：
+ * - 逐字节保留 IHDR / IDAT / IEND 等全部图像数据块，画质 100% 零损耗；
+ * - 严格按 IEEE 802.3 CRC32 重算修改后的 tEXt 校验码，未装伴侣的酒馆亦可正常无报错导入。
+ */
+export function injectBoundPersonaIntoCharacterPng(pngBytes, boundPersonaPayload) {
+  const src = pngBytes instanceof Uint8Array ? pngBytes : new Uint8Array(pngBytes || []);
+  const cleanPayload = normalizeEmbeddedPersonaFields(boundPersonaPayload);
+  if (!cleanPayload || src.length < 16) return src;
+  for (let i = 0; i < PNG_SIG_BYTES.length; i += 1) {
+    if (src[i] !== PNG_SIG_BYTES[i]) return src;
+  }
+
+  const finalPayload = {
+    ...cleanPayload,
+    exportedAt: Number(boundPersonaPayload?.exportedAt) || Date.now(),
+  };
+
+  const outParts = [src.subarray(0, 8)];
+  const view = new DataView(src.buffer, src.byteOffset, src.byteLength);
+  let offset = 8;
+  let patchedAny = false;
+
+  while (offset + 12 <= src.length) {
+    const chunkLen = view.getUint32(offset, false);
+    const chunkEnd = offset + 12 + chunkLen;
+    if (chunkEnd > src.length) break;
+
+    const typeStr = String.fromCharCode(
+      src[offset + 4],
+      src[offset + 5],
+      src[offset + 6],
+      src[offset + 7],
+    );
+
+    let replacedChunk = null;
+    if (typeStr === 'tEXt' && chunkLen > 2) {
+      const dataStart = offset + 8;
+      const dataSlice = src.subarray(dataStart, dataStart + chunkLen);
+      const nulIdx = dataSlice.indexOf(0);
+      if (nulIdx > 0) {
+        const keyword = decodeLatin1Bytes(dataSlice.subarray(0, nulIdx)).toLowerCase();
+        if (keyword === 'chara' || keyword === 'ccv3') {
+          try {
+            const b64Text = decodeLatin1Bytes(dataSlice.subarray(nulIdx + 1));
+            const jsonStr = decodeBase64ToUtf8(b64Text);
+            const parsed = JSON.parse(jsonStr);
+            const updatedObj = attachBoundPersonaToCardObject(parsed, finalPayload);
+            const nextB64 = encodeUtf8ToBase64(JSON.stringify(updatedObj));
+            const kwBytes = dataSlice.subarray(0, nulIdx);
+            const valBytes = encodeLatin1Bytes(nextB64);
+            const newDataLen = kwBytes.length + 1 + valBytes.length;
+            const fullChunk = new Uint8Array(12 + newDataLen);
+            const chunkView = new DataView(fullChunk.buffer);
+            chunkView.setUint32(0, newDataLen, false);
+            fullChunk[4] = 0x74; // t
+            fullChunk[5] = 0x45; // E
+            fullChunk[6] = 0x58; // X
+            fullChunk[7] = 0x74; // t
+            fullChunk.set(kwBytes, 8);
+            fullChunk[8 + kwBytes.length] = 0;
+            fullChunk.set(valBytes, 8 + kwBytes.length + 1);
+            const crcVal = computeCrc32(fullChunk.subarray(4, 8 + newDataLen));
+            chunkView.setUint32(8 + newDataLen, crcVal, false);
+            replacedChunk = fullChunk;
+            patchedAny = true;
+          } catch {
+            // 若单个块解析失败，原样保留该块不破坏 PNG
+          }
+        }
+      }
+    }
+
+    outParts.push(replacedChunk || src.subarray(offset, chunkEnd));
+    offset = chunkEnd;
+  }
+
+  if (!patchedAny) return src;
+  let totalLen = 0;
+  for (const part of outParts) totalLen += part.length;
+  const merged = new Uint8Array(totalLen);
+  let pos = 0;
+  for (const part of outParts) {
+    merged.set(part, pos);
+    pos += part.length;
+  }
+  return merged;
+}
+
+/**
+ * 检测当前单人角色卡是否附带随卡打包的 User 人设 (`data.extensions.yantai_bound_persona`)，
+ * 并与本机已有 User 人设比对：若本机已存在同名同正文人设则直接复用绑定、绝不重复建档。
+ */
+export function detectEmbeddedCharacterPersona(ctx, { doc = globalThis.document } = {}) {
+  const isGroup =
+    ctx?.groupId !== undefined && ctx?.groupId !== null && String(ctx.groupId).trim() !== '';
+  if (isGroup || !hasActiveChatSelection(ctx)) {
+    return {
+      hasEmbedded: false,
+      alreadyBound: false,
+      matchedExistingAvatarId: '',
+      charAvatar: '',
+      charName: '',
+      persona: null,
+    };
+  }
+
+  const char = ctx?.characters?.[ctx?.characterId];
+  const rawEmbedded =
+    char?.data?.extensions?.[BOUND_PERSONA_EXT_KEY] ||
+    char?.extensions?.[BOUND_PERSONA_EXT_KEY] ||
+    null;
+  const persona = normalizeEmbeddedPersonaFields(rawEmbedded);
+  const charAvatar = String(char?.avatar || '').trim();
+  const charName = String(char?.data?.name || char?.name || '角色').trim() || '角色';
+
+  if (!persona) {
+    return {
+      hasEmbedded: false,
+      alreadyBound: false,
+      matchedExistingAvatarId: '',
+      charAvatar,
+      charName,
+      persona: null,
+    };
+  }
+
+  const pu = ctx?.powerUserSettings || {};
+  const personas = pu.personas && typeof pu.personas === 'object' ? pu.personas : {};
+  const descriptions =
+    pu.persona_descriptions && typeof pu.persona_descriptions === 'object'
+      ? pu.persona_descriptions
+      : {};
+
+  let alreadyBound = false;
+  let matchedExistingAvatarId = '';
+  const targetDescTrim = persona.description.trim();
+
+  for (const [pId, rawName] of Object.entries(personas)) {
+    const pName = String(rawName || '').trim();
+    const dRec = descriptions[pId] || {};
+    const dDescTrim = String(dRec.description ?? '').trim();
+    const isSameContent = pName === persona.name && dDescTrim === targetDescTrim;
+    if (isSameContent && !matchedExistingAvatarId) {
+      matchedExistingAvatarId = pId;
+    }
+    const isBoundHere =
+      Array.isArray(dRec.connections) &&
+      dRec.connections.some(c => c && c.type === 'character' && String(c.id || '').trim() === charAvatar);
+    if (isSameContent && isBoundHere) {
+      alreadyBound = true;
+    }
+  }
+
+  return {
+    hasEmbedded: true,
+    alreadyBound,
+    matchedExistingAvatarId,
+    charAvatar,
+    charName,
+    persona,
+  };
+}
+
+/**
+ * 一键将角色卡内随卡携带的 User 人设导入当前酒馆并绑定给当前角色：
+ * - 若本机已有同名同内容人设，直接复用绑定绝不重复创建；
+ * - 否则自动上传默认占位头像并创建标准原生 User 人设、绑定给当前角色并立即切为当前生效人设。
+ */
+export async function importAndBindEmbeddedPersona({
+  getContext,
+  fetchImpl = globalThis.fetch,
+  doc = globalThis.document,
+  nativePersonaModule = null,
+} = {}) {
+  const ctx = getContext?.();
+  const info = detectEmbeddedCharacterPersona(ctx, { doc });
+  if (!info.hasEmbedded || !info.persona) {
+    throw new Error('当前角色卡未附带随卡 User 人设');
+  }
+  if (!ctx?.powerUserSettings) {
+    throw new Error('当前酒馆环境缺少 powerUserSettings，无法写入人设');
+  }
+
+  const pu = ctx.powerUserSettings;
+  pu.personas = pu.personas && typeof pu.personas === 'object' ? pu.personas : {};
+  pu.persona_descriptions =
+    pu.persona_descriptions && typeof pu.persona_descriptions === 'object'
+      ? pu.persona_descriptions
+      : {};
+
+  let nativeMod = nativePersonaModule;
+  if (!nativeMod && typeof doc?.baseURI === 'string' && /^https?:\/\//i.test(doc.baseURI)) {
+    try {
+      nativeMod = await import(new URL('scripts/personas.js', doc.baseURI).href);
+    } catch {
+      nativeMod = null;
+    }
+  }
+
+  let avatarId = info.matchedExistingAvatarId;
+  const reused = Boolean(avatarId);
+
+  if (!avatarId) {
+    const slug =
+      info.persona.name
+        .replace(/[^a-zA-Z0-9]+/g, '')
+        .slice(0, 32) || 'persona';
+    avatarId = `${Date.now()}-${slug}.png`;
+    while (pu.personas[avatarId]) {
+      avatarId = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}-${slug}.png`;
+    }
+
+    // 尽力为新导入的人设落盘一枚标准默认头像文件，避免酒馆原生面板报缺图
+    if (typeof fetchImpl === 'function' && typeof globalThis.FormData === 'function') {
+      try {
+        const defRes = await fetchImpl(resolveEndpointHref('img/user-default.png', doc), {
+          cache: 'no-cache',
+        });
+        if (defRes?.ok) {
+          const defBlob = await defRes.blob();
+          const fd = new globalThis.FormData();
+          fd.append('avatar', defBlob, avatarId);
+          fd.append('overwrite_name', avatarId);
+          const rawHeaders =
+            typeof ctx?.getRequestHeaders === 'function' ? ctx.getRequestHeaders() : {};
+          const uploadHeaders = {};
+          for (const [k, v] of Object.entries(rawHeaders || {})) {
+            if (k.toLowerCase() !== 'content-type') uploadHeaders[k] = v;
+          }
+          await fetchImpl(resolveEndpointHref('api/avatars/upload', doc), {
+            method: 'POST',
+            headers: uploadHeaders,
+            body: fd,
+          });
+        }
+      } catch {
+        // 离线/单测环境跳过头像上传，继续落盘人设正文
+      }
+    }
+
+    pu.personas[avatarId] = info.persona.name;
+    pu.persona_descriptions[avatarId] = {
+      description: info.persona.description,
+      title: info.persona.title,
+      position: info.persona.position,
+      depth: info.persona.depth,
+      role: info.persona.role,
+      lorebook: info.persona.lorebook,
+      connections: [],
+    };
+  }
+
+  // 解绑本角色此前绑定的其他人设，并将本角色干净绑定到目标人设
+  if (info.charAvatar) {
+    for (const [otherId, otherDesc] of Object.entries(pu.persona_descriptions)) {
+      if (otherId === avatarId || !otherDesc || !Array.isArray(otherDesc.connections)) continue;
+      otherDesc.connections = otherDesc.connections.filter(
+        c => !(c && c.type === 'character' && String(c.id || '').trim() === info.charAvatar),
+      );
+    }
+    const targetDesc = pu.persona_descriptions[avatarId] || {
+      description: info.persona.description,
+      title: info.persona.title,
+      position: info.persona.position,
+      depth: info.persona.depth,
+      role: info.persona.role,
+      lorebook: info.persona.lorebook,
+      connections: [],
+    };
+    const prevConns = Array.isArray(targetDesc.connections) ? targetDesc.connections : [];
+    const alreadyLinked = prevConns.some(
+      c => c && c.type === 'character' && String(c.id || '').trim() === info.charAvatar,
+    );
+    targetDesc.connections = alreadyLinked
+      ? prevConns
+      : [...prevConns, { type: 'character', id: info.charAvatar }];
+    pu.persona_descriptions[avatarId] = targetDesc;
+  }
+
+  // 立即切为当前生效人设并保存酒馆配置
+  if (typeof nativeMod?.setUserAvatar === 'function') {
+    try {
+      await nativeMod.setUserAvatar(avatarId);
+    } catch {
+      // fallback below
+    }
+  }
+  pu.persona_description = String(pu.persona_descriptions[avatarId]?.description ?? info.persona.description);
+  pu.persona_description_position = pu.persona_descriptions[avatarId]?.position ?? info.persona.position;
+  pu.persona_description_depth = pu.persona_descriptions[avatarId]?.depth ?? info.persona.depth;
+  pu.persona_description_role = pu.persona_descriptions[avatarId]?.role ?? info.persona.role;
+  if (pu.persona_descriptions[avatarId]?.lorebook !== undefined) {
+    pu.persona_description_lorebook = String(pu.persona_descriptions[avatarId].lorebook || '');
+  }
+  if (typeof ctx.setUserName === 'function') {
+    try {
+      ctx.setUserName(info.persona.name);
+    } catch {
+      // ignore
+    }
+  }
+  await nativeMod?.getUserAvatars?.(false, avatarId).catch?.(() => {});
+  ctx.saveSettingsDebounced?.();
+
+  return {
+    ok: true,
+    reused,
+    avatarId,
+    name: info.persona.name,
+    charAvatar: info.charAvatar,
+  };
+}
+
 /**
  * 导出当前角色卡为 PNG 或 JSON 文件：
  * - 若有尚未落盘的角色字段编辑草稿，先自动 `await flushPendingSave()` 确保导出的文件包含最新内容；
- * - 调用酒馆标准 `POST /api/characters/export` 获取脱敏后的文件流并触发安全下载（TauriTavern 自动走系统分享或保底框）。
+ * - 调用酒馆标准 `POST /api/characters/export` 获取脱敏后的文件流并触发安全下载（TauriTavern 自动走系统分享或保底框）；
+ * - 若用户显式勾选 `includeBoundPersona`，无损将绑定的 User 人设写入 `data.extensions.yantai_bound_persona`（默认 false 严防误泄隐私）。
  */
 export async function exportActiveCharacterCard(
   format = 'png',
@@ -1494,6 +2031,8 @@ export async function exportActiveCharacterCard(
     doc = globalThis.document,
     root = globalThis,
     triggerDownload = null,
+    includeBoundPersona = false,
+    boundPersonaOverride = null,
   } = {},
 ) {
   const fmt = String(format || 'png').trim().toLowerCase() === 'json' ? 'json' : 'png';
@@ -1530,7 +2069,28 @@ export async function exportActiveCharacterCard(
     throw new Error(`导出角色卡失败 (HTTP ${res?.status || 'ERR'})`);
   }
 
-  const blob = await res.blob();
+  let blob = await res.blob();
+  let includedPersonaName = '';
+
+  if (includeBoundPersona) {
+    const rawPersona =
+      boundPersonaOverride || readBoundPersonaForCharacter(ctx, { avatar: profile.avatar, doc });
+    const personaPayload = buildEmbeddedPersonaPayload(rawPersona);
+    if (personaPayload) {
+      if (fmt === 'json') {
+        const origText = await blob.text();
+        const nextText = injectBoundPersonaIntoCharacterJson(origText, personaPayload);
+        blob = new globalThis.Blob([nextText], { type: 'application/json;charset=utf-8' });
+        includedPersonaName = personaPayload.name;
+      } else {
+        const origBytes = new Uint8Array(await blob.arrayBuffer());
+        const nextBytes = injectBoundPersonaIntoCharacterPng(origBytes, personaPayload);
+        blob = new globalThis.Blob([nextBytes], { type: 'image/png' });
+        includedPersonaName = personaPayload.name;
+      }
+    }
+  }
+
   const stem = sanitizeExportFileStem(profile.name || profile.avatar, 'character');
   const fileName = `${stem}.${fmt}`;
 
@@ -1549,6 +2109,7 @@ export async function exportActiveCharacterCard(
     fileName,
     avatar: profile.avatar,
     size: Number(blob?.size || 0),
+    includedPersonaName,
   };
 }
 

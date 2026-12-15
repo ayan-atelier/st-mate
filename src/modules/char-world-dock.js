@@ -93,6 +93,7 @@ import {
   deleteWorldBookGroup,
   deleteWorldInfoBookEntry,
   deleteWorldInfoEntryGroup,
+  detectEmbeddedCharacterPersona,
   duplicateWorldInfoBookEntry,
   enablePresetWorldInfoSlots,
   ensureCharacterUnshallowed,
@@ -102,6 +103,7 @@ import {
   filterWorldInfoEntries,
   formatWorldInfoKeywords,
   getCoverCacheRevision,
+  importAndBindEmbeddedPersona,
   importScopedRegexScriptsToCharacter,
   inspectEmbeddedCharacterBook,
   inspectPresetWorldInfoSlots,
@@ -113,6 +115,7 @@ import {
   parseCharacterAddedAt,
   primeHostWorldInfoModule,
   readActiveCharacterProfile,
+  readBoundPersonaForCharacter,
   readCharacterCoverGallery,
   readCharacterScopedRegexState,
   readExternalWorldbookLibraryGroups,
@@ -154,7 +157,7 @@ import {
   updateWorldInfoBookEntry,
   uploadCharacterGalleryFiles,
   writeCharacterCoverGallery,
-} from './char-world-backend.js?v=1.0.25';
+} from './char-world-backend.js?v=1.0.30';
 
 function appendGroupedBindOptions(doc, select, names, groupsState, { formatLabel, isSelected }) {
   const list = Array.isArray(names) ? names : [];
@@ -287,6 +290,8 @@ export function createCharWorldDock({
   let confirmDeleteGreeting = false;
   let exportMenuOpen = false;
   let exportingFormat = '';
+  let exportIncludePersona = false;
+  let importingEmbeddedPersona = false;
   let coverStudioOpen = false;
   let uploadingCoverBusy = false;
   let scopedRegexSectionOpen = false;
@@ -381,6 +386,10 @@ export function createCharWorldDock({
   let wiTransferBusy = false;
   let wiLastTransferUndo = null; // undoToken from transferWorldInfoEntriesBetweenBooks
   let wiLastPresetStitchUndo = null; // snapshot from captureCurrentPresetSnapshot
+  const MAX_WI_EDIT_UNDO_STEPS = 15;
+  let wiEditUndoStack = []; // { id, bookName, label, bookClone, expandedUid }[]
+  let wiEntryOpenSnapshot = null; // { bookName, uid, entryClone, groupId, bookClone, undoStepId, dirty }
+  let wiUndoStepSeq = 0;
   let wiGroupManageOpen = false;
   let newWiGroupDraft = '';
   let renamingWiGroupId = '';
@@ -399,6 +408,9 @@ export function createCharWorldDock({
     worldCountPillEl: null,
     wiEntryListWrap: null,
     wiFilterBarWrap: null,
+    wiEditUndoPillEl: null,
+    wiEditUndoLabelEl: null,
+    wiEntryRevertBtnEl: null,
   };
 
   const cleanups = [];
@@ -408,6 +420,128 @@ export function createCharWorldDock({
     if (className) node.className = className;
     if (text) node.textContent = text;
     return node;
+  }
+
+  function safeDeepClone(value) {
+    if (value === null || value === undefined || typeof value !== 'object') return value;
+    try {
+      return structuredClone(value);
+    } catch {
+      return JSON.parse(JSON.stringify(value));
+    }
+  }
+
+  function findRawWorldEntryKey(bookData, uid) {
+    const entries = bookData?.entries;
+    if (!entries || typeof entries !== 'object') return null;
+    if (Object.prototype.hasOwnProperty.call(entries, uid)) return uid;
+    const strKey = String(uid);
+    if (Object.prototype.hasOwnProperty.call(entries, strKey)) return strKey;
+    return null;
+  }
+
+  function getWorldUndoStepsForBook(bookName) {
+    if (!bookName) return [];
+    return wiEditUndoStack.filter(step => step && step.bookName === bookName);
+  }
+
+  function refreshWorldUndoUiLive(bookName) {
+    const steps = getWorldUndoStepsForBook(bookName);
+    const pill = liveRefs.wiEditUndoPillEl;
+    if (pill) {
+      pill.hidden = steps.length === 0;
+      const latest = steps[steps.length - 1];
+      pill.title = latest
+        ? `点击撤回上一步：${latest.label}（最多保留最近 ${MAX_WI_EDIT_UNDO_STEPS} 步修改）`
+        : '暂无可撤回修改';
+      if (liveRefs.wiEditUndoLabelEl) {
+        liveRefs.wiEditUndoLabelEl.textContent = `撤回 (${steps.length})`;
+      }
+    }
+    const revBtn = liveRefs.wiEntryRevertBtnEl;
+    if (revBtn) {
+      const isDirty = Boolean(
+        wiEntryOpenSnapshot &&
+          wiEntryOpenSnapshot.bookName === bookName &&
+          wiEntryOpenSnapshot.uid === String(expandedEntryUid) &&
+          wiEntryOpenSnapshot.dirty,
+      );
+      revBtn.hidden = !isDirty;
+    }
+  }
+
+  function captureWorldEntryOpenSnapshot(bookName, uid) {
+    if (!bookName || uid === null || uid === undefined || !loadedBookData) {
+      wiEntryOpenSnapshot = null;
+      return;
+    }
+    const rawKey = findRawWorldEntryKey(loadedBookData, uid);
+    if (rawKey === null) {
+      wiEntryOpenSnapshot = null;
+      return;
+    }
+    const gState = readWorldInfoEntryGroups(loadedBookData, { getContext, bookName });
+    wiEntryOpenSnapshot = {
+      bookName,
+      uid: String(uid),
+      entryClone: safeDeepClone(loadedBookData.entries[rawKey]),
+      groupId: gState?.entries?.[String(uid)]?.groupId || '',
+      bookClone: safeDeepClone(loadedBookData),
+      undoStepId: 0,
+      dirty: false,
+    };
+  }
+
+  function pushWorldEditUndoStep(
+    bookName,
+    label,
+    { bookSnapshot = null, expandedUid = expandedEntryUid } = {},
+  ) {
+    if (!bookName || !loadedBookData) return 0;
+    const snap = bookSnapshot ? safeDeepClone(bookSnapshot) : safeDeepClone(loadedBookData);
+    const id = ++wiUndoStepSeq;
+    wiEditUndoStack.push({
+      id,
+      bookName,
+      label: String(label || '修改条目'),
+      bookClone: snap,
+      expandedUid,
+    });
+    const bookSteps = getWorldUndoStepsForBook(bookName);
+    if (bookSteps.length > MAX_WI_EDIT_UNDO_STEPS) {
+      const oldestId = bookSteps[0].id;
+      const dropIdx = wiEditUndoStack.findIndex(s => s.id === oldestId);
+      if (dropIdx >= 0) wiEditUndoStack.splice(dropIdx, 1);
+    }
+    refreshWorldUndoUiLive(bookName);
+    return id;
+  }
+
+  function markWorldEntryDirty(bookName, item) {
+    if (!bookName || !item || !loadedBookData) return;
+    const uidStr = String(item.uid);
+    if (
+      !wiEntryOpenSnapshot ||
+      wiEntryOpenSnapshot.bookName !== bookName ||
+      wiEntryOpenSnapshot.uid !== uidStr
+    ) {
+      captureWorldEntryOpenSnapshot(bookName, item.uid);
+    }
+    if (!wiEntryOpenSnapshot) return;
+    if (!wiEntryOpenSnapshot.dirty) {
+      wiEntryOpenSnapshot.dirty = true;
+      const titleLabel = String(item.displayTitle || item.comment || `条目 #${uidStr}`).slice(0, 24);
+      wiEntryOpenSnapshot.undoStepId = pushWorldEditUndoStep(
+        bookName,
+        `编辑「${titleLabel}」`,
+        {
+          bookSnapshot: wiEntryOpenSnapshot.bookClone,
+          expandedUid: item.uid,
+        },
+      );
+    } else {
+      refreshWorldUndoUiLive(bookName);
+    }
   }
 
   function getWorldStudioState() {
@@ -922,6 +1056,7 @@ export function createCharWorldDock({
     }
     selectedWorldBook = clean;
     expandedEntryUid = null;
+    wiEntryOpenSnapshot = null;
     confirmDeleteEntryUid = null;
     wiBatchMode = false;
     wiSelectedEntryUids.clear();
@@ -1908,21 +2043,27 @@ export function createCharWorldDock({
     }
     heroTopBlock.append(statSub);
 
-    // 2. 轻量操作区：二合一「导出 ▾」（点开选 PNG 或 JSON）+ 原生面板入口
+    // 2. 轻量操作区：二合一「导出 ▾」（点开选 PNG 或 JSON，可自愿勾选附带 User 人设）+ 原生面板入口
     const exportRow = el('div', 'stm-cw-export-row');
     const runCharExport = async fmt => {
       if (exportingFormat) return;
+      const shouldIncludePersona = Boolean(exportIncludePersona);
       exportMenuOpen = false;
+      exportIncludePersona = false;
       exportingFormat = fmt;
       renderBodyPreservingScroll();
       try {
         const res = await exportActiveCharacterCard(fmt, {
           getContext,
           flushPendingSave: () => flushAllPendingSaves(),
+          includeBoundPersona: shouldIncludePersona,
         });
         if (!res.cancelled && res.saveMode !== 'tauri-fallback') {
+          const personaSuffix = res.includedPersonaName
+            ? `（已附带 User 人设「${res.includedPersonaName}」）`
+            : '';
           toastMessage(
-            `已导出 ${fmt.toUpperCase()} 角色卡：${res.fileName}`,
+            `已导出 ${fmt.toUpperCase()} 角色卡${personaSuffix}：${res.fileName}`,
             'success',
           );
         }
@@ -1952,12 +2093,14 @@ export function createCharWorldDock({
     exportTriggerBtn.addEventListener('click', () => {
       if (exportingFormat) return;
       exportMenuOpen = !exportMenuOpen;
+      if (!exportMenuOpen) exportIncludePersona = false;
       renderBodyPreservingScroll();
     });
     exportRow.append(exportTriggerBtn);
 
     if (exportMenuOpen && !exportingFormat) {
       const choicesWrap = el('div', 'stm-cw-export-choices');
+      const choicesBtns = el('div', 'stm-cw-export-choice-btns');
       const pngChoiceBtn = el('button', 'stm-cw-primary-btn stm-cw-export-choice-btn', 'PNG 角色卡');
       pngChoiceBtn.type = 'button';
       pngChoiceBtn.addEventListener('click', () => void runCharExport('png'));
@@ -1966,7 +2109,34 @@ export function createCharWorldDock({
       jsonChoiceBtn.type = 'button';
       jsonChoiceBtn.addEventListener('click', () => void runCharExport('json'));
 
-      choicesWrap.append(pngChoiceBtn, jsonChoiceBtn);
+      choicesBtns.append(pngChoiceBtn, jsonChoiceBtn);
+      choicesWrap.append(choicesBtns);
+
+      const exportPersonaInfo = readBoundPersonaForCharacter(ctx, {
+        avatar: profile.avatar,
+        doc,
+      });
+      if (exportPersonaInfo.found) {
+        const personaOptLabel = el('label', 'stm-cw-export-persona-opt');
+        personaOptLabel.title =
+          '勾选后会把该 User 人设打包写入角色卡扩展字段（不影响原版酒馆导入），在另一台设备打开此卡即可一键导入并绑定；公开分享给他人时建议保持不勾选';
+        const personaCb = el('input', 'stm-cw-export-persona-check');
+        personaCb.type = 'checkbox';
+        personaCb.checked = Boolean(exportIncludePersona);
+        personaCb.addEventListener('change', () => {
+          exportIncludePersona = personaCb.checked;
+        });
+        const personaScopeText = exportPersonaInfo.isBoundToChar ? '已绑定' : '当前启用';
+        personaOptLabel.append(
+          personaCb,
+          el(
+            'span',
+            'stm-cw-export-persona-text',
+            `附带${personaScopeText} User 人设「${exportPersonaInfo.name}」（跨设备自用）`,
+          ),
+        );
+        choicesWrap.append(personaOptLabel);
+      }
       exportRow.append(choicesWrap);
     }
 
@@ -2367,7 +2537,56 @@ export function createCharWorldDock({
       }
     }
 
-    metaCol.append(heroTopBlock, exportRow, inlineBinds);
+    metaCol.append(heroTopBlock, exportRow);
+
+    const embeddedPersona = detectEmbeddedCharacterPersona(ctx, { doc });
+    if (embeddedPersona.hasEmbedded && !embeddedPersona.alreadyBound && embeddedPersona.persona) {
+      const personaAlert = el('div', 'stm-cw-alert is-inactive-book stm-cw-embedded-persona-alert');
+      const alertText = el('div', 'stm-cw-alert-text');
+      const hintCopy = embeddedPersona.matchedExistingAvatarId
+        ? `此角色卡附带 User 人设「${embeddedPersona.persona.name}」（本机已有同名同内容人设，可直接一键绑定）`
+        : `此角色卡附带 User 人设「${embeddedPersona.persona.name}」，可一键导入本机并绑定到当前角色`;
+      alertText.append(
+        createIconNode(doc, 'user', 'stm-row-icon'),
+        el('span', '', hintCopy),
+      );
+      const importPersonaBtn = el(
+        'button',
+        'stm-cw-alert-btn stm-cw-import-persona-btn',
+        importingEmbeddedPersona
+          ? '处理中…'
+          : embeddedPersona.matchedExistingAvatarId
+            ? '一键绑定此卡'
+            : '一键导入并绑定',
+      );
+      importPersonaBtn.type = 'button';
+      importPersonaBtn.disabled = importingEmbeddedPersona;
+      importPersonaBtn.addEventListener('click', async () => {
+        if (importingEmbeddedPersona) return;
+        importingEmbeddedPersona = true;
+        renderBodyPreservingScroll();
+        try {
+          const res = await importAndBindEmbeddedPersona({ getContext, doc });
+          if (res?.ok) {
+            toastMessage(
+              res.reused
+                ? `已将本机现有 User 人设「${res.name}」绑定并切换到当前角色`
+                : `已导入 User 人设「${res.name}」并绑定到当前角色`,
+              'success',
+            );
+          }
+        } catch (err) {
+          toastMessage(err?.message || '导入附带 User 人设失败', 'error');
+        } finally {
+          importingEmbeddedPersona = false;
+          if (isOpen) renderBodyPreservingScroll();
+        }
+      });
+      personaAlert.append(alertText, importPersonaBtn);
+      metaCol.append(personaAlert);
+    }
+
+    metaCol.append(inlineBinds);
     hero.append(portraitStage, metaCol);
     container.append(hero);
 
@@ -4474,6 +4693,44 @@ export function createCharWorldDock({
           filterBarContainer.append(undoPresetPill);
         }
       }
+
+      // 即使删光全部条目 (stats.totalCount === 0)，顶部「撤回」胶囊仍保持常驻可救回
+      const wiUndoSteps = getWorldUndoStepsForBook(bookName);
+      const wiEditUndoPill = el('button', 'stm-cw-filter-pill stm-wi-edit-undo-pill');
+      wiEditUndoPill.type = 'button';
+      wiEditUndoPill.hidden = wiUndoSteps.length === 0;
+      const wiUndoLabel = el('span', '', `撤回 (${wiUndoSteps.length})`);
+      wiEditUndoPill.append(createIconNode(doc, 'undo', 'stm-inline-svg'), wiUndoLabel);
+      const latestWiStep = wiUndoSteps[wiUndoSteps.length - 1];
+      wiEditUndoPill.title = latestWiStep
+        ? `点击撤回上一步：${latestWiStep.label}（最多保留最近 ${MAX_WI_EDIT_UNDO_STEPS} 步修改）`
+        : '暂无可撤回修改';
+      wiEditUndoPill.addEventListener('click', () => {
+        const idx = wiEditUndoStack.map(s => s.bookName).lastIndexOf(bookName);
+        if (idx < 0) return;
+        const [step] = wiEditUndoStack.splice(idx, 1);
+        loadedBookData = safeDeepClone(step.bookClone);
+        confirmDeleteEntryUid = null;
+        wiEntryOpenSnapshot = null;
+        if (
+          step.expandedUid !== null &&
+          step.expandedUid !== undefined &&
+          findRawWorldEntryKey(loadedBookData, step.expandedUid) !== null
+        ) {
+          expandedEntryUid = step.expandedUid;
+          captureWorldEntryOpenSnapshot(bookName, step.expandedUid);
+        } else {
+          expandedEntryUid = null;
+        }
+        worldAutoSaver.schedule(bookName, loadedBookData);
+        toastMessage(`已撤回：${step.label}`, 'success');
+        renderWorldEntriesInto(listContainer, filterBarContainer, bookName, {
+          anchorUid: expandedEntryUid,
+        });
+      });
+      liveRefs.wiEditUndoPillEl = wiEditUndoPill;
+      liveRefs.wiEditUndoLabelEl = wiUndoLabel;
+      filterBarContainer.append(wiEditUndoPill);
     }
 
     // 轻量世界书条目分组管理条（按需展开）
@@ -4880,11 +5137,17 @@ export function createCharWorldDock({
         confirmDelBtn.type = 'button';
         confirmDelBtn.addEventListener('click', () => {
           const targetUids = Array.from(wiSelectedEntryUids);
+          const preBatchSnap = safeDeepClone(loadedBookData);
           const res = batchDeleteWorldInfoBookEntries(loadedBookData, targetUids);
           if (res.ok) {
+            pushWorldEditUndoStep(bookName, `批量删除 ${res.deletedCount} 条条目`, {
+              bookSnapshot: preBatchSnap,
+              expandedUid: null,
+            });
             const deletedSet = new Set(res.deletedUids.map(u => String(u)));
             if (expandedEntryUid !== null && deletedSet.has(String(expandedEntryUid))) {
               expandedEntryUid = null;
+              wiEntryOpenSnapshot = null;
             }
             if (confirmDeleteEntryUid !== null && deletedSet.has(String(confirmDeleteEntryUid))) {
               confirmDeleteEntryUid = null;
@@ -5650,6 +5913,7 @@ export function createCharWorldDock({
           }
 
           if (finalTarget.kind === 'entry' && finalTarget.targetUid) {
+            const preReorderSnap = safeDeepClone(loadedBookData);
             const res = reorderWorldInfoBookEntry(
               loadedBookData,
               item.uid,
@@ -5666,6 +5930,10 @@ export function createCharWorldDock({
               }
             }
             if (res.ok || groupChanged) {
+              pushWorldEditUndoStep(bookName, `调整「${item.displayTitle}」顺序`, {
+                bookSnapshot: preReorderSnap,
+                expandedUid: expandedEntryUid,
+              });
               worldAutoSaver.schedule(bookName, loadedBookData);
               renderWorldEntriesInto(listContainer, filterBarContainer, bookName, {
                 preserveScroll: true,
@@ -5736,6 +6004,11 @@ export function createCharWorldDock({
       switchLabel.append(switchInput, switchTrack);
       switchLabel.addEventListener('click', evt => evt.stopPropagation());
       switchInput.addEventListener('change', () => {
+        pushWorldEditUndoStep(
+          bookName,
+          `${switchInput.checked ? '启用' : '停用'}「${item.displayTitle}」`,
+          { expandedUid: expandedEntryUid },
+        );
         toggleWorldInfoEntryEnabled(loadedBookData, item.uid, switchInput.checked);
         worldAutoSaver.schedule(bookName, loadedBookData);
         renderWorldEntriesInto(listContainer, filterBarContainer, bookName, {
@@ -5758,6 +6031,9 @@ export function createCharWorldDock({
       );
       modePill.addEventListener('click', evt => {
         evt.stopPropagation();
+        pushWorldEditUndoStep(bookName, `切换「${item.displayTitle}」触发灯`, {
+          expandedUid: expandedEntryUid,
+        });
         cycleWorldInfoEntryTriggerMode(loadedBookData, item.uid);
         worldAutoSaver.schedule(bookName, loadedBookData);
         renderWorldEntriesInto(listContainer, filterBarContainer, bookName, {
@@ -5809,6 +6085,11 @@ export function createCharWorldDock({
         }
         expandedEntryUid = isExpanded ? null : item.uid;
         confirmDeleteEntryUid = null;
+        if (expandedEntryUid !== null) {
+          captureWorldEntryOpenSnapshot(bookName, expandedEntryUid);
+        } else {
+          wiEntryOpenSnapshot = null;
+        }
         renderWorldEntriesInto(listContainer, filterBarContainer, bookName, {
           anchorUid: item.uid,
         });
@@ -5821,6 +6102,11 @@ export function createCharWorldDock({
       expandBtn.addEventListener('click', () => {
         expandedEntryUid = isExpanded ? null : item.uid;
         confirmDeleteEntryUid = null;
+        if (expandedEntryUid !== null) {
+          captureWorldEntryOpenSnapshot(bookName, expandedEntryUid);
+        } else {
+          wiEntryOpenSnapshot = null;
+        }
         renderWorldEntriesInto(listContainer, filterBarContainer, bookName, {
           anchorUid: item.uid,
         });
@@ -5849,6 +6135,13 @@ export function createCharWorldDock({
 
       // 内联编辑面板
       if (isExpanded) {
+        if (
+          !wiEntryOpenSnapshot ||
+          wiEntryOpenSnapshot.bookName !== bookName ||
+          wiEntryOpenSnapshot.uid !== String(item.uid)
+        ) {
+          captureWorldEntryOpenSnapshot(bookName, item.uid);
+        }
         const editor = el('div', 'stm-wi-entry-editor');
 
         // 若本书已建伴侣分组，顶部提供轻巧「所属分组」下拉一键归组（外部插件分组保持只读不篡改原插件结构）
@@ -5868,6 +6161,7 @@ export function createCharWorldDock({
             grpSelect.append(opt);
           }
           grpSelect.addEventListener('change', () => {
+            markWorldEntryDirty(bookName, item);
             assignWorldInfoEntryToGroup(loadedBookData, item.uid, grpSelect.value);
             if (grpSelect.value) {
               setWorldInfoEntryGroupCollapsed(loadedBookData, grpSelect.value, false);
@@ -5908,6 +6202,7 @@ export function createCharWorldDock({
             const quickConstBtn = el('button', 'stm-cw-alert-btn', '切为一直生效（蓝灯）');
             quickConstBtn.type = 'button';
             quickConstBtn.addEventListener('click', () => {
+              markWorldEntryDirty(bookName, item);
               updateWorldInfoBookEntry(loadedBookData, item.uid, { triggerMode: 'constant' });
               worldAutoSaver.schedule(bookName, loadedBookData);
               renderWorldEntriesInto(listContainer, filterBarContainer, bookName, {
@@ -5930,6 +6225,7 @@ export function createCharWorldDock({
         commentInput.placeholder = '输入条目标题 / 备注（可留空）';
         commentInput.value = item.comment;
         commentInput.addEventListener('input', () => {
+          markWorldEntryDirty(bookName, item);
           updateWorldInfoBookEntry(loadedBookData, item.uid, { comment: commentInput.value });
           worldAutoSaver.schedule(bookName, loadedBookData);
           refreshEditorEmptyKeyAlert();
@@ -5951,6 +6247,7 @@ export function createCharWorldDock({
           segBtn.append(el('span', `stm-wi-dot ${mDot}`), el('span', '', mText));
           segBtn.addEventListener('click', () => {
             if (item.triggerMode === mId) return;
+            markWorldEntryDirty(bookName, item);
             updateWorldInfoBookEntry(loadedBookData, item.uid, { triggerMode: mId });
             worldAutoSaver.schedule(bookName, loadedBookData);
             renderWorldEntriesInto(listContainer, filterBarContainer, bookName, {
@@ -5983,6 +6280,7 @@ export function createCharWorldDock({
             : '例如：青云宗，藏剑阁, 禁地（输入多个词用逗号隔开即可）';
         keyInput.value = item.keysText;
         keyInput.addEventListener('input', () => {
+          markWorldEntryDirty(bookName, item);
           updateWorldInfoBookEntry(loadedBookData, item.uid, { key: keyInput.value });
           worldAutoSaver.schedule(bookName, loadedBookData);
           const fresh = readWorldInfoEntries(loadedBookData).entries.find(
@@ -6015,6 +6313,7 @@ export function createCharWorldDock({
           posSelect.append(opt);
         }
         posSelect.addEventListener('change', () => {
+          markWorldEntryDirty(bookName, item);
           updateWorldInfoBookEntry(loadedBookData, item.uid, {
             position: Number(posSelect.value),
           });
@@ -6035,6 +6334,7 @@ export function createCharWorldDock({
           depthInput.max = '999';
           depthInput.value = String(item.depth);
           depthInput.addEventListener('input', () => {
+            markWorldEntryDirty(bookName, item);
             updateWorldInfoBookEntry(loadedBookData, item.uid, {
               depth: Number(depthInput.value),
             });
@@ -6053,6 +6353,7 @@ export function createCharWorldDock({
             roleSelect.append(opt);
           }
           roleSelect.addEventListener('change', () => {
+            markWorldEntryDirty(bookName, item);
             updateWorldInfoBookEntry(loadedBookData, item.uid, {
               role: Number(roleSelect.value),
             });
@@ -6071,6 +6372,7 @@ export function createCharWorldDock({
         orderInput.max = '99999';
         orderInput.value = String(item.order);
         orderInput.addEventListener('input', () => {
+          markWorldEntryDirty(bookName, item);
           updateWorldInfoBookEntry(loadedBookData, item.uid, {
             order: Number(orderInput.value),
           });
@@ -6094,6 +6396,7 @@ export function createCharWorldDock({
           cb.checked = Boolean(checkedVal);
           cb.dataset.stmWiRecField = fieldKey;
           cb.addEventListener('change', () => {
+            markWorldEntryDirty(bookName, item);
             updateWorldInfoBookEntry(loadedBookData, item.uid, { [fieldKey]: cb.checked });
             worldAutoSaver.schedule(bookName, loadedBookData);
             chip.classList.toggle('is-checked', cb.checked);
@@ -6178,6 +6481,7 @@ export function createCharWorldDock({
           }
         });
         const applyContentValue = nextVal => {
+          markWorldEntryDirty(bookName, item);
           updateWorldInfoBookEntry(loadedBookData, item.uid, { content: nextVal });
           contentCountSpan.textContent = `正文 ${countUnicodeChars(nextVal)} 字`;
           worldAutoSaver.schedule(bookName, loadedBookData);
@@ -6217,6 +6521,54 @@ export function createCharWorldDock({
         footRow.append(el('span', 'stm-cw-muted-note', `条目 UID #${item.uid} · 修改后 0.3 秒自动落盘生效`));
 
         const footActions = el('div', 'stm-wi-editor-foot-actions');
+        const isEntrySessionDirty = Boolean(
+          wiEntryOpenSnapshot &&
+            wiEntryOpenSnapshot.bookName === bookName &&
+            wiEntryOpenSnapshot.uid === String(item.uid) &&
+            wiEntryOpenSnapshot.dirty,
+        );
+        const revertEntryBtn = el('button', 'stm-cw-mini-btn stm-wi-entry-revert-btn');
+        revertEntryBtn.type = 'button';
+        revertEntryBtn.hidden = !isEntrySessionDirty;
+        revertEntryBtn.title = '一键还原到本次展开此条目之前的全部内容与设置';
+        revertEntryBtn.append(
+          createIconNode(doc, 'undo', 'stm-inline-svg'),
+          el('span', '', '撤销本次修改'),
+        );
+        revertEntryBtn.addEventListener('click', () => {
+          if (
+            !wiEntryOpenSnapshot ||
+            wiEntryOpenSnapshot.bookName !== bookName ||
+            wiEntryOpenSnapshot.uid !== String(item.uid) ||
+            !wiEntryOpenSnapshot.dirty
+          ) {
+            return;
+          }
+          const rawKey = findRawWorldEntryKey(loadedBookData, item.uid);
+          if (rawKey !== null) {
+            loadedBookData.entries[rawKey] = safeDeepClone(wiEntryOpenSnapshot.entryClone);
+          }
+          if (wiHasGroups && !isExternalEntryGroups) {
+            assignWorldInfoEntryToGroup(loadedBookData, item.uid, wiEntryOpenSnapshot.groupId || '');
+          }
+          if (
+            wiEntryOpenSnapshot.undoStepId &&
+            wiEditUndoStack.length > 0 &&
+            wiEditUndoStack[wiEditUndoStack.length - 1].id === wiEntryOpenSnapshot.undoStepId
+          ) {
+            wiEditUndoStack.pop();
+          }
+          wiEntryOpenSnapshot.dirty = false;
+          wiEntryOpenSnapshot.undoStepId = 0;
+          wiEntryOpenSnapshot.bookClone = safeDeepClone(loadedBookData);
+          worldAutoSaver.schedule(bookName, loadedBookData);
+          toastMessage(`已撤销本次对「${item.displayTitle}」的修改`, 'success');
+          renderWorldEntriesInto(listContainer, filterBarContainer, bookName, {
+            anchorUid: item.uid,
+          });
+        });
+        liveRefs.wiEntryRevertBtnEl = revertEntryBtn;
+
         const getFreshWorldEntry = () =>
           (loadedBookData?.entries && loadedBookData.entries[item.uid]) || item;
         const checkWorldSaved = () => {
@@ -6259,13 +6611,19 @@ export function createCharWorldDock({
           el('span', '', '克隆条目'),
         );
         dupBtn.addEventListener('click', () => {
+          const preDupSnap = safeDeepClone(loadedBookData);
           const dupRes = duplicateWorldInfoBookEntry(loadedBookData, item.uid);
           if (!dupRes?.ok) {
             toastMessage('克隆条目失败，请刷新后重试', 'error');
             return;
           }
+          pushWorldEditUndoStep(bookName, `克隆「${item.displayTitle}」`, {
+            bookSnapshot: preDupSnap,
+            expandedUid: item.uid,
+          });
           confirmDeleteEntryUid = null;
           expandedEntryUid = dupRes.uid;
+          captureWorldEntryOpenSnapshot(bookName, dupRes.uid);
           worldAutoSaver.schedule(bookName, loadedBookData);
           toastMessage(`已克隆为「${dupRes.entry.comment}」`, 'success');
           renderWorldEntriesInto(listContainer, filterBarContainer, bookName, {
@@ -6291,13 +6649,17 @@ export function createCharWorldDock({
             });
             return;
           }
+          pushWorldEditUndoStep(bookName, `删除「${item.displayTitle}」`, {
+            expandedUid: item.uid,
+          });
           deleteWorldInfoBookEntry(loadedBookData, item.uid);
           confirmDeleteEntryUid = null;
           expandedEntryUid = null;
+          wiEntryOpenSnapshot = null;
           worldAutoSaver.schedule(bookName, loadedBookData);
           renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
         });
-        footActions.append(saveLibBtn, dupBtn, delBtn);
+        footActions.append(revertEntryBtn, saveLibBtn, dupBtn, delBtn);
         footRow.append(footActions);
         editor.append(footRow);
 
@@ -8747,6 +9109,7 @@ export function createCharWorldDock({
         await ensureWorldBookLoaded(selectedWorldBook);
       }
       if (!loadedBookData) return;
+      const preCreateSnap = safeDeepClone(loadedBookData);
       const created = createWorldInfoBookEntry(loadedBookData, {
         comment: '',
         constant: true,
@@ -8754,10 +9117,15 @@ export function createCharWorldDock({
         content: '',
       });
       if (!created) return;
+      pushWorldEditUndoStep(selectedWorldBook, '新增条目', {
+        bookSnapshot: preCreateSnap,
+        expandedUid: null,
+      });
       wiFilterMode = 'all';
       wiSearchQuery = '';
       searchInput.value = '';
       expandedEntryUid = created.uid;
+      captureWorldEntryOpenSnapshot(selectedWorldBook, created.uid);
       confirmDeleteEntryUid = null;
       worldAutoSaver.schedule(selectedWorldBook, loadedBookData);
       renderWorldEntriesInto(entriesList, filterBar, selectedWorldBook, {
@@ -9179,6 +9547,7 @@ export function createCharWorldDock({
     confirmBatchDeleteBooks = false;
     confirmDeleteGreeting = false;
     exportMenuOpen = false;
+    exportIncludePersona = false;
     coverStudioOpen = false;
     resetScopedRegexUiState();
     confirmDeleteEntryUid = null;
@@ -9231,6 +9600,8 @@ export function createCharWorldDock({
     confirmBatchDeleteBooks = false;
     confirmDeleteGreeting = false;
     exportMenuOpen = false;
+    exportIncludePersona = false;
+    importingEmbeddedPersona = false;
     coverStudioOpen = false;
     resetScopedRegexUiState();
     confirmDeleteEntryUid = null;
@@ -9241,6 +9612,8 @@ export function createCharWorldDock({
     loadedBookData = null;
     loadingBookName = '';
     expandedEntryUid = null;
+    wiEditUndoStack = [];
+    wiEntryOpenSnapshot = null;
 
     const ctx = getContext?.();
     if (!hasActiveChatSelection(ctx)) {

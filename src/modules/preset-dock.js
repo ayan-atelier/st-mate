@@ -93,7 +93,7 @@ import {
 import {
   loadHostWorldBook,
   resolveWorldInfoActivationState,
-} from './char-world-backend.js?v=1.0.25';
+} from './char-world-backend.js?v=1.0.30';
 import {
   ENTRY_LIBRARY_CHANGED_EVENT,
   buildPresetLibraryDraft,
@@ -213,6 +213,10 @@ export function createPresetDock({
   let diffExpandedKey = '';
   let stitchUndoSnapshot = null; // { presetName, payload }
   let stitchUndoBusy = false;
+  const MAX_PRESET_EDIT_UNDO_STEPS = 15;
+  let presetEditUndoStack = []; // { id, presetName, label, structureSnap, expandedId }[]
+  let promptOpenSnapshot = null; // { presetName, identifier, promptClone, structureSnap, undoStepId, dirty }
+  let presetUndoStepSeq = 0;
 
   // 防白改 & 防跨预设串写自动持久化状态机（绑定修改时刻的目标预设名与快照）
   let saveState = { tone: 'idle', text: '保存' };
@@ -234,6 +238,9 @@ export function createPresetDock({
     promptCountSpan: null,
     promptStatsSpan: null,
     promptGroupBtn: null,
+    promptUndoPillEl: null,
+    promptUndoLabelEl: null,
+    promptRevertBtnEl: null,
     promptListWrap: null,
     stitchPanelWrap: null,
     entryLibTabBadgeEl: null,
@@ -367,6 +374,217 @@ export function createPresetDock({
     if (className) node.className = className;
     if (text) node.textContent = text;
     return node;
+  }
+
+  function safeDeepClone(value) {
+    if (value === null || value === undefined || typeof value !== 'object') return value;
+    try {
+      return structuredClone(value);
+    } catch {
+      return JSON.parse(JSON.stringify(value));
+    }
+  }
+
+  function captureOaiStructureSnapshot(oai) {
+    return {
+      prompts: safeDeepClone(Array.isArray(oai?.prompts) ? oai.prompts : []),
+      prompt_order: safeDeepClone(Array.isArray(oai?.prompt_order) ? oai.prompt_order : []),
+      extensions: safeDeepClone(
+        oai?.extensions && typeof oai.extensions === 'object' ? oai.extensions : {},
+      ),
+    };
+  }
+
+  function getPresetUndoStepsForName(presetName) {
+    const key = String(presetName || '');
+    return presetEditUndoStack.filter(step => step && step.presetName === key);
+  }
+
+  function refreshPresetUndoUiLive(presetName) {
+    const key = String(presetName || '');
+    const steps = getPresetUndoStepsForName(key);
+    const pill = liveRefs.promptUndoPillEl;
+    if (pill) {
+      pill.hidden = steps.length === 0;
+      const latest = steps[steps.length - 1];
+      pill.title = latest
+        ? `点击撤回上一步：${latest.label}（最多保留最近 ${MAX_PRESET_EDIT_UNDO_STEPS} 步修改）`
+        : '暂无可撤回修改';
+      if (liveRefs.promptUndoLabelEl) {
+        liveRefs.promptUndoLabelEl.textContent = `撤回 (${steps.length})`;
+      }
+    }
+    const revBtn = liveRefs.promptRevertBtnEl;
+    if (revBtn) {
+      const isDirty = Boolean(
+        promptOpenSnapshot &&
+          promptOpenSnapshot.presetName === key &&
+          promptOpenSnapshot.identifier === expandedPromptId &&
+          promptOpenSnapshot.dirty,
+      );
+      revBtn.hidden = !isDirty;
+    }
+  }
+
+  function capturePromptOpenSnapshot(oai, presetName, identifier) {
+    const cleanId = String(identifier || '');
+    if (!oai || !cleanId || !Array.isArray(oai.prompts)) {
+      promptOpenSnapshot = null;
+      return;
+    }
+    const rawPrompt = oai.prompts.find(p => p && p.identifier === cleanId);
+    if (!rawPrompt) {
+      promptOpenSnapshot = null;
+      return;
+    }
+    promptOpenSnapshot = {
+      presetName: String(presetName || ''),
+      identifier: cleanId,
+      promptClone: safeDeepClone(rawPrompt),
+      structureSnap: captureOaiStructureSnapshot(oai),
+      undoStepId: 0,
+      dirty: false,
+    };
+  }
+
+  function pushPresetEditUndoStep(
+    oai,
+    presetName,
+    label,
+    { structureSnap = null, expandedId = expandedPromptId } = {},
+  ) {
+    if (!oai || typeof oai !== 'object') return 0;
+    const key = String(presetName || '');
+    const snap = structureSnap ? safeDeepClone(structureSnap) : captureOaiStructureSnapshot(oai);
+    const id = ++presetUndoStepSeq;
+    presetEditUndoStack.push({
+      id,
+      presetName: key,
+      label: String(label || '修改条目'),
+      structureSnap: snap,
+      expandedId: String(expandedId || ''),
+    });
+    const presetSteps = getPresetUndoStepsForName(key);
+    if (presetSteps.length > MAX_PRESET_EDIT_UNDO_STEPS) {
+      const oldestId = presetSteps[0].id;
+      const dropIdx = presetEditUndoStack.findIndex(s => s.id === oldestId);
+      if (dropIdx >= 0) presetEditUndoStack.splice(dropIdx, 1);
+    }
+    refreshPresetUndoUiLive(key);
+    return id;
+  }
+
+  function markPromptEntryDirty(oai, presetName, entry) {
+    if (!oai || !entry) return;
+    const key = String(presetName || '');
+    const cleanId = String(entry.identifier || '');
+    if (
+      !promptOpenSnapshot ||
+      promptOpenSnapshot.presetName !== key ||
+      promptOpenSnapshot.identifier !== cleanId
+    ) {
+      capturePromptOpenSnapshot(oai, key, cleanId);
+    }
+    if (!promptOpenSnapshot) return;
+    if (!promptOpenSnapshot.dirty) {
+      promptOpenSnapshot.dirty = true;
+      const titleLabel = String(
+        promptOpenSnapshot.promptClone?.name || entry.name || cleanId,
+      ).slice(0, 24);
+      promptOpenSnapshot.undoStepId = pushPresetEditUndoStep(
+        oai,
+        key,
+        `编辑「${titleLabel}」`,
+        {
+          structureSnap: promptOpenSnapshot.structureSnap,
+          expandedId: cleanId,
+        },
+      );
+    } else {
+      refreshPresetUndoUiLive(key);
+    }
+  }
+
+  function cancelPendingTypingTimer() {
+    if (typingSyncTimer) {
+      clearTimeout(typingSyncTimer);
+      typingSyncTimer = 0;
+    }
+    typingPendingPromptId = '';
+  }
+
+  function revertCurrentPromptEdits(oai, presetName, entry) {
+    const key = String(presetName || '');
+    const cleanId = String(entry?.identifier || '');
+    if (
+      !oai ||
+      !Array.isArray(oai.prompts) ||
+      !promptOpenSnapshot ||
+      promptOpenSnapshot.presetName !== key ||
+      promptOpenSnapshot.identifier !== cleanId ||
+      !promptOpenSnapshot.dirty
+    ) {
+      return;
+    }
+    cancelPendingTypingTimer();
+    const idx = oai.prompts.findIndex(p => p && p.identifier === cleanId);
+    if (idx >= 0) {
+      oai.prompts[idx] = safeDeepClone(promptOpenSnapshot.promptClone);
+    }
+    if (
+      promptOpenSnapshot.undoStepId &&
+      presetEditUndoStack.length > 0 &&
+      presetEditUndoStack[presetEditUndoStack.length - 1].id === promptOpenSnapshot.undoStepId
+    ) {
+      presetEditUndoStack.pop();
+    }
+    const restoredName = promptOpenSnapshot.promptClone?.name || entry.name || cleanId;
+    promptOpenSnapshot.dirty = false;
+    promptOpenSnapshot.undoStepId = 0;
+    promptOpenSnapshot.structureSnap = captureOaiStructureSnapshot(oai);
+    void syncHostPromptManagerAndSettings({
+      getContext,
+      changedPromptId: cleanId,
+      immediateRender: true,
+    });
+    scheduleAutoPersist();
+    toastMessage(`已撤销本次对「${restoredName}」的修改`, 'success');
+    renderPromptListOnly();
+  }
+
+  function undoLastPresetEdit() {
+    const doc = globalThis.document;
+    const oai = getContext?.()?.chatCompletionSettings;
+    if (!oai || typeof oai !== 'object') return;
+    const hostState = getHostPresetState({ getContext, doc });
+    const key = String(hostState.activePreset || '');
+    const idx = presetEditUndoStack.map(s => s.presetName).lastIndexOf(key);
+    if (idx < 0) return;
+    cancelPendingTypingTimer();
+    const [step] = presetEditUndoStack.splice(idx, 1);
+    oai.prompts = safeDeepClone(step.structureSnap.prompts);
+    oai.prompt_order = safeDeepClone(step.structureSnap.prompt_order);
+    oai.extensions = safeDeepClone(step.structureSnap.extensions);
+    confirmDeletePromptId = '';
+    promptOpenSnapshot = null;
+    if (
+      step.expandedId &&
+      Array.isArray(oai.prompts) &&
+      oai.prompts.some(p => p && p.identifier === step.expandedId)
+    ) {
+      expandedPromptId = step.expandedId;
+      capturePromptOpenSnapshot(oai, key, step.expandedId);
+    } else {
+      expandedPromptId = '';
+    }
+    void syncHostPromptManagerAndSettings({
+      getContext,
+      immediateRender: true,
+      structuralChange: true,
+    });
+    scheduleAutoPersist();
+    toastMessage(`已撤回：${step.label}`, 'success');
+    renderPromptListOnly();
   }
 
   function syncBoundsToSheldNow() {
@@ -1871,6 +2089,8 @@ export function createPresetDock({
         groupState.groups.length > 0 ? `分组 (${groupState.groups.length})` : '分组';
       liveRefs.promptGroupBtn.classList.toggle('is-active', promptGroupManageOpen);
     }
+    liveRefs.promptRevertBtnEl = null;
+    refreshPresetUndoUiLive(activePresetName);
 
     // 轻量分组管理微条（仅点击「分组」后按需展开，不干扰日常列表）
     if (promptGroupManageOpen) {
@@ -2013,9 +2233,16 @@ export function createPresetDock({
       if (prevId && cardHandles.has(prevId)) {
         cardHandles.get(prevId).setExpanded(false);
       }
+      if (targetId) {
+        capturePromptOpenSnapshot(oai, activePresetName, targetId);
+      } else {
+        promptOpenSnapshot = null;
+        liveRefs.promptRevertBtnEl = null;
+      }
       if (targetId && cardHandles.has(targetId)) {
         cardHandles.get(targetId).setExpanded(true);
       }
+      refreshPresetUndoUiLive(activePresetName);
     };
 
     const startPromptCardDrag = (evt, entry, itemBox) => {
@@ -2241,8 +2468,13 @@ export function createPresetDock({
         cleanupListeners();
         if (!finalTarget) return;
 
+        const preDragSnap = captureOaiStructureSnapshot(oai);
         const moveRes = relocatePromptEntry(oai, entry.identifier, finalTarget, { fallbackPreset });
         if (moveRes?.ok && moveRes.changed) {
+          pushPresetEditUndoStep(oai, activePresetName, `调整「${entry.name}」顺序`, {
+            structureSnap: preDragSnap,
+            expandedId: expandedPromptId,
+          });
           if (moveRes.nextGroupId) {
             promptGroupCollapseOverrides.set(`${activePresetName}::${moveRes.nextGroupId}`, false);
             setPresetPromptGroupCollapsed(oai, moveRes.nextGroupId, false, { fallbackPreset });
@@ -2308,9 +2540,16 @@ export function createPresetDock({
       toggleBtn.append(el('span', 'stm-prompt-toggle-knob'));
       toggleBtn.addEventListener('click', evt => {
         evt.stopPropagation();
+        const preToggleSnap = captureOaiStructureSnapshot(oai);
         const toggled = togglePromptEntryEnabled(oai, entry.identifier);
         if (toggled === null) return;
         const nowEnabled = toggled;
+        pushPresetEditUndoStep(
+          oai,
+          activePresetName,
+          `${nowEnabled ? '启用' : '停用'}「${entry.name}」`,
+          { structureSnap: preToggleSnap, expandedId: expandedPromptId },
+        );
         entry.enabled = nowEnabled;
         void syncHostPromptManagerAndSettings({
           getContext,
@@ -2386,9 +2625,14 @@ export function createPresetDock({
             return;
           }
           flushTypingSync({ immediateRender: false });
+          const preBarDelSnap = captureOaiStructureSnapshot(oai);
           const prevGid = groupState.prompts[entry.identifier]?.groupId || '';
           const res = deleteCustomPromptEntry(oai, entry.identifier);
           if (res.ok) {
+            pushPresetEditUndoStep(oai, activePresetName, `删除「${entry.name}」`, {
+              structureSnap: preBarDelSnap,
+              expandedId: entry.identifier,
+            });
             const cleanedStitch = cleanupEmptyStitchGroup(oai, res.prevGroupId || prevGid, {
               fallbackPreset,
             });
@@ -2396,6 +2640,7 @@ export function createPresetDock({
               promptGroupCollapseOverrides.delete(`${activePresetName}::${cleanedStitch.groupId}`);
             }
             expandedPromptId = '';
+            promptOpenSnapshot = null;
             confirmDeletePromptId = '';
             void syncHostPromptManagerAndSettings({
               getContext,
@@ -2425,11 +2670,17 @@ export function createPresetDock({
       copyBtn.addEventListener('click', evt => {
         evt.stopPropagation();
         flushTypingSync({ immediateRender: false });
+        const preDupSnap = captureOaiStructureSnapshot(oai);
         const res = duplicatePromptEntry(oai, entry.identifier, { enabled: false });
         if (!res.ok || !res.prompt) return;
+        pushPresetEditUndoStep(oai, activePresetName, `复制「${entry.name}」`, {
+          structureSnap: preDupSnap,
+          expandedId: entry.identifier,
+        });
 
         confirmDeletePromptId = '';
         expandedPromptId = res.prompt.identifier;
+        capturePromptOpenSnapshot(oai, activePresetName, res.prompt.identifier);
         void syncHostPromptManagerAndSettings({
           getContext,
           changedPromptId: res.prompt.identifier,
@@ -2487,7 +2738,12 @@ export function createPresetDock({
         upBtn.addEventListener('click', evt => {
           evt.stopPropagation();
           flushTypingSync({ immediateRender: false });
+          const preUpSnap = captureOaiStructureSnapshot(oai);
           if (movePromptEntryVisualOrder(oai, entry.identifier, 'up', { fallbackPreset })) {
+            pushPresetEditUndoStep(oai, activePresetName, `上移「${entry.name}」`, {
+              structureSnap: preUpSnap,
+              expandedId: expandedPromptId,
+            });
             void syncHostPromptManagerAndSettings({ getContext, immediateRender: false });
             scheduleAutoPersist();
             renderPromptListOnly();
@@ -2508,7 +2764,12 @@ export function createPresetDock({
         downBtn.addEventListener('click', evt => {
           evt.stopPropagation();
           flushTypingSync({ immediateRender: false });
+          const preDownSnap = captureOaiStructureSnapshot(oai);
           if (movePromptEntryVisualOrder(oai, entry.identifier, 'down', { fallbackPreset })) {
+            pushPresetEditUndoStep(oai, activePresetName, `下移「${entry.name}」`, {
+              structureSnap: preDownSnap,
+              expandedId: expandedPromptId,
+            });
             void syncHostPromptManagerAndSettings({ getContext, immediateRender: false });
             scheduleAutoPersist();
             renderPromptListOnly();
@@ -2541,6 +2802,13 @@ export function createPresetDock({
 
       // 4) 惰性构建单条内联编辑面板（展开时才挂载这一条，打字期间 450ms 合批防抖、零同步深拷贝）
       const buildInlineEditor = () => {
+        if (
+          !promptOpenSnapshot ||
+          promptOpenSnapshot.presetName !== String(activePresetName || '') ||
+          promptOpenSnapshot.identifier !== entry.identifier
+        ) {
+          capturePromptOpenSnapshot(oai, activePresetName, entry.identifier);
+        }
         const editor = el('div', 'stm-prompt-editor');
 
         // 若当前预设存在分组，提供轻巧下拉一键归组/移出分组（系统槽同样适用）
@@ -2561,8 +2829,15 @@ export function createPresetDock({
           }
           grpSelect.addEventListener('change', () => {
             flushTypingSync({ immediateRender: false });
+            const preGrpSnap = captureOaiStructureSnapshot(oai);
             const nextGid = grpSelect.value;
             const assignRes = assignPromptToGroup(oai, entry.identifier, nextGid, { fallbackPreset });
+            if (assignRes?.ok) {
+              pushPresetEditUndoStep(oai, activePresetName, `调整「${entry.name}」分组`, {
+                structureSnap: preGrpSnap,
+                expandedId: entry.identifier,
+              });
+            }
             if (nextGid) {
               promptGroupCollapseOverrides.set(`${activePresetName}::${nextGid}`, false);
               setPresetPromptGroupCollapsed(oai, nextGid, false, { fallbackPreset });
@@ -2605,7 +2880,8 @@ export function createPresetDock({
           let nameComposing = false;
           const commitNameEdit = () => {
             const val = nameInput.value.trim();
-            if (val) {
+            if (val && val !== entry.name) {
+              markPromptEntryDirty(oai, activePresetName, entry);
               entry.name = val;
               updatePromptEntryFields(oai, entry.identifier, { name: val });
               titleSpan.textContent = val;
@@ -2643,6 +2919,7 @@ export function createPresetDock({
           }
           roleSelect.addEventListener('change', () => {
             flushTypingSync({ immediateRender: false });
+            markPromptEntryDirty(oai, activePresetName, entry);
             updatePromptEntryFields(oai, entry.identifier, { role: roleSelect.value });
             void syncHostPromptManagerAndSettings({
               getContext,
@@ -2668,6 +2945,7 @@ export function createPresetDock({
           }
           posSelect.addEventListener('change', () => {
             flushTypingSync({ immediateRender: false });
+            markPromptEntryDirty(oai, activePresetName, entry);
             updatePromptEntryFields(oai, entry.identifier, {
               injectionPosition: Number(posSelect.value),
             });
@@ -2697,6 +2975,7 @@ export function createPresetDock({
             depthInput.title = '0 表示紧贴最新消息之后，4 表示倒数第 4 条聊天消息之前';
             depthInput.addEventListener('input', () => {
               const numVal = Number(depthInput.value);
+              markPromptEntryDirty(oai, activePresetName, entry);
               entry.injectionDepth = numVal;
               updatePromptEntryFields(oai, entry.identifier, { injectionDepth: numVal });
               const depthBadge = metaBadges.querySelector('.is-depth');
@@ -2717,6 +2996,7 @@ export function createPresetDock({
             ordInput.value = String(entry.injectionOrder);
             ordInput.addEventListener('input', () => {
               const numVal = Number(ordInput.value);
+              markPromptEntryDirty(oai, activePresetName, entry);
               entry.injectionOrder = numVal;
               updatePromptEntryFields(oai, entry.identifier, { injectionOrder: numVal });
               scheduleTypingSync(entry.identifier);
@@ -2752,6 +3032,9 @@ export function createPresetDock({
           let contentComposing = false;
           const commitContentEdit = () => {
             const nextContent = textarea.value;
+            if (nextContent !== entry.content) {
+              markPromptEntryDirty(oai, activePresetName, entry);
+            }
             entry.content = nextContent;
             charLenSpan.textContent = `${nextContent.length} 字符`;
             updatePromptEntryFields(oai, entry.identifier, { content: nextContent });
@@ -2768,6 +3051,9 @@ export function createPresetDock({
             const nextContent = textarea.value;
             charLenSpan.textContent = `${nextContent.length} 字符`;
             if (!contentComposing) {
+              if (nextContent !== entry.content) {
+                markPromptEntryDirty(oai, activePresetName, entry);
+              }
               entry.content = nextContent;
               updatePromptEntryFields(oai, entry.identifier, { content: nextContent });
               scheduleTypingSync(entry.identifier);
@@ -2804,7 +3090,7 @@ export function createPresetDock({
           contentField.append(contentHead, textarea);
           editor.append(contentField);
 
-          // 底部：收起 + 存进条目库 + 删除/内置保护提示
+          // 底部：收起 + 撤销本次修改 + 存进条目库 + 删除/内置保护提示
           const footRow = el('div', 'stm-prompt-editor-foot');
           const foldEditBtn = el('button', 'stm-reset-link', '收起编辑 ▴');
           foldEditBtn.type = 'button';
@@ -2812,6 +3098,26 @@ export function createPresetDock({
             setExpandedPromptInPlace('');
           });
           footRow.append(foldEditBtn);
+
+          const isPromptSessionDirty = Boolean(
+            promptOpenSnapshot &&
+              promptOpenSnapshot.presetName === String(activePresetName || '') &&
+              promptOpenSnapshot.identifier === entry.identifier &&
+              promptOpenSnapshot.dirty,
+          );
+          const revertPromptBtn = el('button', 'stm-reset-link stm-prompt-revert-btn');
+          revertPromptBtn.type = 'button';
+          revertPromptBtn.hidden = !isPromptSessionDirty;
+          revertPromptBtn.title = '一键还原到本次展开此条目之前的全部名称、参数与正文';
+          revertPromptBtn.append(
+            createIconNode(doc, 'undo', 'stm-inline-svg'),
+            el('span', '', '撤销本次修改'),
+          );
+          revertPromptBtn.addEventListener('click', () => {
+            revertCurrentPromptEdits(oai, activePresetName, entry);
+          });
+          liveRefs.promptRevertBtnEl = revertPromptBtn;
+          footRow.append(revertPromptBtn);
 
           if (!entry.marker) {
             const getFreshPrompt = () =>
@@ -2874,9 +3180,14 @@ export function createPresetDock({
                 return;
               }
               flushTypingSync({ immediateRender: false });
+              const preFootDelSnap = captureOaiStructureSnapshot(oai);
               const prevGid = groupState.prompts[entry.identifier]?.groupId || '';
               const res = deleteCustomPromptEntry(oai, entry.identifier);
               if (res.ok) {
+                pushPresetEditUndoStep(oai, activePresetName, `删除「${entry.name}」`, {
+                  structureSnap: preFootDelSnap,
+                  expandedId: entry.identifier,
+                });
                 const cleanedStitch = cleanupEmptyStitchGroup(oai, res.prevGroupId || prevGid, {
                   fallbackPreset,
                 });
@@ -2884,6 +3195,7 @@ export function createPresetDock({
                   promptGroupCollapseOverrides.delete(`${activePresetName}::${cleanedStitch.groupId}`);
                 }
                 expandedPromptId = '';
+                promptOpenSnapshot = null;
                 confirmDeletePromptId = '';
                 void syncHostPromptManagerAndSettings({
                   getContext,
@@ -4311,6 +4623,9 @@ export function createPresetDock({
       promptCountSpan: null,
       promptStatsSpan: null,
       promptGroupBtn: null,
+      promptUndoPillEl: null,
+      promptUndoLabelEl: null,
+      promptRevertBtnEl: null,
       promptListWrap: null,
       stitchPanelWrap: null,
     };
@@ -4323,6 +4638,7 @@ export function createPresetDock({
       promptSearchQuery = '';
       confirmDeletePromptId = '';
       expandedPromptId = '';
+      promptOpenSnapshot = null;
     }
     lastRenderedActivePreset = activePreset;
 
@@ -5220,6 +5536,7 @@ export function createPresetDock({
     addPromptBtn.addEventListener('click', () => {
       const oai = getContext?.()?.chatCompletionSettings;
       if (!oai) return;
+      const preCreateSnap = captureOaiStructureSnapshot(oai);
       const created = createCustomPromptEntry(oai, {
         name: '自定义提示词',
         role: 'system',
@@ -5227,9 +5544,14 @@ export function createPresetDock({
         content: '',
       });
       if (created) {
+        pushPresetEditUndoStep(oai, activePreset, '新增条目', {
+          structureSnap: preCreateSnap,
+          expandedId: '',
+        });
         promptFilterMode = 'all';
         promptSearchQuery = '';
         expandedPromptId = created.identifier;
+        capturePromptOpenSnapshot(oai, activePreset, created.identifier);
         void syncHostPromptManagerAndSettings({
           getContext,
           changedPromptId: created.identifier,
@@ -5254,6 +5576,23 @@ export function createPresetDock({
       }
     });
     filterPills.append(addPromptBtn);
+
+    const presetUndoSteps = getPresetUndoStepsForName(activePreset);
+    const promptUndoPill = el('button', 'stm-mini-pill stm-prompt-undo-pill');
+    promptUndoPill.type = 'button';
+    promptUndoPill.hidden = presetUndoSteps.length === 0;
+    const promptUndoLabel = el('span', '', `撤回 (${presetUndoSteps.length})`);
+    promptUndoPill.append(createIconNode(doc, 'undo', 'stm-inline-svg'), promptUndoLabel);
+    const latestPresetStep = presetUndoSteps[presetUndoSteps.length - 1];
+    promptUndoPill.title = latestPresetStep
+      ? `点击撤回上一步：${latestPresetStep.label}（最多保留最近 ${MAX_PRESET_EDIT_UNDO_STEPS} 步修改）`
+      : '暂无可撤回修改';
+    promptUndoPill.addEventListener('click', () => {
+      undoLastPresetEdit();
+    });
+    liveRefs.promptUndoPillEl = promptUndoPill;
+    liveRefs.promptUndoLabelEl = promptUndoLabel;
+    filterPills.append(promptUndoPill);
 
     promptFilterBar.append(pSearchBox, filterPills);
     secPrompts.append(promptFilterBar);
