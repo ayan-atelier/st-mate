@@ -8765,10 +8765,15 @@ test('v0.8.8: 原版顶栏模式默认保留原生背景图图标，并支持在
     assert.equal(bgDrawer.getAttribute('data-stm-native-hidden'), '1', '取消勾选后精确收起对应图标');
     assert.equal(extDrawer.getAttribute('data-stm-native-hidden'), null, '其余图标不受影响');
 
-    // 取消勾选独立 Aa 也可自由隐藏
+    // 取消勾选独立 Aa 时直接从 #top-settings-holder 移除 DOM 节点，避免隐形占位顶偏主题的 :nth-child(9) 图标贴图
     readerPill.dispatchEvent({ type: 'click' });
     topbar.refresh();
-    assert.equal(readerDrawer.getAttribute('data-stm-native-hidden'), '1', '独立 Aa 同样支持 10/10 自选隐藏');
+    assert.equal(doc.getElementById('stm-native-reader-button'), null, '隐藏独立 Aa 时应从顶栏移除 DOM 占位，防止顶偏 :nth-child');
+    assert.deepEqual(
+      holder.children.map(n => n.id),
+      ['backgrounds-button', 'extensions-settings-button'],
+      '移除隐藏的独立 Aa 后顶栏子节点序列完整恢复原生顺序',
+    );
 
     topbar.destroy();
     settingsDlg.destroy?.();
@@ -34571,5 +34576,93 @@ test('v1.0.40 紧急防死循环守卫：模拟 Blink 无变更 classList.add/re
     globalThis.MutationObserver = prevMO;
     globalThis.requestAnimationFrame = prevRAF;
     globalThis.cancelAnimationFrame = prevCAF;
+  }
+});
+
+test('v1.0.41 原版顶栏隐藏独立 Aa 图标时卸载 DOM 占位，保住 :nth-child(9) 角色管理主题图标不错位', () => {
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const { doc } = createMiniDomHarness();
+  globalThis.document = doc;
+  globalThis.window = {
+    innerWidth: 412,
+    innerHeight: 890,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+
+  try {
+    const holder = doc.createElement('div');
+    holder.id = 'top-settings-holder';
+    const nativeIds = [
+      'ai-config-button',
+      'sys-settings-button',
+      'advanced-formatting-button',
+      'WI-SP-button',
+      'user-settings-button',
+      'backgrounds-button',
+      'extensions-settings-button',
+      'persona-management-button',
+      'rightNavHolder',
+    ];
+    for (const id of nativeIds) {
+      const dr = doc.createElement('div');
+      dr.id = id;
+      dr.className = 'drawer';
+      holder.append(dr);
+    }
+    doc.body.append(holder);
+
+    const ctx = {
+      characterId: 0,
+      characters: [{ name: '测试卡', avatar: 'a.png', data: {} }],
+      extensionSettings: {
+        st_mate: {
+          shellEnabled: true,
+          topbarMode: 'native',
+          nativeTopbarHiddenIcons: [
+            'advanced-formatting-button',
+            'extensions-settings-button',
+            'stm-native-reader-button',
+          ],
+          modules: { reader: true },
+        },
+      },
+      saveSettingsDebounced() {},
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+
+    const topbar = createTopbar({
+      getContext: () => ctx,
+      store,
+      moduleBridge: { getRegisteredHandle: () => null },
+    });
+    topbar.refresh();
+
+    assert.equal(
+      doc.getElementById('stm-native-reader-button'),
+      null,
+      '隐藏 Aa 后不得保留隐形 #stm-native-reader-button 占位',
+    );
+    assert.equal(holder.children.length, 9, '原生 9 枚顶栏抽屉总数严格保持为 9');
+    assert.equal(
+      holder.children[8]?.id,
+      'rightNavHolder',
+      '#rightNavHolder 必须稳居第 9 个子节点 (:nth-child(9))，避免主题贴图失效',
+    );
+
+    // 重新取消隐藏 Aa：立即恢复挂载在背景图与扩展管理之间
+    store.update({
+      nativeTopbarHiddenIcons: ['advanced-formatting-button', 'extensions-settings-button'],
+    });
+    topbar.refresh();
+    assert.ok(doc.getElementById('stm-native-reader-button'), '重新显示 Aa 后应立即挂载回顶栏');
+    assert.equal(holder.children.length, 10);
+
+    topbar.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
   }
 });

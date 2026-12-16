@@ -849,8 +849,15 @@ export function createTopbar({
     if (!doc) return null;
     const holder = doc.getElementById?.('top-settings-holder');
     const existing = doc.getElementById?.('stm-native-reader-button');
+    const hiddenSet = new Set(
+      Array.isArray(current?.nativeTopbarHiddenIcons) ? current.nativeTopbarHiddenIcons : [],
+    );
     const shouldMount = Boolean(
-      current?.shellEnabled && current?.topbarMode === 'native' && current?.modules?.reader && holder,
+      current?.shellEnabled &&
+        current?.topbarMode === 'native' &&
+        current?.modules?.reader &&
+        !hiddenSet.has('stm-native-reader-button') &&
+        holder,
     );
 
     if (!shouldMount) {

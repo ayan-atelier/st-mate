@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.0.40",
+  "latest": "1.0.41",
   "releases": [
     {
-      "version": "1.0.40",
+      "version": "1.0.41",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "原版顶栏 :nth-child 美化主题兼容修复与暗黑主题细节优化：（1）【修复原版顶栏隐藏「排版与背景 (Aa)」后末尾角色管理图标退回酒馆默认灰图标】此前隐藏伴侣自建的 Aa 图标时仍在顶栏 DOM 保留隐形节点，导致依赖 :nth-child(9) / :nth-of-type(9) 给第 9 枚角色管理图标替换贴图的美化主题顺延错位；现隐藏 Aa 图标时直接从顶栏 DOM 卸载，完整保持原生 9 格顺序与主题贴图零错位；（2）【增强纯黑主题下预设缝合面板的勾选框与下拉框边框辨识度】提高未勾选框与来源选择下拉框在纯黑底主题下的边缘对比度，一眼看清可点区域。"
+    },
+    {
+      "version": "1.0.40",
+      "branch": "release-1.0.40",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "【紧急热修】彻底修复 v1.0.39 在 Chromium / 安卓浏览器 / TauriTavern 下因 body class MutationObserver 触发无限微任务死循环导致页面卡死在「正在初始化...」或点击 UI 后全页假死的问题：现已改为严格差量写入（仅类名/CSS 变量实际发生变化时才写入）并将 bodyCompatObserver 内的顶栏测高统一改为单帧 rAF 合并调度，同时修正初始零宽容器误判离屏侧栏的问题，完整保留侧边栏美化防黑条遮挡与悬浮球「最新楼顶/底」全部功能。"

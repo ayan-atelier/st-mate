@@ -7371,8 +7371,8 @@ button.stm-preset-save-btn:disabled {
   align-items: center;
   justify-content: center;
   border-radius: 4px;
-  border: 1.5px solid var(--stm-border);
-  background: transparent;
+  border: 1.5px solid color-mix(in srgb, var(--stm-ink) 38%, var(--stm-border));
+  background: color-mix(in srgb, var(--stm-ink) 4%, transparent);
   color: var(--stm-bg);
   transition: border-color 0.14s ease, background-color 0.14s ease;
 }
@@ -15509,6 +15509,7 @@ body.stm-shell-active #user-settings-block:not([data-stm-us-searching="1"]) [dat
 .stm-stitch-source-select {
   flex: 1 1 160px;
   min-width: 0;
+  border-color: color-mix(in srgb, var(--stm-ink) 24%, var(--stm-border));
 }
 
 .stm-stitch-local-btn {
@@ -15663,6 +15664,7 @@ body.stm-shell-active #user-settings-block:not([data-stm-us-searching="1"]) [dat
   flex: 1 1 140px;
   min-width: 0;
   font-size: 12px;
+  border-color: color-mix(in srgb, var(--stm-ink) 24%, var(--stm-border));
 }
 
 .stm-stitch-group-check-label {

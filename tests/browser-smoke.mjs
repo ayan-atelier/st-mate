@@ -1,0 +1,790 @@
+/**
+ * SillyTavern 伴侣 (st-mate) · 零依赖真 Chromium/Blink 无头浏览器冒烟质检 (~3 秒)
+ *
+ * 定位：补齐 Node MiniDOM 单测无法覆盖的真实浏览器盲区——
+ * 1. 真实 Blink MutationObserver / ResizeObserver 微任务死循环与主线程假死看门狗（直接拦截 v1.0.39 类卡死）；
+ * 2. 真实 ES Module 导入路径、导出名、语法与资源 404 核验；
+ * 3. 真实 CSS 布局与 elementFromPoint 命中测试（直接拦截 v1.0.33~36 原生顶栏黑条反盖图标、侧边栏离屏撑高黑条）；
+ * 4. 覆盖原生顶栏手机端、原生抽屉展开、侧边栏美化、伴侣顶栏桌面端与 `?stm_safe=1` 安全模式逃生口。
+ *
+ * 运行方式：`node integrated-suite/st-mate/tests/browser-smoke.mjs`
+ * 安全承诺：使用独立临时 --user-data-dir 与随机本地端口，绝不触碰用户正在使用的桌面 Chrome。
+ */
+
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const ST_MATE_ROOT = path.resolve(__dirname, '..');
+
+const MIME_TYPES = Object.freeze({
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.woff2': 'font/woff2',
+});
+
+const TINY_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+  'base64',
+);
+
+function findBrowserExecutable() {
+  const envBin = process.env.STM_SMOKE_CHROME || process.env.CHROME_PATH || '';
+  const candidates = [
+    envBin,
+    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+    'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+    'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+    '/usr/bin/google-chrome',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  ].filter(Boolean);
+  for (const p of candidates) {
+    try {
+      if (fs.existsSync(p)) return p;
+    } catch {
+      // ignore
+    }
+  }
+  return '';
+}
+
+function buildHarnessHtml({ topbarMode = 'native', sidebarTheme = false, floatCapsule = true } = {}) {
+  const initSettings = JSON.stringify({
+    shellEnabled: true,
+    topbarMode,
+    floatCapsuleEnabled: Boolean(floatCapsule),
+    floatCapsuleJumpMode: 'latest_floor',
+    modules: {
+      turbo: true,
+      reader: true,
+      bookshelf: false,
+      presets: true,
+      api: true,
+      charWorld: true,
+      charLibrary: true,
+      chatArchive: true,
+      games: true,
+      musicPlayer: false,
+      regexOrganizer: true,
+    },
+  });
+
+  const sidebarCss = sidebarTheme
+    ? `
+      #top-bar { display: none; height: 0; }
+      #top-settings-holder {
+        position: fixed;
+        top: 0;
+        left: -260px;
+        width: 240px;
+        height: 100vh;
+        display: flex;
+        flex-direction: column;
+      }
+      #top-settings-holder > .drawer { width: 240px; height: 48px; }
+    `
+    : `
+      #top-bar {
+        position: fixed;
+        top: 0;
+        left: 0;
+        right: 0;
+        height: 44px;
+        background-color: #181a20;
+        z-index: 3005;
+      }
+      #top-settings-holder {
+        position: fixed;
+        top: 0;
+        left: 0;
+        right: 0;
+        height: 44px;
+        display: flex;
+        align-items: center;
+        justify-content: space-around;
+        z-index: 3005;
+      }
+      #top-settings-holder > .drawer {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex: 1;
+        height: 44px;
+      }
+    `;
+
+  return `<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>st-mate browser smoke</title>
+  <style>
+    :root {
+      --topBarBlockSize: 44px;
+      --bottomFormBlockSize: 44px;
+      --sheldWidth: 100vw;
+      --SmartThemeBodyColor: #eceff4;
+      --SmartThemeBlurTintColor: rgba(24, 26, 32, 0.94);
+      --SmartThemeBorderColor: rgba(255, 255, 255, 0.14);
+      --SmartThemeQuoteColor: #9eb4d6;
+    }
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #14161b; color: #eceff4; overflow: hidden; }
+    ${sidebarCss}
+    .drawer-toggle { width: 34px; height: 34px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+    .drawer-icon { width: 20px; height: 20px; display: inline-block; }
+    .drawer-content { display: none; position: fixed; top: 44px; left: 0; right: 0; height: 60vh; background: #1e2028; z-index: 3005; }
+    .drawer-content.openDrawer { display: block; }
+    #sheld { position: fixed; top: 44px; left: 0; right: 0; bottom: 0; display: flex; flex-direction: column; }
+    #chat { flex: 1 1 auto; overflow-y: auto; padding: 12px; }
+    .mes { min-height: 900px; padding: 16px; margin-bottom: 12px; background: rgba(255,255,255,0.04); }
+    #form_sheld { height: 52px; display: flex; align-items: center; padding: 6px 10px; gap: 6px; }
+    #send_textarea { flex: 1; height: 34px; }
+  </style>
+  <link rel="stylesheet" href="/scripts/extensions/third-party/st-mate/style.css" />
+</head>
+<body class="no-blur">
+  <div id="top-bar"></div>
+  <div id="top-settings-holder">
+    <div id="ai-config-button" class="drawer">
+      <div class="drawer-toggle"><div class="drawer-icon closedIcon"></div></div>
+      <div id="left-nav-panel" class="drawer-content closedDrawer"></div>
+    </div>
+    <div id="sys-settings-button" class="drawer">
+      <div class="drawer-toggle"><div class="drawer-icon closedIcon"></div></div>
+      <div id="rm_api_block" class="drawer-content closedDrawer"></div>
+    </div>
+    <div id="advanced-formatting-button" class="drawer">
+      <div class="drawer-toggle"><div class="drawer-icon closedIcon"></div></div>
+      <div id="AdvancedFormatting" class="drawer-content closedDrawer"></div>
+    </div>
+    <div id="WI-SP-button" class="drawer">
+      <div class="drawer-toggle"><div class="drawer-icon closedIcon"></div></div>
+      <div id="WorldInfo" class="drawer-content closedDrawer"></div>
+    </div>
+    <div id="user-settings-button" class="drawer">
+      <div class="drawer-toggle"><div class="drawer-icon closedIcon"></div></div>
+      <div id="user-settings-block" class="drawer-content closedDrawer"></div>
+    </div>
+    <div id="backgrounds-button" class="drawer">
+      <div class="drawer-toggle"><div class="drawer-icon closedIcon"></div></div>
+      <div id="Backgrounds" class="drawer-content closedDrawer"></div>
+    </div>
+    <div id="extensions-settings-button" class="drawer">
+      <div class="drawer-toggle"><div class="drawer-icon closedIcon"></div></div>
+      <div id="rm_extensions_block" class="drawer-content closedDrawer">
+        <div id="extensions_settings"></div>
+        <div id="extensions_settings2"></div>
+      </div>
+    </div>
+    <div id="persona-management-button" class="drawer">
+      <div class="drawer-toggle"><div class="drawer-icon closedIcon"></div></div>
+      <div id="PersonaManagement" class="drawer-content closedDrawer"></div>
+    </div>
+    <div id="rightNavHolder" class="drawer">
+      <div class="drawer-toggle"><div class="drawer-icon closedIcon"></div></div>
+      <div id="right-nav-panel" class="drawer-content closedDrawer"></div>
+    </div>
+  </div>
+  <div id="sheld">
+    <div id="chat">
+      <div class="mes" mesid="0"><div class="mes_text">第一楼开场白</div></div>
+      <div class="mes" mesid="1"><div class="mes_text">第二楼正文内容</div></div>
+      <div class="mes last_mes" mesid="2"><div class="mes_text">最新一楼长回复正文</div></div>
+    </div>
+    <div id="form_sheld">
+      <div id="options_button"></div>
+      <div id="extensionsMenuButton"></div>
+      <div id="extensionsMenu" style="display:none"></div>
+      <textarea id="send_textarea"></textarea>
+      <div id="send_but"></div>
+    </div>
+  </div>
+  <select id="themes"><option value="Default" selected>Default</option></select>
+  <select id="world_info" multiple><option value="0">测试世界书</option></select>
+  <select id="world_editor_select"><option value="0">测试世界书</option></select>
+  <select id="settings_preset_openai"><option value="Default" selected>Default</option></select>
+  <script>
+    window.__stmSmokeErrors = [];
+    window.addEventListener('error', (e) => {
+      window.__stmSmokeErrors.push('error: ' + (e.message || e.error?.message || String(e)));
+    });
+    window.addEventListener('unhandledrejection', (e) => {
+      window.__stmSmokeErrors.push('rejection: ' + (e.reason?.message || String(e.reason)));
+    });
+    const listeners = new Map();
+    const mockCtx = {
+      characterId: 0,
+      chatId: 'smoke_chat',
+      groupId: null,
+      characters: [{ name: '测试角色', avatar: 'smoke.png', data: { name: '测试角色', description: '设定', extensions: {} } }],
+      chat: [
+        { is_user: false, mes: '第一楼开场白', name: '测试角色' },
+        { is_user: true, mes: '第二楼正文内容', name: '你' },
+        { is_user: false, mes: '最新一楼长回复正文', name: '测试角色' },
+      ],
+      extensionSettings: {
+        st_mate: ${initSettings},
+        regex: [],
+        disabledExtensions: [],
+      },
+      powerUserSettings: { theme: 'Default', personas: {}, persona_descriptions: {} },
+      chatCompletionSettings: {
+        preset_settings_openai: 'Default',
+        prompts: [{ identifier: 'main', name: '主提示词', role: 'system', content: 'hi' }],
+        prompt_order: [{ character_id: 100001, order: [{ identifier: 'main', enabled: true }] }],
+      },
+      eventTypes: {
+        APP_READY: 'app_ready',
+        CHAT_CHANGED: 'chat_changed',
+        SETTINGS_UPDATED: 'settings_updated',
+        PRESET_CHANGED: 'preset_changed',
+        MAIN_API_CHANGED: 'main_api_changed',
+        WORLDINFO_SETTINGS_UPDATED: 'worldinfo_settings_updated',
+        CHARACTER_DELETED: 'character_deleted',
+        CHARACTERS_IMPORTED: 'characters_imported',
+        GROUP_UPDATED: 'group_updated',
+        MESSAGE_RENDERED: 'message_rendered',
+        MESSAGE_SWIPED: 'message_swiped',
+        GENERATION_STARTED: 'generation_started',
+        GENERATION_ENDED: 'generation_ended',
+        GENERATION_STOPPED: 'generation_stopped',
+      },
+      eventSource: {
+        on(evt, fn) {
+          if (!listeners.has(evt)) listeners.set(evt, new Set());
+          listeners.get(evt).add(fn);
+        },
+        removeListener(evt, fn) {
+          listeners.get(evt)?.delete(fn);
+        },
+        emit(evt, ...args) {
+          for (const fn of listeners.get(evt) || []) fn(...args);
+        },
+      },
+      getRequestHeaders: () => ({ 'Content-Type': 'application/json' }),
+      saveSettingsDebounced() {},
+      getWorldInfoNames: () => ['测试世界书'],
+      getPresetManager: () => ({
+        apiId: 'openai',
+        getSelectedPresetName: () => 'Default',
+        readPresetExtensionField: () => [],
+        writePresetExtensionField: async () => {},
+      }),
+    };
+    window.SillyTavern = { getContext: () => mockCtx };
+    window.toastr = { info() {}, success() {}, warning() {}, error() {} };
+  </script>
+  <script type="module" src="/scripts/extensions/third-party/st-mate/index.js"></script>
+</body>
+</html>`;
+}
+
+function startMockServer() {
+  const missingAssets = [];
+  const server = http.createServer((req, res) => {
+    const parsed = new URL(req.url || '/', 'http://127.0.0.1');
+    const pathname = decodeURIComponent(parsed.pathname);
+
+    if (pathname === '/' || pathname === '/smoke.html') {
+      const topbarMode = parsed.searchParams.get('topbar') === 'rp' ? 'rp' : 'native';
+      const sidebarTheme = parsed.searchParams.get('sidebar') === '1';
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(buildHarnessHtml({ topbarMode, sidebarTheme }));
+      return;
+    }
+
+    if (pathname.startsWith('/scripts/extensions/third-party/st-mate/')) {
+      const rel = pathname.slice('/scripts/extensions/third-party/st-mate/'.length);
+      const abs = path.resolve(ST_MATE_ROOT, rel);
+      if (!abs.startsWith(ST_MATE_ROOT) || !fs.existsSync(abs) || fs.statSync(abs).isDirectory()) {
+        missingAssets.push(pathname);
+        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end(`Not found: ${pathname}`);
+        return;
+      }
+      const ext = path.extname(abs).toLowerCase();
+      res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
+      fs.createReadStream(abs).pipe(res);
+      return;
+    }
+
+    // 宿主酒馆 JS 模块桩（避免非 st-mate 宿主路径产生无关 404）
+    if (pathname === '/scripts/world-info.js') {
+      res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
+      res.end('export let world_names = ["测试世界书"]; export let selected_world_info = []; export let world_info = { charLore: [], globalSelect: selected_world_info }; export function onWorldInfoChange() {} export async function updateWorldInfoList() {}');
+      return;
+    }
+    if (pathname === '/scripts/openai.js') {
+      res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
+      res.end('export const oai_settings = { preset_settings_openai: "Default", prompts: [], prompt_order: [] }; export const promptManager = null;');
+      return;
+    }
+    if (pathname === '/scripts/extensions/regex/engine.js') {
+      res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
+      res.end('export const SCRIPT_TYPES = { GLOBAL: 0, SCOPED: 1, PRESET: 2 }; export function getScriptsByType() { return []; } export async function saveScriptsByType() {}');
+      return;
+    }
+    if (
+      pathname === '/script.js' ||
+      pathname === '/scripts/script.js' ||
+      pathname === '/scripts/power-user.js' ||
+      pathname === '/scripts/personas.js' ||
+      pathname === '/scripts/group-chats.js' ||
+      pathname === '/scripts/secrets.js' ||
+      pathname === '/scripts/extensions.js'
+    ) {
+      res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
+      res.end('export function saveSettingsDebounced() {} export const power_user = { theme: "Default" };');
+      return;
+    }
+
+    if (pathname === '/api/extensions/discover') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify([{ type: 'local', name: 'third-party/st-mate' }]));
+      return;
+    }
+    if (pathname === '/version') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ pkgVersion: '1.13.4' }));
+      return;
+    }
+    if (pathname.startsWith('/api/')) {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true }));
+      return;
+    }
+    if (
+      pathname === '/img/user-default.png' ||
+      pathname === '/favicon.ico' ||
+      pathname.startsWith('/characters/') ||
+      pathname.startsWith('/User Avatars/') ||
+      pathname.startsWith('/User%20Avatars/') ||
+      pathname === '/thumbnail'
+    ) {
+      res.writeHead(200, { 'Content-Type': 'image/png' });
+      res.end(TINY_PNG);
+      return;
+    }
+
+    missingAssets.push(pathname);
+    res.writeHead(404);
+    res.end('Not found');
+  });
+
+  return new Promise((resolve, reject) => {
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      resolve({
+        baseUrl: `http://127.0.0.1:${addr.port}`,
+        missingAssets,
+        close: () => new Promise(r => server.close(() => r())),
+      });
+    });
+  });
+}
+
+async function launchHeadlessBrowser(chromePath, userDataDir) {
+  const args = [
+    '--headless=new',
+    '--disable-gpu',
+    '--no-first-run',
+    '--no-default-browser-check',
+    '--disable-extensions',
+    '--disable-background-networking',
+    '--remote-debugging-port=0',
+    `--user-data-dir=${userDataDir}`,
+    'about:blank',
+  ];
+
+  const proc = spawn(chromePath, args, {
+    stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
+  });
+
+  const wsUrl = await new Promise((resolve, reject) => {
+    let stderrBuf = '';
+    const timer = setTimeout(() => {
+      reject(new Error(`Chrome 启动超时 (10s)。stderr: ${stderrBuf.slice(-400)}`));
+    }, 10000);
+    proc.stderr.on('data', chunk => {
+      stderrBuf += chunk.toString('utf8');
+      const m = stderrBuf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
+      if (m) {
+        clearTimeout(timer);
+        resolve(m[1]);
+      }
+    });
+    proc.once('exit', code => {
+      clearTimeout(timer);
+      reject(new Error(`Chrome 提前退出 (code=${code})。stderr: ${stderrBuf.slice(-400)}`));
+    });
+  });
+
+  // 获取首个 page target 的 WebSocket URL
+  const httpDebugOrigin = wsUrl.replace(/^ws:/, 'http:').replace(/\/devtools\/browser\/.*$/, '');
+  const listRes = await fetch(`${httpDebugOrigin}/json/list`);
+  const targets = await listRes.json();
+  const pageTarget = targets.find(t => t.type === 'page' && t.webSocketDebuggerUrl);
+  if (!pageTarget) {
+    throw new Error('未找到可用的无头浏览器 Page Target');
+  }
+
+  return { proc, pageWsUrl: pageTarget.webSocketDebuggerUrl };
+}
+
+async function createCdpClient(wsUrl) {
+  const ws = new WebSocket(wsUrl);
+  await new Promise((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error('CDP WebSocket 连接超时')), 6000);
+    ws.addEventListener('open', () => {
+      clearTimeout(t);
+      resolve();
+    });
+    ws.addEventListener('error', err => {
+      clearTimeout(t);
+      reject(err);
+    });
+  });
+
+  let nextId = 0;
+  const pending = new Map();
+  const events = [];
+  const waiters = [];
+
+  ws.addEventListener('message', evt => {
+    const msg = JSON.parse(String(evt.data));
+    if (msg.id && pending.has(msg.id)) {
+      const { resolve, reject, timer } = pending.get(msg.id);
+      clearTimeout(timer);
+      pending.delete(msg.id);
+      if (msg.error) reject(new Error(`CDP ${msg.error.code}: ${msg.error.message}`));
+      else resolve(msg.result);
+      return;
+    }
+    if (msg.method) {
+      events.push(msg);
+      for (let i = waiters.length - 1; i >= 0; i -= 1) {
+        if (waiters[i].pred(msg)) {
+          const w = waiters.splice(i, 1)[0];
+          clearTimeout(w.timer);
+          w.resolve(msg);
+        }
+      }
+    }
+  });
+
+  const send = (method, params = {}, timeoutMs = 4000) =>
+    new Promise((resolve, reject) => {
+      const id = ++nextId;
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        reject(new Error(`CDP 超时 (${timeoutMs}ms): ${method} — 疑似页面主线程死循环假死！`));
+      }, timeoutMs);
+      pending.set(id, { resolve, reject, timer });
+      ws.send(JSON.stringify({ id, method, params }));
+    });
+
+  const waitForEvent = (pred, timeoutMs = 5000) =>
+    new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        const idx = waiters.findIndex(w => w.timer === timer);
+        if (idx >= 0) waiters.splice(idx, 1);
+        reject(new Error(`等待事件超时 (${timeoutMs}ms) — 页面可能已卡死`));
+      }, timeoutMs);
+      waiters.push({ pred, resolve, timer });
+    });
+
+  const evaluate = async (expression, timeoutMs = 2500) => {
+    const res = await send(
+      'Runtime.evaluate',
+      { expression, awaitPromise: true, returnByValue: true },
+      timeoutMs,
+    );
+    if (res.exceptionDetails) {
+      const desc =
+        res.exceptionDetails.exception?.description ||
+        res.exceptionDetails.text ||
+        'Unknown runtime error';
+      throw new Error(`页面执行异常: ${desc}`);
+    }
+    return res.result?.value;
+  };
+
+  return {
+    send,
+    waitForEvent,
+    evaluate,
+    events,
+    close: () => {
+      try {
+        ws.close();
+      } catch {
+        // ignore
+      }
+    },
+  };
+}
+
+async function runScenario(cdp, { name, url, width, height, verifyFn }) {
+  const exceptions = [];
+  const startIdx = cdp.events.length;
+  await cdp.send('Emulation.setDeviceMetricsOverride', {
+    width,
+    height,
+    deviceScaleFactor: 1,
+    mobile: width < 768,
+  });
+
+  const loadPromise = cdp.waitForEvent(m => m.method === 'Page.loadEventFired', 6000);
+  await cdp.send('Page.navigate', { url });
+  await loadPromise;
+
+  // 给真实浏览器的 MutationObserver / ResizeObserver / rAF 足够时间跑完并暴露潜在死循环
+  const heartbeat = await cdp.evaluate(
+    `new Promise(resolve => {
+      requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => resolve({
+        alive: true,
+        runtimeReady: Boolean(globalThis[Symbol.for('yantai.st_mate.runtime.v1')]),
+        shellActive: document.body.classList.contains('stm-shell-active'),
+        smokeErrors: window.__stmSmokeErrors || [],
+      }), 140)));
+    })`,
+    2500,
+  );
+
+  assert.equal(heartbeat.alive, true, `[${name}] 主线程心跳必须正常响应`);
+  assert.equal(heartbeat.runtimeReady, true, `[${name}] st-mate runtime 必须成功挂载`);
+  assert.deepEqual(heartbeat.smokeErrors, [], `[${name}] 启动期不得出现未捕获前端异常`);
+
+  const extra = await verifyFn(cdp);
+
+  // 触发一轮 body class 变更 + resize 压力测试，专治 Blink MutationObserver 微任务死循环
+  const afterStress = await cdp.evaluate(
+    `new Promise(resolve => {
+      document.body.classList.add('smoke-stress-1');
+      window.dispatchEvent(new Event('resize'));
+      setTimeout(() => {
+        document.body.classList.remove('smoke-stress-1');
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve({
+          alive: true,
+          smokeErrors: window.__stmSmokeErrors || [],
+        })));
+      }, 80);
+    })`,
+    2200,
+  );
+  assert.equal(afterStress.alive, true, `[${name}] body class 变更与 resize 后主线程不得卡死`);
+  assert.deepEqual(afterStress.smokeErrors, [], `[${name}] 交互压测期间不得产生未捕获异常`);
+
+  for (let i = startIdx; i < cdp.events.length; i += 1) {
+    const m = cdp.events[i];
+    if (m.method === 'Runtime.exceptionThrown') {
+      exceptions.push(
+        m.params?.exceptionDetails?.exception?.description ||
+          m.params?.exceptionDetails?.text ||
+          'Runtime.exceptionThrown',
+      );
+    }
+  }
+  assert.deepEqual(exceptions, [], `[${name}] CDP 不得捕获到未处理异常`);
+  console.log(`[OK] [browser-smoke] ${name}${extra ? ` (${extra})` : ''}`);
+}
+
+async function main() {
+  const startedAt = Date.now();
+  const chromePath = findBrowserExecutable();
+  if (!chromePath) {
+    console.error('[FAIL] 未在本机找到 Chrome / Edge 可执行文件，请设置 STM_SMOKE_CHROME 环境变量');
+    process.exit(1);
+  }
+
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'stm-smoke-chrome-'));
+  const server = await startMockServer();
+  let proc = null;
+  let cdp = null;
+
+  try {
+    const launched = await launchHeadlessBrowser(chromePath, userDataDir);
+    proc = launched.proc;
+    cdp = await createCdpClient(launched.pageWsUrl);
+    await cdp.send('Page.enable');
+    await cdp.send('Runtime.enable');
+
+    // 场景 1：原版顶栏 + 手机端 + 展开原生抽屉（验证零死循环 + 顶栏图标不被 #top-bar 黑框反盖）
+    await runScenario(cdp, {
+      name: '原版顶栏手机端启动 + 展开原生抽屉顶栏图标命中校验',
+      url: `${server.baseUrl}/smoke.html?topbar=native`,
+      width: 412,
+      height: 890,
+      verifyFn: async client => {
+        const res = await client.evaluate(`(() => {
+          const holder = document.getElementById('top-settings-holder');
+          const drawerContent = document.getElementById('PersonaManagement');
+          drawerContent.classList.remove('closedDrawer');
+          drawerContent.classList.add('openDrawer');
+          const toggle = document.querySelector('#extensions-settings-button .drawer-toggle');
+          const rect = toggle.getBoundingClientRect();
+          const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+          const holderZ = Number(getComputedStyle(holder).zIndex || 0);
+          const barZ = Number(getComputedStyle(document.getElementById('top-bar')).zIndex || 0);
+          return {
+            hitInsideHolder: Boolean(hit && holder.contains(hit)),
+            hitId: hit?.id || hit?.className || '',
+            holderZ,
+            barZ,
+            barHeight: document.documentElement.style.getPropertyValue('--stm-native-bar-height'),
+          };
+        })()`);
+        assert.equal(res.hitInsideHolder, true, `展开原生抽屉后顶栏图标必须可点，实际命中: ${res.hitId}`);
+        assert.ok(res.holderZ > res.barZ, `图标层 zIndex (${res.holderZ}) 必须严格高于顶栏底板 (${res.barZ})`);
+        return `holderZ=${res.holderZ} > barZ=${res.barZ}, barH=${res.barHeight || 'auto'}`;
+      },
+    });
+
+    // 场景 2：手机端侧边栏美化（#top-settings-holder 移至左侧屏外）
+    await runScenario(cdp, {
+      name: '手机端侧边栏美化离屏按钮防黑条遮挡 + 零死循环',
+      url: `${server.baseUrl}/smoke.html?topbar=native&sidebar=1`,
+      width: 412,
+      height: 890,
+      verifyFn: async client => {
+        const res = await client.evaluate(`(() => ({
+          isSidebar: document.body.classList.contains('stm-native-topbar-sidebar'),
+          barHeightVar: document.documentElement.style.getPropertyValue('--stm-native-bar-height'),
+          barRectH: Math.round(document.getElementById('top-bar').getBoundingClientRect().height),
+        }))()`);
+        assert.equal(res.isSidebar, true, '侧边栏美化应自动识别并挂载 stm-native-topbar-sidebar');
+        assert.equal(res.barHeightVar, '0px', '侧边栏美化下 --stm-native-bar-height 必须为 0px');
+        assert.equal(res.barRectH, 0, '#top-bar 真实渲染高度必须为 0，不得出现黑条压住正文');
+        return `sidebar=${res.isSidebar}, barRectH=${res.barRectH}px`;
+      },
+    });
+
+    // 场景 3：伴侣顶栏 + 桌面宽屏 + 打开全套工作台与设置中心 + 悬浮球最新楼顶/底点击
+    await runScenario(cdp, {
+      name: '伴侣顶栏桌面端启动 + 面板开关 + 悬浮球最新楼顶/底实测',
+      url: `${server.baseUrl}/smoke.html?topbar=rp`,
+      width: 1440,
+      height: 900,
+      verifyFn: async client => {
+        const res = await client.evaluate(`(async () => {
+          const rt = globalThis[Symbol.for('yantai.st_mate.runtime.v1')];
+          rt.openSettings('experience');
+          rt.openSettings('regex');
+          const settingsOpened = Boolean(document.getElementById('stm-settings-dialog'));
+          document.getElementById('stm-settings-dialog')?.close?.();
+          rt.openApiDock();
+          rt.openPresetDock();
+          rt.openCharWorldDock('char');
+          rt.openReaderDock();
+          const chat = document.getElementById('chat');
+          chat.scrollTop = chat.scrollHeight;
+          const beforeUp = Math.round(chat.scrollTop);
+          document.querySelector('.stm-float-up')?.click();
+          await new Promise(r => setTimeout(r, 260));
+          const afterUp = Math.round(chat.scrollTop);
+          return {
+            settingsOpened,
+            hasTopbar: Boolean(document.getElementById('stm-topbar')),
+            hasFloatCapsule: Boolean(document.getElementById('stm-float-capsule')),
+            beforeUp,
+            afterUp,
+          };
+        })()`);
+        assert.equal(res.settingsOpened, true, '设置弹窗应成功打开');
+        assert.equal(res.hasTopbar, true, '伴侣顶栏应成功挂载');
+        assert.equal(res.hasFloatCapsule, true, '悬浮快捷栏应成功挂载');
+        assert.ok(res.beforeUp > 0 && res.afterUp < res.beforeUp, `悬浮球最新楼顶应向上滚动 (${res.beforeUp} -> ${res.afterUp})`);
+        return `scroll=${res.beforeUp}->${res.afterUp}px`;
+      },
+    });
+
+    // 场景 4：?stm_safe=1 安全模式应急逃生口
+    await runScenario(cdp, {
+      name: '?stm_safe=1 安全模式逃生口校验（完全让位不接管）',
+      url: `${server.baseUrl}/smoke.html?topbar=native&stm_safe=1`,
+      width: 412,
+      height: 890,
+      verifyFn: async client => {
+        const active = await client.evaluate(`document.body.classList.contains('stm-shell-active')`);
+        assert.equal(active, false, '?stm_safe=1 安全模式下严禁激活 stm-shell-active');
+        return 'shellActive=false';
+      },
+    });
+
+    assert.deepEqual(
+      server.missingAssets,
+      [],
+      `发现缺失静态资源或坏导入路径: ${server.missingAssets.join(', ')}`,
+    );
+
+    const elapsed = ((Date.now() - startedAt) / 1000).toFixed(2);
+    console.log(`[PASS] 全部 4 项真 Chromium/Blink 冒烟质检通过 (${elapsed}s)`);
+  } finally {
+    if (cdp) {
+      try {
+        await cdp.send('Browser.close', {}, 600);
+      } catch {
+        // 死循环超时时 Browser.close 可能无响应，下面强制兜底清理进程树
+      }
+      cdp.close();
+    }
+    if (proc && proc.exitCode === null) {
+      await new Promise(resolve => {
+        const timer = setTimeout(resolve, 250);
+        proc.once('exit', () => {
+          clearTimeout(timer);
+          resolve();
+        });
+      });
+    }
+    if (proc && proc.exitCode === null) {
+      if (process.platform === 'win32' && proc.pid) {
+        try {
+          execFileSync('taskkill', ['/PID', String(proc.pid), '/T', '/F'], {
+            stdio: 'ignore',
+            windowsHide: true,
+          });
+        } catch {
+          // ignore
+        }
+      } else {
+        try {
+          proc.kill('SIGKILL');
+        } catch {
+          // ignore
+        }
+      }
+    }
+    await server.close();
+    try {
+      fs.rmSync(userDataDir, { recursive: true, force: true });
+    } catch {
+      // Windows 下进程刚退文件句柄短暂释放延迟，忽略临时目录残留即可
+    }
+  }
+}
+
+main().catch(err => {
+  console.error('[FAIL] [browser-smoke] 真浏览器冒烟质检失败:', err?.stack || err);
+  process.exit(1);
+});
