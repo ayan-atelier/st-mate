@@ -30,7 +30,7 @@ import {
   NATIVE_TOPBAR_DRAWER_ITEMS,
   RP_TOPBAR_ICON_ITEMS,
   parseHexColorInput,
-} from '../core/schema.js?v=1.0.39';
+} from '../core/schema.js?v=1.0.42';
 import {
   batchCheckExtensionUpdates,
   batchDeleteExtensions,
@@ -2703,6 +2703,16 @@ export function createSettingsDialog({
 
     expGroup.append(
       floatCapsuleRow,
+      makeSwitchRow({
+        helpKey: 'mobile_keyboard_guard',
+        icon: 'shield',
+        title: '移动端防键盘乱弹',
+        desc: '仅在手机/平板触控端生效（电脑端零影响）：发消息、点重生成/继续或刚切进新聊天时，拦截酒馆原生自动抢焦点代码，防止软键盘刚收起又反复弹跳；手指亲点输入框依然瞬时秒弹。',
+        checked: current.mobileKeyboardGuard !== false,
+        onChange: val => {
+          updateStoreFromDialog({ mobileKeyboardGuard: val });
+        },
+      }),
       makeSwitchRow({
         helpKey: 'tap_pure_reading',
         icon: 'spark',

@@ -1483,7 +1483,7 @@ function populateHostModelSelectOptions(source, models, selectedModel, doc = glo
 /**
  * 构造 `/api/backends/chat-completions/status` 请求体（与酒馆 openai.js 保持一致）。
  */
-export function buildStatusRequestBody(station, oaiSettings = {}) {
+export function buildStatusRequestBody(station, oaiSettings = {}, { substituteParams = null } = {}) {
   const meta = getSourceMeta(station?.source);
   const matchedProxyPwd =
     meta.urlMode === 'reverse_proxy' && station?.url
@@ -1500,7 +1500,11 @@ export function buildStatusRequestBody(station, oaiSettings = {}) {
   }
   if (station.source === 'custom') {
     body.custom_url = station.url || '';
-    body.custom_include_headers = oaiSettings?.custom_include_headers || '';
+    const rawHeaders = oaiSettings?.custom_include_headers || '';
+    body.custom_include_headers =
+      rawHeaders && typeof substituteParams === 'function'
+        ? substituteParams(rawHeaders)
+        : rawHeaders;
   } else if (station.source === 'azure_openai') {
     body.azure_base_url = station.url || oaiSettings?.azure_base_url || '';
     body.azure_deployment_name = oaiSettings?.azure_deployment_name || '';
@@ -1571,7 +1575,9 @@ export async function fetchStationModels(
         effectiveStation = { ...station, secretId: secStatus.secretId };
       }
     }
-    const reqBody = buildStatusRequestBody(effectiveStation, ctx?.chatCompletionSettings);
+    const reqBody = buildStatusRequestBody(effectiveStation, ctx?.chatCompletionSettings, {
+      substituteParams: typeof ctx?.substituteParams === 'function' ? ctx.substituteParams : null,
+    });
 
     const res = await fetchImpl(resolveEndpointHref('api/backends/chat-completions/status'), {
       method: 'POST',
@@ -1610,7 +1616,7 @@ export async function fetchStationModels(
           ok: true,
           bypassed: true,
           models: [],
-          message: '接口未公开 /models 列表，可直接手输模型名称对话',
+          message: '未拉取到 /models 列表（接口未公开，或请点「配置连接」核对地址 /v1 与密钥），可直接手输模型名对话',
         };
       }
       return {

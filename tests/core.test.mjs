@@ -34666,3 +34666,188 @@ test('v1.0.41 原版顶栏隐藏独立 Aa 图标时卸载 DOM 占位，保住 :n
     globalThis.window = prevWin;
   }
 });
+
+test('v1.0.42 移动端防键盘乱弹护盾：桌面零干预，手机端拦截发送/切卡后抢焦点回弹，手指亲点输入框立刻放行', async () => {
+  const {
+    createMobileKeyboardGuard,
+    shouldEnableMobileKeyboardGuard,
+  } = await import('../src/shell/mobile-keyboard-guard.js?v=1.0.42');
+
+  // 1) 桌面端（无触控点、非 iOS/Android）严格不启用，即使窗口拉窄也零干预
+  assert.equal(
+    shouldEnableMobileKeyboardGuard({
+      navigator: { userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', maxTouchPoints: 0 },
+      innerWidth: 680,
+      matchMedia: () => ({ matches: false }),
+    }),
+    false,
+    '无触控桌面窄窗严禁误触发移动端键盘护盾',
+  );
+  assert.equal(
+    shouldEnableMobileKeyboardGuard({
+      navigator: { userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8)', maxTouchPoints: 5 },
+      innerWidth: 412,
+      matchMedia: () => ({ matches: true }),
+    }),
+    true,
+    '安卓手机端应正常启用键盘护盾',
+  );
+
+  // 2) 模拟真实手机端：发消息后酒馆 script.js 强行 trigger('focus') 抢焦点应被拦截并 blur
+  let fakeNow = 10000;
+  const listeners = new Map();
+  const textarea = {
+    id: 'send_textarea',
+    blurCount: 0,
+    closest(sel) {
+      return sel.includes('#send_textarea') ? this : null;
+    },
+    blur() {
+      this.blurCount += 1;
+      if (mockDoc.activeElement === this) mockDoc.activeElement = null;
+    },
+  };
+  const sendBtn = {
+    id: 'send_but',
+    closest(sel) {
+      return sel.includes('#send_but') ? this : null;
+    },
+  };
+  const mockDoc = {
+    activeElement: textarea,
+    getElementById(id) {
+      if (id === 'send_textarea') return textarea;
+      if (id === 'send_but') return sendBtn;
+      return null;
+    },
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      listeners.get(type)?.delete(fn);
+    },
+    dispatch(type, evt) {
+      for (const fn of [...(listeners.get(type) || [])]) {
+        fn(evt);
+      }
+    },
+  };
+
+  const pendingTimers = [];
+  const mockRoot = {
+    document: mockDoc,
+    navigator: { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0)', maxTouchPoints: 5 },
+    innerWidth: 390,
+    matchMedia: () => ({ matches: true }),
+    setTimeout(fn) {
+      pendingTimers.push(fn);
+      return pendingTimers.length;
+    },
+    clearTimeout() {},
+  };
+
+  const ctx = {
+    extensionSettings: {
+      st_mate: { shellEnabled: true, mobileKeyboardGuard: true },
+    },
+    saveSettingsDebounced() {},
+  };
+  const store = createSettingsStore({ getContext: () => ctx });
+  store.hydrate();
+
+  const guard = createMobileKeyboardGuard({
+    root: mockRoot,
+    store,
+    now: () => fakeNow,
+  });
+  guard.refresh();
+  assert.equal(guard.isActive(), true);
+
+  // 用户手指点发送键
+  mockDoc.dispatch('pointerdown', { isTrusted: true, target: sendBtn });
+  mockDoc.dispatch('click', { isTrusted: true, target: sendBtn });
+
+  // 酒馆原生 script.js:11116 立刻尝试强抢 #send_textarea 焦点
+  mockDoc.activeElement = textarea;
+  let stopped = false;
+  mockDoc.dispatch('focusin', {
+    target: textarea,
+    stopImmediatePropagation() {
+      stopped = true;
+    },
+  });
+  assert.equal(stopped, true, '发送后酒馆程序抢焦点必须被捕获阶段拦截');
+  assert.equal(mockDoc.activeElement, null, '被拦截后输入框应保持失焦，防止软键盘回弹');
+  assert.ok(textarea.blurCount >= 1);
+
+  // 100ms 后用户自己手指亲手点输入框：必须立即放行，绝不误拦截！
+  fakeNow += 100;
+  mockDoc.dispatch('pointerdown', { isTrusted: true, target: textarea });
+  mockDoc.activeElement = textarea;
+  let stoppedUserTap = false;
+  mockDoc.dispatch('focusin', {
+    target: textarea,
+    stopImmediatePropagation() {
+      stoppedUserTap = true;
+    },
+  });
+  assert.equal(stoppedUserTap, false, '用户手指亲点输入框必须瞬间放行零延迟');
+  assert.equal(mockDoc.activeElement, textarea);
+
+  // 切进新聊天后 300ms 酒馆自动聚焦也必须被拦截
+  fakeNow += 1000;
+  guard.handleChatChanged();
+  fakeNow += 300;
+  mockDoc.activeElement = textarea;
+  let stoppedChatFocus = false;
+  mockDoc.dispatch('focus', {
+    target: textarea,
+    stopImmediatePropagation() {
+      stoppedChatFocus = true;
+    },
+  });
+  assert.equal(stoppedChatFocus, true, '切进聊天 300ms 后的原生自动聚焦必须被拦截');
+  assert.equal(mockDoc.activeElement, null);
+
+  // 关闭开关后立刻停用并卸载监听
+  store.update({ mobileKeyboardGuard: false });
+  guard.refresh();
+  assert.equal(guard.isActive(), false);
+  guard.destroy();
+});
+
+test('v1.0.42 通用接口拉取 /models 支持 custom_include_headers 宏替换并提示核对地址与密钥', async () => {
+  const { buildStatusRequestBody, fetchStationModels } = await import(
+    '../src/modules/api-backend.js?v=1.0.42'
+  );
+  const station = normalizeApiStation({
+    source: 'custom',
+    name: 'LAN Proxy',
+    url: 'http://192.168.31.2:2050/v1',
+  });
+  const body = buildStatusRequestBody(
+    station,
+    { custom_include_headers: 'X-User: {{user}}' },
+    { substituteParams: s => s.replace('{{user}}', 'Ayan') },
+  );
+  assert.equal(body.custom_include_headers, 'X-User: Ayan');
+
+  const res = await fetchStationModels(station, {
+    getContext: () => ({
+      chatCompletionSettings: { custom_include_headers: 'X-User: {{user}}' },
+      substituteParams: s => s.replace('{{user}}', 'Ayan'),
+      getRequestHeaders: () => ({ 'Content-Type': 'application/json' }),
+    }),
+    fetchImpl: async () => ({
+      ok: true,
+      async json() {
+        return { error: true, data: { data: [] } };
+      },
+    }),
+    doc: null,
+  });
+  assert.equal(res.ok, true);
+  assert.equal(res.bypassed, true);
+  assert.match(res.message, /配置连接.*\/v1.*密钥/);
+});

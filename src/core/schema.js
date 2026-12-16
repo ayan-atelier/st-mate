@@ -164,6 +164,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   hideHomeComposer: true, // 默认开启：在角色书架首页隐藏酒馆原生底部输入栏，关闭即可在首页使用底部魔法棒与快捷指令
   chatImageButton: true,
   composerAutoExpand: true, // 默认开启：平时保持单行瘦身底栏，点进打字或框内有草稿时自动展开为上排满宽输入框 + 下排图标行
+  mobileKeyboardGuard: true, // 默认开启（仅移动端生效）：拦截酒馆发送/重生成/切卡后的程序自动抢焦点，告别手机软键盘一伸一缩乱弹
   floorActionsBottom: true, // 默认开启：将每楼顶部「··· / 编辑」与长段编辑保存栏挪至楼层底部，并升级为手机看得懂的人话菜单
   floorKeepTopEdit: false, // 默认关闭：开启后在保留楼层底部操作条的同时，也在每楼右上角保留酒馆原版编辑小铅笔
   floatCapsuleEnabled: false, // 默认关闭：对话侧边独立圆球快捷组（上翻 N 楼 / 动态收纳球 / 下翻 N 楼，连戳两下浮出到顶到底）
@@ -1435,6 +1436,7 @@ export function normalizeSettings(raw = {}) {
     hideHomeComposer: pickBool(src.hideHomeComposer, DEFAULT_SETTINGS.hideHomeComposer),
     chatImageButton: pickBool(src.chatImageButton, DEFAULT_SETTINGS.chatImageButton),
     composerAutoExpand: pickBool(src.composerAutoExpand, DEFAULT_SETTINGS.composerAutoExpand),
+    mobileKeyboardGuard: pickBool(src.mobileKeyboardGuard, DEFAULT_SETTINGS.mobileKeyboardGuard),
     floorActionsBottom: pickBool(src.floorActionsBottom, DEFAULT_SETTINGS.floorActionsBottom),
     floorKeepTopEdit: pickBool(src.floorKeepTopEdit, DEFAULT_SETTINGS.floorKeepTopEdit),
     floatCapsuleEnabled: pickBool(src.floatCapsuleEnabled, DEFAULT_SETTINGS.floatCapsuleEnabled),

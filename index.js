@@ -20,7 +20,7 @@ import {
   isExportFallbackDialogOpen,
 } from './src/core/file-saver.js?v=1.0.8';
 import { shouldKeepOtherDockOpen } from './src/core/desktop-dock-layout.js?v=1.0.35';
-import { STM_SCHEMA_VERSION, createSettingsStore } from './src/core/schema.js?v=1.0.39';
+import { STM_SCHEMA_VERSION, createSettingsStore } from './src/core/schema.js?v=1.0.42';
 import { CONTROL_REGISTRY_KEY, STM_RUNTIME_KEY, createModuleBridge, ensureControlRegistry } from './src/core/registry.js?v=1.0.8';
 import {
   createRuntimeErrorRecorder,
@@ -39,6 +39,7 @@ import { createExtensionsTidy } from './src/shell/extensions-tidy.js?v=1.0.8';
 import { createRegexOrganizer } from './src/shell/regex-organizer.js?v=1.0.15';
 import { createChatVision } from './src/shell/chat-vision.js?v=1.0.8';
 import { createComposerExpand } from './src/shell/composer-expand.js?v=1.0.8';
+import { createMobileKeyboardGuard } from './src/shell/mobile-keyboard-guard.js?v=1.0.42';
 import { createFloorActions } from './src/shell/floor-actions.js?v=1.0.21';
 import { createFloatCapsule } from './src/shell/float-capsule.js?v=1.0.39';
 import { createGamesFloat } from './src/shell/games-float.js?v=1.0.8';
@@ -48,16 +49,16 @@ import { createTopbar } from './src/shell/topbar.js?v=1.0.41';
 import { createHomeCloak } from './src/shell/home-cloak.js?v=1.0.32';
 import { createTapImmersive } from './src/shell/tap-immersive.js?v=1.0.32';
 import { createAtmosphere } from './src/shell/atmosphere.js?v=1.0.29';
-import { createPerfEngine } from './src/shell/perf-engine.js?v=1.0.19';
+import { createPerfEngine } from './src/shell/perf-engine.js?v=1.0.42';
 import { createReaderDock } from './src/shell/reader-dock.js?v=1.0.35';
 import { createReadingTools } from './src/shell/reading-tools.js?v=1.0.13';
 import { createContextFloorLimitController } from './src/shell/context-floor-limit.js?v=1.0.8';
-import { readSecretsMap } from './src/modules/api-backend.js?v=1.0.8';
+import { readSecretsMap } from './src/modules/api-backend.js?v=1.0.42';
 import {
   requestAssistantCompletion,
   resolveAssistantRuntimeChannel,
 } from './src/modules/assistant-core.js?v=1.0.8';
-import { createApiDock } from './src/modules/api-dock.js?v=1.0.35';
+import { createApiDock } from './src/modules/api-dock.js?v=1.0.42';
 import {
   createActiveChatPresetSyncScheduler,
   evaluateChatChangedPresetSync,
@@ -86,11 +87,11 @@ import { createChatArchiveModal } from './src/modules/chat-archive-modal.js?v=1.
 import { createThemeStudioModal } from './src/modules/theme-studio-modal.js?v=1.0.15';
 import { createSmartImporterController } from './src/modules/smart-importer.js?v=1.0.15';
 import { syncActiveCompanionThemeOnBoot } from './src/core/companion-kit.js?v=1.0.8';
-import { createSettingsDialog } from './src/shell/settings-dialog.js?v=1.0.39';
+import { createSettingsDialog } from './src/shell/settings-dialog.js?v=1.0.42';
 import { createWelcomeGuide } from './src/shell/welcome-guide.js?v=1.0.8';
 
-const STM_VERSION = '1.0.41';
-const STM_ASSET_REV = '1.0.41';
+const STM_VERSION = '1.0.42';
+const STM_ASSET_REV = '1.0.42';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，
@@ -139,6 +140,7 @@ function createStMateRuntime() {
   let regexOrganizer = null;
   let chatVision = null;
   let composerExpand = null;
+  let mobileKeyboardGuard = null;
   let floorActions = null;
   let floatCapsule = null;
   let gamesFloat = null;
@@ -378,6 +380,7 @@ function createStMateRuntime() {
     }
     regexOrganizer?.sync();
     composerExpand?.refresh();
+    mobileKeyboardGuard?.refresh();
     chatVision?.refresh();
     floorActions?.refresh({ lightweight });
     floatCapsule?.refresh({ lightweight });
@@ -708,6 +711,7 @@ function createStMateRuntime() {
       floorActions?.closeMenu();
       void charWorldDock?.handleChatChanged?.();
       composerExpand?.handleChatChanged?.();
+      mobileKeyboardGuard?.handleChatChanged?.();
       chatVision?.handleChatChanged?.();
       perfEngine?.handleChatChanged?.();
       musicEngine?.handleEntityChanged?.();
@@ -734,6 +738,7 @@ function createStMateRuntime() {
     subscribe(types.GENERATION_STARTED || 'generation_started', (type, _opts, dryRun) => {
       if (dryRun || type === 'quiet') return;
       composerExpand?.setGenerating?.(true);
+      mobileKeyboardGuard?.handleGenerationStarted?.();
       chatVision?.setGenerating?.(true);
       gamesFloat?.setGenerating?.(true);
     });
@@ -1362,6 +1367,11 @@ function createStMateRuntime() {
       },
     });
 
+    mobileKeyboardGuard = createMobileKeyboardGuard({
+      root: globalThis,
+      store,
+    });
+
     floorActions = createFloorActions({
       root: globalThis,
       getContext,
@@ -1755,6 +1765,7 @@ function createStMateRuntime() {
     musicFloat?.destroy();
     musicEngine?.destroy();
     composerExpand?.destroy();
+    mobileKeyboardGuard?.destroy();
     chatVision?.destroy();
     extensionsTidy?.destroy();
     regexOrganizer?.destroy();
@@ -1784,6 +1795,7 @@ function createStMateRuntime() {
     musicFloat = null;
     musicEngine = null;
     composerExpand = null;
+    mobileKeyboardGuard = null;
     chatVision = null;
     extensionsTidy = null;
     regexOrganizer = null;

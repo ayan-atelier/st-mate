@@ -720,10 +720,14 @@ export function createPerfEngine({
       }
     }
 
-    if (needScrollGuard && !wasAtBottom && prevScrollH > 0) {
+    if (needScrollGuard && prevScrollH > 0) {
       const nextScrollH = Number(chatEl.scrollHeight) || 0;
       const delta = nextScrollH - prevScrollH;
-      if (nextScrollH > 0 && Math.abs(delta) >= 4) {
+      if (wasAtBottom && nextScrollH > 0) {
+        if (Math.abs(delta) >= 4 || !isNearChatBottom(chatEl, 24)) {
+          chatEl.scrollTop = Math.max(0, nextScrollH - (Number(chatEl.clientHeight) || 0));
+        }
+      } else if (!wasAtBottom && nextScrollH > 0 && Math.abs(delta) >= 4) {
         chatEl.scrollTop = Math.max(0, prevScrollTop + delta);
       }
     }

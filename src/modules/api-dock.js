@@ -44,7 +44,7 @@ import {
   testStationChatReply,
   toggleFavoriteModel,
   writeStationSecret,
-} from './api-backend.js?v=1.0.8';
+} from './api-backend.js?v=1.0.42';
 
 export function createApiDock({
   getContext,
