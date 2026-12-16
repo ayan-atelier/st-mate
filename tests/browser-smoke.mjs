@@ -152,6 +152,7 @@ function buildHarnessHtml({ topbarMode = 'native', sidebarTheme = false, floatCa
     .drawer-icon { width: 20px; height: 20px; display: inline-block; }
     .drawer-content { display: none; position: fixed; top: 44px; left: 0; right: 0; height: 60vh; background: #1e2028; z-index: 3005; }
     .drawer-content.openDrawer { display: block; }
+    #completion_prompt_manager_popup { display: none; position: fixed; top: 44px; left: 0; right: 0; height: 60vh; background: #222530; z-index: 3010 !important; }
     #sheld { position: fixed; top: 44px; left: 0; right: 0; bottom: 0; display: flex; flex-direction: column; }
     #chat { flex: 1 1 auto; overflow-y: auto; padding: 12px; }
     .mes { min-height: 900px; padding: 16px; margin-bottom: 12px; background: rgba(255,255,255,0.04); }
@@ -216,6 +217,9 @@ function buildHarnessHtml({ topbarMode = 'native', sidebarTheme = false, floatCa
       <textarea id="send_textarea"></textarea>
       <div id="send_but"></div>
     </div>
+  </div>
+  <div id="completion_prompt_manager_popup" class="drawer-content" style="display:none;">
+    <div id="completion_prompt_manager_popup_edit">原生预设编辑窗</div>
   </div>
   <select id="themes"><option value="Default" selected>Default</option></select>
   <select id="world_info" multiple><option value="0">测试世界书</option></select>
@@ -646,17 +650,33 @@ async function main() {
           const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
           const holderZ = Number(getComputedStyle(holder).zIndex || 0);
           const barZ = Number(getComputedStyle(document.getElementById('top-bar')).zIndex || 0);
+          // 同步验证原生预设抽屉 (#left-nav-panel) 展开时点击小铅笔弹出的 #completion_prompt_manager_popup 不被 #top-settings-holder 压在底下
+          const leftNav = document.getElementById('left-nav-panel');
+          leftNav.classList.remove('closedDrawer');
+          leftNav.classList.add('openDrawer');
+          const pmPopup = document.getElementById('completion_prompt_manager_popup');
+          pmPopup.style.display = 'flex';
+          const popupZ = Number(getComputedStyle(pmPopup).zIndex || 0);
+          const popupHit = document.elementFromPoint(200, 180);
+          pmPopup.style.display = 'none';
+          leftNav.classList.remove('openDrawer');
+          leftNav.classList.add('closedDrawer');
           return {
             hitInsideHolder: Boolean(hit && holder.contains(hit)),
             hitId: hit?.id || hit?.className || '',
             holderZ,
             barZ,
+            popupZ,
+            popupHitInside: Boolean(popupHit && pmPopup.contains(popupHit)),
+            popupHitId: popupHit?.id || popupHit?.className || '',
             barHeight: document.documentElement.style.getPropertyValue('--stm-native-bar-height'),
           };
         })()`);
         assert.equal(res.hitInsideHolder, true, `展开原生抽屉后顶栏图标必须可点，实际命中: ${res.hitId}`);
         assert.ok(res.holderZ > res.barZ, `图标层 zIndex (${res.holderZ}) 必须严格高于顶栏底板 (${res.barZ})`);
-        return `holderZ=${res.holderZ} > barZ=${res.barZ}, barH=${res.barHeight || 'auto'}`;
+        assert.ok(res.popupZ > res.holderZ, `原生预设编辑弹窗 zIndex (${res.popupZ}) 必须严格高于 #top-settings-holder (${res.holderZ})`);
+        assert.equal(res.popupHitInside, true, `原生预设编辑弹窗必须浮在最前可命中，实际命中: ${res.popupHitId}`);
+        return `popupZ=${res.popupZ} > holderZ=${res.holderZ} > barZ=${res.barZ}, barH=${res.barHeight || 'auto'}`;
       },
     });
 

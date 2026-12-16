@@ -91,6 +91,20 @@ html body.stm-shell-active.stm-native-topbar:not(.stm-pure-reading):is(:has(.dra
   z-index: 4005 !important;
 }
 
+/* 酒馆原生预设小铅笔编辑窗 (#completion_prompt_manager_popup) 与原生世界书独立弹窗 (#world_popup)
+   挂载在 <body> 下且酒馆原生仅设 z-index: 3010；当伴侣将 #top-settings-holder 抬至 3056（伴侣工作台 3050~3054）时，
+   同步将这两枚原生二级弹窗抬升至 3058（最大化/浮层抽屉态下同步抬至 4008），
+   确保在原生预设/世界书面板内点小铅笔永远浮在最前，不再被压在原生抽屉或伴侣面板底下 */
+html body.stm-shell-active #completion_prompt_manager_popup,
+html body.stm-shell-active #world_popup {
+  z-index: 3058 !important;
+}
+
+html body.stm-shell-active:is(:has(.drawer-content.maximized), :has(.drawer-content.open), :has(#character_popup.open)) #completion_prompt_manager_popup,
+html body.stm-shell-active:is(:has(.drawer-content.maximized), :has(.drawer-content.open), :has(#character_popup.open)) #world_popup {
+  z-index: 4008 !important;
+}
+
 html body.stm-shell-active:not(.stm-native-topbar) #top-bar,
 html body.stm-shell-active:not(.stm-native-topbar).no-blur #top-bar {
   top: 0 !important;

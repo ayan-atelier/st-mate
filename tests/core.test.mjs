@@ -34851,3 +34851,19 @@ test('v1.0.42 通用接口拉取 /models 支持 custom_include_headers 宏替换
   assert.equal(res.bypassed, true);
   assert.match(res.message, /配置连接.*\/v1.*密钥/);
 });
+
+test('v1.0.43 原生预设编辑窗 (#completion_prompt_manager_popup) 与世界书弹窗 (#world_popup) 层级严格高于 #top-settings-holder', () => {
+  const css = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  const holderMatch = css.match(
+    /html body\.stm-shell-active\.stm-native-topbar:not\(\.stm-pure-reading\)\s+#top-settings-holder\s*\{\s*z-index:\s*(\d+)/,
+  );
+  const popupMatch = css.match(
+    /html body\.stm-shell-active\s+#completion_prompt_manager_popup,\s*\r?\nhtml body\.stm-shell-active\s+#world_popup\s*\{\s*z-index:\s*(\d+)\s*!important;/,
+  );
+  assert.ok(holderMatch, 'style.css 应声明原版顶栏 #top-settings-holder 层级');
+  assert.ok(popupMatch, 'style.css 应显式抬升 #completion_prompt_manager_popup 与 #world_popup 层级');
+  assert.ok(
+    Number(popupMatch[1]) > Number(holderMatch[1]),
+    `原生预设/世界书弹窗层级 (${popupMatch[1]}) 必须严格高于 #top-settings-holder (${holderMatch[1]})`,
+  );
+});
