@@ -562,10 +562,32 @@ export function createTopbar({
     }
   }
 
+  function setBodyClassIfChanged(doc, className, active) {
+    const cl = doc?.body?.classList;
+    if (!cl) return false;
+    const want = Boolean(active);
+    const has = Boolean(cl.contains?.(className));
+    if (has === want) return false;
+    if (want) cl.add(className);
+    else cl.remove(className);
+    return true;
+  }
+
+  function setRootVarIfChanged(doc, prop, value) {
+    const style = doc?.documentElement?.style;
+    if (!style) return false;
+    const next = String(value);
+    if (typeof style.getPropertyValue === 'function' && style.getPropertyValue(prop) === next) {
+      return false;
+    }
+    style.setProperty(prop, next);
+    return true;
+  }
+
   function syncSheldTopHeaderClass(doc, active) {
     if (!doc?.body?.classList) return;
     const hasHeader = Boolean(active && detectSheldTopHeader(doc, globalThis.window || globalThis));
-    doc.body.classList.toggle('stm-sheld-top-header', hasHeader);
+    setBodyClassIfChanged(doc, 'stm-sheld-top-header', hasHeader);
   }
 
   function isStyleHidden(win, node) {
@@ -607,12 +629,21 @@ export function createTopbar({
     return { top, bottom, height, hasHoriz, left, right, width };
   }
 
+  function isBoxSlidOffscreenHoriz(box, vw) {
+    if (!box || !box.hasHoriz) return false;
+    const slidLeft =
+      Number.isFinite(box.right) &&
+      box.right <= 1 &&
+      ((Number.isFinite(box.left) && box.left < -1) ||
+        (Number.isFinite(box.width) && box.width >= 8));
+    const slidRight = vw > 0 && Number.isFinite(box.left) && box.left >= vw - 1;
+    return slidLeft || slidRight;
+  }
+
   function isHorizontallyOffscreen(box, vw) {
     if (!box || !box.hasHoriz) return false;
     if (Number.isFinite(box.width) && box.width < 8) return true;
-    if (Number.isFinite(box.right) && box.right <= 1) return true;
-    if (vw > 0 && Number.isFinite(box.left) && box.left >= vw - 1) return true;
-    return false;
+    return isBoxSlidOffscreenHoriz(box, vw);
   }
 
   function detectVerticalSidebarHolder(win, holder, holderBox, vw) {
@@ -622,11 +653,7 @@ export function createTopbar({
     }
     if (!holderBox) return { isSidebar: false, isHiddenOrOffscreen: false };
     // 侧边栏美化收起时常将整个 #top-settings-holder 通过 left:-260px / translateX(-100%) 移出视口外
-    if (
-      holderBox.hasHoriz &&
-      ((Number.isFinite(holderBox.right) && holderBox.right <= 1) ||
-        (vw > 0 && Number.isFinite(holderBox.left) && holderBox.left >= vw - 1))
-    ) {
+    if (isBoxSlidOffscreenHoriz(holderBox, vw)) {
       return { isSidebar: true, isHiddenOrOffscreen: true };
     }
     // 展开态或常驻窄列侧边栏（高度 > 220px 且宽度小于视口 65%）
@@ -675,12 +702,7 @@ export function createTopbar({
       // 若父 .drawer 已整体移出屏幕水平范围，跳过（避免侧边栏美化离屏按钮被误算进顶栏高度）
       if (toggle !== drawer && typeof drawer.getBoundingClientRect === 'function') {
         const dBox = readRectBox(drawer.getBoundingClientRect());
-        if (
-          dBox &&
-          dBox.hasHoriz &&
-          ((Number.isFinite(dBox.right) && dBox.right <= 1) ||
-            (vw > 0 && Number.isFinite(dBox.left) && dBox.left >= vw - 1))
-        ) {
+        if (isBoxSlidOffscreenHoriz(dBox, vw)) {
           continue;
         }
       }
@@ -749,21 +771,14 @@ export function createTopbar({
     const isSidebarLayout =
       holderState.isSidebar || holderState.isHiddenOrOffscreen || toggleMeasure.isVerticalStack;
 
-    const topBarHidden =
-      isStyleHidden(win, topBar) ||
-      Boolean(
-        barBox &&
-          barBox.hasHoriz &&
-          ((Number.isFinite(barBox.right) && barBox.right <= 1) ||
-            (vw > 0 && Number.isFinite(barBox.left) && barBox.left >= vw - 1)),
-      );
+    const topBarHidden = isStyleHidden(win, topBar) || isBoxSlidOffscreenHoriz(barBox, vw);
 
     // 侧边栏美化或主题已将顶栏移至屏外/隐藏：不再硬撑 #top-bar 高度或抬升压正文，全部安全归零放行
     if (isSidebarLayout) {
-      doc.body?.classList?.add?.('stm-native-topbar-sidebar');
-      doc.documentElement.style.setProperty('--stm-native-bar-height', '0px');
-      doc.documentElement.style.setProperty('--stm-native-bar-offset', '0px');
-      doc.documentElement.style.setProperty('--stm-native-drawer-top', '0px');
+      setBodyClassIfChanged(doc, 'stm-native-topbar-sidebar', true);
+      setRootVarIfChanged(doc, '--stm-native-bar-height', '0px');
+      setRootVarIfChanged(doc, '--stm-native-bar-offset', '0px');
+      setRootVarIfChanged(doc, '--stm-native-drawer-top', '0px');
       return;
     }
 
@@ -775,14 +790,14 @@ export function createTopbar({
 
     // 主题主动隐藏了 #top-bar 且顶部视口内完全没有可见顶栏图标时，同样判定为无顶栏/侧栏模式
     if (topBarHidden && toggleBottom === 0 && holderHeight < 16) {
-      doc.body?.classList?.add?.('stm-native-topbar-sidebar');
-      doc.documentElement.style.setProperty('--stm-native-bar-height', '0px');
-      doc.documentElement.style.setProperty('--stm-native-bar-offset', '0px');
-      doc.documentElement.style.setProperty('--stm-native-drawer-top', '0px');
+      setBodyClassIfChanged(doc, 'stm-native-topbar-sidebar', true);
+      setRootVarIfChanged(doc, '--stm-native-bar-height', '0px');
+      setRootVarIfChanged(doc, '--stm-native-bar-offset', '0px');
+      setRootVarIfChanged(doc, '--stm-native-drawer-top', '0px');
       return;
     }
 
-    doc.body?.classList?.remove?.('stm-native-topbar-sidebar');
+    setBodyClassIfChanged(doc, 'stm-native-topbar-sidebar', false);
 
     const effectiveHolderBottom = Math.max(holderBottom, toggleBottom);
 
@@ -795,7 +810,7 @@ export function createTopbar({
     );
     // 兼容字号缩放较小（如 font_scale: 0.76 时 --topBarBlockSize ≈ 26.6px）的紧凑原版顶栏，统一下限至 16px，上限放宽至 220px 适配双行高顶栏
     if (barOwnHeightPx >= 16 && barOwnHeightPx <= 220) {
-      doc.documentElement.style.setProperty('--stm-native-bar-height', `${barOwnHeightPx}px`);
+      setRootVarIfChanged(doc, '--stm-native-bar-height', `${barOwnHeightPx}px`);
     }
 
     const topBarPaints = isBarElementPaintingBox(win, topBar);
@@ -816,15 +831,15 @@ export function createTopbar({
     const drawerTopPx = Math.round(visibleBarBottom);
 
     if (clearancePx >= 16 && clearancePx <= 220) {
-      doc.documentElement.style.setProperty('--stm-native-bar-offset', `${clearancePx}px`);
+      setRootVarIfChanged(doc, '--stm-native-bar-offset', `${clearancePx}px`);
     }
     if (drawerTopPx >= 16 && drawerTopPx <= 220) {
-      doc.documentElement.style.setProperty('--stm-native-drawer-top', `${drawerTopPx}px`);
+      setRootVarIfChanged(doc, '--stm-native-drawer-top', `${drawerTopPx}px`);
     }
   }
 
   function clearNativeBarOffset(doc) {
-    doc?.body?.classList?.remove?.('stm-native-topbar-sidebar');
+    setBodyClassIfChanged(doc, 'stm-native-topbar-sidebar', false);
     doc?.documentElement?.style?.removeProperty?.('--stm-native-bar-height');
     doc?.documentElement?.style?.removeProperty?.('--stm-native-bar-offset');
     doc?.documentElement?.style?.removeProperty?.('--stm-native-drawer-top');
@@ -1535,7 +1550,9 @@ export function createTopbar({
         syncQuietRoomTopbarBtn(doc);
         const cur = store.get();
         if (cur?.shellEnabled && cur?.topbarMode === 'native') {
-          syncNativeBarOffsetNow(doc);
+          // 必须经由 rAF 合并调度，绝不在 body class MutationObserver 微任务内同步写 classList，
+          // 彻底杜绝 Chromium/Blink/TT 下 classList.add/remove 无变更仍派发 MutationRecord 引发的无限微任务卡死！
+          scheduleSheldBounds();
         }
       });
       bodyCompatObserver.observe(doc.body, { attributes: true, attributeFilter: ['class'] });

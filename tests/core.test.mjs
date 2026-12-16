@@ -34428,3 +34428,148 @@ test('v1.0.39 侧边栏美化防离屏按钮撑高顶栏黑条 + 悬浮快捷栏
     globalThis.getComputedStyle = prevComputed;
   }
 });
+
+test('v1.0.40 紧急防死循环守卫：模拟 Blink 无变更 classList.add/remove 仍触发 MutationObserver，确认 topbar 零无限微任务卡死且零宽初态不误判侧栏', async () => {
+  const { createTopbar } = await import('../src/shell/topbar.js?v=1.0.40');
+  const { createSettingsStore: createStore40 } = await import('../src/core/schema.js?v=1.0.40');
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevComputed = globalThis.getComputedStyle;
+  const prevMO = globalThis.MutationObserver;
+  const prevRAF = globalThis.requestAnimationFrame;
+  const prevCAF = globalThis.cancelAnimationFrame;
+
+  const { doc } = createMiniDomHarness();
+  const bodyObserverCbs = [];
+  let mutationFireCount = 0;
+
+  // 严格模拟 Chromium/Blink WHATWG DOMTokenList 行为：即使类名已存在/不存在，调用 add/remove/toggle 仍会派发 class 变更记录！
+  const origAdd = doc.body.classList.add.bind(doc.body.classList);
+  const origRemove = doc.body.classList.remove.bind(doc.body.classList);
+  const origToggle = doc.body.classList.toggle.bind(doc.body.classList);
+  const triggerBodyMutation = () => {
+    mutationFireCount += 1;
+    if (mutationFireCount > 25) {
+      throw new Error('检测到 body class MutationObserver 无限重入死循环！');
+    }
+    for (const cb of [...bodyObserverCbs]) {
+      cb([{ type: 'attributes', attributeName: 'class', target: doc.body }]);
+    }
+  };
+  doc.body.classList.add = (...args) => {
+    origAdd(...args);
+    triggerBodyMutation();
+  };
+  doc.body.classList.remove = (...args) => {
+    origRemove(...args);
+    triggerBodyMutation();
+  };
+  doc.body.classList.toggle = (...args) => {
+    const res = origToggle(...args);
+    triggerBodyMutation();
+    return res;
+  };
+
+  globalThis.MutationObserver = class MockBlinkMO {
+    constructor(cb) {
+      this._cb = cb;
+    }
+    observe(target, opts) {
+      if (target === doc.body && opts?.attributes) {
+        bodyObserverCbs.push(this._cb);
+      }
+    }
+    disconnect() {
+      const idx = bodyObserverCbs.indexOf(this._cb);
+      if (idx >= 0) bodyObserverCbs.splice(idx, 1);
+    }
+  };
+
+  const rafQueue = [];
+  globalThis.requestAnimationFrame = fn => {
+    rafQueue.push(fn);
+    return rafQueue.length;
+  };
+  globalThis.cancelAnimationFrame = () => {};
+
+  const win = {
+    document: doc,
+    innerWidth: 412,
+    innerHeight: 890,
+    addEventListener() {},
+    removeEventListener() {},
+    getComputedStyle: () => ({
+      display: 'flex',
+      visibility: 'visible',
+      opacity: '1',
+      backgroundColor: 'rgb(20, 20, 20)',
+      backgroundImage: 'none',
+      borderBottomWidth: '0px',
+    }),
+  };
+  globalThis.document = doc;
+  globalThis.window = win;
+  globalThis.getComputedStyle = win.getComputedStyle;
+
+  try {
+    const topBar = doc.createElement('div');
+    topBar.id = 'top-bar';
+    topBar.getBoundingClientRect = () => ({ left: 0, right: 412, width: 412, top: 0, bottom: 44, height: 44 });
+    doc.body.appendChild(topBar);
+    const holder = doc.createElement('div');
+    holder.id = 'top-settings-holder';
+    holder.getBoundingClientRect = () => ({ left: 0, right: 412, width: 412, top: 0, bottom: 44, height: 44 });
+    doc.body.appendChild(holder);
+
+    const ctx = {
+      characterId: 0,
+      characters: [{ name: '测试', avatar: 'a.png' }],
+      extensionSettings: { st_mate: { shellEnabled: true, topbarMode: 'native' } },
+      saveSettingsDebounced() {},
+    };
+    const store = createStore40({ getContext: () => ctx });
+    store.hydrate();
+
+    const topbar = createTopbar({
+      getContext: () => ctx,
+      store,
+      moduleBridge: { getRegisteredHandle: () => null },
+    });
+    topbar.refresh();
+
+    // 模拟外部交互（如酒馆初始化完成移除 loading 类或点击 UI）触发一次 body class 变更
+    mutationFireCount = 0;
+    doc.body.classList.add('external-ui-state');
+    // 冲刷全部 rAF 队列，确认不会再次触发任何多余的 body class 写入！
+    let guard = 0;
+    while (rafQueue.length > 0 && guard < 10) {
+      const fn = rafQueue.shift();
+      fn();
+      guard += 1;
+    }
+    assert.equal(mutationFireCount, 1, '稳定状态下 syncNativeBarOffsetNow 绝不得对 body.classList 产生二次无效写入');
+
+    // 验证初始零宽未布局容器 (0x0 @ left:0) 不得被误判为离屏侧边栏
+    holder.getBoundingClientRect = () => ({ left: 0, right: 0, width: 0, top: 0, bottom: 0, height: 0 });
+    const d = doc.createElement('div');
+    d.className = 'drawer';
+    const t = doc.createElement('div');
+    t.className = 'drawer-toggle';
+    t.getBoundingClientRect = () => ({ left: 10, right: 46, width: 36, top: 4, bottom: 44, height: 40 });
+    d.appendChild(t);
+    holder.appendChild(d);
+    topbar.syncNativeBarOffset();
+    assert.equal(doc.body.classList.contains('stm-native-topbar-sidebar'), false, '零宽外框内有可见顶部按钮时不得误判为侧边栏');
+    assert.equal(doc.documentElement.style.getPropertyValue('--stm-native-bar-height'), '44px');
+
+    topbar.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.getComputedStyle = prevComputed;
+    globalThis.MutationObserver = prevMO;
+    globalThis.requestAnimationFrame = prevRAF;
+    globalThis.cancelAnimationFrame = prevCAF;
+  }
+});
