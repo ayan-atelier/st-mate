@@ -33315,8 +33315,8 @@ test('v1.0.33 原生顶栏不被接管工作台遮挡（层级 3055 + 实测 .dr
   const cssText = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
   assert.match(
     cssText,
-    /html body\.stm-shell-active\.stm-native-topbar:not\(\.stm-pure-reading\) #top-bar\s*\{\s*z-index:\s*3055 !important;/,
-    '原版顶栏底板非纯享态应抬至 3055 置于四个下拉工作台之上，避免任何主题下遮挡顶栏',
+    /html body\.stm-shell-active\.stm-native-topbar:not\(\.stm-pure-reading\):not\(\.stm-native-topbar-sidebar\) #top-bar\s*\{\s*z-index:\s*3055 !important;/,
+    '原版顶栏底板非纯享且非侧边栏态应抬至 3055 置于四个下拉工作台之上，侧边栏态自动让位不遮正文',
   );
   assert.match(
     cssText,
@@ -34214,5 +34214,217 @@ test('v1.0.38 随卡 User 人设打包与导入真实头像（含预览与旧卡
   } finally {
     if (prevDollar === undefined) delete globalThis.$;
     else globalThis.$ = prevDollar;
+  }
+});
+
+test('v1.0.39 侧边栏美化防离屏按钮撑高顶栏黑条 + 悬浮快捷栏「最新楼顶/底」单点直达模式', async () => {
+  const { createTopbar } = await import('../src/shell/topbar.js?v=1.0.39');
+  const { createFloatCapsule, jumpToLatestFloorBoundary } = await import(
+    '../src/shell/float-capsule.js?v=1.0.39'
+  );
+  const { createSettingsDialog } = await import('../src/shell/settings-dialog.js?v=1.0.39');
+  const { createSettingsStore: createStore39 } = await import('../src/core/schema.js?v=1.0.39');
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevComputed = globalThis.getComputedStyle;
+  const { doc } = createMiniDomHarness();
+  const win = {
+    document: doc,
+    innerWidth: 420,
+    innerHeight: 860,
+    addEventListener() {},
+    removeEventListener() {},
+    getComputedStyle: () => ({
+      display: 'flex',
+      visibility: 'visible',
+      opacity: '1',
+      backgroundColor: 'transparent',
+      backgroundImage: 'none',
+      borderBottomWidth: '0px',
+      paddingTop: '12px',
+    }),
+  };
+  globalThis.document = doc;
+  globalThis.window = win;
+  globalThis.getComputedStyle = win.getComputedStyle;
+
+  try {
+    // 1) 侧边栏美化离屏 #top-settings-holder 与竖排侧栏按钮防误测
+    const topBar = doc.createElement('div');
+    topBar.id = 'top-bar';
+    doc.body.appendChild(topBar);
+    const holder = doc.createElement('div');
+    holder.id = 'top-settings-holder';
+    doc.body.appendChild(holder);
+
+    const makeDrawerToggle = (id, rectFn) => {
+      const d = doc.createElement('div');
+      d.id = id;
+      d.className = 'drawer';
+      const t = doc.createElement('div');
+      t.className = 'drawer-toggle';
+      t.getBoundingClientRect = rectFn;
+      d.getBoundingClientRect = rectFn;
+      d.appendChild(t);
+      holder.appendChild(d);
+      return { d, t };
+    };
+
+    const offscreen1 = makeDrawerToggle('ai-config-button', () => ({
+      left: -250,
+      right: -210,
+      width: 40,
+      top: 16,
+      bottom: 56,
+      height: 40,
+    }));
+    const offscreen2 = makeDrawerToggle('sys-settings-button', () => ({
+      left: -250,
+      right: -210,
+      width: 40,
+      top: 160,
+      bottom: 205,
+      height: 45,
+    }));
+
+    // 场景 A：侧边栏收起滑至屏幕左侧外
+    topBar.getBoundingClientRect = () => ({ left: 0, right: 420, width: 420, top: 0, bottom: 0, height: 0 });
+    holder.getBoundingClientRect = () => ({ left: -260, right: -10, width: 250, top: 0, bottom: 860, height: 860 });
+
+    const ctx = {
+      characterId: 0,
+      characters: [{ name: '测试角色', avatar: 'test.png' }],
+      extensionSettings: {
+        st_mate: {
+          shellEnabled: true,
+          topbarMode: 'native',
+          floatCapsuleEnabled: true,
+        },
+      },
+      saveSettingsDebounced() {},
+    };
+    const store = createStore39({ getContext: () => ctx });
+    store.hydrate();
+    assert.equal(store.get().floatCapsuleJumpMode, 'step', '老用户与默认配置单点模式应保持 step 零变动');
+
+    const topbar = createTopbar({
+      getContext: () => ctx,
+      store,
+      moduleBridge: { getRegisteredHandle: () => null },
+    });
+    topbar.refresh();
+
+    assert.equal(
+      doc.body.classList.contains('stm-native-topbar-sidebar'),
+      true,
+      '侧边栏移至屏幕外时应标记 stm-native-topbar-sidebar 让 #top-bar 退让',
+    );
+    assert.equal(
+      doc.documentElement.style.getPropertyValue('--stm-native-bar-height'),
+      '0px',
+      '移出屏外的侧边栏按钮 (bottom:205) 严禁撑高 --stm-native-bar-height',
+    );
+    assert.equal(doc.documentElement.style.getPropertyValue('--stm-native-bar-offset'), '0px');
+
+    // 场景 B：正常横排顶栏 + 混入一个移出屏幕外的侧栏按钮 (bottom:205) -> 应忽略离屏按钮只测真实 44px 顶栏
+    holder.getBoundingClientRect = () => ({ left: 0, right: 420, width: 420, top: 0, bottom: 44, height: 44 });
+    topBar.getBoundingClientRect = () => ({ left: 0, right: 420, width: 420, top: 0, bottom: 44, height: 44 });
+    offscreen1.d.getBoundingClientRect = () => ({ left: 8, right: 48, width: 40, top: 2, bottom: 44, height: 42 });
+    offscreen1.t.getBoundingClientRect = () => ({ left: 8, right: 48, width: 40, top: 2, bottom: 44, height: 42 });
+    // offscreen2 仍在屏幕左侧外 (-250..-210, bottom:205)
+    topbar.syncNativeBarOffset();
+    assert.equal(doc.body.classList.contains('stm-native-topbar-sidebar'), false);
+    assert.equal(
+      doc.documentElement.style.getPropertyValue('--stm-native-bar-height'),
+      '44px',
+      '正常顶栏混入离屏按钮时，必须忽略离屏按钮，精准测得 44px',
+    );
+
+    // 场景 C：常驻可见竖排窄列侧边栏（left:0, width:52, height:720）-> 识别为侧边栏不撑黑条
+    holder.getBoundingClientRect = () => ({ left: 0, right: 52, width: 52, top: 0, bottom: 720, height: 720 });
+    topBar.getBoundingClientRect = () => ({ left: 0, right: 420, width: 420, top: 0, bottom: 0, height: 0 });
+    topbar.syncNativeBarOffset();
+    assert.equal(doc.body.classList.contains('stm-native-topbar-sidebar'), true);
+    assert.equal(doc.documentElement.style.getPropertyValue('--stm-native-bar-height'), '0px');
+    topbar.destroy();
+
+    // 2) 悬浮快捷栏「最新楼顶/底」模式：纯定位函数 + 设置项切换 + 实测上下球点击
+    const chatEl = doc.createElement('div');
+    chatEl.id = 'chat';
+    chatEl.clientHeight = 600;
+    chatEl.scrollHeight = 4200;
+    chatEl.scrollTop = 3600; // 正在最新一楼（#mes2）的最底部
+    chatEl.scrollTo = ({ top }) => {
+      chatEl.scrollTop = top;
+    };
+    const makeMes = (offsetTop, height) => {
+      const m = doc.createElement('div');
+      m.className = 'mes';
+      m.offsetTop = offsetTop;
+      m.offsetHeight = height;
+      m.getBoundingClientRect = () => ({ top: offsetTop - chatEl.scrollTop, bottom: offsetTop + height - chatEl.scrollTop, height });
+      chatEl.appendChild(m);
+      return m;
+    };
+    makeMes(0, 1200);
+    makeMes(1200, 1100);
+    const latestMes = makeMes(2300, 1900);
+    latestMes.classList.add('stm-mes-hibernate');
+    chatEl.getBoundingClientRect = () => ({ top: 0, bottom: 600, height: 600 });
+    doc.body.appendChild(chatEl);
+
+    const topRes = jumpToLatestFloorBoundary(chatEl, 'top', { smooth: false, win });
+    assert.equal(topRes.action, 'latest_top');
+    assert.equal(topRes.targetIndex, 2, '应锁定最新一楼而非误跳到上一楼');
+    assert.equal(latestMes.classList.contains('stm-mes-hibernate'), false, '跳转前应唤醒休眠中的最新楼层');
+    assert.equal(chatEl.scrollTop, 2288, '最新楼顶应精准对齐到 2300 - padTop(12) = 2288');
+
+    const botRes = jumpToLatestFloorBoundary(chatEl, 'bottom', { smooth: false, win });
+    assert.equal(botRes.action, 'latest_bottom');
+    assert.equal(chatEl.scrollTop, 4200, '最新楼底应直达最新楼底端 (scrollHeight=4200)');
+
+    // 设置中心点击「最新楼顶/底」胶囊并验证悬浮球上下箭头行为
+    const sDlg = createSettingsDialog({ getContext: () => ctx, store, stmVersion: '1.0.39' });
+    sDlg.open('experience');
+    const sEl = doc.getElementById('stm-settings-dialog');
+    // 展开悬浮快捷栏折叠设置
+    const floatCard = sEl
+      .querySelectorAll('.stm-switch-card')
+      .find(c => c.querySelector('.stm-switch-title')?.textContent === '悬浮快捷栏与底栏收纳');
+    const foldBtn = floatCard?.querySelector('.stm-row-inline-btn');
+    assert.ok(foldBtn, '体验优化页应展示悬浮快捷栏「设置」按钮');
+    foldBtn.click();
+    const latestPill = sEl.querySelector('.stm-float-latest-floor-pill');
+    assert.ok(latestPill, '翻楼步幅折叠区应展示「最新楼顶/底」选项');
+    latestPill.click();
+    assert.equal(store.get().floatCapsuleJumpMode, 'latest_floor');
+
+    const capsule = createFloatCapsule({ store, root: win });
+    capsule.refresh();
+    const upBtn = doc.querySelector('.stm-float-up');
+    const downBtn = doc.querySelector('.stm-float-down');
+    assert.equal(upBtn.getAttribute('aria-label'), '回到最新楼顶');
+    assert.equal(downBtn.getAttribute('aria-label'), '回到最新楼底');
+
+    chatEl.scrollTop = 3900;
+    upBtn.click();
+    assert.equal(chatEl.scrollTop, 2288, '最新楼顶/底模式下单点上键应直达最新一楼开头');
+    downBtn.click();
+    assert.equal(chatEl.scrollTop, 4200, '最新楼顶/底模式下单点下键应直达最新一楼底部');
+
+    // 切回「5 楼」步幅胶囊 -> 恢复 step 模式
+    const step5Pill = sEl
+      .querySelectorAll('.stm-float-step-pill')
+      .find(b => b.dataset.stepFloors === '5');
+    step5Pill.click();
+    assert.equal(store.get().floatCapsuleJumpMode, 'step');
+
+    capsule.destroy();
+    sDlg.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.getComputedStyle = prevComputed;
   }
 });

@@ -12,7 +12,7 @@ import { getActiveHostThemeName } from '../core/companion-kit.js?v=1.0.8';
 import {
   applyCompanionConfigBackup,
   buildCompanionConfigBackup,
-} from '../core/config-backup.js?v=1.0.25';
+} from '../core/config-backup.js?v=1.0.39';
 import {
   BUILTIN_MINI_GAMES,
   CUSTOM_GAME_AI_PROMPT,
@@ -30,7 +30,7 @@ import {
   NATIVE_TOPBAR_DRAWER_ITEMS,
   RP_TOPBAR_ICON_ITEMS,
   parseHexColorInput,
-} from '../core/schema.js?v=1.0.28';
+} from '../core/schema.js?v=1.0.39';
 import {
   batchCheckExtensionUpdates,
   batchDeleteExtensions,
@@ -2549,12 +2549,13 @@ export function createSettingsDialog({
     );
 
     const currentStep = Math.min(20, Math.max(1, Math.round(Number(current.floatCapsuleStepFloors) || 5)));
+    const currentJumpMode = current.floatCapsuleJumpMode === 'latest_floor' ? 'latest_floor' : 'step';
     const absorbBottomOn = current.floatCapsuleAbsorbBottom !== false;
     const floatCapsuleRow = makeSwitchRow({
       helpKey: 'float_capsule',
       icon: 'capsule',
       title: '悬浮快捷栏与底栏收纳',
-      desc: '默认关闭；开启后在侧边展示一体拖动、视觉独立的轻盈小圆球（上翻 / 下翻楼层步幅可自定义，默认 5 楼；无收纳项时自动隐去中间收纳球，连戳两下浮出「到顶 / 到底」）。点右侧「设置」可单独关闭「自动收纳底栏外挂按钮」，仅保留侧边翻楼球而不触碰底栏美化按钮！',
+      desc: '默认关闭；开启后在侧边展示一体拖动、视觉独立的轻盈小圆球（上翻 / 下翻支持自定义 1~20 楼步幅或一键「最新楼顶/底」直达；无收纳项时自动隐去中间收纳球，连戳两下浮出整场「到顶 / 到底」）。点右侧「设置」可单独关闭「自动收纳底栏外挂按钮」，仅保留侧边翻楼球而不触碰底栏美化按钮！',
       actionLabel: current.floatCapsuleEnabled ? (floatStepFoldOpen ? '收起' : '设置') : '',
       onAction: () => {
         floatStepFoldOpen = !floatStepFoldOpen;
@@ -2573,20 +2574,41 @@ export function createSettingsDialog({
       const stepHead = el('div', 'stm-float-step-head');
       stepHead.append(
         el('span', 'stm-float-step-label', '单次翻楼步幅'),
-        el('span', 'stm-float-step-hint', `当前每次上 / 下翻 ${currentStep} 楼（1~20 楼可调）`),
+        el(
+          'span',
+          'stm-float-step-hint',
+          currentJumpMode === 'latest_floor'
+            ? '当前单点上键回最新一楼开头，下键回最新一楼底部（连点两下仍可整场到顶/到底）'
+            : `当前每次上 / 下翻 ${currentStep} 楼（1~20 楼可调，也可切「最新楼顶/底」）`,
+        ),
       );
       const stepCtrl = el('div', 'stm-float-step-controls');
       const pills = el('div', 'stm-float-step-pills');
       for (const presetStep of [1, 3, 5, 10]) {
-        const pill = el('button', `stm-float-step-pill${currentStep === presetStep ? ' is-active' : ''}`, `${presetStep} 楼`);
+        const isActiveStep = currentJumpMode === 'step' && currentStep === presetStep;
+        const pill = el('button', `stm-float-step-pill${isActiveStep ? ' is-active' : ''}`, `${presetStep} 楼`);
         pill.type = 'button';
         pill.dataset.stepFloors = String(presetStep);
         pill.addEventListener('click', () => {
-          if (currentStep === presetStep) return;
-          updateStoreFromDialog({ floatCapsuleStepFloors: presetStep });
+          if (currentJumpMode === 'step' && currentStep === presetStep) return;
+          updateStoreFromDialog({ floatCapsuleJumpMode: 'step', floatCapsuleStepFloors: presetStep });
         });
         pills.append(pill);
       }
+      const latestFloorPill = el(
+        'button',
+        `stm-float-mode-pill stm-float-latest-floor-pill${currentJumpMode === 'latest_floor' ? ' is-active' : ''}`,
+        '最新楼顶/底',
+      );
+      latestFloorPill.type = 'button';
+      latestFloorPill.dataset.jumpMode = 'latest_floor';
+      latestFloorPill.title = '点上键直达最新一楼正文开头，点下键直达最新一楼底部（长回复阅读超顺手）';
+      latestFloorPill.addEventListener('click', () => {
+        if (currentJumpMode === 'latest_floor') return;
+        updateStoreFromDialog({ floatCapsuleJumpMode: 'latest_floor' });
+      });
+      pills.append(latestFloorPill);
+
       const customWrap = el('label', 'stm-float-step-custom');
       const customInput = el('input', 'stm-float-step-input');
       customInput.type = 'number';
@@ -2599,8 +2621,8 @@ export function createSettingsDialog({
         const parsed = Math.round(Number(customInput.value));
         const clamped = Number.isFinite(parsed) ? Math.min(20, Math.max(1, parsed)) : 5;
         customInput.value = String(clamped);
-        if (clamped !== currentStep) {
-          updateStoreFromDialog({ floatCapsuleStepFloors: clamped });
+        if (currentJumpMode !== 'step' || clamped !== currentStep) {
+          updateStoreFromDialog({ floatCapsuleJumpMode: 'step', floatCapsuleStepFloors: clamped });
         }
       };
       customInput.addEventListener('change', commitCustomStep);

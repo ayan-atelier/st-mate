@@ -77,8 +77,9 @@ html body.stm-shell-active.stm-native-topbar.stm-home-cloak #top-bar {
 /* 原版顶栏模式非纯享态：将原生顶栏底板 (#top-bar = 3055) 与图标/抽屉容器 (#top-settings-holder = 3056)
    温和置于四个伴侣下拉工作台 (3050~3054) 之上，确保展开任意普通原生抽屉 (.openDrawer) 时
    #top-settings-holder 始终严格高于 #top-bar，彻底杜绝 #top-bar 黑框反盖顶栏图标；
+   侧边栏美化/隐藏顶栏模式 (.stm-native-topbar-sidebar) 下不强行抬升 #top-bar 也不强撑其高度，避免黑框遮挡手机端正文；
    最大化/浮层态原生抽屉保留酒馆原生 4005 层级，其余状态继续让位于伴侣全屏弹窗 (3065/3070/3200/20500) */
-html body.stm-shell-active.stm-native-topbar:not(.stm-pure-reading) #top-bar {
+html body.stm-shell-active.stm-native-topbar:not(.stm-pure-reading):not(.stm-native-topbar-sidebar) #top-bar {
   z-index: 3055 !important;
 }
 
@@ -14196,7 +14197,8 @@ html[data-stm-ui-tone="light"] .stm-wi-switch-input:checked + .stm-wi-switch-tra
 }
 
 .stm-float-step-pill,
-.stm-float-scale-pill {
+.stm-float-scale-pill,
+.stm-float-mode-pill {
   appearance: none;
   display: inline-flex;
   align-items: center;
@@ -14216,13 +14218,15 @@ html[data-stm-ui-tone="light"] .stm-wi-switch-input:checked + .stm-wi-switch-tra
 }
 
 .stm-float-step-pill:hover,
-.stm-float-scale-pill:hover {
+.stm-float-scale-pill:hover,
+.stm-float-mode-pill:hover {
   border-color: var(--stm-accent);
   color: var(--stm-ink);
 }
 
 .stm-float-step-pill.is-active,
-.stm-float-scale-pill.is-active {
+.stm-float-scale-pill.is-active,
+.stm-float-mode-pill.is-active {
   border-color: var(--stm-accent);
   background: color-mix(in srgb, var(--stm-accent) 20%, var(--stm-card-bg));
   color: var(--stm-ink);

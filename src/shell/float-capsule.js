@@ -1625,6 +1625,53 @@ export function stepChatByFloors(
 }
 
 /**
+ * 悬浮快捷栏「最新楼顶 / 最新楼底」单点直达定位：
+ * - boundary === 'top'：主动唤醒最新楼层并精准对齐到最新一条消息正文开头（自动扣除顶栏留白 padTop）；
+ * - boundary === 'bottom'：主动唤醒最新楼层并滚至最新一条消息底部（即聊天最底端）。
+ */
+export function jumpToLatestFloorBoundary(
+  chatEl,
+  boundary = 'top',
+  { smooth = true, win = globalThis } = {},
+) {
+  if (!chatEl) {
+    return { action: 'noop', targetIndex: -1, targetTop: 0, targetEl: null, padTop: 8 };
+  }
+  const floors = collectVisibleChatFloors(chatEl);
+  if (floors.length === 0) {
+    return { action: 'empty', targetIndex: -1, targetTop: 0, targetEl: null, padTop: 8 };
+  }
+  const lastIdx = floors.length - 1;
+  const targetEl = floors[lastIdx];
+  const padTop = resolveChatTopPadding(chatEl, win);
+  wakeFloorsAroundIndex(floors, lastIdx, 3);
+
+  if (boundary === 'bottom') {
+    const clientH = Math.max(1, Number(chatEl.clientHeight) || 600);
+    const scrollH = Math.max(clientH, Number(chatEl.scrollHeight) || clientH);
+    scrollChatElementTo(chatEl, scrollH, smooth);
+    return {
+      action: 'latest_bottom',
+      targetIndex: lastIdx,
+      targetTop: scrollH,
+      targetEl,
+      padTop,
+    };
+  }
+
+  const freshTop = computeSingleFloorTop(chatEl, targetEl, floors);
+  const rawTargetTop = Math.max(0, Math.round(freshTop - padTop));
+  scrollChatElementTo(chatEl, rawTargetTop, smooth);
+  return {
+    action: 'latest_top',
+    targetIndex: lastIdx,
+    targetTop: rawTargetTop,
+    targetEl,
+    padTop,
+  };
+}
+
+/**
  * 连戳两下检测器（纯状态机）。
  */
 export function createDoubleTapTracker({ windowMs = DOUBLE_TAP_WINDOW_MS } = {}) {
@@ -3683,15 +3730,30 @@ export function createFloatCapsule({
     return Math.min(20, Math.max(1, Math.round(raw)));
   }
 
+  function readJumpMode() {
+    return store?.get?.()?.floatCapsuleJumpMode === 'latest_floor' ? 'latest_floor' : 'step';
+  }
+
   function syncStepButtonLabels() {
+    const jumpMode = readJumpMode();
     const step = readStepFloors();
     if (upBtn) {
-      upBtn.title = `向上翻 ${step} 楼（连点两下浮出「到顶」）`;
-      upBtn.setAttribute('aria-label', `向上翻 ${step} 楼`);
+      if (jumpMode === 'latest_floor') {
+        upBtn.title = '回到最新楼顶（连点两下浮出「到顶」）';
+        upBtn.setAttribute('aria-label', '回到最新楼顶');
+      } else {
+        upBtn.title = `向上翻 ${step} 楼（连点两下浮出「到顶」）`;
+        upBtn.setAttribute('aria-label', `向上翻 ${step} 楼`);
+      }
     }
     if (downBtn) {
-      downBtn.title = `向下翻 ${step} 楼（连点两下浮出「到底」）`;
-      downBtn.setAttribute('aria-label', `向下翻 ${step} 楼`);
+      if (jumpMode === 'latest_floor') {
+        downBtn.title = '回到最新楼底（连点两下浮出「到底」）';
+        downBtn.setAttribute('aria-label', '回到最新楼底');
+      } else {
+        downBtn.title = `向下翻 ${step} 楼（连点两下浮出「到底」）`;
+        downBtn.setAttribute('aria-label', `向下翻 ${step} 楼`);
+      }
     }
   }
 
@@ -3764,6 +3826,25 @@ export function createFloatCapsule({
     if (popoverOpen) closePopover();
 
     clearStepSettle();
+    const jumpMode = readJumpMode();
+    if (jumpMode === 'latest_floor') {
+      pendingStepTarget = null;
+      const res = jumpToLatestFloorBoundary(chatEl, dir === 'up' ? 'top' : 'bottom', {
+        smooth: true,
+        win: root,
+      });
+      if (dir === 'up' && res?.targetEl && res.action === 'latest_top') {
+        scheduleStepFloorSettle(chatEl, res.targetEl, res.padTop || 8, res.targetTop);
+      }
+      const tap = tapTracker.recordTap(dir);
+      if (tap.showQuickJump) {
+        showQuickJumpChip(tap.mode);
+      } else if (quickJumpMode && quickJumpMode !== tap.mode) {
+        clearQuickJump();
+      }
+      return;
+    }
+
     const step = readStepFloors();
     const now = Date.now();
     const curScroll = Math.max(0, Number(chatEl?.scrollTop) || 0);
@@ -4251,12 +4332,8 @@ export function createFloatCapsule({
 
     const track = el('div', 'stm-float-track');
 
-    const step = readStepFloors();
-
     upBtn = el('button', 'stm-float-slot stm-float-up');
     upBtn.type = 'button';
-    upBtn.title = `向上翻 ${step} 楼（连点两下浮出「到顶」）`;
-    upBtn.setAttribute('aria-label', `向上翻 ${step} 楼`);
     upBtn.innerHTML = svgMarkup('chevronup');
     upBtn.addEventListener('click', () => handleStepArrowClick('up'));
 
@@ -4286,10 +4363,9 @@ export function createFloatCapsule({
 
     downBtn = el('button', 'stm-float-slot stm-float-down');
     downBtn.type = 'button';
-    downBtn.title = `向下翻 ${step} 楼（连点两下浮出「到底」）`;
-    downBtn.setAttribute('aria-label', `向下翻 ${step} 楼`);
     downBtn.innerHTML = svgMarkup('chevron');
     downBtn.addEventListener('click', () => handleStepArrowClick('down'));
+    syncStepButtonLabels();
 
     track.append(upBtn, bagBtn, musicBtn, downBtn);
 

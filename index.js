@@ -20,7 +20,7 @@ import {
   isExportFallbackDialogOpen,
 } from './src/core/file-saver.js?v=1.0.8';
 import { shouldKeepOtherDockOpen } from './src/core/desktop-dock-layout.js?v=1.0.35';
-import { STM_SCHEMA_VERSION, createSettingsStore } from './src/core/schema.js?v=1.0.34';
+import { STM_SCHEMA_VERSION, createSettingsStore } from './src/core/schema.js?v=1.0.39';
 import { CONTROL_REGISTRY_KEY, STM_RUNTIME_KEY, createModuleBridge, ensureControlRegistry } from './src/core/registry.js?v=1.0.8';
 import {
   createRuntimeErrorRecorder,
@@ -40,11 +40,11 @@ import { createRegexOrganizer } from './src/shell/regex-organizer.js?v=1.0.15';
 import { createChatVision } from './src/shell/chat-vision.js?v=1.0.8';
 import { createComposerExpand } from './src/shell/composer-expand.js?v=1.0.8';
 import { createFloorActions } from './src/shell/floor-actions.js?v=1.0.21';
-import { createFloatCapsule } from './src/shell/float-capsule.js?v=1.0.28';
+import { createFloatCapsule } from './src/shell/float-capsule.js?v=1.0.39';
 import { createGamesFloat } from './src/shell/games-float.js?v=1.0.8';
 import { createMusicEngine } from './src/core/music-engine.js?v=1.0.8';
 import { createMusicFloat } from './src/shell/music-float.js?v=1.0.8';
-import { createTopbar } from './src/shell/topbar.js?v=1.0.33';
+import { createTopbar } from './src/shell/topbar.js?v=1.0.39';
 import { createHomeCloak } from './src/shell/home-cloak.js?v=1.0.32';
 import { createTapImmersive } from './src/shell/tap-immersive.js?v=1.0.32';
 import { createAtmosphere } from './src/shell/atmosphere.js?v=1.0.29';
@@ -86,11 +86,11 @@ import { createChatArchiveModal } from './src/modules/chat-archive-modal.js?v=1.
 import { createThemeStudioModal } from './src/modules/theme-studio-modal.js?v=1.0.15';
 import { createSmartImporterController } from './src/modules/smart-importer.js?v=1.0.15';
 import { syncActiveCompanionThemeOnBoot } from './src/core/companion-kit.js?v=1.0.8';
-import { createSettingsDialog } from './src/shell/settings-dialog.js?v=1.0.36';
+import { createSettingsDialog } from './src/shell/settings-dialog.js?v=1.0.39';
 import { createWelcomeGuide } from './src/shell/welcome-guide.js?v=1.0.8';
 
-const STM_VERSION = '1.0.38';
-const STM_ASSET_REV = '1.0.38';
+const STM_VERSION = '1.0.39';
+const STM_ASSET_REV = '1.0.39';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，
