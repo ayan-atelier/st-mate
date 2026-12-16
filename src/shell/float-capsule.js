@@ -2372,6 +2372,8 @@ export function createFloatCapsule({
     }
   }
 
+  const isWildDragTuckEnabled = () => store.get()?.floatCapsuleDragTuck !== false;
+
   function completeWildDrag(cx, cy) {
     if (!wildDragState) return;
     const state = wildDragState;
@@ -2382,7 +2384,7 @@ export function createFloatCapsule({
     const ny = Number(cy) || 0;
     const droppedIn = state.moved && (state.overCapsule || isPointerNearCapsule(nx, ny));
 
-    if (droppedIn && state.key && isActiveInChat()) {
+    if (droppedIn && state.key && isActiveInChat() && isWildDragTuckEnabled()) {
       const desc = buildClutterDescriptor(state.node, state.node, 'wild', 9999, {
         widgetKey: state.key,
         fallbackName: '悬浮挂件',
@@ -2480,6 +2482,7 @@ export function createFloatCapsule({
         }
 
         if (evt.button !== undefined && evt.button !== 0) return;
+        if (!isWildDragTuckEnabled()) return;
         if (isIframeExpandedAsPanel(iframe, root)) return;
 
         const pt = mapIframePointToHost(iframe, evt);
@@ -3472,7 +3475,13 @@ export function createFloatCapsule({
 
     if (cachedClutterItems.length === 0) {
       popBody.append(
-        el('div', 'stm-float-pop-empty', '可将页面上的悬浮小挂件直接拖进圆球收纳'),
+        el(
+          'div',
+          'stm-float-pop-empty',
+          isWildDragTuckEnabled()
+            ? '可将页面上的悬浮小挂件直接拖进圆球收纳'
+            : '已关闭拖动吸附；可点下方悬浮挂件直接收起，或点上方「点选收纳」',
+        ),
       );
     } else {
       const grid = el('div', 'stm-float-pop-grid');
@@ -3587,7 +3596,13 @@ export function createFloatCapsule({
     if (cachedUntuckedWildItems.length > 0) {
       const wildZone = el('div', 'stm-float-wild-suggest');
       wildZone.append(
-        el('span', 'stm-float-wild-hint', '页面悬浮挂件（可拖入圆球，或点此直接收起）：'),
+        el(
+          'span',
+          'stm-float-wild-hint',
+          isWildDragTuckEnabled()
+            ? '页面悬浮挂件（可拖入圆球，或点此直接收起）：'
+            : '页面悬浮挂件（点此直接收起）：',
+        ),
       );
       const wildRow = el('div', 'stm-float-pop-grid');
       for (const wItem of cachedUntuckedWildItems) {
@@ -4467,7 +4482,7 @@ export function createFloatCapsule({
         }
 
         // 检测用户是否按住了某个野生悬浮球（含 Shadow DOM 内部与套壳普通球）准备拖动
-        if (isActiveInChat() && (evt.button === undefined || evt.button === 0)) {
+        if (isWildDragTuckEnabled() && isActiveInChat() && (evt.button === undefined || evt.button === 0)) {
           const wildCand = findWildWidgetFromEventTarget(elTarget, doc, composedPath);
           if (wildCand) {
             wildDragState = {
@@ -4619,6 +4634,15 @@ export function createFloatCapsule({
     }
     syncStepButtonLabels();
     syncPopoverScaleClass();
+    if (!isWildDragTuckEnabled() && wildDragState) {
+      wildDragState = null;
+      capsuleEl?.classList?.remove?.('is-drop-ready', 'is-drop-hover');
+    }
+    if (bagBtn) {
+      bagBtn.title = isWildDragTuckEnabled()
+        ? '展开已收纳按钮（外部悬浮球可直接拖入此处收纳）'
+        : '展开已收纳按钮（已关闭拖动吸附，可在面板内手动收起或放出）';
+    }
     if (musicBtn) {
       const musicOn = Boolean(store.get()?.modules?.musicPlayer);
       musicBtn.hidden = !musicOn;

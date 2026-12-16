@@ -30,7 +30,7 @@ import {
   NATIVE_TOPBAR_DRAWER_ITEMS,
   RP_TOPBAR_ICON_ITEMS,
   parseHexColorInput,
-} from '../core/schema.js?v=1.0.42';
+} from '../core/schema.js?v=1.0.44';
 import {
   batchCheckExtensionUpdates,
   batchDeleteExtensions,
@@ -2551,6 +2551,7 @@ export function createSettingsDialog({
     const currentStep = Math.min(20, Math.max(1, Math.round(Number(current.floatCapsuleStepFloors) || 5)));
     const currentJumpMode = current.floatCapsuleJumpMode === 'latest_floor' ? 'latest_floor' : 'step';
     const absorbBottomOn = current.floatCapsuleAbsorbBottom !== false;
+    const dragTuckOn = current.floatCapsuleDragTuck !== false;
     const floatCapsuleRow = makeSwitchRow({
       helpKey: 'float_capsule',
       icon: 'capsule',
@@ -2657,6 +2658,28 @@ export function createSettingsDialog({
       });
       absorbRow.append(absorbCopy, absorbToggle);
 
+      const dragTuckRow = el('div', 'stm-float-subswitch-row');
+      const dragTuckCopy = el('div', 'stm-float-subswitch-copy');
+      dragTuckCopy.append(
+        el('span', 'stm-float-step-label', '拖动小挂件靠近自动收纳'),
+        el('span', 'stm-float-step-hint', '关掉后拖动其他悬浮球路过圆球不会误吸，仍可在收纳仓内手动收起或放出'),
+      );
+      const dragTuckToggle = el('label', 'stm-switch-toggle-wrap');
+      const dragTuckInput = el('input', 'stm-switch-input stm-float-drag-tuck-input');
+      dragTuckInput.type = 'checkbox';
+      dragTuckInput.checked = dragTuckOn;
+      dragTuckInput.dataset.stmFloatDragTuck = '1';
+      dragTuckInput.setAttribute('aria-label', '拖动小挂件靠近自动收纳');
+      dragTuckInput.addEventListener('change', () => {
+        updateStoreFromDialog({ floatCapsuleDragTuck: dragTuckInput.checked });
+      });
+      dragTuckToggle.append(dragTuckInput, el('span', 'stm-switch-track'));
+      dragTuckCopy.addEventListener('click', () => {
+        dragTuckInput.checked = !dragTuckInput.checked;
+        updateStoreFromDialog({ floatCapsuleDragTuck: dragTuckInput.checked });
+      });
+      dragTuckRow.append(dragTuckCopy, dragTuckToggle);
+
       const currentPopoverScale = current.floatPopoverScale || 'follow';
       const scaleRow = el('div', 'stm-float-scale-row');
       const scaleHead = el('div', 'stm-float-step-head');
@@ -2686,7 +2709,7 @@ export function createSettingsDialog({
       }
       scaleRow.append(scaleHead, scalePills);
 
-      stepFold.append(stepHead, stepCtrl, absorbRow, scaleRow);
+      stepFold.append(stepHead, stepCtrl, absorbRow, dragTuckRow, scaleRow);
       floatCapsuleRow.append(stepFold);
     }
 

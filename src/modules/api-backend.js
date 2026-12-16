@@ -1173,6 +1173,10 @@ function stationFingerprint(st) {
 export function mergeImportedStations({ existingStations = [], ctx, secretsMap = {} } = {}) {
   const nextList = existingStations.map((st, idx) => normalizeApiStation(st, idx));
   const seenIds = new Set(nextList.map(st => st.id));
+  for (const st of nextList) {
+    const managedPid = buildManagedConnectionProfileId(st.id);
+    seenIds.add(`cm_${managedPid.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48)}`);
+  }
   const seenPrints = new Set(nextList.map(stationFingerprint));
   let addedCount = 0;
 
@@ -1237,9 +1241,352 @@ function ensureSelectOptionAndValue(doc, selectEl, value, root = globalThis) {
 }
 
 const STM_HOST_PROXY_PREFIX = '[ST伴侣] ';
+const STM_MANAGED_PROFILE_PREFIX = 'stm-profile-';
+const STM_MANAGED_MODEL_TARGET_PREFIX = 'stm-';
+const TT_MODEL_TARGET_KIND = 'tauritavern.modelTarget';
+const TT_REVERSE_PROXY_SOURCES = new Set([
+  'openai',
+  'claude',
+  'makersuite',
+  'vertexai',
+  'deepseek',
+  'moonshot',
+  'zai',
+  'xai',
+]);
+const DEFAULT_PROFILE_EXCLUDE_FIELDS = Object.freeze([
+  'preset',
+  'stop-strings',
+  'start-reply-with',
+  'reasoning-template',
+  'regex-preset',
+]);
+
+function normalizeManagedSlug(stationId, maxLen = 64) {
+  const cleaned = String(stationId || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, maxLen);
+  return cleaned || 'default';
+}
+
+export function buildManagedConnectionProfileId(stationId) {
+  return `${STM_MANAGED_PROFILE_PREFIX}${normalizeManagedSlug(stationId, 64)}`;
+}
+
+export function buildManagedModelTargetId(stationId) {
+  return `${STM_MANAGED_MODEL_TARGET_PREFIX}${normalizeManagedSlug(stationId, 72)}`;
+}
 
 export function buildHostProxyPresetName(stationId) {
   return `${STM_HOST_PROXY_PREFIX}${String(stationId || '').trim()}`;
+}
+
+function ensureUniqueConnectionName(list, baseName, ignoreIndex = -1) {
+  const cleanBase = String(baseName || '').trim() || 'SillyTavern 伴侣连接';
+  const taken = new Set();
+  for (let i = 0; i < list.length; i += 1) {
+    if (i === ignoreIndex) continue;
+    const item = list[i];
+    if (item && typeof item.name === 'string' && item.name.trim()) {
+      taken.add(item.name.trim());
+    }
+  }
+  if (!taken.has(cleanBase) && cleanBase !== '<None>') return cleanBase;
+  const tagged = `${cleanBase} (伴侣)`;
+  if (!taken.has(tagged)) return tagged;
+  let seq = 2;
+  while (taken.has(`${cleanBase} (伴侣 ${seq})`)) seq += 1;
+  return `${cleanBase} (伴侣 ${seq})`;
+}
+
+function ensureHostProxyPresetForStation(oai, station) {
+  const meta = getSourceMeta(station?.source);
+  if (meta.urlMode !== 'reverse_proxy' || !station?.url) return '';
+  if (!oai || typeof oai !== 'object') return '';
+  if (!Array.isArray(oai.proxies)) {
+    oai.proxies = [{ name: 'None', url: '', password: '' }];
+  }
+  const slotName = buildHostProxyPresetName(station.id);
+  const bySlot = oai.proxies.find(item => item && item.name === slotName);
+  if (bySlot) {
+    bySlot.url = station.url;
+    return bySlot.name;
+  }
+  const cleanUrl = station.url.replace(/\/+$/, '').toLowerCase();
+  const byUrl = oai.proxies.find(
+    item =>
+      item &&
+      item.name &&
+      item.name !== 'None' &&
+      typeof item.url === 'string' &&
+      item.url.trim().replace(/\/+$/, '').toLowerCase() === cleanUrl,
+  );
+  if (byUrl) return byUrl.name;
+
+  const hostReverseUrl = String(oai.reverse_proxy || '').trim().replace(/\/+$/, '').toLowerCase();
+  const inheritedPwd =
+    hostReverseUrl && hostReverseUrl === cleanUrl && typeof oai.proxy_password === 'string'
+      ? oai.proxy_password
+      : '';
+  oai.proxies.push({ name: slotName, url: station.url, password: inheritedPwd });
+  return slotName;
+}
+
+function syncNativeConnectionProfilesSelect(doc, profiles) {
+  const selectEl = doc?.getElementById?.('connection_profiles');
+  if (!selectEl || typeof doc?.createElement !== 'function') return;
+  if (selectEl.querySelector?.('optgroup')) return;
+  const existingOptions = Array.from(selectEl.options || []);
+  const byValue = new Map(existingOptions.map(opt => [opt.value, opt]));
+  for (const p of profiles) {
+    if (!p?.id || !p?.name) continue;
+    const hit = byValue.get(p.id);
+    if (hit) {
+      if (hit.textContent !== p.name) hit.textContent = p.name;
+    } else {
+      const opt = doc.createElement('option');
+      opt.value = p.id;
+      opt.textContent = p.name;
+      selectEl.appendChild?.(opt);
+    }
+  }
+}
+
+/**
+ * 将伴侣站子同步写入酒馆原生 Connection Manager 连接库：
+ * 1. 通用 SillyTavern / TauriTavern：`extensionSettings.connectionManager.profiles`（供所有依赖 ConnectionManagerRequestService 的第三方插件直接调用，自动 exclude 预设字段防覆盖当前对话预设）；
+ * 2. TauriTavern 专属扩展：`extensionSettings.connectionManager.modelTargets`（`kind: 'tauritavern.modelTarget'`，并派发 `MODEL_TARGET_CREATED / MODEL_TARGET_UPDATED` 供 TT 的 AI 自查助手 / Agent 即时物化与拉取）；
+ * 3. `onlyExistingManaged: true` 时仅刷新之前已同步过的条目，绝不擅自写入未同步过的站子。
+ */
+export async function syncStationsToHostConnectionLibrary(
+  stations,
+  {
+    getContext,
+    secretsMap = {},
+    doc = globalThis.document,
+    root = globalThis,
+    onlyExistingManaged = false,
+  } = {},
+) {
+  const ctx = getContext?.();
+  if (!ctx?.extensionSettings || typeof ctx.extensionSettings !== 'object') {
+    return {
+      ok: false,
+      syncedCount: 0,
+      createdProfiles: 0,
+      updatedProfiles: 0,
+      createdModelTargets: 0,
+      updatedModelTargets: 0,
+      skippedNoModel: 0,
+      hasModelTargets: false,
+    };
+  }
+
+  const list = Array.isArray(stations) ? stations : stations ? [stations] : [];
+  const existingCm = ctx.extensionSettings.connectionManager;
+  const hasModelTargets = Boolean(
+    Array.isArray(existingCm?.modelTargets) ||
+      ctx.eventTypes?.MODEL_TARGET_CREATED ||
+      root?.__TAURITAVERN__?.api?.llmConnections,
+  );
+
+  if (onlyExistingManaged) {
+    const hasAnyProfiles = Array.isArray(existingCm?.profiles) && existingCm.profiles.length > 0;
+    const hasAnyTargets = Array.isArray(existingCm?.modelTargets) && existingCm.modelTargets.length > 0;
+    if (!hasAnyProfiles && !hasAnyTargets) {
+      return {
+        ok: true,
+        syncedCount: 0,
+        createdProfiles: 0,
+        updatedProfiles: 0,
+        createdModelTargets: 0,
+        updatedModelTargets: 0,
+        skippedNoModel: 0,
+        hasModelTargets,
+      };
+    }
+  }
+
+  if (!ctx.extensionSettings.connectionManager || typeof ctx.extensionSettings.connectionManager !== 'object') {
+    ctx.extensionSettings.connectionManager = { profiles: [], selectedProfile: null };
+  }
+  const cm = ctx.extensionSettings.connectionManager;
+  if (!Array.isArray(cm.profiles)) cm.profiles = [];
+  if (hasModelTargets && !Array.isArray(cm.modelTargets)) cm.modelTargets = [];
+
+  const oai = ctx.chatCompletionSettings;
+  let syncedCount = 0;
+  let createdProfiles = 0;
+  let updatedProfiles = 0;
+  let createdModelTargets = 0;
+  let updatedModelTargets = 0;
+  let skippedNoModel = 0;
+
+  for (let i = 0; i < list.length; i += 1) {
+    const station = normalizeApiStation(list[i], i);
+    const effectiveModel = String(station.model || station.favoriteModels?.[0] || '').trim();
+    if (!effectiveModel) {
+      skippedNoModel += 1;
+      continue;
+    }
+
+    const managedProfileId = buildManagedConnectionProfileId(station.id);
+    const managedTargetId = buildManagedModelTargetId(station.id);
+    const cmOriginId = station.id.startsWith('cm_') ? station.id.slice(3) : '';
+
+    const profileIdx = cm.profiles.findIndex(
+      p => p && (p.id === managedProfileId || (cmOriginId && p.id === cmOriginId)),
+    );
+    const targetIdx = hasModelTargets
+      ? cm.modelTargets.findIndex(t => t && t.id === managedTargetId)
+      : -1;
+
+    if (onlyExistingManaged && profileIdx < 0 && targetIdx < 0) {
+      continue;
+    }
+
+    const meta = getSourceMeta(station.source);
+    const secStatus = inspectStationSecretStatus(station, secretsMap);
+    const effectiveSecretId = String(secStatus.secretId || station.secretId || '').trim();
+    const effectiveSecretKey = String(
+      secStatus.secretKeyType || resolveSecretKeyForStation(station) || '',
+    ).trim();
+    const effectiveSecretLabel = String(secStatus.secretLabel || station.secretLabel || '').trim();
+    const proxyPresetName = ensureHostProxyPresetForStation(oai, station);
+
+    let apiUrl = '';
+    if (meta.urlMode === 'custom_url' || meta.urlMode === 'azure_base_url') {
+      apiUrl = station.url || '';
+    } else if (station.source === 'vertexai' && station.vertexRegion) {
+      apiUrl = station.vertexRegion;
+    }
+
+    let touchedStation = false;
+
+    // 1. 写入 / 更新标准 SillyTavern Connection Manager Profile
+    if (!onlyExistingManaged || profileIdx >= 0) {
+      const prevProfile = profileIdx >= 0 ? { ...cm.profiles[profileIdx] } : null;
+      const profileName = ensureUniqueConnectionName(cm.profiles, station.name, profileIdx);
+      const nextProfile = {
+        id: prevProfile?.id || managedProfileId,
+        mode: 'cc',
+        name: profileName,
+        api: station.source,
+        model: effectiveModel,
+        exclude: Array.isArray(prevProfile?.exclude)
+          ? [...prevProfile.exclude]
+          : [...DEFAULT_PROFILE_EXCLUDE_FIELDS],
+      };
+      if (apiUrl) nextProfile['api-url'] = apiUrl;
+      if (effectiveSecretId) nextProfile['secret-id'] = effectiveSecretId;
+      if (proxyPresetName) nextProfile.proxy = proxyPresetName;
+      if (station.postProcessing) nextProfile['prompt-post-processing'] = station.postProcessing;
+
+      if (profileIdx >= 0) {
+        cm.profiles[profileIdx] = nextProfile;
+        updatedProfiles += 1;
+        try {
+          if (ctx.eventTypes?.CONNECTION_PROFILE_UPDATED) {
+            await ctx.eventSource?.emit?.(
+              ctx.eventTypes.CONNECTION_PROFILE_UPDATED,
+              prevProfile,
+              nextProfile,
+            );
+          }
+        } catch {
+          // ignore host listener errors
+        }
+      } else {
+        cm.profiles.push(nextProfile);
+        createdProfiles += 1;
+        try {
+          if (ctx.eventTypes?.CONNECTION_PROFILE_CREATED) {
+            await ctx.eventSource?.emit?.(ctx.eventTypes.CONNECTION_PROFILE_CREATED, nextProfile);
+          }
+        } catch {
+          // ignore host listener errors
+        }
+      }
+      touchedStation = true;
+    }
+
+    // 2. 在 TauriTavern 环境下同步写入 / 更新 `tauritavern.modelTarget`
+    if (hasModelTargets && (!onlyExistingManaged || targetIdx >= 0)) {
+      const prevTarget = targetIdx >= 0 ? { ...cm.modelTargets[targetIdx] } : null;
+      const targetName = ensureUniqueConnectionName(cm.modelTargets, station.name, targetIdx);
+      const nextTarget = {
+        schemaVersion: 1,
+        kind: TT_MODEL_TARGET_KIND,
+        id: prevTarget?.id || managedTargetId,
+        mode: 'cc',
+        name: targetName,
+        api: station.source,
+        model: effectiveModel,
+      };
+      if (station.source === 'custom') {
+        nextTarget['custom-api-format'] = 'openai_compat';
+        if (station.url) nextTarget['api-url'] = station.url;
+      } else if (station.source === 'vertexai' && station.vertexRegion) {
+        nextTarget['api-url'] = station.vertexRegion;
+      } else if (meta.urlMode === 'azure_base_url' && station.url) {
+        nextTarget['api-url'] = station.url;
+      }
+      if (TT_REVERSE_PROXY_SOURCES.has(station.source) && proxyPresetName) {
+        nextTarget.proxy = proxyPresetName;
+      }
+      if (effectiveSecretKey && effectiveSecretId) {
+        nextTarget.secretRef = {
+          key: effectiveSecretKey,
+          id: effectiveSecretId,
+          ...(effectiveSecretLabel ? { labelSnapshot: effectiveSecretLabel } : {}),
+        };
+      }
+
+      if (targetIdx >= 0) {
+        cm.modelTargets[targetIdx] = nextTarget;
+        updatedModelTargets += 1;
+        try {
+          if (ctx.eventTypes?.MODEL_TARGET_UPDATED) {
+            await ctx.eventSource?.emit?.(ctx.eventTypes.MODEL_TARGET_UPDATED, prevTarget, nextTarget);
+          }
+        } catch {
+          // ignore host listener errors
+        }
+      } else {
+        cm.modelTargets.push(nextTarget);
+        createdModelTargets += 1;
+        try {
+          if (ctx.eventTypes?.MODEL_TARGET_CREATED) {
+            await ctx.eventSource?.emit?.(ctx.eventTypes.MODEL_TARGET_CREATED, nextTarget);
+          }
+        } catch {
+          // ignore host listener errors
+        }
+      }
+      touchedStation = true;
+    }
+
+    if (touchedStation) syncedCount += 1;
+  }
+
+  if (syncedCount > 0) {
+    syncNativeConnectionProfilesSelect(doc, cm.profiles);
+    ctx.saveSettingsDebounced?.();
+  }
+
+  return {
+    ok: true,
+    syncedCount,
+    createdProfiles,
+    updatedProfiles,
+    createdModelTargets,
+    updatedModelTargets,
+    skippedNoModel,
+    hasModelTargets,
+  };
 }
 
 function findMatchingHostProxyPassword(oai, station) {

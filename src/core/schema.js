@@ -169,6 +169,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   floorKeepTopEdit: false, // 默认关闭：开启后在保留楼层底部操作条的同时，也在每楼右上角保留酒馆原版编辑小铅笔
   floatCapsuleEnabled: false, // 默认关闭：对话侧边独立圆球快捷组（上翻 N 楼 / 动态收纳球 / 下翻 N 楼，连戳两下浮出到顶到底）
   floatCapsuleAbsorbBottom: true, // 默认开启：开启悬浮快捷栏时自动收纳底栏外挂按钮；关闭后仅保留侧边翻楼球，不触碰底栏美化按钮
+  floatCapsuleDragTuck: true, // 默认开启：拖动外部悬浮挂件靠近圆球时自动吸附收纳；关闭后仅可通过收纳仓手动收起或点选收纳，避免窄屏拖动误吸
   floatCapsuleSide: 'right',
   floatCapsuleTopPct: 62,
   floatCapsuleStepFloors: 5, // 单次点击悬浮球上下翻楼步幅（1 ~ 20 楼，默认 5 楼）
@@ -1443,6 +1444,10 @@ export function normalizeSettings(raw = {}) {
     floatCapsuleAbsorbBottom: pickBool(
       src.floatCapsuleAbsorbBottom,
       DEFAULT_SETTINGS.floatCapsuleAbsorbBottom,
+    ),
+    floatCapsuleDragTuck: pickBool(
+      src.floatCapsuleDragTuck,
+      DEFAULT_SETTINGS.floatCapsuleDragTuck,
     ),
     floatCapsuleSide: pickEnum(src.floatCapsuleSide, FLOAT_CAPSULE_SIDES, DEFAULT_SETTINGS.floatCapsuleSide),
     floatCapsuleTopPct: clampInt(src.floatCapsuleTopPct, 0, 100, DEFAULT_SETTINGS.floatCapsuleTopPct),

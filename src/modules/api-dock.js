@@ -41,10 +41,11 @@ import {
   sortApiStationsList,
   syncHostOnlineStatus,
   syncReverseProxyCredentialToHost,
+  syncStationsToHostConnectionLibrary,
   testStationChatReply,
   toggleFavoriteModel,
   writeStationSecret,
-} from './api-backend.js?v=1.0.42';
+} from './api-backend.js?v=1.0.44';
 
 export function createApiDock({
   getContext,
@@ -80,6 +81,7 @@ export function createApiDock({
   let busyConnecting = false;
   let busyTesting = false;
   let busyImporting = false;
+  let busySyncingHostLib = false;
   let busyPullingAux = false;
   let showPlainSecret = false;
   let lastRenderedSignature = '';
@@ -753,6 +755,11 @@ export function createApiDock({
       if (result.ok) {
         await syncHostOnlineStatus({ connected: true, label: 'Valid', getContext });
       }
+      void syncStationsToHostConnectionLibrary([latestStation], {
+        getContext,
+        secretsMap: secretsCache,
+        onlyExistingManaged: true,
+      });
 
       connectionBanner = {
         tone: result.ok ? 'ok' : 'err',
@@ -869,6 +876,11 @@ export function createApiDock({
     const updated = updateStationById(station.id, { model: cleaned }, { silent: true });
     if (updated) {
       applyStationToHost(updated, { getContext });
+      void syncStationsToHostConnectionLibrary([updated], {
+        getContext,
+        secretsMap: secretsCache,
+        onlyExistingManaged: true,
+      });
     }
     modelFilterText = cleaned;
     modelFilterTouched = false;
@@ -1304,6 +1316,53 @@ export function createApiDock({
       }
     });
 
+    const syncHostLibBtn = el('button', 'stm-ghost-link stm-sync-host-lib-btn');
+    syncHostLibBtn.type = 'button';
+    syncHostLibBtn.disabled = busySyncingHostLib || busyImporting;
+    syncHostLibBtn.title =
+      '将伴侣内已选好模型的站子同步写入酒馆原生连接配置库（TauriTavern 会同步写入模型目标，供 AI 自查助手与其他扩展直接调用）';
+    syncHostLibBtn.append(
+      createIconNode(doc, 'upload', 'stm-inline-svg'),
+      el('span', '', busySyncingHostLib ? '同步中…' : '同步酒馆库'),
+    );
+    syncHostLibBtn.addEventListener('click', async () => {
+      if (busySyncingHostLib) return;
+      flushPendingFormInputs({ syncHostIfActive: true, commitTypedModelWhenNoList: true });
+      busySyncingHostLib = true;
+      renderBody();
+      try {
+        try {
+          const freshSecrets = await readSecretsMap({ getContext });
+          if (freshSecrets && typeof freshSecrets === 'object') {
+            secretsCache = freshSecrets;
+          }
+        } catch {
+          // 保留现有密钥缓存继续同步
+        }
+        const latestStations = store.get()?.apiStudio?.stations || [];
+        const res = await syncStationsToHostConnectionLibrary(latestStations, {
+          getContext,
+          secretsMap: secretsCache,
+        });
+        if (!res.ok) {
+          toastMessage('未能读取酒馆上下文，请刷新页面后重试', 'error');
+        } else if (res.syncedCount > 0) {
+          const skipSuffix = res.skippedNoModel > 0 ? `（${res.skippedNoModel} 个未填模型已跳过）` : '';
+          const targetHint = res.hasModelTargets
+            ? '酒馆连接库与 TauriTavern 模型目标'
+            : '酒馆原生连接库';
+          toastMessage(`已同步 ${res.syncedCount} 个站子到${targetHint}${skipSuffix}`, 'success');
+        } else if (res.skippedNoModel > 0) {
+          toastMessage('请先为站子选好或填写一个模型名称，再同步到酒馆连接库', 'warning');
+        } else {
+          toastMessage('当前暂无可同步的站子', 'info');
+        }
+      } finally {
+        busySyncingHostLib = false;
+        if (isOpen) renderBody();
+      }
+    });
+
     const nativeLinkBtn = el('button', 'stm-ghost-link', '原生面板 ›');
     nativeLinkBtn.type = 'button';
     nativeLinkBtn.title = '切换到酒馆原生 API 抽屉（供非聊天补全或极端底层参数使用）';
@@ -1319,7 +1378,7 @@ export function createApiDock({
     closeBtn.innerHTML = svgMarkup('close');
     closeBtn.addEventListener('click', () => close());
 
-    headRight.append(importBtn, nativeLinkBtn, closeBtn);
+    headRight.append(importBtn, syncHostLibBtn, nativeLinkBtn, closeBtn);
     topHead.append(headLeft, headRight);
     secStations.append(topHead);
 

@@ -67,6 +67,8 @@ import {
   appendV1Suffix,
   applyStationToHost,
   buildHostProxyPresetName,
+  buildManagedConnectionProfileId,
+  buildManagedModelTargetId,
   buildProbeGenerateBody,
   duplicateApiStation,
   extractCompletionPayload,
@@ -89,6 +91,7 @@ import {
   setPrimaryDefaultStation,
   sortApiStationsList,
   syncReverseProxyCredentialToHost,
+  syncStationsToHostConnectionLibrary,
   testStationChatReply,
   toggleFavoriteModel,
   writeStationSecret,
@@ -34866,4 +34869,261 @@ test('v1.0.43 原生预设编辑窗 (#completion_prompt_manager_popup) 与世界
     Number(popupMatch[1]) > Number(holderMatch[1]),
     `原生预设/世界书弹窗层级 (${popupMatch[1]}) 必须严格高于 #top-settings-holder (${holderMatch[1]})`,
   );
+});
+
+test('v1.0.44 悬浮快捷栏「拖动小挂件靠近自动收纳」子开关默认开启，关闭后拦截拖动吸附但不影响面板内手动收起', () => {
+  assert.equal(DEFAULT_SETTINGS.floatCapsuleDragTuck, true);
+  assert.equal(normalizeSettings({}).floatCapsuleDragTuck, true);
+  assert.equal(normalizeSettings({ floatCapsuleDragTuck: false }).floatCapsuleDragTuck, false);
+
+  const src = fs.readFileSync(new URL('../src/shell/float-capsule.js', import.meta.url), 'utf8');
+  assert.match(src, /const isWildDragTuckEnabled = \(\) => store\.get\(\)\?\.floatCapsuleDragTuck !== false;/);
+  assert.match(src, /if \(isWildDragTuckEnabled\(\) && isActiveInChat\(\)/);
+  assert.match(src, /if \(!isWildDragTuckEnabled\(\)\) return;/);
+
+  const dlgSrc = fs.readFileSync(new URL('../src/shell/settings-dialog.js', import.meta.url), 'utf8');
+  assert.match(dlgSrc, /拖动小挂件靠近自动收纳/);
+  assert.match(dlgSrc, /floatCapsuleDragTuck: dragTuckInput\.checked/);
+});
+
+test('v1.0.44 同步伴侣站子到 SillyTavern 原生连接库：写入 profiles、保护预设、幂等更新且反向导入零重复', async () => {
+  const emitted = [];
+  let saved = 0;
+  const ctx = {
+    chatCompletionSettings: {
+      proxies: [{ name: 'None', url: '', password: '' }],
+      reverse_proxy: 'https://rp.example.com/v1',
+      proxy_password: 'rp-secret-value',
+    },
+    extensionSettings: {
+      connectionManager: {
+        profiles: [
+          { id: 'native-1', mode: 'cc', name: '主力反代', api: 'openai', model: 'gpt-4o' },
+        ],
+        selectedProfile: 'native-1',
+      },
+    },
+    eventTypes: {
+      CONNECTION_PROFILE_CREATED: 'connection_profile_created',
+      CONNECTION_PROFILE_UPDATED: 'connection_profile_updated',
+    },
+    eventSource: {
+      async emit(name, ...args) {
+        emitted.push({ name, args });
+      },
+    },
+    saveSettingsDebounced() {
+      saved += 1;
+    },
+  };
+
+  const stations = [
+    normalizeApiStation({
+      id: 'st_custom_1',
+      name: '平价中转',
+      source: 'custom',
+      url: 'https://relay.example.com/v1',
+      model: 'deepseek-v4.1-flash',
+      secretKeyType: 'api_key_custom',
+      secretId: 'sec-uuid-1',
+      secretLabel: '中转Key',
+    }),
+    normalizeApiStation({
+      id: 'st_claude_rp',
+      name: '主力反代',
+      source: 'claude',
+      url: 'https://rp.example.com/v1',
+      model: 'claude-sonnet-4-6',
+      secretKeyType: 'api_key_claude',
+      secretId: 'sec-uuid-2',
+    }),
+    normalizeApiStation({
+      id: 'st_no_model',
+      name: '未选模型草稿',
+      source: 'deepseek',
+      model: '',
+    }),
+  ];
+
+  const secretsMap = {
+    api_key_custom: [{ id: 'sec-uuid-1', label: '中转Key', active: true }],
+    api_key_claude: [{ id: 'sec-uuid-2', label: 'ClaudeKey', active: true }],
+  };
+
+  const first = await syncStationsToHostConnectionLibrary(stations, {
+    getContext: () => ctx,
+    secretsMap,
+    doc: null,
+    root: {},
+  });
+
+  assert.equal(first.ok, true);
+  assert.equal(first.syncedCount, 2);
+  assert.equal(first.createdProfiles, 2);
+  assert.equal(first.skippedNoModel, 1);
+  assert.equal(first.hasModelTargets, false);
+  assert.equal(ctx.extensionSettings.connectionManager.modelTargets, undefined);
+  assert.equal(ctx.extensionSettings.connectionManager.profiles.length, 3);
+  assert.equal(saved, 1);
+
+  const pCustom = ctx.extensionSettings.connectionManager.profiles.find(
+    p => p.id === buildManagedConnectionProfileId('st_custom_1'),
+  );
+  assert.equal(pCustom.name, '平价中转');
+  assert.equal(pCustom.api, 'custom');
+  assert.equal(pCustom['api-url'], 'https://relay.example.com/v1');
+  assert.equal(pCustom.model, 'deepseek-v4.1-flash');
+  assert.equal(pCustom['secret-id'], 'sec-uuid-1');
+  assert.ok(pCustom.exclude.includes('preset'), '必须排除 preset 防止切连接库时覆盖用户预设');
+
+  const pClaude = ctx.extensionSettings.connectionManager.profiles.find(
+    p => p.id === buildManagedConnectionProfileId('st_claude_rp'),
+  );
+  assert.equal(pClaude.name, '主力反代 (伴侣)', '与原生同名冲突时应自动加后缀避免撞名');
+  assert.equal(pClaude.proxy, buildHostProxyPresetName('st_claude_rp'));
+  const createdProxy = ctx.chatCompletionSettings.proxies.find(pr => pr.name === pClaude.proxy);
+  assert.equal(createdProxy?.url, 'https://rp.example.com/v1');
+  assert.equal(createdProxy?.password, 'rp-secret-value');
+
+  // 幂等二次更新：修改模型后原地更新，不产生重复条目
+  stations[0] = normalizeApiStation({ ...stations[0], model: 'gemini-4-neon' });
+  const second = await syncStationsToHostConnectionLibrary(stations, {
+    getContext: () => ctx,
+    secretsMap,
+    doc: null,
+    root: {},
+  });
+  assert.equal(second.createdProfiles, 0);
+  assert.equal(second.updatedProfiles, 2);
+  assert.equal(ctx.extensionSettings.connectionManager.profiles.length, 3);
+  assert.equal(
+    ctx.extensionSettings.connectionManager.profiles.find(p => p.id === pCustom.id).model,
+    'gemini-4-neon',
+  );
+  assert.ok(emitted.some(e => e.name === 'connection_profile_created'));
+  assert.ok(emitted.some(e => e.name === 'connection_profile_updated'));
+
+  // 反向执行「导入已有」不得把刚同步出去的 stm-profile-* 重复导回伴侣
+  const importedBack = mergeImportedStations({
+    existingStations: stations,
+    ctx,
+    secretsMap,
+  });
+  const dupNames = importedBack.stations.filter(st => st.name === '平价中转' || st.name === '主力反代 (伴侣)');
+  assert.equal(dupNames.length, 1, '已同步到酒馆库的站子再次点击导入已有时不得重复导入');
+});
+
+test('v1.0.44 TauriTavern 环境下同步写入 tauritavern.modelTarget 并触发原生事件，onlyExistingManaged 不越权新建', async () => {
+  const emitted = [];
+  const ctx = {
+    chatCompletionSettings: { proxies: [] },
+    extensionSettings: {
+      connectionManager: {
+        profiles: [],
+        modelTargets: [
+          {
+            schemaVersion: 1,
+            kind: 'tauritavern.modelTarget',
+            id: 'tt-existing',
+            mode: 'cc',
+            name: 'deepseek deepseek-flash',
+            api: 'deepseek',
+            model: 'deepseek-flash',
+          },
+        ],
+      },
+    },
+    eventTypes: {
+      CONNECTION_PROFILE_CREATED: 'connection_profile_created',
+      CONNECTION_PROFILE_UPDATED: 'connection_profile_updated',
+      MODEL_TARGET_CREATED: 'model_target_created',
+      MODEL_TARGET_UPDATED: 'model_target_updated',
+    },
+    eventSource: {
+      async emit(name, ...args) {
+        emitted.push({ name, args });
+      },
+    },
+    saveSettingsDebounced() {},
+  };
+
+  const st1 = normalizeApiStation({
+    id: 'st_tt_1',
+    name: 'TT中转站',
+    source: 'custom',
+    url: 'https://tt-api.example.com/v1',
+    model: 'deepseek-v4.1-flash-1214',
+    secretKeyType: 'api_key_custom',
+    secretId: 'tt-sec-1',
+    secretLabel: '我的TT密钥',
+  });
+  const st2 = normalizeApiStation({
+    id: 'st_tt_2',
+    name: '未同步新站',
+    source: 'deepseek',
+    model: 'deepseek-chat',
+    secretKeyType: 'api_key_deepseek',
+    secretId: 'tt-sec-2',
+  });
+  const secretsMap = {
+    api_key_custom: [{ id: 'tt-sec-1', label: '我的TT密钥', active: true }],
+    api_key_deepseek: [{ id: 'tt-sec-2', label: 'DS密钥', active: true }],
+  };
+
+  // 未手动同步前，onlyExistingManaged: true 绝不擅自创建
+  const silentBefore = await syncStationsToHostConnectionLibrary([st1], {
+    getContext: () => ctx,
+    secretsMap,
+    doc: null,
+    root: {},
+    onlyExistingManaged: true,
+  });
+  assert.equal(silentBefore.syncedCount, 0);
+  assert.equal(ctx.extensionSettings.connectionManager.modelTargets.length, 1);
+
+  // 手动同步 st1 -> 同时写入 profiles 和 tauritavern.modelTarget 并派发 MODEL_TARGET_CREATED
+  const res = await syncStationsToHostConnectionLibrary([st1], {
+    getContext: () => ctx,
+    secretsMap,
+    doc: null,
+    root: {},
+  });
+  assert.equal(res.hasModelTargets, true);
+  assert.equal(res.createdProfiles, 1);
+  assert.equal(res.createdModelTargets, 1);
+  const target = ctx.extensionSettings.connectionManager.modelTargets.find(
+    t => t.id === buildManagedModelTargetId('st_tt_1'),
+  );
+  assert.ok(target, '应写入对应 TauriTavern modelTarget');
+  assert.equal(target.schemaVersion, 1);
+  assert.equal(target.kind, 'tauritavern.modelTarget');
+  assert.equal(target.mode, 'cc');
+  assert.equal(target.api, 'custom');
+  assert.equal(target['custom-api-format'], 'openai_compat');
+  assert.equal(target['api-url'], 'https://tt-api.example.com/v1');
+  assert.equal(target.model, 'deepseek-v4.1-flash-1214');
+  assert.deepEqual(target.secretRef, {
+    key: 'api_key_custom',
+    id: 'tt-sec-1',
+    labelSnapshot: '我的TT密钥',
+  });
+  assert.ok(emitted.some(e => e.name === 'model_target_created' && e.args[0]?.id === target.id));
+
+  // 后续 st1 切换模型触发 onlyExistingManaged 静默更新，只刷新 st1、不新建 st2
+  const updatedSt1 = normalizeApiStation({ ...st1, model: 'claude-opus-4-6' });
+  const silentAfter = await syncStationsToHostConnectionLibrary([updatedSt1, st2], {
+    getContext: () => ctx,
+    secretsMap,
+    doc: null,
+    root: {},
+    onlyExistingManaged: true,
+  });
+  assert.equal(silentAfter.syncedCount, 1);
+  assert.equal(silentAfter.updatedModelTargets, 1);
+  assert.equal(silentAfter.createdModelTargets, 0);
+  assert.equal(
+    ctx.extensionSettings.connectionManager.modelTargets.find(t => t.id === target.id).model,
+    'claude-opus-4-6',
+  );
+  assert.ok(emitted.some(e => e.name === 'model_target_updated'));
 });
