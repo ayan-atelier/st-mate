@@ -45,7 +45,7 @@ import { createFloatCapsule } from './src/shell/float-capsule.js?v=1.0.44';
 import { createGamesFloat } from './src/shell/games-float.js?v=1.0.53';
 import { createMusicEngine } from './src/core/music-engine.js?v=1.0.8';
 import { createMusicFloat } from './src/shell/music-float.js?v=1.0.8';
-import { createTopbar } from './src/shell/topbar.js?v=1.0.52';
+import { createTopbar } from './src/shell/topbar.js?v=1.0.54';
 import { createHomeCloak } from './src/shell/home-cloak.js?v=1.0.32';
 import { createTapImmersive } from './src/shell/tap-immersive.js?v=1.0.32';
 import { createAtmosphere } from './src/shell/atmosphere.js?v=1.0.46';
@@ -90,8 +90,8 @@ import { syncActiveCompanionThemeOnBoot } from './src/core/companion-kit.js?v=1.
 import { createSettingsDialog } from './src/shell/settings-dialog.js?v=1.0.44';
 import { createWelcomeGuide } from './src/shell/welcome-guide.js?v=1.0.8';
 
-const STM_VERSION = '1.0.53';
-const STM_ASSET_REV = '1.0.53';
+const STM_VERSION = '1.0.54';
+const STM_ASSET_REV = '1.0.54';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，
@@ -882,6 +882,7 @@ function createStMateRuntime() {
       onToggleShell: toggleShell,
       onHomeStateChange: () => {
         tapImmersive?.refresh();
+        topbar?.refresh();
       },
     });
 
@@ -1482,6 +1483,21 @@ function createStMateRuntime() {
         ttOverlayBackGuard?.sync();
       },
       onExitPureReading: () => tapImmersive.exit(),
+      isExtraOverlayOpen: () =>
+        Boolean(settingsDialog?.isOpen?.()) ||
+        Boolean(charLibraryModal?.isOpen?.()) ||
+        Boolean(themeStudioModal?.isOpen?.()) ||
+        Boolean(chatArchiveModal?.isOpen?.()) ||
+        Boolean(welcomeGuide?.isOpen?.()),
+      onCollapseHomeTopbar: () => {
+        readerDock?.close();
+        apiDock?.close();
+        presetDock?.close();
+        charWorldDock?.close();
+      },
+      onHomeTopbarPeekChange: () => {
+        ttOverlayBackGuard?.sync();
+      },
     });
 
     unsubscribeStore = store.subscribe(() => {
@@ -1512,7 +1528,8 @@ function createStMateRuntime() {
           Boolean(floatCapsule?.isOpen?.()) ||
           Boolean(gamesFloat?.isOpen?.()) ||
           Boolean(musicFloat?.isOpen?.()) ||
-          Boolean(store.get().shellEnabled && getOpenNativeDrawerIds().length > 0),
+          Boolean(store.get().shellEnabled && getOpenNativeDrawerIds().length > 0) ||
+          Boolean(topbar?.isHomeTopbarPeekOpen?.()),
         closeTopmostOverlay: () => {
           const fsOverlay = globalThis.document?.getElementById?.('stm-fs-editor-overlay');
           if (fsOverlay) {
@@ -1593,6 +1610,10 @@ function createStMateRuntime() {
           if (store.get().shellEnabled && getOpenNativeDrawerIds().length > 0) {
             closeAllNativeDrawers();
             topbar?.refresh();
+            return true;
+          }
+          if (topbar?.isHomeTopbarPeekOpen?.()) {
+            topbar.collapseHomeTopbar();
             return true;
           }
           return false;

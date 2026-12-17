@@ -36034,3 +36034,190 @@ test('v1.0.53 小游戏「飞鸟」60fps 循环零 getComputedStyle 同步重排
     globalThis.cancelAnimationFrame = prevCancelRaf;
   }
 });
+
+test('v1.0.54 书架大厅伴侣顶栏下拉呼出（世界书图标 + 预设小字完整名）与自动收起完整链路', async () => {
+  const { createTopbar } = await import('../src/shell/topbar.js');
+  const { createSettingsStore } = await import('../src/core/schema.js');
+  const { doc } = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+
+  const sheld = doc.createElement('div');
+  sheld.id = 'sheld';
+  const chat = doc.createElement('div');
+  chat.id = 'chat';
+  chat.scrollTop = 0;
+  const shelfCard = doc.createElement('div');
+  shelfCard.className = 'jd-card';
+  chat.appendChild(shelfCard);
+  sheld.appendChild(chat);
+  doc.body.appendChild(sheld);
+
+  const holder = doc.createElement('div');
+  holder.id = 'top-settings-holder';
+  const mainApi = doc.createElement('select');
+  mainApi.id = 'main_api';
+  mainApi.value = 'openai';
+  const presetSel = doc.createElement('select');
+  presetSel.id = 'settings_preset_openai';
+  const presetOpt = doc.createElement('option');
+  presetOpt.value = 'yantai-v2.6';
+  presetOpt.textContent = '砚台叙事预设 v2.6';
+  presetOpt.selected = true;
+  presetSel.appendChild(presetOpt);
+  presetSel.value = 'yantai-v2.6';
+  holder.appendChild(mainApi);
+  holder.appendChild(presetSel);
+  doc.body.appendChild(holder);
+
+  const ctx = {
+    characterId: undefined,
+    groupId: undefined,
+    chatId: undefined,
+    chat: [],
+    characters: [
+      { name: '沈清晏', avatar: 'shen.png', data: {} },
+    ],
+    extensionSettings: {
+      st_mate: {
+        shellEnabled: true,
+        topbarMode: 'rp',
+        modules: {
+          bookshelf: true,
+          presets: true,
+          worldBook: true,
+          charCard: true,
+          api: true,
+          persona: true,
+          reader: true,
+        },
+      },
+    },
+    saveSettingsDebounced() {},
+  };
+
+  let worldDockOpen = false;
+  let worldDockTab = 'world';
+  let presetDockOpen = false;
+  let collapsePanelsCount = 0;
+
+  globalThis.document = doc;
+  globalThis.window = { innerWidth: 390, innerHeight: 844, document: doc };
+
+  const store = createSettingsStore({ getContext: () => ctx });
+  store.hydrate();
+  doc.body.classList.add('stm-home-cloak');
+
+  const topbar = createTopbar({
+    getContext: () => ctx,
+    store,
+    moduleBridge: { getRegisteredHandle: () => null },
+    onOpenCharWorldTab: tab => {
+      worldDockOpen = true;
+      worldDockTab = tab || 'world';
+    },
+    onCloseCharWorldDock: () => {
+      worldDockOpen = false;
+    },
+    getCharWorldActiveTab: () => worldDockTab,
+    isCharWorldDockOpen: () => worldDockOpen,
+    onTogglePresetDock: () => {
+      presetDockOpen = !presetDockOpen;
+    },
+    isPresetDockOpen: () => presetDockOpen,
+    onCollapseHomeTopbar: () => {
+      collapsePanelsCount += 1;
+      worldDockOpen = false;
+      presetDockOpen = false;
+    },
+  });
+
+  try {
+    topbar.refresh();
+
+    const root = doc.getElementById('stm-topbar');
+    const handle = doc.getElementById('stm-home-topbar-handle');
+    const worldBtn = root.querySelector('.stm-topbar-world-btn');
+    const presetBtn = root.querySelector('.stm-topbar-preset');
+    const presetText = root.querySelector('.stm-topbar-preset-text');
+    const identityBtn = root.querySelector('.stm-topbar-identity');
+    const collapseBtn = root.querySelector('.stm-topbar-home-collapse');
+
+    assert.equal(root.dataset.lobby, '1', '书架大厅态顶栏应标记 data-lobby="1"');
+    assert.equal(handle.hidden, false, '书架大厅默认收起态应展示顶部极轻下拉提示条');
+    assert.equal(doc.body.classList.contains('stm-home-topbar-peek'), false, '默认不得提前展露顶栏');
+    assert.equal(identityBtn.hidden, true, '大厅态无活跃角色，隐藏角色头像入口');
+    assert.equal(worldBtn.hidden, false, '大厅态应展示世界书纯图标入口');
+    assert.equal(presetBtn.hidden, false, '大厅态应展示预设小字入口');
+    assert.equal(presetText.textContent, '砚台叙事预设 v2.6', '大厅态空间充足应展示完整预设名并由 CSS 截断');
+    assert.equal(collapseBtn.hidden, true, '未展开时不显示收起按钮');
+
+    // 1. 书架顶部下拉手势（scrollTop=0 且下拉 >= 38px）应丝滑呼出伴侣顶栏
+    doc.dispatchEvent({
+      type: 'touchstart',
+      target: shelfCard,
+      touches: [{ clientX: 195, clientY: 160 }],
+    });
+    doc.dispatchEvent({
+      type: 'touchmove',
+      target: shelfCard,
+      touches: [{ clientX: 196, clientY: 204 }],
+    });
+    doc.dispatchEvent({ type: 'touchend', target: shelfCard, touches: [] });
+
+    assert.equal(doc.body.classList.contains('stm-home-topbar-peek'), true, '顶部下拉应挂载 stm-home-topbar-peek');
+    assert.equal(topbar.isHomeTopbarPeekOpen(), true);
+    assert.equal(handle.hidden, true, '顶栏展开后隐藏顶部提示条');
+    assert.equal(collapseBtn.hidden, false, '展开态左侧应展示收起箭头');
+
+    // 2. 点击世界书图标 -> 打开世界书工作台且图标高亮；面板打开期间下滑书架不得误收起顶栏
+    worldBtn.click();
+    topbar.refresh();
+    assert.equal(worldDockOpen, true, '点击世界书图标应打开世界书面板');
+    assert.equal(worldDockTab, 'world');
+    assert.equal(worldBtn.classList.contains('is-active'), true, '世界书打开时图标应点亮 is-active');
+
+    chat.scrollTop = 120;
+    doc.dispatchEvent({ type: 'scroll', target: chat });
+    assert.equal(topbar.isHomeTopbarPeekOpen(), true, '工作台展开期间滚书架绝不得收起顶栏');
+
+    // 3. 点收起箭头一键关闭面板并收起顶栏
+    collapseBtn.click();
+    assert.equal(collapsePanelsCount, 1, '点收起箭头应同步关闭大厅内打开的工作台');
+    assert.equal(worldDockOpen, false);
+    assert.equal(topbar.isHomeTopbarPeekOpen(), false);
+    assert.equal(doc.body.classList.contains('stm-home-topbar-peek'), false);
+    assert.equal(handle.hidden, false, '收起后恢复顶部提示条');
+
+    // 4. 点击顶部提示条展开 -> 滑卡片自动收起
+    chat.scrollTop = 0;
+    handle.click();
+    assert.equal(topbar.isHomeTopbarPeekOpen(), true, '点击顶部极轻提示条可直接展开顶栏');
+    chat.scrollTop = 60;
+    doc.dispatchEvent({ type: 'scroll', target: chat });
+    assert.equal(topbar.isHomeTopbarPeekOpen(), false, '无面板打开时向下滑动书架应自动收起顶栏');
+
+    // 5. 再次展开后进入角色聊天 -> 自动切回正常对话态顶栏（隐藏世界书独立图标、恢复角色头像与 7 字短预设名）
+    chat.scrollTop = 0;
+    handle.click();
+    assert.equal(topbar.isHomeTopbarPeekOpen(), true);
+    ctx.characterId = 0;
+    ctx.chatId = 'chat_shen_1';
+    ctx.chat = [{ name: '沈清晏', is_user: false, is_system: false, mes: '早安。' }];
+    doc.body.classList.remove('stm-home-cloak');
+    topbar.refresh();
+
+    assert.equal(topbar.isHomeTopbarPeekOpen(), false, '进入对话后必须自动清除大厅 peek 状态');
+    assert.equal(doc.body.classList.contains('stm-home-topbar-peek'), false);
+    assert.equal(root.dataset.lobby, '0', '对话态顶栏标记 data-lobby="0"');
+    assert.equal(worldBtn.hidden, true, '对话态隐藏大厅世界书独立图标（由角色名聚合入口接管）');
+    assert.equal(identityBtn.hidden, false, '对话态显示角色头像与名称');
+    assert.equal(presetText.textContent, '砚台叙事预设 …', '对话态恢复 7 字紧凑预设名不挤占角色名');
+  } finally {
+    topbar.destroy();
+    assert.equal(doc.getElementById('stm-home-topbar-handle'), null, 'destroy 必须清理提示条 DOM');
+    assert.equal(doc.body.classList.contains('stm-home-topbar-peek'), false, 'destroy 必须清理 body 状态类');
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});

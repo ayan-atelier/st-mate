@@ -65,7 +65,12 @@ function findBrowserExecutable() {
   return '';
 }
 
-function buildHarnessHtml({ topbarMode = 'native', sidebarTheme = false, floatCapsule = true } = {}) {
+function buildHarnessHtml({
+  topbarMode = 'native',
+  sidebarTheme = false,
+  floatCapsule = true,
+  lobbyBookshelf = false,
+} = {}) {
   const initSettings = JSON.stringify({
     shellEnabled: true,
     topbarMode,
@@ -74,7 +79,7 @@ function buildHarnessHtml({ topbarMode = 'native', sidebarTheme = false, floatCa
     modules: {
       turbo: true,
       reader: true,
-      bookshelf: false,
+      bookshelf: Boolean(lobbyBookshelf),
       presets: true,
       api: true,
       charWorld: true,
@@ -161,7 +166,7 @@ function buildHarnessHtml({ topbarMode = 'native', sidebarTheme = false, floatCa
   </style>
   <link rel="stylesheet" href="/scripts/extensions/third-party/st-mate/style.css" />
 </head>
-<body class="no-blur">
+<body class="no-blur${lobbyBookshelf ? ' jd-bookshelf-home-active' : ''}">
   <div id="top-bar"></div>
   <div id="top-settings-holder">
     <div id="ai-config-button" class="drawer">
@@ -205,10 +210,20 @@ function buildHarnessHtml({ topbarMode = 'native', sidebarTheme = false, floatCa
     </div>
   </div>
   <div id="sheld">
-    <div id="chat">
-      <div class="mes" mesid="0"><div class="mes_text">第一楼开场白</div></div>
+    <div id="chat"${lobbyBookshelf ? ' class="jd-bookshelf-home"' : ''}>
+      ${
+        lobbyBookshelf
+          ? `<div class="jd-bookshelf" style="padding:14px 12px 24px;min-height:1100px;">
+        <div class="jd-head" style="display:flex;justify-content:space-between;align-items:center;height:36px;">
+          <div>全部 ▾ 收藏 排序</div>
+          <div>设置</div>
+        </div>
+        <div class="jd-card" style="height:260px;margin-top:16px;background:rgba(255,255,255,0.06);border-radius:10px;">角色卡片</div>
+      </div>`
+          : `<div class="mes" mesid="0"><div class="mes_text">第一楼开场白</div></div>
       <div class="mes" mesid="1"><div class="mes_text">第二楼正文内容</div></div>
-      <div class="mes last_mes" mesid="2"><div class="mes_text">最新一楼长回复正文</div></div>
+      <div class="mes last_mes" mesid="2"><div class="mes_text">最新一楼长回复正文</div></div>`
+      }
     </div>
     <div id="form_sheld">
       <div id="options_button"></div>
@@ -224,7 +239,7 @@ function buildHarnessHtml({ topbarMode = 'native', sidebarTheme = false, floatCa
   <select id="themes"><option value="Default" selected>Default</option></select>
   <select id="world_info" multiple><option value="0">测试世界书</option></select>
   <select id="world_editor_select"><option value="0">测试世界书</option></select>
-  <select id="settings_preset_openai"><option value="Default" selected>Default</option></select>
+  <select id="settings_preset_openai"><option value="Default" selected>${lobbyBookshelf ? '砚台叙事预设 v2.6' : 'Default'}</option></select>
   <script>
     window.__stmSmokeErrors = [];
     window.addEventListener('error', (e) => {
@@ -235,15 +250,19 @@ function buildHarnessHtml({ topbarMode = 'native', sidebarTheme = false, floatCa
     });
     const listeners = new Map();
     const mockCtx = {
-      characterId: 0,
-      chatId: 'smoke_chat',
+      characterId: ${lobbyBookshelf ? 'undefined' : '0'},
+      chatId: ${lobbyBookshelf ? 'undefined' : "'smoke_chat'"},
       groupId: null,
       characters: [{ name: '测试角色', avatar: 'smoke.png', data: { name: '测试角色', description: '设定', extensions: {} } }],
-      chat: [
+      chat: ${
+        lobbyBookshelf
+          ? '[]'
+          : `[
         { is_user: false, mes: '第一楼开场白', name: '测试角色' },
         { is_user: true, mes: '第二楼正文内容', name: '你' },
         { is_user: false, mes: '最新一楼长回复正文', name: '测试角色' },
-      ],
+      ]`
+      },
       extensionSettings: {
         st_mate: ${initSettings},
         regex: [],
@@ -310,8 +329,9 @@ function startMockServer() {
     if (pathname === '/' || pathname === '/smoke.html') {
       const topbarMode = parsed.searchParams.get('topbar') === 'rp' ? 'rp' : 'native';
       const sidebarTheme = parsed.searchParams.get('sidebar') === '1';
+      const lobbyBookshelf = parsed.searchParams.get('lobby') === '1';
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end(buildHarnessHtml({ topbarMode, sidebarTheme }));
+      res.end(buildHarnessHtml({ topbarMode, sidebarTheme, lobbyBookshelf }));
       return;
     }
 
@@ -776,6 +796,98 @@ async function main() {
       },
     });
 
+    // 场景 5：书架大厅手机端（伴侣顶栏）下拉呼出、世界书图标 + 预设小字排版零重叠与工作台齐边校验
+    await runScenario(cdp, {
+      name: '手机端书架大厅伴侣顶栏下拉呼出（世界书图标+预设小字零重叠 & 工作台紧贴顶栏下方）',
+      url: `${server.baseUrl}/smoke.html?topbar=rp&lobby=1`,
+      width: 390,
+      height: 844,
+      verifyFn: async client => {
+        const res = await client.evaluate(`(async () => {
+          await new Promise(r => setTimeout(r, 120));
+          const handle = document.getElementById('stm-home-topbar-handle');
+          const topbar = document.getElementById('stm-topbar');
+          const restCloaked = document.body.classList.contains('stm-home-cloak');
+          const restPeek = document.body.classList.contains('stm-home-topbar-peek');
+          const restHandleVisible = Boolean(handle && !handle.hidden && getComputedStyle(handle).opacity !== '0');
+          const restTopbarOpacity = parseFloat(getComputedStyle(topbar).opacity || '0');
+
+          handle.click();
+          await new Promise(r => setTimeout(r, 240));
+          const peekOn = document.body.classList.contains('stm-home-topbar-peek');
+          const peekTopbarRect = topbar.getBoundingClientRect();
+          const peekTopbarOpacity = parseFloat(getComputedStyle(topbar).opacity || '0');
+          const collapseBtn = topbar.querySelector('.stm-topbar-home-collapse');
+          const worldBtn = topbar.querySelector('.stm-topbar-world-btn');
+          const presetBtn = topbar.querySelector('.stm-topbar-preset');
+          const rightBox = topbar.querySelector('.stm-topbar-right');
+          const cRect = collapseBtn.getBoundingClientRect();
+          const wRect = worldBtn.getBoundingClientRect();
+          const pRect = presetBtn.getBoundingClientRect();
+          const rRect = rightBox.getBoundingClientRect();
+
+          worldBtn.click();
+          await new Promise(r => setTimeout(r, 160));
+          const cwDock = document.getElementById('stm-char-world-dock');
+          const cwRect = cwDock ? cwDock.getBoundingClientRect() : null;
+          const worldHitEl = document.elementFromPoint(wRect.left + wRect.width / 2, wRect.top + wRect.height / 2);
+          const worldHitOk = Boolean(worldHitEl && (worldHitEl === worldBtn || worldBtn.contains(worldHitEl)));
+
+          presetBtn.click();
+          await new Promise(r => setTimeout(r, 160));
+          const presetDock = document.getElementById('stm-preset-dock');
+          const pdRect = presetDock ? presetDock.getBoundingClientRect() : null;
+
+          collapseBtn.click();
+          await new Promise(r => setTimeout(r, 220));
+          const afterCollapsePeek = document.body.classList.contains('stm-home-topbar-peek');
+          const afterCollapseHandleVisible = Boolean(handle && !handle.hidden);
+
+          return {
+            restCloaked,
+            restPeek,
+            restHandleVisible,
+            restTopbarOpacity,
+            peekOn,
+            peekTopbarTop: Math.round(peekTopbarRect.top),
+            peekTopbarH: Math.round(peekTopbarRect.height),
+            peekTopbarOpacity,
+            cRight: Math.round(cRect.right),
+            wLeft: Math.round(wRect.left),
+            wRight: Math.round(wRect.right),
+            pLeft: Math.round(pRect.left),
+            pRight: Math.round(pRect.right),
+            rLeft: Math.round(rRect.left),
+            presetText: presetBtn.querySelector('.stm-topbar-preset-text')?.textContent || '',
+            cwTop: cwRect ? Math.round(cwRect.top) : -1,
+            pdTop: pdRect ? Math.round(pdRect.top) : -1,
+            worldHitOk,
+            afterCollapsePeek,
+            afterCollapseHandleVisible,
+          };
+        })()`);
+
+        assert.equal(res.restCloaked, true, '书架大厅必须激活 stm-home-cloak');
+        assert.equal(res.restPeek, false, '书架大厅默认不得展开伴侣顶栏');
+        assert.equal(res.restHandleVisible, true, '书架大厅默认应露出极轻下拉提示条');
+        assert.equal(res.restTopbarOpacity, 0, '收起态顶栏透明度应为 0');
+        assert.equal(res.peekOn, true, '点击/下拉后应激活 stm-home-topbar-peek');
+        assert.equal(res.peekTopbarTop, 0, '展开后顶栏应齐平视口顶边 0px');
+        assert.ok(res.peekTopbarH >= 42 && res.peekTopbarH <= 48, `顶栏高度异常: ${res.peekTopbarH}px`);
+        assert.equal(res.peekTopbarOpacity, 1, '展开后顶栏透明度应为 1');
+        assert.ok(res.cRight <= res.wLeft + 1, `收起键与世界书图标重叠 (${res.cRight} > ${res.wLeft})`);
+        assert.ok(res.wRight <= res.pLeft + 1, `世界书图标与预设小字重叠 (${res.wRight} > ${res.pLeft})`);
+        assert.ok(res.pRight <= res.rLeft + 1, `预设小字与右侧图标区重叠 (${res.pRight} > ${res.rLeft})`);
+        assert.equal(res.presetText, '砚台叙事预设 v2.6', '大厅态预设应显示完整名称由宽度自然截断');
+        assert.ok(res.cwTop >= res.peekTopbarH - 1, `世界书面板顶边 (${res.cwTop}px) 必须让出伴侣顶栏 (${res.peekTopbarH}px)`);
+        assert.ok(res.pdTop >= res.peekTopbarH - 1, `预设面板顶边 (${res.pdTop}px) 必须让出伴侣顶栏 (${res.peekTopbarH}px)`);
+        assert.equal(res.worldHitOk, true, '世界书展开后顶栏世界书图标必须仍可命中点击');
+        assert.equal(res.afterCollapsePeek, false, '点收起箭头后应完整收起顶栏');
+        assert.equal(res.afterCollapseHandleVisible, true, '收起后顶部提示条应恢复可见');
+        return `bar=${res.peekTopbarH}px, left=[${res.wLeft}..${res.pRight}]<right=${res.rLeft}, docksTop=${res.cwTop}/${res.pdTop}px`;
+      },
+    });
+
     assert.deepEqual(
       server.missingAssets,
       [],
@@ -783,7 +895,7 @@ async function main() {
     );
 
     const elapsed = ((Date.now() - startedAt) / 1000).toFixed(2);
-    console.log(`[PASS] 全部 4 项真 Chromium/Blink 冒烟质检通过 (${elapsed}s)`);
+    console.log(`[PASS] 全部 5 项真 Chromium/Blink 冒烟质检通过 (${elapsed}s)`);
   } finally {
     if (cdp) {
       try {

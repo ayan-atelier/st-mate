@@ -230,10 +230,16 @@ export function createTopbar({
   onNativeDrawerOpened,
   onNativeDrawerStateChange,
   onExitPureReading,
+  isExtraOverlayOpen,
+  onCollapseHomeTopbar,
+  onHomeTopbarPeekChange,
 }) {
   let rootEl = null;
+  let handleBtn = null;
   let backBtn = null;
+  let btnHomeCollapse = null;
   let identityBtn = null;
+  let btnWorld = null;
   let avatarImg = null;
   let nameSpan = null;
   let presetBtn = null;
@@ -269,6 +275,12 @@ export function createTopbar({
   let boundHolder = null;
   let lastCharDrawerId = 'rightNavHolder';
   let lastHadOpenNativeDrawer = false;
+  let homeTopbarPeek = false;
+  let lastPeekOpenedAt = 0;
+  let lastChatNonTopScrollAt = 0;
+  let pullGesture = null;
+  let topbarSwipeStart = null;
+  let homeListenersDoc = null;
 
   function applySheldBoundsNow() {
     boundsRaf = 0;
@@ -295,6 +307,7 @@ export function createTopbar({
         rootEl.style.removeProperty('--stm-sheld-right');
         rootEl.style.removeProperty('--stm-sheld-width');
         rootEl.style.removeProperty('--stm-sheld-margin');
+        handleBtn?.style?.removeProperty?.('--stm-sheld-center');
       }
       return;
     }
@@ -309,6 +322,10 @@ export function createTopbar({
     rootEl.style.setProperty('--stm-sheld-right', 'auto');
     rootEl.style.setProperty('--stm-sheld-width', `${Math.round(rect.width)}px`);
     rootEl.style.setProperty('--stm-sheld-margin', '0');
+    handleBtn?.style?.setProperty?.(
+      '--stm-sheld-center',
+      `${Math.round(rect.left + rect.width / 2)}px`,
+    );
   }
 
   function scheduleSheldBounds() {
@@ -575,11 +592,306 @@ export function createTopbar({
     openNativeDrawer(charEnabled ? lastCharDrawerId : 'rightNavHolder', { toggleIfOpen: false, getContext });
   }
 
+  function handleWorldClick() {
+    const current = store.get();
+    const worldEnabled = Boolean(current.modules.worldBook ?? current.modules.charWorld);
+    if (
+      current.shellEnabled &&
+      worldEnabled &&
+      (typeof onOpenCharWorldTab === 'function' || typeof onToggleCharWorldDock === 'function')
+    ) {
+      closeAllNativeDrawers();
+      const alreadyWorld =
+        Boolean(isCharWorldDockOpen?.()) && (getCharWorldActiveTab?.() || 'char') === 'world';
+      if (alreadyWorld) {
+        if (typeof onCloseCharWorldDock === 'function') onCloseCharWorldDock();
+        else onToggleCharWorldDock?.();
+      } else if (typeof onOpenCharWorldTab === 'function') {
+        onOpenCharWorldTab('world');
+      } else {
+        onToggleCharWorldDock?.();
+      }
+      syncActiveDrawerHighlights();
+      return;
+    }
+    onNativeDrawerOpened?.();
+    const openIds = getOpenNativeDrawerIds();
+    if (openIds.includes('WI-SP-button')) {
+      closeAllNativeDrawers();
+      return;
+    }
+    openNativeDrawer('WI-SP-button', { toggleIfOpen: false, getContext });
+  }
+
+  function isTargetInsideProtectedSurface(target) {
+    const el = target && typeof target.closest === 'function' ? target : target?.parentElement;
+    if (!el || typeof el.closest !== 'function') return false;
+    return Boolean(
+      el.closest(
+        'input, textarea, select, [contenteditable="true"], .stm-dock, .stm-dialog, .stm-dialog-backdrop, .stm-modal-backdrop, .stm-charlib-backdrop, .stm-theme-studio-backdrop, .stm-archive-backdrop, .stm-float-popover, .stm-topbar, .drawer-content, .jd-modal, .jd-pop, .jd-sheet, .popup, dialog',
+      ),
+    );
+  }
+
+  function canPeekHomeTopbar(doc = globalThis.document) {
+    if (!doc?.body) return false;
+    const current = store.get();
+    if (!current?.shellEnabled || current.topbarMode === 'native') return false;
+    if (hasActiveChatSelection(getContext?.())) return false;
+    return Boolean(doc.body.classList?.contains?.('stm-home-cloak'));
+  }
+
+  function isAnyLobbyPanelOpen(doc = globalThis.document) {
+    if (getOpenNativeDrawerIds().length > 0) return true;
+    if (
+      Boolean(isCharWorldDockOpen?.()) ||
+      Boolean(isPresetDockOpen?.()) ||
+      Boolean(isApiDockOpen?.()) ||
+      Boolean(isReaderDockOpen?.()) ||
+      Boolean(isGamesFloatOpen?.()) ||
+      Boolean(isExtraOverlayOpen?.())
+    ) {
+      return true;
+    }
+    if (
+      doc?.querySelector?.(
+        '.stm-dialog-backdrop.is-open, .stm-modal-backdrop.is-open, .stm-charlib-backdrop.is-open, .stm-theme-studio-backdrop.is-open, .stm-archive-backdrop.is-open, .stm-dock.is-open, .jd-modal.is-open, .jd-sheet.is-open, dialog[open]',
+      )
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  function resetPullVisual() {
+    pullGesture = null;
+    if (handleBtn) {
+      handleBtn.classList?.remove?.('is-pulling');
+      handleBtn.style?.removeProperty?.('--stm-pull-y');
+    }
+  }
+
+  function syncHomeTopbarPeekUi(doc = globalThis.document) {
+    if (!doc?.body) return;
+    const eligible = canPeekHomeTopbar(doc);
+    if (!eligible && homeTopbarPeek) {
+      homeTopbarPeek = false;
+      resetPullVisual();
+    }
+    const activePeek = Boolean(eligible && homeTopbarPeek);
+    setBodyClassIfChanged(doc, 'stm-home-topbar-peek', activePeek);
+    if (handleBtn) {
+      handleBtn.hidden = !eligible || activePeek;
+    }
+    if (btnHomeCollapse) {
+      const hasOpenDrawer = getOpenNativeDrawerIds().length > 0;
+      btnHomeCollapse.hidden = !(activePeek && !hasOpenDrawer);
+    }
+  }
+
+  function setHomeTopbarPeek(next, { closePanels = false } = {}) {
+    const doc = globalThis.document;
+    const want = Boolean(next) && canPeekHomeTopbar(doc);
+    if (!want && closePanels) {
+      closeAllNativeDrawers();
+      onCollapseHomeTopbar?.();
+    }
+    const changed = homeTopbarPeek !== want;
+    homeTopbarPeek = want;
+    if (want) {
+      lastPeekOpenedAt = Date.now();
+    }
+    resetPullVisual();
+    syncHomeTopbarPeekUi(doc);
+    if (changed) {
+      applySheldBoundsNow();
+      if (want) {
+        syncPresetBadge(getContext?.());
+        syncApiOnlineBadge(doc);
+      }
+      syncActiveDrawerHighlights();
+      onHomeTopbarPeekChange?.(homeTopbarPeek);
+    }
+    return homeTopbarPeek;
+  }
+
+  function onHomeTouchStart(event) {
+    const doc = globalThis.document;
+    if (!canPeekHomeTopbar(doc) || homeTopbarPeek || isAnyLobbyPanelOpen(doc)) {
+      resetPullVisual();
+      return;
+    }
+    if (event?.touches && event.touches.length !== 1) {
+      resetPullVisual();
+      return;
+    }
+    const touch = event?.touches?.[0];
+    if (!touch) return;
+    const target = event.target;
+    const fromHandle = Boolean(handleBtn && (target === handleBtn || handleBtn.contains?.(target)));
+    if (!fromHandle) {
+      if (isTargetInsideProtectedSurface(target)) return;
+      const chat = doc.getElementById?.('chat');
+      const sheld = doc.getElementById?.('sheld');
+      const inLobbySurface = Boolean(
+        (chat && (target === chat || chat.contains?.(target))) ||
+          (sheld && (target === sheld || sheld.contains?.(target))),
+      );
+      if (!inLobbySurface) return;
+      if ((chat?.scrollTop || 0) > 2) return;
+    }
+    pullGesture = {
+      startX: Number(touch.clientX) || 0,
+      startY: Number(touch.clientY) || 0,
+      fromHandle,
+      active: true,
+    };
+  }
+
+  function onHomeTouchMove(event) {
+    if (!pullGesture?.active) return;
+    const doc = globalThis.document;
+    if (!canPeekHomeTopbar(doc) || homeTopbarPeek || isAnyLobbyPanelOpen(doc)) {
+      resetPullVisual();
+      return;
+    }
+    if (event?.touches && event.touches.length !== 1) {
+      resetPullVisual();
+      return;
+    }
+    const touch = event?.touches?.[0];
+    if (!touch) return;
+    const dx = (Number(touch.clientX) || 0) - pullGesture.startX;
+    const dy = (Number(touch.clientY) || 0) - pullGesture.startY;
+    if (dy < -6) {
+      resetPullVisual();
+      return;
+    }
+    if (!pullGesture.fromHandle) {
+      const chat = doc?.getElementById?.('chat');
+      if ((chat?.scrollTop || 0) > 2) {
+        resetPullVisual();
+        return;
+      }
+    }
+    if (dy > 8 && dy > Math.abs(dx) * 1.35) {
+      if (handleBtn) {
+        handleBtn.classList?.add?.('is-pulling');
+        const shift = Math.min(10, Math.round((dy - 8) * 0.28));
+        handleBtn.style?.setProperty?.('--stm-pull-y', `${shift}px`);
+      }
+      const threshold = pullGesture.fromHandle ? 14 : 38;
+      if (dy >= threshold) {
+        setHomeTopbarPeek(true);
+      }
+    }
+  }
+
+  function onHomeTouchEnd() {
+    resetPullVisual();
+  }
+
+  function onHomeWheel(event) {
+    if (event?.ctrlKey || event?.metaKey) return;
+    const doc = globalThis.document;
+    if (!canPeekHomeTopbar(doc) || isAnyLobbyPanelOpen(doc)) return;
+    if (isTargetInsideProtectedSurface(event?.target)) return;
+    const deltaY = Number(event?.deltaY) || 0;
+    const chat = doc.getElementById?.('chat');
+    const chatScrollTop = chat?.scrollTop || 0;
+    if (!homeTopbarPeek) {
+      if (deltaY < -18 && chatScrollTop <= 2 && Date.now() - lastChatNonTopScrollAt >= 320) {
+        const target = event?.target;
+        const sheld = doc.getElementById?.('sheld');
+        const inLobbySurface = Boolean(
+          (handleBtn && (target === handleBtn || handleBtn.contains?.(target))) ||
+            (chat && (target === chat || chat.contains?.(target))) ||
+            (sheld && (target === sheld || sheld.contains?.(target))),
+        );
+        if (inLobbySurface) {
+          setHomeTopbarPeek(true);
+        }
+      }
+      return;
+    }
+    if (deltaY > 24) {
+      setHomeTopbarPeek(false);
+    }
+  }
+
+  function onHomeScrollCapture(event) {
+    const target = event?.target;
+    if (!target || target.id !== 'chat') return;
+    const st = target.scrollTop || 0;
+    if (st > 2) {
+      lastChatNonTopScrollAt = Date.now();
+    }
+    if (homeTopbarPeek && st > 24 && !isAnyLobbyPanelOpen(globalThis.document)) {
+      setHomeTopbarPeek(false);
+    }
+  }
+
+  function onHomeOutsidePointerDown(event) {
+    if (!homeTopbarPeek) return;
+    if (Date.now() - lastPeekOpenedAt < 200) return;
+    const doc = globalThis.document;
+    if (isAnyLobbyPanelOpen(doc)) return;
+    const target = event?.target;
+    if (rootEl && (target === rootEl || rootEl.contains?.(target))) return;
+    if (handleBtn && (target === handleBtn || handleBtn.contains?.(target))) return;
+    const el = target && typeof target.closest === 'function' ? target : target?.parentElement;
+    if (
+      el?.closest?.(
+        '.stm-dock, .stm-float-capsule, .stm-float-popover, .stm-dialog, .stm-dialog-backdrop, .stm-modal-backdrop, .drawer-content',
+      )
+    ) {
+      return;
+    }
+    setHomeTopbarPeek(false);
+  }
+
+  function onHomeKeyDown(event) {
+    if (event?.key !== 'Escape') return;
+    if (!homeTopbarPeek) return;
+    if (isAnyLobbyPanelOpen(globalThis.document)) return;
+    setHomeTopbarPeek(false);
+  }
+
+  function bindHomePeekListeners(doc) {
+    if (!doc || homeListenersDoc === doc) return;
+    unbindHomePeekListeners();
+    homeListenersDoc = doc;
+    doc.addEventListener?.('touchstart', onHomeTouchStart, { passive: true });
+    doc.addEventListener?.('touchmove', onHomeTouchMove, { passive: true });
+    doc.addEventListener?.('touchend', onHomeTouchEnd, { passive: true });
+    doc.addEventListener?.('touchcancel', onHomeTouchEnd, { passive: true });
+    doc.addEventListener?.('wheel', onHomeWheel, { passive: true });
+    doc.addEventListener?.('scroll', onHomeScrollCapture, { capture: true, passive: true });
+    doc.addEventListener?.('pointerdown', onHomeOutsidePointerDown, { passive: true });
+    doc.addEventListener?.('keydown', onHomeKeyDown);
+  }
+
+  function unbindHomePeekListeners() {
+    if (!homeListenersDoc) return;
+    const doc = homeListenersDoc;
+    homeListenersDoc = null;
+    doc.removeEventListener?.('touchstart', onHomeTouchStart);
+    doc.removeEventListener?.('touchmove', onHomeTouchMove);
+    doc.removeEventListener?.('touchend', onHomeTouchEnd);
+    doc.removeEventListener?.('touchcancel', onHomeTouchEnd);
+    doc.removeEventListener?.('wheel', onHomeWheel);
+    doc.removeEventListener?.('scroll', onHomeScrollCapture, true);
+    doc.removeEventListener?.('pointerdown', onHomeOutsidePointerDown);
+    doc.removeEventListener?.('keydown', onHomeKeyDown);
+  }
+
   function syncPresetBadge(ctx = getContext?.()) {
     if (!presetBtn || !presetTextSpan) return;
     const presetMeta = getCurrentPresetMeta(ctx);
-    if (presetTextSpan.textContent !== presetMeta.shortName) {
-      presetTextSpan.textContent = presetMeta.shortName;
+    const inLobby = rootEl?.dataset?.lobby === '1';
+    const nextText = inLobby ? presetMeta.fullName : presetMeta.shortName;
+    if (presetTextSpan.textContent !== nextText) {
+      presetTextSpan.textContent = nextText;
     }
     const actionHint = store.get().modules.presets ? '点击展开预设馆' : '点击切换预设';
     const tip = `当前对话预设：${presetMeta.fullName}（${actionHint}）`;
@@ -1457,7 +1769,42 @@ export function createTopbar({
       event.stopPropagation();
     };
     rootEl.addEventListener('mousedown', stopEarlyDrawerAutoClose);
-    rootEl.addEventListener('touchstart', stopEarlyDrawerAutoClose, { passive: true });
+    rootEl.addEventListener(
+      'touchstart',
+      event => {
+        stopEarlyDrawerAutoClose(event);
+        if (homeTopbarPeek && !isAnyLobbyPanelOpen(doc) && event?.touches?.length === 1) {
+          const t = event.touches[0];
+          topbarSwipeStart = { x: Number(t.clientX) || 0, y: Number(t.clientY) || 0 };
+        } else {
+          topbarSwipeStart = null;
+        }
+      },
+      { passive: true },
+    );
+    rootEl.addEventListener(
+      'touchmove',
+      event => {
+        if (!topbarSwipeStart) return;
+        if (!homeTopbarPeek || isAnyLobbyPanelOpen(doc) || event?.touches?.length !== 1) {
+          topbarSwipeStart = null;
+          return;
+        }
+        const t = event.touches[0];
+        const dx = (Number(t.clientX) || 0) - topbarSwipeStart.x;
+        const dy = (Number(t.clientY) || 0) - topbarSwipeStart.y;
+        if (dy <= -22 && Math.abs(dy) > Math.abs(dx) * 1.2) {
+          topbarSwipeStart = null;
+          setHomeTopbarPeek(false);
+        }
+      },
+      { passive: true },
+    );
+    const clearTopbarSwipe = () => {
+      topbarSwipeStart = null;
+    };
+    rootEl.addEventListener('touchend', clearTopbarSwipe, { passive: true });
+    rootEl.addEventListener('touchcancel', clearTopbarSwipe, { passive: true });
 
     const inner = doc.createElement('div');
     inner.className = 'stm-topbar-inner';
@@ -1475,6 +1822,12 @@ export function createTopbar({
       void returnToHomeScreen(getContext);
     });
     backBtn.classList.add('stm-topbar-back');
+
+    btnHomeCollapse = makeIconBtn('chevronup', '收起伴侣顶栏', () => {
+      setHomeTopbarPeek(false, { closePanels: true });
+    });
+    btnHomeCollapse.classList.add('stm-topbar-home-collapse');
+    btnHomeCollapse.hidden = true;
 
     identityBtn = doc.createElement('button');
     identityBtn.type = 'button';
@@ -1498,6 +1851,10 @@ export function createTopbar({
 
     identityBtn.append(avatarImg, nameSpan);
 
+    btnWorld = makeIconBtn('globe', '世界书工作台', handleWorldClick);
+    btnWorld.classList.add('stm-topbar-world-btn');
+    btnWorld.hidden = true;
+
     presetBtn = doc.createElement('button');
     presetBtn.type = 'button';
     presetBtn.className = 'stm-topbar-preset';
@@ -1515,7 +1872,7 @@ export function createTopbar({
       handlePresetClick();
     });
 
-    left.append(backBtn, identityBtn, presetBtn);
+    left.append(backBtn, btnHomeCollapse, identityBtn, btnWorld, presetBtn);
 
     const right = doc.createElement('div');
     right.className = 'stm-topbar-right';
@@ -1610,6 +1967,34 @@ export function createTopbar({
       doc.body.prepend(rootEl);
     }
 
+    handleBtn = doc.getElementById('stm-home-topbar-handle');
+    if (!handleBtn || handleBtn.tagName !== 'BUTTON') {
+      handleBtn?.remove();
+      handleBtn = doc.createElement('button');
+    }
+    handleBtn.type = 'button';
+    handleBtn.id = 'stm-home-topbar-handle';
+    handleBtn.className = 'stm-home-topbar-handle';
+    handleBtn.title = '下拉或点击展开伴侣顶栏（世界书 / 预设 / API）';
+    handleBtn.setAttribute('aria-label', '下拉或点击展开伴侣顶栏');
+    handleBtn.hidden = true;
+    handleBtn.replaceChildren();
+    const handleBar = doc.createElement('span');
+    handleBar.className = 'stm-home-topbar-handle-bar';
+    handleBar.setAttribute('aria-hidden', 'true');
+    handleBtn.append(handleBar);
+    handleBtn.addEventListener('click', event => {
+      event.preventDefault();
+      event.stopPropagation();
+      setHomeTopbarPeek(true);
+    });
+    if (rootEl.parentNode) {
+      rootEl.parentNode.insertBefore(handleBtn, rootEl);
+    } else {
+      doc.body.prepend(handleBtn);
+    }
+
+    bindHomePeekListeners(doc);
     observeNativeDrawersAndPresets();
     syncExternalTopbarDrawers(doc);
   }
@@ -1849,10 +2234,23 @@ export function createTopbar({
       }
     }
 
+    if (btnHomeCollapse) {
+      btnHomeCollapse.hidden = !(
+        homeTopbarPeek &&
+        canPeekHomeTopbar(doc) &&
+        !hasOpenDrawer
+      );
+    }
+
     identityBtn?.classList.toggle(
       'is-active',
       Boolean(isCharWorldDockOpen?.()) ||
         openIds.includes('rightNavHolder') ||
+        openIds.includes('WI-SP-button'),
+    );
+    btnWorld?.classList.toggle(
+      'is-active',
+      (Boolean(isCharWorldDockOpen?.()) && (getCharWorldActiveTab?.() || 'char') === 'world') ||
         openIds.includes('WI-SP-button'),
     );
     presetBtn?.classList.toggle(
@@ -1897,7 +2295,14 @@ export function createTopbar({
     doc.body.classList.toggle('stm-native-topbar', isNativeBar);
 
     if (!current.shellEnabled) {
-      doc.body.classList.remove('stm-native-drawer-open', 'stm-native-topbar', 'stm-native-topbar-10');
+      homeTopbarPeek = false;
+      resetPullVisual();
+      doc.body.classList.remove(
+        'stm-native-drawer-open',
+        'stm-native-topbar',
+        'stm-native-topbar-10',
+        'stm-home-topbar-peek',
+      );
       clearNativeBarOffset(doc);
       ensureNativeReaderButton(doc, current);
       ensureNativeGamesButton(doc, current);
@@ -1912,6 +2317,7 @@ export function createTopbar({
         onNativeDrawerStateChange?.(false, []);
       }
       if (rootEl) rootEl.hidden = true;
+      if (handleBtn) handleBtn.hidden = true;
       return;
     }
 
@@ -1923,6 +2329,10 @@ export function createTopbar({
 
     mountDom();
     if (isNativeBar) {
+      homeTopbarPeek = false;
+      resetPullVisual();
+      setBodyClassIfChanged(doc, 'stm-home-topbar-peek', false);
+      if (handleBtn) handleBtn.hidden = true;
       rootEl.hidden = true;
       rootEl.dataset.mode = 'native';
       syncNativeBarOffsetNow(doc);
@@ -1971,8 +2381,12 @@ export function createTopbar({
 
     const meta = getCurrentEntityMeta(ctx);
     const showIdentity = hasChat && meta.active;
+    rootEl.dataset.lobby = showIdentity ? '0' : '1';
     identityBtn.hidden = !showIdentity;
-    presetBtn.hidden = !showIdentity;
+    if (btnWorld) {
+      btnWorld.hidden = showIdentity;
+    }
+    presetBtn.hidden = false;
     if (showIdentity) {
       if (avatarImg.getAttribute('src') !== meta.thumbUrl) {
         avatarImg.src = meta.thumbUrl;
@@ -1984,8 +2398,9 @@ export function createTopbar({
       if (identityBtn.title !== nextTitle) {
         identityBtn.title = nextTitle;
       }
-      syncPresetBadge(ctx);
     }
+    syncPresetBadge(ctx);
+    syncHomeTopbarPeekUi(doc);
 
     syncQuietRoomTopbarBtn(doc);
     syncApiOnlineBadge(doc);
@@ -2040,6 +2455,10 @@ export function createTopbar({
       boundHolder = null;
     }
     const doc = globalThis.document;
+    unbindHomePeekListeners();
+    homeTopbarPeek = false;
+    resetPullVisual();
+    topbarSwipeStart = null;
     doc?.removeEventListener?.('click', onNativeWorldButtonClickCapture, true);
     clearNativeBarOffset(doc);
     ensureNativeReaderButton(doc, { shellEnabled: false });
@@ -2054,15 +2473,22 @@ export function createTopbar({
       'stm-native-drawer-open',
       'stm-native-topbar',
       'stm-native-topbar-10',
+      'stm-home-topbar-peek',
       'stm-sheld-top-header',
       'stm-sheld-framed',
     );
+    handleBtn?.remove();
+    handleBtn = null;
+    btnHomeCollapse = null;
+    btnWorld = null;
     rootEl?.remove();
     rootEl = null;
   }
 
   return {
     openPersona: () => openPersonaStudio({ toggleIfAlreadyOpen: false }),
+    isHomeTopbarPeekOpen: () => Boolean(homeTopbarPeek),
+    collapseHomeTopbar: () => setHomeTopbarPeek(false, { closePanels: true }),
     syncNativeBarOffset: () => {
       const cur = store.get();
       if (cur?.shellEnabled && cur?.topbarMode === 'native') {
