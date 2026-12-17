@@ -30,7 +30,7 @@ import {
   NATIVE_TOPBAR_DRAWER_ITEMS,
   RP_TOPBAR_ICON_ITEMS,
   parseHexColorInput,
-} from '../core/schema.js?v=1.0.46';
+} from '../core/schema.js?v=1.0.55';
 import {
   batchCheckExtensionUpdates,
   batchDeleteExtensions,
@@ -2734,6 +2734,16 @@ export function createSettingsDialog({
         checked: current.mobileKeyboardGuard !== false,
         onChange: val => {
           updateStoreFromDialog({ mobileKeyboardGuard: val });
+        },
+      }),
+      makeSwitchRow({
+        helpKey: 'auto_scroll_reply_top',
+        icon: 'topjump',
+        title: '输出完自动回楼顶',
+        desc: '默认关闭；开启后每当 AI 回复生成完成（含重Roll / 续写），自动平滑滚回本条最新回复的正文开头，读长回复不用再手动往上翻（自动跳过后台静默生成、短回复与正在上翻看旧楼的场景）。',
+        checked: Boolean(current.autoScrollReplyTop),
+        onChange: val => {
+          updateStoreFromDialog({ autoScrollReplyTop: val });
         },
       }),
       makeSwitchRow({

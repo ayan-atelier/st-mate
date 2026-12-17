@@ -34,7 +34,7 @@ import {
   selectHostPresetByName,
   setBoundPresetForEntity,
   syncHostPromptManagerAndSettings,
-} from './preset-backend.js?v=1.0.23';
+} from './preset-backend.js?v=1.0.55';
 import {
   formatCompanionSyncToastNote,
   getAppearanceBindingForEntity,
@@ -110,6 +110,7 @@ import {
   inspectEmbeddedCharacterBook,
   inspectPresetWorldInfoSlots,
   inspectWorldBookActivation,
+  isYantaiMemoryWorldbookName,
   loadHostWorldBook,
   migrateRenamedWorldBookInStudio,
   moveWorldInfoEntryGroupOrder,
@@ -159,7 +160,7 @@ import {
   updateWorldInfoBookEntry,
   uploadCharacterGalleryFiles,
   writeCharacterCoverGallery,
-} from './char-world-backend.js?v=1.0.45';
+} from './char-world-backend.js?v=1.0.55';
 
 function appendGroupedBindOptions(doc, select, names, groupsState, { formatLabel, isSelected }) {
   const list = Array.isArray(names) ? names : [];
@@ -365,7 +366,8 @@ export function createCharWorldDock({
   let renamingBookTarget = '';
   let renameBookDraft = '';
   let renamingBookBusy = false;
-  let activeLibGroupId = 'all'; // 'all' | 'ungrouped' | group.id
+  let activeLibGroupId = 'all'; // 'all' | 'memory' | 'ungrouped' | group.id
+  let memoryLibSectionExpanded = false;
   let creatingLibGroupOpen = false;
   let newLibGroupDraft = '';
   let renamingLibGroupId = '';
@@ -7568,11 +7570,24 @@ export function createCharWorldDock({
           quickJumpSelect.append(optGroup);
         }
         const otherJumpNames = activation.worldNames.filter(wName => !emittedInJump.has(wName));
-        for (const wName of otherJumpNames) {
+        const regularJumpNames = otherJumpNames.filter(wName => !isYantaiMemoryWorldbookName(wName));
+        const memoryJumpNames = otherJumpNames.filter(isYantaiMemoryWorldbookName);
+        for (const wName of regularJumpNames) {
           const isAct = activation.activeBookNames.includes(wName);
           const opt = el('option', '', formatBookJumpLabel(wName, isAct));
           opt.value = wName;
           quickJumpSelect.append(opt);
+        }
+        if (memoryJumpNames.length > 0) {
+          const memOptGroup = doc.createElement('optgroup');
+          memOptGroup.label = `记忆世界书 (${memoryJumpNames.length})`;
+          for (const wName of memoryJumpNames) {
+            const isAct = activation.activeBookNames.includes(wName);
+            const opt = el('option', '', formatBookJumpLabel(wName, isAct));
+            opt.value = wName;
+            memOptGroup.append(opt);
+          }
+          quickJumpSelect.append(memOptGroup);
         }
       }
       quickJumpSelect.addEventListener('change', () => {
@@ -7923,9 +7938,11 @@ export function createCharWorldDock({
         const wsState = getWorldStudioState();
         const favSet = new Set(wsState.favoriteBooks);
         const customBookGroups = Array.isArray(wsState.bookGroups) ? wsState.bookGroups : [];
+        const memoryBooksSet = new Set(freshAct.worldNames.filter(isYantaiMemoryWorldbookName));
         if (
           activeLibGroupId !== 'all' &&
           activeLibGroupId !== 'ungrouped' &&
+          !(activeLibGroupId === 'memory' && memoryBooksSet.size > 0) &&
           !customBookGroups.some(g => g.id === activeLibGroupId)
         ) {
           activeLibGroupId = 'all';
@@ -7946,14 +7963,16 @@ export function createCharWorldDock({
           }
         }
         const activeCustomGroup =
-          activeLibGroupId !== 'all' && activeLibGroupId !== 'ungrouped'
+          activeLibGroupId !== 'all' &&
+          activeLibGroupId !== 'memory' &&
+          activeLibGroupId !== 'ungrouped'
             ? customBookGroups.find(g => g.id === activeLibGroupId) || null
             : null;
         const isPickingMembers = Boolean(
           activeCustomGroup && pickingBooksForGroupId === activeCustomGroup.id,
         );
 
-        // 书本自定义分组栏（全部 / 未分组 / 自定义分组药丸 + 新建分组）
+        // 书本自定义分组栏（全部 / 自动记忆书 / 未分组 / 自定义分组药丸 + 新建分组）
         if (freshAct.worldNames.length > 0) {
           const grpBar = el('div', 'stm-cw-lib-group-bar');
           const grpPills = el('div', 'stm-cw-lib-group-pills');
@@ -7970,7 +7989,7 @@ export function createCharWorldDock({
               activeLibGroupId = id;
               renamingLibGroupId = '';
               confirmDeleteLibGroupId = '';
-              if (id === 'all' || id === 'ungrouped') {
+              if (id === 'all' || id === 'memory' || id === 'ungrouped') {
                 pickingBooksForGroupId = '';
               }
               renderLibRows();
@@ -7979,8 +7998,15 @@ export function createCharWorldDock({
           };
 
           grpPills.append(makeGroupPill('all', '全部书', String(freshAct.worldNames.length)));
+          if (memoryBooksSet.size > 0) {
+            const memPill = makeGroupPill('memory', '记忆书', String(memoryBooksSet.size));
+            memPill.title = '自动归类砚台记忆插件生成的全部记忆世界书（支持搜索与批量管理）';
+            grpPills.append(memPill);
+          }
           if (customBookGroups.length > 0) {
-            const ungroupedCount = freshAct.worldNames.filter(n => !allGroupedBooksSet.has(n)).length;
+            const ungroupedCount = freshAct.worldNames.filter(
+              n => !allGroupedBooksSet.has(n) && !memoryBooksSet.has(n),
+            ).length;
             grpPills.append(makeGroupPill('ungrouped', '未分组', String(ungroupedCount)));
             for (const grp of customBookGroups) {
               const memberCount = (grp.books || []).filter(b => validSet.has(b)).length;
@@ -8194,7 +8220,10 @@ export function createCharWorldDock({
         const filteredNames = freshAct.worldNames.filter(n => {
           if (libraryOnlyFav && !favSet.has(n)) return false;
           if (!isPickingMembers) {
-            if (activeLibGroupId === 'ungrouped' && allGroupedBooksSet.has(n)) return false;
+            if (activeLibGroupId === 'memory' && !memoryBooksSet.has(n)) return false;
+            if (activeLibGroupId === 'ungrouped' && (allGroupedBooksSet.has(n) || memoryBooksSet.has(n))) {
+              return false;
+            }
             if (activeGroupBookSet && !activeGroupBookSet.has(n)) return false;
           }
           if (!q) return true;
@@ -8646,9 +8675,62 @@ export function createCharWorldDock({
         };
 
         const activeNameSet = new Set(freshAct.activeBooks.map(b => b.name));
-        const activeFiltered = filteredNames.filter(n => activeNameSet.has(n));
-        const favInactiveFiltered = filteredNames.filter(n => !activeNameSet.has(n) && favSet.has(n));
-        const otherInactiveFiltered = filteredNames.filter(n => !activeNameSet.has(n) && !favSet.has(n));
+        const shouldFoldMemorySection = Boolean(
+          activeLibGroupId === 'all' &&
+            !isPickingMembers &&
+            !libraryOnlyFav &&
+            memoryBooksSet.size > 0,
+        );
+        const foldedMemoryBooks = shouldFoldMemorySection
+          ? filteredNames.filter(
+              n => memoryBooksSet.has(n) && !activeNameSet.has(n) && !favSet.has(n),
+            )
+          : [];
+        const foldedMemorySet = new Set(foldedMemoryBooks);
+        const visibleRegularNames =
+          foldedMemorySet.size > 0
+            ? filteredNames.filter(n => !foldedMemorySet.has(n))
+            : filteredNames;
+        const activeFiltered = visibleRegularNames.filter(n => activeNameSet.has(n));
+        const favInactiveFiltered = visibleRegularNames.filter(n => !activeNameSet.has(n) && favSet.has(n));
+        const otherInactiveFiltered = visibleRegularNames.filter(n => !activeNameSet.has(n) && !favSet.has(n));
+
+        const appendFoldedMemoryGroup = () => {
+          if (foldedMemoryBooks.length === 0) return;
+          const isExpanded = Boolean(q) || memoryLibSectionExpanded;
+          const memWrap = el(
+            'div',
+            `stm-cw-pt-lib-group stm-cw-memory-lib-group${isExpanded ? ' is-open' : ''}`,
+          );
+          memWrap.dataset.stmMemoryWorldGroup = '1';
+
+          const memHeadRow = el('div', 'stm-cw-pt-lib-group-head-row');
+          const memHead = el('button', 'stm-cw-pt-lib-group-head stm-cw-memory-lib-group-head');
+          memHead.type = 'button';
+          memHead.setAttribute('aria-expanded', String(isExpanded));
+          memHead.title = '砚台记忆插件自动生成的聊天记忆书已单独收纳，点击展开或切至上方「记忆书」页签集中管理';
+          memHead.append(
+            createIconNode(doc, 'chevron', 'stm-entry-group-chevron'),
+            el('span', 'stm-cw-pt-lib-group-title', '记忆世界书'),
+            el('span', 'stm-cw-mini-badge', '自动收纳'),
+            el('span', 'stm-cw-pt-lib-group-count', `${foldedMemoryBooks.length}`),
+          );
+          memHead.addEventListener('click', () => {
+            memoryLibSectionExpanded = !isExpanded;
+            renderLibRows();
+          });
+          memHeadRow.append(memHead);
+          memWrap.append(memHeadRow);
+
+          if (isExpanded) {
+            const memBody = el('div', 'stm-cw-pt-lib-group-body');
+            for (const wName of foldedMemoryBooks) {
+              appendBookRow(wName, memBody);
+            }
+            memWrap.append(memBody);
+          }
+          libList.append(memWrap);
+        };
 
         if (filteredNames.length === 0 && activeCustomGroup && !isPickingMembers) {
           const emptyGrpBox = el('div', 'stm-cw-muted-note stm-cw-lib-group-empty');
@@ -8675,7 +8757,7 @@ export function createCharWorldDock({
             );
           }
 
-          const filteredSet = new Set(filteredNames);
+          const filteredSet = new Set(visibleRegularNames);
           for (const item of freshExtGroups.items) {
             if (item.type === 'group') {
               const matchedBooks = item.books.filter(n => filteredSet.has(n));
@@ -8743,6 +8825,7 @@ export function createCharWorldDock({
               appendBookRow(item.name, libList);
             }
           }
+          appendFoldedMemoryGroup();
         } else if (
           !q &&
           !libraryOnlyFav &&
@@ -8761,8 +8844,10 @@ export function createCharWorldDock({
             libList.append(el('div', 'stm-cw-lib-section-head', `其他世界书 (${otherInactiveFiltered.length})`));
             for (const wName of otherInactiveFiltered) appendBookRow(wName, libList);
           }
+          appendFoldedMemoryGroup();
         } else {
-          for (const wName of filteredNames) appendBookRow(wName, libList);
+          for (const wName of visibleRegularNames) appendBookRow(wName, libList);
+          appendFoldedMemoryGroup();
         }
         libList.scrollTop = savedScroll;
       };

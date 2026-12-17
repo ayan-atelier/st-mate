@@ -139,6 +139,8 @@ const OAI_PRESET_KEY_PAIRS = Object.freeze([
 let hostOpenAiModPromise = null;
 let cachedHostOpenAiMod = null;
 let hostPmRenderTimer = 0;
+let nativePromptDomNeedsRender = false;
+let deferredNativeRenderTimer = 0;
 
 function clampInt(value, min, max, fallback) {
   const num = Number(value);
@@ -4361,9 +4363,19 @@ export function movePresetPromptGroupOrder(
   return true;
 }
 
+export function markNativePromptDomDirty() {
+  nativePromptDomNeedsRender = true;
+}
+
+export function isNativePromptDomDirty() {
+  return nativePromptDomNeedsRender;
+}
+
 /**
  * 同步宿主原生 `promptManager`（Token 计数缓存清理、原生列表重绘、快捷编辑框 `main`/`nsfw`/`jailbreak`）与 `saveSettingsDebounced`。
- * - `immediateRender: false` 用于高频打字输入，自动合批防抖调用 `pm.render(false)` 避免逐字符重建原生 DOM 与 Sortable。
+ * - `immediateRender: false` 用于高频打字输入，自动合批防抖调用 `pm.render(false)` 避免逐字符重建原生 DOM 与 Sortable；
+ * - 兼容 TauriTavern (TT) 原生顶栏面板卸载驻留 (`top-settings-panel-parking`)：若 `#left-nav-panel` 当前未展开或列表尚未挂载，
+ *   自动记录脏标记 `nativePromptDomNeedsRender`，待用户打开原生预设面板并还原 DOM 后立即补刷最新内容与开关状态。
  */
 export async function syncHostPromptManagerAndSettings({
   getContext,
@@ -4381,6 +4393,25 @@ export async function syncHostPromptManagerAndSettings({
   if (!pm) {
     const mod = openAiModule || cachedHostOpenAiMod || (await primeHostOpenAiModule({ doc }));
     pm = mod?.promptManager || ctx?.promptManager || null;
+  }
+
+  // 若宿主 promptManager 内部持有的 serviceSettings 引用与 ctx.chatCompletionSettings 发生分裂，安全对齐条目与顺序数组
+  if (pm?.serviceSettings && oai && pm.serviceSettings !== oai) {
+    if (Array.isArray(oai.prompts)) {
+      pm.serviceSettings.prompts = oai.prompts;
+    }
+    if (Array.isArray(oai.prompt_order)) {
+      pm.serviceSettings.prompt_order = oai.prompt_order;
+    }
+  }
+
+  const leftNavEl = doc?.getElementById?.('left-nav-panel');
+  const listEl = doc?.getElementById?.('completion_prompt_manager_list');
+  const nativePanelMountedAndOpen = Boolean(
+    leftNavEl?.classList?.contains?.('openDrawer') && listEl?.isConnected,
+  );
+  if (!nativePanelMountedAndOpen) {
+    nativePromptDomNeedsRender = true;
   }
 
   // 1. 立即失效被修改条目的 Token 计数缓存，防止原生 #completion_prompt_manager_list 显示旧 Token 数
@@ -4451,8 +4482,11 @@ export async function syncHostPromptManagerAndSettings({
       }
       try {
         pm.render(false);
+        if (nativePanelMountedAndOpen) {
+          nativePromptDomNeedsRender = false;
+        }
       } catch {
-        // ignore
+        nativePromptDomNeedsRender = true;
       }
     } else {
       if (hostPmRenderTimer) {
@@ -4462,8 +4496,13 @@ export async function syncHostPromptManagerAndSettings({
         hostPmRenderTimer = 0;
         try {
           pm.render(false);
+          const curLeftNav = doc?.getElementById?.('left-nav-panel');
+          const curList = doc?.getElementById?.('completion_prompt_manager_list');
+          if (curLeftNav?.classList?.contains?.('openDrawer') && curList?.isConnected) {
+            nativePromptDomNeedsRender = false;
+          }
         } catch {
-          // ignore
+          nativePromptDomNeedsRender = true;
         }
       }, 650);
     }
@@ -4478,6 +4517,53 @@ export async function syncHostPromptManagerAndSettings({
       // ignore
     }
   }
+}
+
+/**
+ * 原生预设面板（#left-nav-panel）展开时调用：
+ * 若此前在面板关闭或被 TauriTavern 卸载驻留期间改过预设内容/开关，自动补刷一次原生提示词列表与快捷编辑框，
+ * 并顺延 90ms 再补检一次以覆盖 TT 异步还原驻留 DOM 的时序，彻底消除“需切别的预设再切回来才生效”的现象。
+ */
+export async function flushDeferredNativePromptRender({
+  getContext,
+  promptManager = null,
+  openAiModule = null,
+  doc = globalThis.document,
+  force = false,
+  followUpDelayMs = 90,
+} = {}) {
+  if (!force && !nativePromptDomNeedsRender) {
+    return false;
+  }
+  await syncHostPromptManagerAndSettings({
+    getContext,
+    promptManager,
+    openAiModule,
+    immediateRender: true,
+    doc,
+  });
+
+  if (deferredNativeRenderTimer) {
+    clearTimeout(deferredNativeRenderTimer);
+    deferredNativeRenderTimer = 0;
+  }
+  if (followUpDelayMs > 0) {
+    deferredNativeRenderTimer = setTimeout(() => {
+      deferredNativeRenderTimer = 0;
+      const leftNav = doc?.getElementById?.('left-nav-panel');
+      if (leftNav && !leftNav.classList?.contains?.('openDrawer')) {
+        return;
+      }
+      void syncHostPromptManagerAndSettings({
+        getContext,
+        promptManager,
+        openAiModule,
+        immediateRender: true,
+        doc,
+      });
+    }, followUpDelayMs);
+  }
+  return true;
 }
 
 // ============================================================================

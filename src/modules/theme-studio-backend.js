@@ -1189,7 +1189,14 @@ export async function renameThemeInHost(
     }
   }
 
-  // 4. 同步迁移分组/收藏/联动/卡绑引用
+  // 4. 同步迁移分组/收藏/联动/卡绑引用，以及 TauriTavern 全局兜底主题 (theme_fallback) 防悬空报错
+  if (
+    ctx?.powerUserSettings &&
+    typeof ctx.powerUserSettings === 'object' &&
+    String(ctx.powerUserSettings.theme_fallback || '').trim() === srcName
+  ) {
+    ctx.powerUserSettings.theme_fallback = nextName;
+  }
   if (store) {
     const migrated = migrateAppearanceStudioThemeName(
       store.get().appearanceStudio,
@@ -1260,6 +1267,21 @@ export async function deleteThemeFromHost(
     if (swRes?.ok) {
       switchedTo = candidate;
     }
+  }
+
+  if (
+    ctx?.powerUserSettings &&
+    typeof ctx.powerUserSettings === 'object' &&
+    String(ctx.powerUserSettings.theme_fallback || '').trim() === target
+  ) {
+    const nextFallback =
+      switchedTo ||
+      (String(ctx.powerUserSettings.theme || '').trim() !== target
+        ? String(ctx.powerUserSettings.theme || '').trim()
+        : '') ||
+      remaining[0] ||
+      '';
+    ctx.powerUserSettings.theme_fallback = nextFallback;
   }
 
   if (store) {

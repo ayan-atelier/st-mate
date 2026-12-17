@@ -8502,3 +8502,13 @@ export async function exportWorldInfoBookToJsonFile(
     cancelled: Boolean(saveRes?.cancelled),
   };
 }
+
+/**
+ * 识别由「砚台 · 叙事记忆」（及早期静读记忆）自动生成的聊天记忆世界书名称。
+ * 用于在世界书全部书库与快速切书下拉中自动归类收纳，避免与常规设定世界书混杂。
+ */
+export function isYantaiMemoryWorldbookName(bookName) {
+  const raw = String(bookName || '').trim();
+  if (!raw) return false;
+  return /^(?:砚台记忆|静读记忆)[-\s_：:]/.test(raw);
+}

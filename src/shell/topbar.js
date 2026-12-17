@@ -233,9 +233,9 @@ export function createTopbar({
   isExtraOverlayOpen,
   onCollapseHomeTopbar,
   onHomeTopbarPeekChange,
+  onNativePresetDrawerOpened,
 }) {
   let rootEl = null;
-  let handleBtn = null;
   let backBtn = null;
   let btnHomeCollapse = null;
   let identityBtn = null;
@@ -275,6 +275,7 @@ export function createTopbar({
   let boundHolder = null;
   let lastCharDrawerId = 'rightNavHolder';
   let lastHadOpenNativeDrawer = false;
+  let lastAiConfigDrawerOpen = false;
   let homeTopbarPeek = false;
   let lastPeekOpenedAt = 0;
   let lastChatNonTopScrollAt = 0;
@@ -307,7 +308,6 @@ export function createTopbar({
         rootEl.style.removeProperty('--stm-sheld-right');
         rootEl.style.removeProperty('--stm-sheld-width');
         rootEl.style.removeProperty('--stm-sheld-margin');
-        handleBtn?.style?.removeProperty?.('--stm-sheld-center');
       }
       return;
     }
@@ -322,10 +322,6 @@ export function createTopbar({
     rootEl.style.setProperty('--stm-sheld-right', 'auto');
     rootEl.style.setProperty('--stm-sheld-width', `${Math.round(rect.width)}px`);
     rootEl.style.setProperty('--stm-sheld-margin', '0');
-    handleBtn?.style?.setProperty?.(
-      '--stm-sheld-center',
-      `${Math.round(rect.left + rect.width / 2)}px`,
-    );
   }
 
   function scheduleSheldBounds() {
@@ -665,10 +661,6 @@ export function createTopbar({
 
   function resetPullVisual() {
     pullGesture = null;
-    if (handleBtn) {
-      handleBtn.classList?.remove?.('is-pulling');
-      handleBtn.style?.removeProperty?.('--stm-pull-y');
-    }
   }
 
   function syncHomeTopbarPeekUi(doc = globalThis.document) {
@@ -680,9 +672,6 @@ export function createTopbar({
     }
     const activePeek = Boolean(eligible && homeTopbarPeek);
     setBodyClassIfChanged(doc, 'stm-home-topbar-peek', activePeek);
-    if (handleBtn) {
-      handleBtn.hidden = !eligible || activePeek;
-    }
     if (btnHomeCollapse) {
       const hasOpenDrawer = getOpenNativeDrawerIds().length > 0;
       btnHomeCollapse.hidden = !(activePeek && !hasOpenDrawer);
@@ -728,22 +717,18 @@ export function createTopbar({
     const touch = event?.touches?.[0];
     if (!touch) return;
     const target = event.target;
-    const fromHandle = Boolean(handleBtn && (target === handleBtn || handleBtn.contains?.(target)));
-    if (!fromHandle) {
-      if (isTargetInsideProtectedSurface(target)) return;
-      const chat = doc.getElementById?.('chat');
-      const sheld = doc.getElementById?.('sheld');
-      const inLobbySurface = Boolean(
-        (chat && (target === chat || chat.contains?.(target))) ||
-          (sheld && (target === sheld || sheld.contains?.(target))),
-      );
-      if (!inLobbySurface) return;
-      if ((chat?.scrollTop || 0) > 2) return;
-    }
+    if (isTargetInsideProtectedSurface(target)) return;
+    const chat = doc.getElementById?.('chat');
+    const sheld = doc.getElementById?.('sheld');
+    const inLobbySurface = Boolean(
+      (chat && (target === chat || chat.contains?.(target))) ||
+        (sheld && (target === sheld || sheld.contains?.(target))),
+    );
+    if (!inLobbySurface) return;
+    if ((chat?.scrollTop || 0) > 2) return;
     pullGesture = {
       startX: Number(touch.clientX) || 0,
       startY: Number(touch.clientY) || 0,
-      fromHandle,
       active: true,
     };
   }
@@ -767,23 +752,13 @@ export function createTopbar({
       resetPullVisual();
       return;
     }
-    if (!pullGesture.fromHandle) {
-      const chat = doc?.getElementById?.('chat');
-      if ((chat?.scrollTop || 0) > 2) {
-        resetPullVisual();
-        return;
-      }
+    const chat = doc?.getElementById?.('chat');
+    if ((chat?.scrollTop || 0) > 2) {
+      resetPullVisual();
+      return;
     }
-    if (dy > 8 && dy > Math.abs(dx) * 1.35) {
-      if (handleBtn) {
-        handleBtn.classList?.add?.('is-pulling');
-        const shift = Math.min(10, Math.round((dy - 8) * 0.28));
-        handleBtn.style?.setProperty?.('--stm-pull-y', `${shift}px`);
-      }
-      const threshold = pullGesture.fromHandle ? 14 : 38;
-      if (dy >= threshold) {
-        setHomeTopbarPeek(true);
-      }
+    if (dy >= 38 && dy > Math.abs(dx) * 1.35) {
+      setHomeTopbarPeek(true);
     }
   }
 
@@ -804,8 +779,7 @@ export function createTopbar({
         const target = event?.target;
         const sheld = doc.getElementById?.('sheld');
         const inLobbySurface = Boolean(
-          (handleBtn && (target === handleBtn || handleBtn.contains?.(target))) ||
-            (chat && (target === chat || chat.contains?.(target))) ||
+          (chat && (target === chat || chat.contains?.(target))) ||
             (sheld && (target === sheld || sheld.contains?.(target))),
         );
         if (inLobbySurface) {
@@ -838,7 +812,6 @@ export function createTopbar({
     if (isAnyLobbyPanelOpen(doc)) return;
     const target = event?.target;
     if (rootEl && (target === rootEl || rootEl.contains?.(target))) return;
-    if (handleBtn && (target === handleBtn || handleBtn.contains?.(target))) return;
     const el = target && typeof target.closest === 'function' ? target : target?.parentElement;
     if (
       el?.closest?.(
@@ -1967,33 +1940,7 @@ export function createTopbar({
       doc.body.prepend(rootEl);
     }
 
-    handleBtn = doc.getElementById('stm-home-topbar-handle');
-    if (!handleBtn || handleBtn.tagName !== 'BUTTON') {
-      handleBtn?.remove();
-      handleBtn = doc.createElement('button');
-    }
-    handleBtn.type = 'button';
-    handleBtn.id = 'stm-home-topbar-handle';
-    handleBtn.className = 'stm-home-topbar-handle';
-    handleBtn.title = '下拉或点击展开伴侣顶栏（世界书 / 预设 / API）';
-    handleBtn.setAttribute('aria-label', '下拉或点击展开伴侣顶栏');
-    handleBtn.hidden = true;
-    handleBtn.replaceChildren();
-    const handleBar = doc.createElement('span');
-    handleBar.className = 'stm-home-topbar-handle-bar';
-    handleBar.setAttribute('aria-hidden', 'true');
-    handleBtn.append(handleBar);
-    handleBtn.addEventListener('click', event => {
-      event.preventDefault();
-      event.stopPropagation();
-      setHomeTopbarPeek(true);
-    });
-    if (rootEl.parentNode) {
-      rootEl.parentNode.insertBefore(handleBtn, rootEl);
-    } else {
-      doc.body.prepend(handleBtn);
-    }
-
+    doc.getElementById('stm-home-topbar-handle')?.remove?.();
     bindHomePeekListeners(doc);
     observeNativeDrawersAndPresets();
     syncExternalTopbarDrawers(doc);
@@ -2224,6 +2171,12 @@ export function createTopbar({
       onNativeDrawerOpened?.();
     }
 
+    const aiConfigOpenNow = Boolean(shellActive && openIds.includes('ai-config-button'));
+    if (aiConfigOpenNow && !lastAiConfigDrawerOpen) {
+      onNativePresetDrawerOpened?.();
+    }
+    lastAiConfigDrawerOpen = aiConfigOpenNow;
+
     if (backBtn) {
       const hasChat = hasActiveChatSelection(getContext?.());
       backBtn.hidden = !(hasChat || hasOpenDrawer);
@@ -2317,7 +2270,6 @@ export function createTopbar({
         onNativeDrawerStateChange?.(false, []);
       }
       if (rootEl) rootEl.hidden = true;
-      if (handleBtn) handleBtn.hidden = true;
       return;
     }
 
@@ -2332,7 +2284,6 @@ export function createTopbar({
       homeTopbarPeek = false;
       resetPullVisual();
       setBodyClassIfChanged(doc, 'stm-home-topbar-peek', false);
-      if (handleBtn) handleBtn.hidden = true;
       rootEl.hidden = true;
       rootEl.dataset.mode = 'native';
       syncNativeBarOffsetNow(doc);
@@ -2419,6 +2370,7 @@ export function createTopbar({
     }
     desktopBoundsActive = false;
     lastHadOpenNativeDrawer = false;
+    lastAiConfigDrawerOpen = false;
     drawerObserver?.disconnect();
     holderChildrenObserver?.disconnect();
     extDrawerAttrObserver?.disconnect();
@@ -2477,8 +2429,6 @@ export function createTopbar({
       'stm-sheld-top-header',
       'stm-sheld-framed',
     );
-    handleBtn?.remove();
-    handleBtn = null;
     btnHomeCollapse = null;
     btnWorld = null;
     rootEl?.remove();

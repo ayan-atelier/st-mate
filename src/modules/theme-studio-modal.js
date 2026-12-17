@@ -77,7 +77,7 @@ import {
   saveThemeToHost,
   scanThemeConflicts,
   unbindThemeFromEntityKey,
-} from './theme-studio-backend.js?v=1.0.15';
+} from './theme-studio-backend.js?v=1.0.55';
 
 function formatByteLabel(bytes = 0) {
   const n = Number(bytes) || 0;

@@ -36136,7 +36136,6 @@ test('v1.0.54 书架大厅伴侣顶栏下拉呼出（世界书图标 + 预设小
     topbar.refresh();
 
     const root = doc.getElementById('stm-topbar');
-    const handle = doc.getElementById('stm-home-topbar-handle');
     const worldBtn = root.querySelector('.stm-topbar-world-btn');
     const presetBtn = root.querySelector('.stm-topbar-preset');
     const presetText = root.querySelector('.stm-topbar-preset-text');
@@ -36144,7 +36143,7 @@ test('v1.0.54 书架大厅伴侣顶栏下拉呼出（世界书图标 + 预设小
     const collapseBtn = root.querySelector('.stm-topbar-home-collapse');
 
     assert.equal(root.dataset.lobby, '1', '书架大厅态顶栏应标记 data-lobby="1"');
-    assert.equal(handle.hidden, false, '书架大厅默认收起态应展示顶部极轻下拉提示条');
+    assert.equal(doc.getElementById('stm-home-topbar-handle'), null, '书架大厅保持 100% 净空，不挂载任何顶部小白条');
     assert.equal(doc.body.classList.contains('stm-home-topbar-peek'), false, '默认不得提前展露顶栏');
     assert.equal(identityBtn.hidden, true, '大厅态无活跃角色，隐藏角色头像入口');
     assert.equal(worldBtn.hidden, false, '大厅态应展示世界书纯图标入口');
@@ -36167,7 +36166,6 @@ test('v1.0.54 书架大厅伴侣顶栏下拉呼出（世界书图标 + 预设小
 
     assert.equal(doc.body.classList.contains('stm-home-topbar-peek'), true, '顶部下拉应挂载 stm-home-topbar-peek');
     assert.equal(topbar.isHomeTopbarPeekOpen(), true);
-    assert.equal(handle.hidden, true, '顶栏展开后隐藏顶部提示条');
     assert.equal(collapseBtn.hidden, false, '展开态左侧应展示收起箭头');
 
     // 2. 点击世界书图标 -> 打开世界书工作台且图标高亮；面板打开期间下滑书架不得误收起顶栏
@@ -36187,19 +36185,31 @@ test('v1.0.54 书架大厅伴侣顶栏下拉呼出（世界书图标 + 预设小
     assert.equal(worldDockOpen, false);
     assert.equal(topbar.isHomeTopbarPeekOpen(), false);
     assert.equal(doc.body.classList.contains('stm-home-topbar-peek'), false);
-    assert.equal(handle.hidden, false, '收起后恢复顶部提示条');
 
-    // 4. 点击顶部提示条展开 -> 滑卡片自动收起
+    // 4. 电脑端到顶防惯性误触 + 停稳后滚轮上滚展开 -> 滑卡片自动收起
     chat.scrollTop = 0;
-    handle.click();
-    assert.equal(topbar.isHomeTopbarPeekOpen(), true, '点击顶部极轻提示条可直接展开顶栏');
+    doc.dispatchEvent({ type: 'wheel', target: shelfCard, deltaY: -36 });
+    assert.equal(topbar.isHomeTopbarPeekOpen(), false, '刚从下方滑回顶部 320ms 惯性期内不得误展开顶栏');
+    await new Promise(resolve => setTimeout(resolve, 340));
+    doc.dispatchEvent({ type: 'wheel', target: shelfCard, deltaY: -36 });
+    assert.equal(topbar.isHomeTopbarPeekOpen(), true, '书架到顶停稳后滚轮上滚应展开顶栏');
     chat.scrollTop = 60;
     doc.dispatchEvent({ type: 'scroll', target: chat });
     assert.equal(topbar.isHomeTopbarPeekOpen(), false, '无面板打开时向下滑动书架应自动收起顶栏');
 
-    // 5. 再次展开后进入角色聊天 -> 自动切回正常对话态顶栏（隐藏世界书独立图标、恢复角色头像与 7 字短预设名）
+    // 5. 再次拉出后进入角色聊天 -> 自动切回正常对话态顶栏（隐藏世界书独立图标、恢复角色头像与 7 字短预设名）
     chat.scrollTop = 0;
-    handle.click();
+    doc.dispatchEvent({
+      type: 'touchstart',
+      target: shelfCard,
+      touches: [{ clientX: 195, clientY: 160 }],
+    });
+    doc.dispatchEvent({
+      type: 'touchmove',
+      target: shelfCard,
+      touches: [{ clientX: 195, clientY: 206 }],
+    });
+    doc.dispatchEvent({ type: 'touchend', target: shelfCard, touches: [] });
     assert.equal(topbar.isHomeTopbarPeekOpen(), true);
     ctx.characterId = 0;
     ctx.chatId = 'chat_shen_1';
@@ -36215,8 +36225,276 @@ test('v1.0.54 书架大厅伴侣顶栏下拉呼出（世界书图标 + 预设小
     assert.equal(presetText.textContent, '砚台叙事预设 …', '对话态恢复 7 字紧凑预设名不挤占角色名');
   } finally {
     topbar.destroy();
-    assert.equal(doc.getElementById('stm-home-topbar-handle'), null, 'destroy 必须清理提示条 DOM');
     assert.equal(doc.body.classList.contains('stm-home-topbar-peek'), false, 'destroy 必须清理 body 状态类');
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});
+
+test('v1.0.55 TT 原生预设面板展开补刷 + theme_fallback 同步防悬空 + 记忆世界书自动归类收纳 + 输出完自动回楼顶', async () => {
+  const {
+    syncHostPromptManagerAndSettings,
+    flushDeferredNativePromptRender,
+    isNativePromptDomDirty,
+  } = await import('../src/modules/preset-backend.js');
+  const { renameThemeInHost, deleteThemeFromHost } = await import(
+    '../src/modules/theme-studio-backend.js'
+  );
+  const { isYantaiMemoryWorldbookName } = await import('../src/modules/char-world-backend.js');
+  const { createCharWorldDock } = await import('../src/modules/char-world-dock.js');
+  const { scrollToLatestReplyTop } = await import('../src/shell/float-capsule.js');
+  const { createSettingsStore, DEFAULT_SETTINGS } = await import('../src/core/schema.js');
+
+  // 1) TT 原生预设抽屉未打开/被卸载驻留期间编辑预设 -> 标脏 -> 展开抽屉后自动补刷 pm.render(false) 并校齐引用
+  const { doc } = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  globalThis.document = doc;
+  globalThis.window = { innerWidth: 393, innerHeight: 844, document: doc };
+
+  try {
+    const leftNav = doc.createElement('div');
+    leftNav.id = 'left-nav-panel';
+    leftNav.className = 'drawer-content closedDrawer';
+    doc.body.appendChild(leftNav);
+
+    const oai = {
+      prompts: [{ identifier: 'main', name: '主提示', content: '新正文内容' }],
+      prompt_order: [{ character_id: 100001, order: [{ identifier: 'main', enabled: true }] }],
+    };
+    const detachedPmService = { prompts: [], prompt_order: [] };
+    let renderCalls = 0;
+    const mockPm = {
+      serviceSettings: detachedPmService,
+      tokenHandler: { getCounts: () => ({ main: 50 }), resetCounts() {} },
+      render() {
+        renderCalls += 1;
+        // 模拟 TT 面板驻留卸载期间首次 render 抛错或扑空
+        if (!leftNav.classList.contains('openDrawer')) {
+          throw new Error('panel parked');
+        }
+      },
+    };
+    const presetCtx = {
+      chatCompletionSettings: oai,
+      saveSettingsDebounced() {},
+    };
+
+    await syncHostPromptManagerAndSettings({
+      getContext: () => presetCtx,
+      promptManager: mockPm,
+      immediateRender: true,
+      doc,
+    });
+    assert.equal(isNativePromptDomDirty(), true, '原生预设面板关闭/驻留期间修改必须记录脏标记');
+    assert.equal(
+      mockPm.serviceSettings.prompts,
+      oai.prompts,
+      '若 promptManager.serviceSettings 引用分裂应自动校齐 prompts',
+    );
+
+    // 模拟 TT 展开并还原挂载 #completion_prompt_manager_list
+    leftNav.classList.remove('closedDrawer');
+    leftNav.classList.add('openDrawer');
+    const pmList = doc.createElement('ul');
+    pmList.id = 'completion_prompt_manager_list';
+    leftNav.appendChild(pmList);
+
+    const beforeFlushCalls = renderCalls;
+    const flushed = await flushDeferredNativePromptRender({
+      getContext: () => presetCtx,
+      promptManager: mockPm,
+      doc,
+      followUpDelayMs: 0,
+    });
+    assert.equal(flushed, true, '有脏标记时打开原生预设面板应触发补刷');
+    assert.equal(renderCalls, beforeFlushCalls + 1, '展开原生面板后应补调一次 pm.render(false)');
+    assert.equal(isNativePromptDomDirty(), false, '成功在展开且已挂载态重绘后应清除脏标记');
+
+    // 2) 重命名与删除主题同步维护 TT 全局兜底 theme_fallback，防止 TT 原生「主题绑定」报红
+    const themeSel = doc.createElement('select');
+    themeSel.id = 'themes';
+    for (const tName of ['旧主题A', '备用主题B']) {
+      const opt = doc.createElement('option');
+      opt.value = tName;
+      opt.textContent = tName;
+      themeSel.appendChild(opt);
+    }
+    themeSel.value = '旧主题A';
+    doc.body.appendChild(themeSel);
+
+    const themeCtx = {
+      powerUserSettings: { theme: '旧主题A', theme_fallback: '旧主题A' },
+      extensionSettings: {},
+      saveSettingsDebounced() {},
+      getRequestHeaders: () => ({ 'Content-Type': 'application/json' }),
+    };
+    const fakeFetch = async () => ({ ok: true, status: 200, json: async () => ({}) });
+
+    const renRes = await renameThemeInHost('旧主题A', '新主题A', {
+      themeObj: { name: '旧主题A', custom_css: '' },
+      existingNames: ['旧主题A', '备用主题B'],
+      getContext: () => themeCtx,
+      fetchImpl: fakeFetch,
+      doc,
+    });
+    assert.equal(renRes.ok, true);
+    assert.equal(
+      themeCtx.powerUserSettings.theme_fallback,
+      '新主题A',
+      '重命名主题时应同步迁移 TT theme_fallback',
+    );
+
+    const delRes = await deleteThemeFromHost('新主题A', {
+      fallbackThemes: ['新主题A', '备用主题B'],
+      getContext: () => themeCtx,
+      fetchImpl: fakeFetch,
+      doc,
+    });
+    assert.equal(delRes.ok, true);
+    assert.equal(
+      themeCtx.powerUserSettings.theme_fallback,
+      '备用主题B',
+      '删除主题时应自动切换 TT theme_fallback 至有效剩余主题',
+    );
+
+    // 3) 记忆世界书识别与全部书库自动收纳/「记忆书」页签/快速切书下拉分组
+    assert.equal(isYantaiMemoryWorldbookName('砚台记忆-裴度-0115_1200-ab12'), true);
+    assert.equal(isYantaiMemoryWorldbookName('静读记忆-宋仲庭-主线'), true);
+    assert.equal(isYantaiMemoryWorldbookName('大雍风物志'), false);
+
+    const worldBookList = [
+      '大雍风物志',
+      '通用文风书',
+      '砚台记忆-裴度-主线',
+      '砚台记忆-宋仲庭-分支',
+    ];
+    const wiEditorSel = doc.createElement('select');
+    wiEditorSel.id = 'world_editor_select';
+    const wiGlobalSel = doc.createElement('select');
+    wiGlobalSel.id = 'world_info';
+    worldBookList.forEach((name, idx) => {
+      const o1 = doc.createElement('option');
+      o1.value = String(idx);
+      o1.textContent = name;
+      wiEditorSel.appendChild(o1);
+      const o2 = doc.createElement('option');
+      o2.value = String(idx);
+      o2.textContent = name;
+      wiGlobalSel.appendChild(o2);
+    });
+    doc.body.append(wiEditorSel, wiGlobalSel);
+
+    const cwCtx = {
+      characterId: undefined,
+      chatId: undefined,
+      chat: [],
+      characters: [],
+      worldNames: worldBookList,
+      worldInfo: { globalSelect: [] },
+      loadWorldInfo: async () => ({ entries: {} }),
+      saveWorldInfo: async () => {},
+      extensionSettings: {
+        st_mate: {
+          shellEnabled: true,
+          modules: { charWorld: true, worldBook: true, charCard: true },
+        },
+      },
+      saveSettingsDebounced() {},
+      getRequestHeaders: () => ({}),
+    };
+    const cwStore = createSettingsStore({ getContext: () => cwCtx });
+    cwStore.hydrate();
+    const cwDock = createCharWorldDock({
+      getContext: () => cwCtx,
+      store: cwStore,
+    });
+    cwDock.open('world');
+    await new Promise(r => setTimeout(r, 30));
+    const cwEl = doc.getElementById('stm-char-world-dock');
+    const libBtn = cwEl
+      .querySelectorAll('button')
+      .find(b => b.classList?.contains?.('stm-cw-lib-btn'));
+    assert.ok(libBtn, '世界书顶部应存在全部书库切换按钮');
+    libBtn.click();
+
+    const pills = cwEl.querySelectorAll('.stm-cw-lib-group-pill');
+    const memPill = pills.find(p => p.dataset.bookGroupId === 'memory');
+    assert.ok(memPill, '存在砚台记忆世界书时应自动呈现「记忆书」页签');
+    assert.ok(memPill.textContent.includes('记忆书 (2)'), `记忆书页签计数应为 2，实际: ${memPill.textContent}`);
+
+    const memFold = cwEl.querySelector('.stm-cw-memory-lib-group');
+    assert.ok(memFold, '全部书默认视图底部应将非活跃记忆书折叠收纳为「记忆世界书」');
+    assert.equal(memFold.classList.contains('is-open'), false, '记忆世界书折叠组默认收起不占日常书单');
+    assert.equal(
+      cwEl.querySelectorAll('.stm-cw-lib-row').length,
+      2,
+      '全部书默认仅平铺 2 本常规设定书，2 本记忆书收在底部折叠内',
+    );
+
+    // 切到「记忆书」页签应集中展示全部 2 本记忆书
+    memPill.click();
+    const memRows = cwEl.querySelectorAll('.stm-cw-lib-row');
+    assert.equal(memRows.length, 2, '记忆书页签应精准展示 2 本记忆世界书');
+    assert.ok(
+      memRows.every(r => (r.querySelector('.stm-cw-lib-name')?.textContent || '').includes('砚台记忆-')),
+      '记忆书页签内应全部为记忆世界书',
+    );
+    cwDock.destroy();
+
+    // 4) 输出完自动回楼顶：默认关闭 + 精准回本条 AI 回复开头 + 自动避开短回复/看旧楼/用户楼
+    assert.equal(DEFAULT_SETTINGS.autoScrollReplyTop, false, '输出完自动回楼顶默认必须关闭');
+    const chatBox = doc.createElement('div');
+    chatBox.id = 'chat';
+    chatBox.clientHeight = 700;
+    chatBox.scrollHeight = 3200;
+    const mes0 = doc.createElement('div');
+    mes0.className = 'mes';
+    mes0.setAttribute('is_user', 'true');
+    mes0.offsetTop = 200;
+    mes0.offsetHeight = 120;
+    const mes1 = doc.createElement('div');
+    mes1.className = 'mes last_mes';
+    mes1.setAttribute('is_user', 'false');
+    mes1.offsetTop = 1400;
+    mes1.offsetHeight = 1700;
+    chatBox.append(mes0, mes1);
+    doc.body.appendChild(chatBox);
+
+    let scrolledTarget = null;
+    const ttCtx = {
+      chat: [{ is_user: true }, { is_user: false }],
+      scrollChatSurfaceTo(opts) {
+        scrolledTarget = opts;
+      },
+    };
+
+    // 4a. 流式吐字推到底部 -> 自动平滑滚回最新 AI 回复开头 (1400 - 8 = 1392)
+    chatBox.scrollTop = 2450;
+    const r1 = scrollToLatestReplyTop(chatBox, { ctx: ttCtx, smooth: true, win: globalThis.window });
+    assert.equal(r1.action, 'auto_reply_top');
+    assert.equal(r1.targetTop, 1392);
+    assert.deepEqual(scrolledTarget, { top: 1392, behavior: 'smooth' });
+
+    // 4b. 用户正在更上方回看旧楼 -> 不强拽
+    chatBox.scrollTop = 100;
+    const r2 = scrollToLatestReplyTop(chatBox, { ctx: ttCtx, smooth: true, win: globalThis.window });
+    assert.equal(r2.action, 'skip_reading_history');
+
+    // 4c. 回复极短且完整在当前视口内 -> 静默跳过不抖动
+    mes1.offsetHeight = 180;
+    chatBox.scrollTop = 1350;
+    const r3 = scrollToLatestReplyTop(chatBox, { ctx: ttCtx, smooth: true, win: globalThis.window });
+    assert.equal(r3.action, 'skip_already_visible');
+
+    // 4d. 最新一楼是用户自己发的 -> 跳过
+    const r4 = scrollToLatestReplyTop(chatBox, {
+      ctx: { chat: [{ is_user: true }] },
+      smooth: true,
+      win: globalThis.window,
+    });
+    assert.equal(r4.action, 'skip_user_floor');
+  } finally {
     globalThis.document = prevDoc;
     globalThis.window = prevWin;
   }

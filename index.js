@@ -10,6 +10,7 @@ import {
   createTauriOverlayBackGuard,
   detectPlatform,
   getHostContext,
+  hasActiveChatSelection,
   scheduleIdleBoot,
   syncCompanionUiTheme,
   syncSurfaceOpacityGuard,
@@ -20,7 +21,7 @@ import {
   isExportFallbackDialogOpen,
 } from './src/core/file-saver.js?v=1.0.8';
 import { shouldKeepOtherDockOpen } from './src/core/desktop-dock-layout.js?v=1.0.35';
-import { STM_SCHEMA_VERSION, createSettingsStore } from './src/core/schema.js?v=1.0.46';
+import { STM_SCHEMA_VERSION, createSettingsStore } from './src/core/schema.js?v=1.0.55';
 import { CONTROL_REGISTRY_KEY, STM_RUNTIME_KEY, createModuleBridge, ensureControlRegistry } from './src/core/registry.js?v=1.0.8';
 import {
   createRuntimeErrorRecorder,
@@ -41,11 +42,11 @@ import { createChatVision } from './src/shell/chat-vision.js?v=1.0.8';
 import { createComposerExpand } from './src/shell/composer-expand.js?v=1.0.8';
 import { createMobileKeyboardGuard } from './src/shell/mobile-keyboard-guard.js?v=1.0.42';
 import { createFloorActions } from './src/shell/floor-actions.js?v=1.0.21';
-import { createFloatCapsule } from './src/shell/float-capsule.js?v=1.0.44';
+import { createFloatCapsule, scrollToLatestReplyTop } from './src/shell/float-capsule.js?v=1.0.55';
 import { createGamesFloat } from './src/shell/games-float.js?v=1.0.53';
 import { createMusicEngine } from './src/core/music-engine.js?v=1.0.8';
 import { createMusicFloat } from './src/shell/music-float.js?v=1.0.8';
-import { createTopbar } from './src/shell/topbar.js?v=1.0.54';
+import { createTopbar } from './src/shell/topbar.js?v=1.0.55';
 import { createHomeCloak } from './src/shell/home-cloak.js?v=1.0.32';
 import { createTapImmersive } from './src/shell/tap-immersive.js?v=1.0.32';
 import { createAtmosphere } from './src/shell/atmosphere.js?v=1.0.46';
@@ -62,11 +63,12 @@ import { createApiDock } from './src/modules/api-dock.js?v=1.0.44';
 import {
   createActiveChatPresetSyncScheduler,
   evaluateChatChangedPresetSync,
+  flushDeferredNativePromptRender,
   getChatBindingKey,
   getEntityBindingKey,
   primeHostOpenAiModule,
   syncPresetForActiveChat,
-} from './src/modules/preset-backend.js?v=1.0.49';
+} from './src/modules/preset-backend.js?v=1.0.55';
 import {
   createActiveChatAppearanceSyncScheduler,
   createAppearanceBaselineTracker,
@@ -75,23 +77,23 @@ import {
   syncAppearanceForActiveChat,
   syncThemeCompanionsForActiveTheme,
 } from './src/modules/theme-binding.js?v=1.0.15';
-import { createPresetDock } from './src/modules/preset-dock.js?v=1.0.49';
+import { createPresetDock } from './src/modules/preset-dock.js?v=1.0.55';
 import {
   primeHostWorldInfoModule,
   refreshHostWorldInfoList,
   syncChatWorldBooksForActiveChat,
-} from './src/modules/char-world-backend.js?v=1.0.45';
-import { createCharWorldDock } from './src/modules/char-world-dock.js?v=1.0.48';
+} from './src/modules/char-world-backend.js?v=1.0.55';
+import { createCharWorldDock } from './src/modules/char-world-dock.js?v=1.0.55';
 import { createCharLibraryModal } from './src/modules/char-library-modal.js?v=1.0.48';
 import { createChatArchiveModal } from './src/modules/chat-archive-modal.js?v=1.0.24';
-import { createThemeStudioModal } from './src/modules/theme-studio-modal.js?v=1.0.50';
+import { createThemeStudioModal } from './src/modules/theme-studio-modal.js?v=1.0.55';
 import { createSmartImporterController } from './src/modules/smart-importer.js?v=1.0.15';
 import { syncActiveCompanionThemeOnBoot } from './src/core/companion-kit.js?v=1.0.8';
-import { createSettingsDialog } from './src/shell/settings-dialog.js?v=1.0.44';
+import { createSettingsDialog } from './src/shell/settings-dialog.js?v=1.0.55';
 import { createWelcomeGuide } from './src/shell/welcome-guide.js?v=1.0.8';
 
-const STM_VERSION = '1.0.54';
-const STM_ASSET_REV = '1.0.54';
+const STM_VERSION = '1.0.55';
+const STM_ASSET_REV = '1.0.55';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，
@@ -167,7 +169,39 @@ function createStMateRuntime() {
   let refreshAllRaf = 0;
   let pendingRefreshOpts = null;
   let nativeThemeChangeTimer = 0;
+  let normalReplyGenPending = false;
+  let autoReplyTopTimer = 0;
   const appearanceBaselineTracker = createAppearanceBaselineTracker();
+
+  function cancelPendingAutoReplyTop() {
+    if (autoReplyTopTimer) {
+      globalThis.clearTimeout(autoReplyTopTimer);
+      autoReplyTopTimer = 0;
+    }
+  }
+
+  function scheduleAutoScrollReplyTopIfEnabled() {
+    cancelPendingAutoReplyTop();
+    if (!enabled) return;
+    const settings = store?.get?.();
+    if (!settings?.shellEnabled || !settings?.autoScrollReplyTop) return;
+    if (homeCloak?.isHomeCloaked?.()) return;
+    const ctx = getContext?.();
+    if (!hasActiveChatSelection(ctx)) return;
+    // 延后 140ms 待酒馆原生末尾滚底完成后再平滑回到本条最新回复开头
+    autoReplyTopTimer = globalThis.setTimeout(() => {
+      autoReplyTopTimer = 0;
+      if (!enabled) return;
+      const curSettings = store?.get?.();
+      if (!curSettings?.shellEnabled || !curSettings?.autoScrollReplyTop) return;
+      if (homeCloak?.isHomeCloaked?.()) return;
+      const liveCtx = getContext?.();
+      if (!hasActiveChatSelection(liveCtx)) return;
+      const chatEl = globalThis.document?.getElementById?.('chat');
+      if (!chatEl) return;
+      scrollToLatestReplyTop(chatEl, { ctx: liveCtx, smooth: true, win: globalThis });
+    }, 140);
+  }
 
   function handleAppearanceChanged() {
     if (!enabled) return;
@@ -708,6 +742,8 @@ function createStMateRuntime() {
         chatArchiveModal?.close();
         tapImmersive?.exit();
       }
+      cancelPendingAutoReplyTop();
+      normalReplyGenPending = false;
       readingTools?.handleChatChanged?.();
       contextFloorLimit?.handleChatChanged?.();
       floorActions?.closeMenu();
@@ -739,6 +775,8 @@ function createStMateRuntime() {
 
     subscribe(types.GENERATION_STARTED || 'generation_started', (type, _opts, dryRun) => {
       if (dryRun || type === 'quiet') return;
+      cancelPendingAutoReplyTop();
+      normalReplyGenPending = type !== 'impersonate';
       composerExpand?.setGenerating?.(true);
       mobileKeyboardGuard?.handleGenerationStarted?.();
       chatVision?.setGenerating?.(true);
@@ -746,14 +784,36 @@ function createStMateRuntime() {
     });
 
     subscribe(types.GENERATION_STOPPED || 'generation_stopped', () => {
+      cancelPendingAutoReplyTop();
+      normalReplyGenPending = false;
       chatVision?.setGenerating?.(false);
       gamesFloat?.setGenerating?.(false);
     });
 
     subscribe(types.GENERATION_ENDED, () => {
+      const wasNormalReply = normalReplyGenPending;
+      normalReplyGenPending = false;
       chatVision?.setGenerating?.(false);
       gamesFloat?.setGenerating?.(false);
       perfEngine?.handleGenerationEnded?.();
+      if (wasNormalReply) {
+        scheduleAutoScrollReplyTopIfEnabled();
+      }
+    });
+
+    const onUserInterruptAutoReplyTop = event => {
+      if (!autoReplyTopTimer) return;
+      const chatEl = globalThis.document?.getElementById?.('chat');
+      const t = event?.target;
+      if (chatEl && (t === chatEl || chatEl.contains?.(t))) {
+        cancelPendingAutoReplyTop();
+      }
+    };
+    globalThis.document?.addEventListener?.('touchstart', onUserInterruptAutoReplyTop, { passive: true });
+    globalThis.document?.addEventListener?.('wheel', onUserInterruptAutoReplyTop, { passive: true });
+    eventCleanups.push(() => {
+      globalThis.document?.removeEventListener?.('touchstart', onUserInterruptAutoReplyTop);
+      globalThis.document?.removeEventListener?.('wheel', onUserInterruptAutoReplyTop);
     });
 
     subscribe(types.MESSAGE_SENT || 'message_sent', () => {
@@ -1498,6 +1558,9 @@ function createStMateRuntime() {
       onHomeTopbarPeekChange: () => {
         ttOverlayBackGuard?.sync();
       },
+      onNativePresetDrawerOpened: () => {
+        void flushDeferredNativePromptRender({ getContext });
+      },
     });
 
     unsubscribeStore = store.subscribe(() => {
@@ -1771,6 +1834,8 @@ function createStMateRuntime() {
     }
     pendingRefreshOpts = null;
 
+    cancelPendingAutoReplyTop();
+    normalReplyGenPending = false;
     ttOverlayBackGuard?.destroy();
     ttOverlayBackGuard = null;
     closeExportFallbackDialog(globalThis.document, globalThis);

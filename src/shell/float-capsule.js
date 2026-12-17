@@ -1451,9 +1451,17 @@ function computeAllFloorMetrics(chatEl, floors) {
   }));
 }
 
-function scrollChatElementTo(chatEl, targetTop, smooth = true) {
+function scrollChatElementTo(chatEl, targetTop, smooth = true, ctx = null) {
   if (!chatEl) return;
   const clamped = Math.max(0, Math.round(targetTop));
+  if (typeof ctx?.scrollChatSurfaceTo === 'function') {
+    try {
+      ctx.scrollChatSurfaceTo({ top: clamped, behavior: smooth ? 'smooth' : 'auto' });
+      return;
+    } catch {
+      // fallback to native element scrolling
+    }
+  }
   if (typeof chatEl.scrollTo === 'function') {
     chatEl.scrollTo({ top: clamped, behavior: smooth ? 'smooth' : 'auto' });
   }
@@ -1664,6 +1672,80 @@ export function jumpToLatestFloorBoundary(
   scrollChatElementTo(chatEl, rawTargetTop, smooth);
   return {
     action: 'latest_top',
+    targetIndex: lastIdx,
+    targetTop: rawTargetTop,
+    targetEl,
+    padTop,
+  };
+}
+
+/**
+ * AI 回复输出完成后自动平滑回到最新一条 AI 回复的正文开头：
+ * - 仅针对最新 AI 回复生效（跳过玩家刚发出的用户楼层）；
+ * - 若玩家在生成期间已主动上翻回看较早的历史楼层（视口底边远高于最新楼顶），尊重阅读位置不强拉；
+ * - 若回复很短且整楼开头与结尾已在当前视口内完整展示，静默跳过避免无意义微抖。
+ */
+export function scrollToLatestReplyTop(
+  chatEl,
+  { ctx = null, smooth = true, win = globalThis } = {},
+) {
+  if (!chatEl) {
+    return { action: 'noop', targetIndex: -1, targetTop: 0, targetEl: null, padTop: 8 };
+  }
+  const chatArr = Array.isArray(ctx?.chat) ? ctx.chat : null;
+  if (chatArr && chatArr.length > 0 && chatArr[chatArr.length - 1]?.is_user === true) {
+    return { action: 'skip_user_floor', targetIndex: -1, targetTop: 0, targetEl: null, padTop: 8 };
+  }
+  const floors = collectVisibleChatFloors(chatEl);
+  if (floors.length === 0) {
+    return { action: 'empty', targetIndex: -1, targetTop: 0, targetEl: null, padTop: 8 };
+  }
+  const lastIdx = floors.length - 1;
+  const targetEl = floors[lastIdx];
+  if (targetEl?.getAttribute?.('is_user') === 'true') {
+    return { action: 'skip_user_floor', targetIndex: lastIdx, targetTop: 0, targetEl, padTop: 8 };
+  }
+
+  const padTop = resolveChatTopPadding(chatEl, win);
+  wakeFloorsAroundIndex(floors, lastIdx, 3);
+  const freshTop = computeSingleFloorTop(chatEl, targetEl, floors);
+  const rawTargetTop = Math.max(0, Math.round(freshTop - padTop));
+  const curTop = Math.max(0, Number(chatEl.scrollTop) || 0);
+  const clientH = Math.max(1, Number(chatEl.clientHeight) || 600);
+  const targetH = Math.max(
+    0,
+    Number(targetEl?.offsetHeight) ||
+      Number(targetEl?.getBoundingClientRect?.()?.height) ||
+      0,
+  );
+
+  // 若用户正在更上方回看较早的旧楼层（当前视口底边远高于最新一楼开头），不强行拽回底部
+  if (curTop + clientH < freshTop - 80) {
+    return {
+      action: 'skip_reading_history',
+      targetIndex: lastIdx,
+      targetTop: rawTargetTop,
+      targetEl,
+      padTop,
+    };
+  }
+
+  // 若本条回复较短，开头与主体均已完整落在当前视口内，无需多此一举抖动
+  const topAlreadyVisible = curTop <= rawTargetTop + 8 && freshTop <= curTop + clientH - 60;
+  const wholeShortVisible = targetH > 0 && freshTop + targetH <= curTop + clientH + 12;
+  if (topAlreadyVisible && wholeShortVisible) {
+    return {
+      action: 'skip_already_visible',
+      targetIndex: lastIdx,
+      targetTop: rawTargetTop,
+      targetEl,
+      padTop,
+    };
+  }
+
+  scrollChatElementTo(chatEl, rawTargetTop, smooth, ctx);
+  return {
+    action: 'auto_reply_top',
     targetIndex: lastIdx,
     targetTop: rawTargetTop,
     targetEl,

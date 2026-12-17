@@ -807,12 +807,13 @@ async function main() {
           await new Promise(r => setTimeout(r, 120));
           const handle = document.getElementById('stm-home-topbar-handle');
           const topbar = document.getElementById('stm-topbar');
+          const shelfCard = document.querySelector('#chat .jd-card');
           const restCloaked = document.body.classList.contains('stm-home-cloak');
           const restPeek = document.body.classList.contains('stm-home-topbar-peek');
-          const restHandleVisible = Boolean(handle && !handle.hidden && getComputedStyle(handle).opacity !== '0');
+          const restNoHandle = !handle;
           const restTopbarOpacity = parseFloat(getComputedStyle(topbar).opacity || '0');
 
-          handle.click();
+          shelfCard.dispatchEvent(new WheelEvent('wheel', { deltaY: -40, bubbles: true, cancelable: true }));
           await new Promise(r => setTimeout(r, 240));
           const peekOn = document.body.classList.contains('stm-home-topbar-peek');
           const peekTopbarRect = topbar.getBoundingClientRect();
@@ -841,12 +842,11 @@ async function main() {
           collapseBtn.click();
           await new Promise(r => setTimeout(r, 220));
           const afterCollapsePeek = document.body.classList.contains('stm-home-topbar-peek');
-          const afterCollapseHandleVisible = Boolean(handle && !handle.hidden);
 
           return {
             restCloaked,
             restPeek,
-            restHandleVisible,
+            restNoHandle,
             restTopbarOpacity,
             peekOn,
             peekTopbarTop: Math.round(peekTopbarRect.top),
@@ -863,15 +863,14 @@ async function main() {
             pdTop: pdRect ? Math.round(pdRect.top) : -1,
             worldHitOk,
             afterCollapsePeek,
-            afterCollapseHandleVisible,
           };
         })()`);
 
         assert.equal(res.restCloaked, true, '书架大厅必须激活 stm-home-cloak');
         assert.equal(res.restPeek, false, '书架大厅默认不得展开伴侣顶栏');
-        assert.equal(res.restHandleVisible, true, '书架大厅默认应露出极轻下拉提示条');
+        assert.equal(res.restNoHandle, true, '书架大厅默认保持纯净，不渲染多余小白条');
         assert.equal(res.restTopbarOpacity, 0, '收起态顶栏透明度应为 0');
-        assert.equal(res.peekOn, true, '点击/下拉后应激活 stm-home-topbar-peek');
+        assert.equal(res.peekOn, true, '书架顶部下拉/上滚后应激活 stm-home-topbar-peek');
         assert.equal(res.peekTopbarTop, 0, '展开后顶栏应齐平视口顶边 0px');
         assert.ok(res.peekTopbarH >= 42 && res.peekTopbarH <= 48, `顶栏高度异常: ${res.peekTopbarH}px`);
         assert.equal(res.peekTopbarOpacity, 1, '展开后顶栏透明度应为 1');
@@ -883,7 +882,6 @@ async function main() {
         assert.ok(res.pdTop >= res.peekTopbarH - 1, `预设面板顶边 (${res.pdTop}px) 必须让出伴侣顶栏 (${res.peekTopbarH}px)`);
         assert.equal(res.worldHitOk, true, '世界书展开后顶栏世界书图标必须仍可命中点击');
         assert.equal(res.afterCollapsePeek, false, '点收起箭头后应完整收起顶栏');
-        assert.equal(res.afterCollapseHandleVisible, true, '收起后顶部提示条应恢复可见');
         return `bar=${res.peekTopbarH}px, left=[${res.wLeft}..${res.pRight}]<right=${res.rLeft}, docksTop=${res.cwTop}/${res.pdTop}px`;
       },
     });

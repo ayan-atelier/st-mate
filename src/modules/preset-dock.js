@@ -19,7 +19,7 @@ import {
   openNativeDrawer,
   toastMessage,
 } from '../shell/host-actions.js?v=1.0.8';
-import { createPresetAssistantPanel } from './preset-assistant.js?v=1.0.8';
+import { createPresetAssistantPanel } from './preset-assistant.js?v=1.0.55';
 import {
   CONTEXT_QUICK_TIERS,
   MAX_TOKENS_QUICK_TIERS,
@@ -42,6 +42,7 @@ import {
   duplicatePromptEntry,
   exportPresetToJsonString,
   filterPromptEntries,
+  flushDeferredNativePromptRender,
   formatSubtleImportTime,
   getBoundPresetForChat,
   getBoundPresetForEntity,
@@ -78,7 +79,7 @@ import {
   togglePromptEntryEnabled,
   toggleTtPresetGroupFavorite,
   updatePromptEntryFields,
-} from './preset-backend.js?v=1.0.49';
+} from './preset-backend.js?v=1.0.55';
 import {
   applyDiffItemToCurrent,
   computeLineDiff,
@@ -866,7 +867,8 @@ export function createPresetDock({
     manualSaveBusy = true;
     updateSaveBadgeVisual();
     try {
-      flushTypingSync({ immediateRender: false });
+      flushTypingSync({ immediateRender: true });
+      await syncHostPromptsIfLive({ immediateRender: true });
       const snap = captureActiveEditSnapshot();
       if (!snap || snap.isGuiPreset || !snap.presetName) {
         setSaveState('warn', '仅内存（点另存建档）');
@@ -6154,6 +6156,7 @@ export function createPresetDock({
       await flushPendingPersistIfAny();
       close();
       openNativeDrawer('ai-config-button', { getContext });
+      void flushDeferredNativePromptRender({ getContext, force: true });
     });
     footerBar.append(nativeBtn);
     secPrompts.append(footerBar);
