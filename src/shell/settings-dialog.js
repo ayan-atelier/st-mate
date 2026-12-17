@@ -30,7 +30,7 @@ import {
   NATIVE_TOPBAR_DRAWER_ITEMS,
   RP_TOPBAR_ICON_ITEMS,
   parseHexColorInput,
-} from '../core/schema.js?v=1.0.44';
+} from '../core/schema.js?v=1.0.46';
 import {
   batchCheckExtensionUpdates,
   batchDeleteExtensions,

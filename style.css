@@ -1247,7 +1247,7 @@ html body.stm-shell-active.stm-backdrop-live:not(.stm-home-cloak) #form_sheld {
 }
 
 /* 中文正文段落两端对齐，消除窄屏右侧换行余白导致的版心视觉偏左 */
-body.stm-reader-justify #chat .mes:not(.smallSysMes) .mes_text p:not([align]):not([style*="text-align"]):not(:is(blockquote p, details p, td p, th p)) {
+body.stm-reader-justify #chat .mes:not(.smallSysMes) .mes_text p:not([align]):not([style*="text-align"]):not(:is(blockquote p, details p, td p, th p)):not(:has(.lx-bi, lang, zh)) {
   text-align: justify;
   text-justify: inter-ideograph;
 }
@@ -3856,6 +3856,25 @@ body.stm-shell-active.stm-pure-reading .stm-reader-dock {
 .stm-dual-toggle {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  height: 30px;
+}
+
+.stm-align-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 2px;
+}
+
+.stm-align-row > .stm-cell-label {
+  flex: 0 0 auto;
+}
+
+.stm-triple-toggle {
+  flex: 1 1 auto;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 6px;
   height: 30px;
 }

@@ -580,7 +580,9 @@ ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text p {
 }`);
   }
 
-  // 开启任意文字排版项时同步启用微信读书级中文两端对齐，消除右侧换行余白导致的视觉偏左
+  // 开启任意文字排版项时同步启用微信读书级中文两端对齐（自动豁免 .lx-bi / <lang> / <zh> 等双语行内块防字距拉裂），
+  // 并支持用户在 Aa 面板手动切「左对齐」（压过主题自身 justify）或「跟随主题」
+  const effectiveTextAlign = vibe.textAlign || 'justify';
   const hasTypographyAdjustment =
     vibe.fontSizePx > 0 ||
     vibe.paddingX > 0 ||
@@ -588,9 +590,14 @@ ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text p {
     Boolean(vibe.fullWidth) ||
     vibe.lineHeight > 0 ||
     vibe.paragraphIndent !== 'default';
-  if (hasTypographyAdjustment) {
+  if (effectiveTextAlign === 'left') {
     rules.push(`
 ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text p:not([align]):not([style*="text-align"]):not(:is(blockquote p, details p, td p, th p)) {
+  text-align: left !important;
+}`);
+  } else if (effectiveTextAlign === 'justify' && hasTypographyAdjustment) {
+    rules.push(`
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text p:not([align]):not([style*="text-align"]):not(:is(blockquote p, details p, td p, th p)):not(:has(.lx-bi, lang, zh)) {
   text-align: justify !important;
   text-justify: inter-ideograph;
 }`);
@@ -1807,7 +1814,10 @@ export function createAtmosphere({
     const meta = getCurrentEntityMeta(ctx);
     const inChat = Boolean(meta.active && !isHomeCloaked?.());
 
-    doc.body.classList.toggle('stm-reader-justify', Boolean(readerActive && inChat));
+    const useReaderJustify = Boolean(
+      readerActive && inChat && (vibe.textAlign || 'justify') === 'justify',
+    );
+    doc.body.classList.toggle('stm-reader-justify', useReaderJustify);
     doc.body.classList.remove('stm-native-hint-simplified');
 
     let backdropLive = false;

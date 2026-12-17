@@ -54,6 +54,7 @@ export const HOME_ENTRY_MODES = Object.freeze(['bookshelf-bar', 'floating']);
 export const DRAWER_BRIDGE_MODES = Object.freeze(['inline-switch', 'popover']);
 export const BACKDROP_MODES = Object.freeze(['theme', 'character', 'custom']);
 export const PARAGRAPH_INDENTS = Object.freeze(['default', 'flush', 'indent']);
+export const TEXT_ALIGNS = Object.freeze(['justify', 'left', 'theme']);
 export const FONT_CHOICES = Object.freeze([
   'default',
   'huiwen',
@@ -235,6 +236,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
     lineHeight: 0, // 0 表示跟随原美化行距；140~240 表示 1.40~2.40 倍行高
     paragraphIndent: 'default', // default (跟随原版) | flush (顶格) | indent (首行缩进)
     paragraphIndentEm: 2, // 1 ~ 4 格（步进 0.5，默认 2 格），仅首行设为「缩进」时生效
+    textAlign: 'justify', // justify (两端对齐，自动豁免双语行内块) | left (强制左对齐) | theme (跟随原美化)
     hideAvatars: false,
     bookPageFlow: false,
     fullWidth: false, // true 时穿透当前美化的窄版心与多层左右留白，让正文铺满整个屏幕
@@ -734,6 +736,7 @@ export function normalizeVibeSnapshot(rawVibe = {}, { omitLargeDataUrl = false }
     lineHeight: derivedLineHeight,
     paragraphIndent: derivedParagraphIndent,
     paragraphIndentEm: derivedParagraphIndentEm,
+    textAlign: pickEnum(rv.textAlign, TEXT_ALIGNS, DEFAULT_SETTINGS.vibe.textAlign),
     hideAvatars: pickBool(rv.hideAvatars, DEFAULT_SETTINGS.vibe.hideAvatars),
     bookPageFlow: pickBool(rv.bookPageFlow, DEFAULT_SETTINGS.vibe.bookPageFlow),
     fullWidth: pickBool(rv.fullWidth, DEFAULT_SETTINGS.vibe.fullWidth),

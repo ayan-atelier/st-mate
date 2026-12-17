@@ -2110,6 +2110,7 @@ export function createReaderDock({
         lineHeight: 0,
         paragraphIndent: 'default',
         paragraphIndentEm: 2,
+        textAlign: 'theme',
         hideAvatars: false,
         bookPageFlow: false,
         fullWidth: false,
@@ -2280,6 +2281,33 @@ export function createReaderDock({
     );
 
     secType.append(typeGrid);
+
+    // 1-5 对齐：[两端对齐] [左对齐] [跟随主题]（两端对齐自动豁免 .lx-bi 等双语行内块；遇到美化自带 justify 导致字距拉宽时可一键切左对齐）
+    const curTextAlign = vibe.textAlign || 'justify';
+    const alignRow = el('div', 'stm-align-row');
+    alignRow.append(el('span', 'stm-cell-label', '对齐'));
+    const alignGroup = el('div', 'stm-triple-toggle');
+    for (const [alignId, alignLabel, alignTip] of [
+      ['justify', '两端对齐', '中文阅读级两端对齐（自动豁免双语行内块防止拉宽）'],
+      ['left', '左对齐', '强制左对齐（可覆盖美化主题自带的两端对齐）'],
+      ['theme', '跟随主题', '完全不干预对齐方式，保持当前美化原样'],
+    ]) {
+      const btn = el(
+        'button',
+        `stm-toggle-pill stm-align-pill${curTextAlign === alignId ? ' is-active' : ''}`,
+        alignLabel,
+      );
+      btn.type = 'button';
+      btn.dataset.textAlign = alignId;
+      btn.title = alignTip;
+      btn.addEventListener('click', () => {
+        if (curTextAlign === alignId) return;
+        commitVibe({ textAlign: alignId });
+      });
+      alignGroup.append(btn);
+    }
+    alignRow.append(alignGroup);
+    secType.append(alignRow);
     bodyEl.append(secType);
 
     // =========================================================================

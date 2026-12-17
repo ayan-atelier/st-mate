@@ -35190,3 +35190,49 @@ test('v1.0.45 限制发给 AI 楼层双页签修复为 2 列防溢出 + 批量�
   assert.equal(ctx.powerUserSettings.persona_description_lorebook, '');
   assert.equal(ctx.powerUserSettings.persona_descriptions.p1.lorebook, '');
 });
+
+test('v1.0.46 两端对齐自动豁免 .lx-bi/<lang>/<zh> 双语行内块 + Aa 面板「对齐：两端对齐 / 左对齐 / 跟随主题」三态控制', () => {
+  assert.equal(DEFAULT_SETTINGS.vibe.textAlign, 'justify');
+  assert.equal(normalizeSettings({}).vibe.textAlign, 'justify');
+  assert.equal(normalizeSettings({ vibe: { textAlign: 'left' } }).vibe.textAlign, 'left');
+  assert.equal(normalizeSettings({ vibe: { textAlign: 'theme' } }).vibe.textAlign, 'theme');
+  assert.equal(normalizeSettings({ vibe: { textAlign: 'invalid' } }).vibe.textAlign, 'justify');
+
+  // 1) 静态样式与动态排版覆写均应豁免含 .lx-bi / lang / zh 的双语段落
+  const css = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  assert.match(
+    css,
+    /body\.stm-reader-justify[\s\S]*?:not\(:has\(\.lx-bi,\s*lang,\s*zh\)\)\s*\{\s*text-align:\s*justify;/,
+    'style.css 默认两端对齐应自动豁免含 .lx-bi / lang / zh 的双语段落',
+  );
+
+  const justifyOverride = buildPageOverrideCss(
+    { ...DEFAULT_SETTINGS.vibe, fontSizePx: 16, textAlign: 'justify' },
+    { readerActive: true },
+  );
+  assert.match(justifyOverride, /:not\(:has\(\.lx-bi, lang, zh\)\)/);
+  assert.match(justifyOverride, /text-align:\s*justify !important;/);
+
+  // 2) 「左对齐」即使用户未调字号也输出 text-align: left !important，可覆盖美化主题自带的 justify
+  const leftOverride = buildPageOverrideCss(
+    { ...DEFAULT_SETTINGS.vibe, textAlign: 'left' },
+    { readerActive: true },
+  );
+  assert.match(leftOverride, /text-align:\s*left !important;/);
+  assert.doesNotMatch(leftOverride, /text-align:\s*justify/);
+
+  // 3) 「跟随主题」完全不输出 text-align 覆盖
+  const themeOverride = buildPageOverrideCss(
+    { ...DEFAULT_SETTINGS.vibe, fontSizePx: 16, textAlign: 'theme' },
+    { readerActive: true },
+  );
+  assert.doesNotMatch(themeOverride, /text-align:\s*(justify|left)/);
+
+  // 4) reader-dock.js 渲染三态对齐胶囊且「重置」回落到 theme
+  const dockSrc = fs.readFileSync(new URL('../src/shell/reader-dock.js', import.meta.url), 'utf8');
+  assert.match(dockSrc, /stm-align-row/);
+  assert.match(dockSrc, /\['justify', '两端对齐'/);
+  assert.match(dockSrc, /\['left', '左对齐'/);
+  assert.match(dockSrc, /\['theme', '跟随主题'/);
+  assert.match(dockSrc, /textAlign:\s*'theme'/);
+});
