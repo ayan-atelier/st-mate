@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>砚台 · SillyTavern 伴侣 — 使用手册与常见问答</title>
-  <meta name="description" content="砚台 · SillyTavern 伴侣一站式使用手册：装前建议、全功能入口速查、美化管理与角色写美化、跨面板通用条目库、配套模块说明、配置迁移与高频常见问答。">
+  <meta name="description" content="砚台 · SillyTavern 伴侣一站式使用手册：装前建议、全功能入口速查、电脑宽屏停靠与阅读细节、美化管理与批量体检、跨面板通用条目库、配套模块说明、配置迁移与高频常见问答。">
   <link rel="stylesheet" href="./site.css">
   <script>
     (function () {
@@ -27,7 +27,7 @@
           <svg class="icon" viewBox="0 0 24 24"><path d="M12 3.5l1.8 5.2 5.2 1.8-5.2 1.8L12 17.5l-1.8-5.2-5.2-1.8 5.2-1.8L12 3.5z"/></svg>
         </span>
         <span>砚台 · SillyTavern 伴侣</span>
-        <span class="brand-ver">v1.0.20</span>
+        <span class="brand-ver">v1.0.56</span>
       </a>
       <nav class="header-nav" aria-label="站点导航">
         <a class="nav-link is-active" href="./index.html">使用手册</a>
@@ -45,12 +45,13 @@
     <aside class="sidebar" aria-label="页内目录与检索">
       <div class="search-box">
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><line x1="15.8" y1="15.8" x2="20.2" y2="20.2"/></svg>
-        <input class="search-input" id="docSearchInput" type="search" placeholder="搜索功能或问题（如：美化、条目库、铺满、备份）" aria-label="搜索手册内容">
+        <input class="search-input" id="docSearchInput" type="search" placeholder="搜索功能或问题（如：美化、停靠、条目库、回楼顶、备份）" aria-label="搜索手册内容">
       </div>
       <nav class="toc-group" aria-label="章节导航">
         <div class="toc-heading">手册目录</div>
         <a class="toc-link is-current" href="#start">安装与装前建议</a>
         <a class="toc-link" href="#entries">全功能入口速查</a>
+        <a class="toc-link" href="#desktop-reading">电脑宽屏与阅读细节</a>
         <a class="toc-link" href="#theme-link">美化管理与角色写美化</a>
         <a class="toc-link" href="#entry-library">跨面板通用条目库</a>
         <a class="toc-link" href="#suite">配套扩展一览</a>
@@ -77,7 +78,7 @@
       </div>
 
       <div class="search-empty-banner" id="searchEmptyBanner">
-        没有找到匹配当前关键词的内容，换个简短的词试试（例如：美化、条目库、铺满、目录、字体、备份、记忆）。
+        没有找到匹配当前关键词的内容，换个简短的词试试（例如：美化、停靠、条目库、铺满、回楼顶、备份、记忆）。
       </div>
 
       <!-- 一、安装与装前建议 -->
@@ -94,6 +95,7 @@
           <ul>
             <li><strong>刚装酒馆的新朋友</strong>：最推荐<strong>先只安装 SillyTavern 伴侣</strong>（配套的书架、人设馆、重Roll、记忆按需在伴侣设置里一键开启），用顺手了觉得缺什么特定功能再单独补装，清爽又省心。</li>
             <li><strong>老玩家迁入</strong>：伴侣已经覆盖了顶栏整理、预设/API/世界书/角色卡库、主题分组与脚本联动、页面排版、长对话加速等功能，<strong>不建议和同类型的综合大插件，或功能重叠的顶栏美化 / 下拉框美化 / 主题壁纸管理 / 预设管理脚本叠在一起开</strong>。关掉重复项能避开绝大多数样式错位与卡顿。</li>
+            <li><strong>更新小提醒</strong>：在酒馆或伴侣内升级扩展前，请先确保网络通畅（开启代理/梯子），避免文件拉取中途断开引发模块缺失报错。</li>
             <li><strong>零绑架承诺</strong>：所有模块均可单独开关；在伴侣设置或首页点「切回原生酒馆」会先保存草稿再无损恢复原生界面，<strong>卸载或重装伴侣不会丢失角色卡、存档、设置、API 站点或角色绑定</strong>。</li>
           </ul>
         </div>
@@ -114,74 +116,74 @@
             </thead>
             <tbody>
               <tr>
-                <td><strong>调字号 / 边距 / 铺满屏幕 / 字体 / 对话发光</strong></td>
+                <td><strong>调字号 / 对齐 / 铺满屏幕 / 字体 / 对话发光</strong></td>
                 <td><span class="entry-where">顶栏 Aa → 排版与背景</span></td>
-                <td>新增一键<strong>「铺满屏幕」</strong>开关穿透美化多层左右大留白（可配上方「边距」微调）；内置多风格云端字体库，支持导入本机<strong>离线字体</strong>并单独控制<strong>「状态栏字体：跟随正文 / 保持原样」</strong>；对话文字支持加粗与柔和发光，自定义取色支持手输 <code>#RRGGBB</code> 色号，支持<strong>自动滚屏</strong>与角色专属外观绑定。</td>
+                <td>一键<strong>「铺满屏幕」</strong>穿透美化多层大留白（平时调窄边距不误伤气泡框内留白）；提供<strong>「对齐：两端对齐 / 左对齐 / 跟随主题」</strong>并自动豁免双语对白行内块；内置云端字体库与本机<strong>离线字体</strong>导入、<strong>状态栏字体</strong>独立控制、对话发光、手输 <code>#RRGGBB</code> 色号、<strong>自动滚屏</strong>与角色专属外观绑定。</td>
               </tr>
               <tr>
-                <td><strong>美化管理（冲突体检 / 分组联动 / 角色写美化 / 观月札记）</strong></td>
+                <td><strong>美化管理（批量导入 / 体检 / 分组联动 / 角色写美化 / 观月札记）</strong></td>
                 <td><span class="entry-where">配套组件 → 美化管理 / 顶栏 Aa → 主题管理</span></td>
-                <td>首页与聊内都能进。导入美化 <code>.json</code> 自动先跑<strong>装前冲突体检</strong>；支持主题分组、收藏与配套背景图/脚本/全局正则自动联动；内置<strong>「角色写美化」</strong>按人设口吻现写主题并收起看实景实时预览；顶部置顶内置精选<strong>《观月札记》</strong>（跟随系统 / 浅昼 / 静夜一键切换，可随时隐藏或安全移除）。</td>
+                <td>首页与聊内都能进。支持<strong>一次多选批量导入美化 <code>.json</code></strong> 并逐套跑 0 Token 装前体检（不误切当前主题）；支持<strong>批量管理</strong>（多选移入分组 / 批量删除并保护当前主题）、背景图/脚本/全局正则自动联动；内置<strong>「角色写美化」</strong>与内置精选<strong>《观月札记》</strong>（跟随系统 / 浅昼 / 静夜一键切）。</td>
+              </tr>
+              <tr>
+                <td><strong>切预设 / 一档一预设 / 离线编辑 / 更多采样与联网 / AI 改预设</strong></td>
+                <td><span class="entry-where">顶栏预设名（或原版预设图标）</span></td>
+                <td>支持<strong>本档专属 &gt; 本卡专属 &gt; 全局默认</strong>自动切换且不覆写 API；导入预设默认不切走当前预设，非当前预设也能直接<strong>离线查看/编辑</strong>；生成设置内置折叠<strong>「更多采样与功能」</strong>（Top P / Top K / Min P / 惩罚 / 联网搜索 / 思维链 / 识图等）；支持单条撤销与<strong>15 步撤回栈</strong>、新旧对比缝合与 AI 伴侣助手改写。</td>
+              </tr>
+              <tr>
+                <td><strong>看角色 3:4 档案 / 随卡带 User 人设 / 一档多世界书 / 记忆书归类</strong></td>
+                <td><span class="entry-where">顶栏角色头像或世界书图标</span></td>
+                <td>开局第 1 楼免删档换开场白；导出角色卡可选<strong>附带绑定 User 人设与真实头像</strong>（默认不勾选保隐私，跨设备一键导入绑定）；世界书支持<strong>一档多世界书</strong>（不占记忆插件原生槽位）、自动识别折叠<strong>记忆世界书</strong>、分组整组全局开关、批量绿灯/蓝灯/双递归（带撤销）与 15 步撤回；角色卡库支持<strong>批量删卡</strong>并安全清理专属主世界书。</td>
+              </tr>
+              <tr>
+                <td><strong>切 API 中转站 / 同步酒馆连接库 / 配副 API</strong></td>
+                <td><span class="entry-where">顶栏插头图标</span></td>
+                <td>支持 26 种补全来源与酒馆原生密钥箱、一键补全 <code>/v1</code> 与测活，断连时顶栏插头自动亮起红叹号提醒；点右上角<strong>「同步酒馆库」</strong>可一键写入酒馆原生 Connection Manager（TT 下同步 <code>modelTarget</code> 供 AI 自查助手与第三方插件调用）；可单独指定轻量<strong>「副 API 通道」</strong>全套共用。</td>
               </tr>
               <tr>
                 <td><strong>跨面板通用「条目库」（预设 × 世界书四向混缝）</strong></td>
                 <td><span class="entry-where">预设顶栏条目库 / 世界书顶部条目库条</span></td>
-                <td>在预设或世界书展开任意条目底部点<strong>「存进条目库」</strong>一键收藏；随时呼出轻巧内嵌条目库，左右切换预设条目与世界书条目，支持预混预 / 书混书 / 书混预 / 预混书四向一键塞入与一键撤销。</td>
+                <td>在预设或世界书展开任意条目底部点<strong>「存进条目库」</strong>一键收藏；随时呼出轻巧内嵌条目库，支持预混预 / 书混书 / 书混预 / 预混书四向一键塞入、一键撤销与 JSON 备份导入导出。</td>
+              </tr>
+              <tr>
+                <td><strong>电脑端宽屏工作台（侧边停靠 / 钉住常驻 / 多面板并排）</strong></td>
+                <td><span class="entry-where">桌面宽屏（&gt;= 1200px）工作台顶栏</span></td>
+                <td>预设馆、API、角色与世界书、Aa 排版均支持<strong>左 / 中 / 右一键停靠</strong>、<strong>钉住常驻</strong>（边聊边调不遮正文）、自由拖动吸附、拖拽侧边无级调宽、多工作台并排共存，编辑时按 <code>Ctrl+S / Cmd+S</code> 直接存盘。</td>
+              </tr>
+              <tr>
+                <td><strong>书架大厅下拉呼出伴侣顶栏 &amp; 两级「体验优化」</strong></td>
+                <td><span class="entry-where">伴侣顶栏大厅顶部下拉 / 伴侣设置 → 体验优化</span></td>
+                <td>伴侣顶栏下书架大厅保持 100% 纯净画廊，手机顶部轻下拉 / 电脑到顶滚轮上滚随时滑出顶栏直达世界书与当前预设；「体验优化」主屏精简为 5 项核心设置，底部<strong>「更多聊天与阅读细节 ›」</strong>收纳<strong>输出完自动回楼顶</strong>与<strong>移动端防键盘乱弹</strong>等 5 项细调。</td>
+              </tr>
+              <tr>
+                <td><strong>一键翻楼 / 跳最新楼顶底 &amp; 收纳野生悬浮球/底栏按钮</strong></td>
+                <td><span class="entry-where">右侧悬浮翻楼球 ↑ / ↓ &amp; 中间「收纳球」</span></td>
+                <td>单点翻楼（连点两下浮出「到底 / 到顶」），也可在设置里切换为<strong>单点直达「最新楼顶 / 最新楼底」</strong>；拖第三方悬浮球到伴侣圆球即可收纳（可单独关闭拖动吸附），收纳仓支持<strong>三档大小调节</strong>、<strong>原地改名</strong>与<strong>单个底栏按钮放回输入框原位</strong>。</td>
               </tr>
               <tr>
                 <td><strong>楼层目录 / 跳楼 / 加剧情书签</strong></td>
                 <td><span class="entry-where">底栏 ☰ 三横菜单 → 楼层目录</span></td>
-                <td>纯本地读取（0 API / 0 Token），支持按「仅剧情 / 全部 / 书签」筛选、搜楼层号或关键词、给重要节点打书签写备注。如之前收纳进了折叠夹，展开「更多」即可看到。</td>
+                <td>纯本地读取（0 API / 0 Token），支持按「仅剧情 / 全部 / 书签」筛选、明确标出已隐藏楼层、搜楼层号或关键词、加书签备注，并已适配 TT 聊天虚拟化精准按楼号秒跳。</td>
               </tr>
               <tr>
-                <td><strong>一键跳到对话最底部 / 最顶部</strong></td>
-                <td><span class="entry-where">右侧悬浮翻楼球 ↑ / ↓</span></td>
-                <td>单点上下翻楼；<strong>连续点两下 <code>↓</code></strong> 会在旁边浮出「<strong>到底</strong>」按钮，点一下直达对话最底部；连点两下 <code>↑</code> 浮出「<strong>到顶</strong>」按钮。翻楼步幅可在「伴侣设置 → 体验优化」调节。</td>
-              </tr>
-              <tr>
-                <td><strong>收纳页面上的野生悬浮球 / 底栏按钮</strong></td>
-                <td><span class="entry-where">右侧悬浮球中间「收纳球」</span></td>
-                <td>可直接按住页面上第三方插件的小悬浮球拖到伴侣圆球上吞入收纳，或在收纳面板里点选收起/随时放出，跨角色自动记忆。</td>
-              </tr>
-              <tr>
-                <td><strong>切预设 / 绑卡 / 新旧对比缝合 / AI 改预设</strong></td>
-                <td><span class="entry-where">顶栏预设名（或原版预设图标）</span></td>
-                <td>常用预设、预设库与条目库三页签清晰收纳；切卡自动切绑定预设且不覆盖 API；支持预设条目拖拽排序、分组折叠、新旧对比挑条缝合，以及 AI 预设助手（改前对比勾选 + 10 步无损撤回）。</td>
-              </tr>
-              <tr>
-                <td><strong>切 API 中转站 / 收藏模型 / 配副 API</strong></td>
-                <td><span class="entry-where">顶栏插头图标</span></td>
-                <td>支持 26 种补全来源与酒馆原生密钥箱，一键补全 <code>/v1</code> 与测活；可单独指定轻快便宜的「副 API 通道」，给预设助手、角色写美化、人设馆 Milo 与叙事记忆全套共用。</td>
-              </tr>
-              <tr>
-                <td><strong>看角色 3:4 档案 / 换开场白 / 管世界书</strong></td>
-                <td><span class="entry-where">顶栏角色头像或世界书图标</span></td>
-                <td>开局第 1 楼可免删档直接切换/修改开场白；世界书支持自定义书本分组与改名、四源汇总、蓝绿灯一指开关、全局书快捷 × 关闭与缺失卡内书一键重导。</td>
-              </tr>
-              <tr>
-                <td><strong>正则分区折叠与全局正则自定义分类</strong></td>
-                <td><span class="entry-where">扩展面板 → 正则（开关在「界面整理 → 设置」）</span></td>
-                <td>为酒馆原生正则的<strong>正则预设 / 全局 / 预设 / 局部</strong>四个区块加上点击标题一键折叠与「已开 / 总数」计数；顶部提供搜索、<code>仅看已开</code> 与 <code>全收 / 全展</code>；全局正则支持自由建分类并用<strong>「本组全开 / 本组全关」</strong>整组批量开关（100% 无损视图层，自动避让第三方正则折叠/分组插件）。</td>
+                <td><strong>扩展、正则与酒馆助手脚本批量管理 &amp; 配置迁移</strong></td>
+                <td><span class="entry-where">伴侣设置 → 设置 / /stmate scripts</span></td>
+                <td>顶部三页签覆盖<strong>「酒馆扩展｜正则｜酒馆助手脚本」</strong>：批量检查/更新/启停/卸载扩展，批量启停、分组、导出或删除<strong>全局 / 预设 / 局部正则</strong>与《酒馆助手》三区脚本（单次原子写入不连环重载）；原生正则面板还自带四区折叠与全局正则自定义分类。</td>
               </tr>
               <tr>
                 <td><strong>万能混传一键导入整套资源</strong></td>
                 <td><span class="entry-where">书架顶部导入 / /stmate import</span></td>
-                <td>把角色卡、预设、美化主题、世界书、正则、酒馆助手脚本全选一起丢进去，自动识别类型并分流归位。</td>
+                <td>把角色卡、预设、美化主题、世界书、正则、快速回复、酒馆助手脚本全选一起丢进去，自动识别类型并分流归位。</td>
               </tr>
               <tr>
                 <td><strong>限制发给 AI 楼层（自动藏旧楼 · 省 Token）</strong></td>
-                <td><span class="entry-where">伴侣设置 → 体验优化（开启后自动在 ☰ 三横显示）/ /stmate limit</span></td>
-                <td>默认关闭且隐藏三横菜单入口不占位；开启后可设「保留最近 N 楼发给 AI」（10/20/30/50 或自定义 1～500 楼）并默认保护第 0 楼开场白，发新消息自动将超限旧楼设为酒馆原生隐藏，支持按单对话独立设置/豁免，随时一键<strong>恢复全部可见</strong>（不删存档）。</td>
-              </tr>
-              <tr>
-                <td><strong>扩展与酒馆助手脚本批量管理 &amp; 配置迁移</strong></td>
-                <td><span class="entry-where">伴侣设置 → 设置 / /stmate scripts</span></td>
-                <td><strong>扩展与脚本批量管理</strong>：顶部双页签切换<strong>「酒馆扩展｜酒馆助手脚本」</strong>，既可批量检查/更新/启停/卸载第三方扩展，也能对《酒馆助手》<strong>全局 / 预设 / 局部脚本</strong>单次原子批量启停、归入或新建文件夹、批量导出 JSON 与删除；<strong>配置备份与迁移</strong>：一键导出/导入全部伴侣偏好（自动剔除 API 密钥）。</td>
+                <td><span class="entry-where">伴侣设置 → 体验优化（开启后显示于 ☰）/ /stmate limit</span></td>
+                <td>默认关闭且隐藏三横入口不占位；开启后可设「保留最近 N 楼发给 AI」并默认保护第 0 楼开场白，发新消息自动将超限旧楼设为酒馆原生隐藏，支持按单对话独立设置/豁免，随时一键<strong>恢复全部可见</strong>（不删存档）。</td>
               </tr>
               <tr>
                 <td><strong>存档管理（置顶 / 备注名 / 支线标签 / 导出）</strong></td>
                 <td><span class="entry-where">魔法棒 / 配套组件 / /stmate archive</span></td>
-                <td>支持「当前角色 / 全部最近」双视图与一键新开存档；可置顶常玩支线、给每条存档写自定义备注名/标签/剧情进度（可选同步改磁盘 .jsonl 文件名）、导出或防误删清理。</td>
+                <td>支持「当前角色 / 全部最近」双视图与一键新开存档；可置顶常玩支线、给每条存档写自定义备注名/标签/剧情进度（可选同步改磁盘 <code>.jsonl</code> 文件名）、导出或防误删清理。</td>
               </tr>
               <tr>
                 <td><strong>背景音乐 &amp; 0KB 离线白噪音</strong></td>
@@ -198,13 +200,30 @@
         </div>
       </section>
 
+      <!-- 二点五、电脑端宽屏工作台与阅读细节 -->
+      <section class="doc-section" id="desktop-reading">
+        <h2>电脑端宽屏工作台与阅读细节</h2>
+        <p>伴侣把桌面大屏和手机竖屏的高频痛点拆开打磨，既保证默认界面清爽零负担，也能按需展开深度玩法：</p>
+        <ul>
+          <li><strong>桌面宽屏停靠与多工作台并排（<code>&gt;= 1200px</code>）</strong>：电脑打开预设馆、API、角色与世界书或 <code>Aa</code> 排版面板时，顶部自带极简桌面条，可一键停靠到聊天区<strong>左侧或右侧空白</strong>（调排版、换壁纸亮度或边改世界书边看正文完全不遮挡）；点亮<strong>「钉住」</strong>后在聊天区打字翻页不会自动收起，支持按住顶条自由拖动、贴边自动吸附、拖侧边线自由调宽（双击还原），还能左右并排同时开多个工作台，编辑时直接 <code>Ctrl+S / Cmd+S</code> 存盘。</li>
+          <li><strong>书架大厅零打扰下拉呼出伴侣顶栏</strong>：开启「伴侣顶栏」时，书架大厅默认保持 100% 干净画廊质感；手机在书架最顶部<strong>轻轻往下拉</strong>、电脑到顶<strong>滚轮向上滚一下</strong>，伴侣顶栏就会丝滑滑出，左上角直接放着「世界书」图标和当前预设入口，大厅里不用先点进角色卡也能顺手看世界书或切预设。</li>
+          <li><strong>「体验优化」两级复杂度分级</strong>：设置中心「体验优化」主屏只保留最核心的 5 项设置（顶栏样式、悬浮快捷栏与底栏收纳、轻触全屏、流畅渲染引擎、限制发给 AI 楼层）；需要更细微调时点底部一行<strong>「更多聊天与阅读细节 ›」</strong>即可按需开关：
+            <ul>
+              <li><strong>输出完自动回楼顶</strong>（默认关闭）：开启后每次 AI 回复生成完毕自动平滑滚回本条最新回复开头，方便长回复从头开读；正在上翻看旧记录或短回复一屏看全时自动跳过不乱跳。</li>
+              <li><strong>移动端防键盘乱弹</strong>（默认开启，仅触控端生效）：拦截酒馆本体发完消息/切卡后代码自动强抢输入框焦点导致的软键盘「一伸一缩」回弹，手指亲点输入框立刻零延迟弹出。</li>
+              <li>以及<strong>楼层底部操作与人话菜单</strong>（含是否保留原版小铅笔）、<strong>底栏快捷发图与表情包</strong>、<strong>首页隐藏底部输入栏</strong>。</li>
+            </ul>
+          </li>
+        </ul>
+      </section>
+
       <!-- 三、美化管理：冲突体检、分组联动与角色写美化 -->
       <section class="doc-section" id="theme-link">
-        <h2>美化管理：冲突体检、分组联动与角色写美化</h2>
+        <h2>美化管理：批量体检、分组联动与角色写美化</h2>
         <p>在 <strong>伴侣设置 → 配套组件 → 美化管理</strong>、<strong>顶栏 Aa → 主题管理</strong> 或输入 <code>/stmate themes</code> 即可随时打开美化工作台（首页和聊天页都支持），一站管完选美化、避雷、联动与定制：</p>
         <ul>
-          <li><strong>装前冲突体检（0 Token 大白话避雷）</strong>：点击「导入美化 (.json)」后会先自动扫一遍 CSS，用大白话标出有没有容易打架、把插件弹窗洗透明或盖住按钮的高风险写法，看完体检单再决定装不装；已安装的每套主题也可以随时点盾牌图标体检。</li>
-          <li><strong>内置精选《观月札记》</strong>：置顶在主题库顶部，支持 <strong>跟随系统 / 浅昼 / 静夜</strong> 一键切换；有整洁癖不需要的话，点右上角「移除」即可仅隐藏卡片或连带清理已存观月（随时可在「管理分组」里恢复）。</li>
+          <li><strong>单选 / 多选批量导入 + 0 Token 装前体检</strong>：点击「导入美化 (.json)」支持一次勾选多套主题：单选时弹出完整的大白话冲突体检单，多选时自动逐套完成 0 Token 体检并安全入库（<strong>绝不误切走当前主题</strong>），导完汇总提示风险数量；已安装主题也可以随时点盾牌图标体检。</li>
+          <li><strong>批量管理 &amp; 内置精选《观月札记》</strong>：主题库顶栏新增<strong>「批量管理」</strong>，支持一键全选、批量移入分组与二次确认批量删除（自动保护当前使用中主题防止误删）；顶部置顶内置精选<strong>《观月札记》</strong>（跟随系统 / 浅昼 / 静夜一键切，深色自动配黑夜月亮头图，也可随时隐藏或移除）。</li>
           <li><strong>自由分组与成套联动</strong>：支持新建分组、收藏、一键导入「嘎嘎资源分组」；点主题右侧链条图标可绑定配套的酒馆背景图、《酒馆助手》全局脚本和酒馆原生全局正则，切主题或切角色卡自动成套开关，<strong>绝不误伤未绑定的日常脚本与正则</strong>。</li>
           <li><strong>角色写美化（独立副通道 · 零污染主聊天）</strong>：切到「角色写美化」页签，选当前角色或任意一张卡，按人设口吻直接为你现写一套合规范的配色和版式，自带 5 套版式模板（含独立对话气泡流），支持「收起看实景」实时预览，满意一键保存或绑卡，关窗自动无损还原。</li>
         </ul>
@@ -231,14 +250,14 @@
               <span class="suite-item-title">砚台 · 角色书架</span>
               <span class="suite-tag">书架首页 &amp; 多存档管理</span>
             </div>
-            <p>3:4 画册式角色卡首页，支持多层文件夹整理、置顶、收藏、多封面轮换以及按卡查看和直达历史分支存档。</p>
+            <p>3:4 画册式角色卡首页，支持多层文件夹整理与文件夹手动排序、置顶、收藏、多封面轮换以及按卡查看和直达历史分支存档。</p>
           </div>
           <div class="suite-item">
             <div class="suite-item-head">
               <span class="suite-item-title">砚台 · 人设馆</span>
               <span class="suite-tag">原生面板核心位 · AI 捏人设</span>
             </div>
-            <p>高清立绘式用户人设管理，支持一键同步人设到对话与开场白，并内置 Milo 搭档帮你润色或起草人设（共用伴侣副 API）；在「原生面板 → 核心面板 → 人设」点左侧「进入原版 ›」可随时临时调阅原生人设面板。</p>
+            <p>高清立绘式用户人设管理，支持批量管理（多选删除 / 移入分组）、一键同步人设到对话与开场白，并内置 Milo 搭档帮你润色或起草人设（共用伴侣副 API）；在「原生面板 → 核心面板 → 人设」点左侧「进入原版 ›」可随时临时调阅原生人设面板。</p>
           </div>
           <div class="suite-item">
             <div class="suite-item-head">
@@ -252,7 +271,7 @@
               <span class="suite-item-title">砚台 · 叙事记忆</span>
               <span class="suite-tag">默认关闭 · 按需开启</span>
             </div>
-            <p>长对话后台无感总结，首次满轮自动创建并绑定当前对话的专属「聊天世界书」（与角色世界书天然并存），支持 <code>/hide</code> 穿透与内部防丢保险箱。</p>
+            <p>长对话后台无感总结，首次满轮自动创建并绑定当前对话的专属「聊天世界书」（与角色世界书天然并存，伴侣世界书也会自动把记忆书收纳进专属「记忆书」分类不杂乱），支持 <code>/hide</code> 穿透与内部防丢保险箱。</p>
           </div>
         </div>
       </section>
@@ -265,29 +284,53 @@
             <summary>卸载、重装或换新酒馆迁移，我的设置、条目库和角色绑定会丢吗？</summary>
             <div class="faq-body">
               <p><strong>不会丢！</strong> 伴侣的所有设置、API 站子卡片、通用条目库、预设/主题角色绑定、主题分组都保存在酒馆自身的用户配置文件（<code>settings.json</code>）与酒馆密钥箱里，并不放在扩展代码目录中，卸载重装完全无损。</p>
-              <p>如果需要<strong>换新酒馆或新设备迁移</strong>，直接打开 <strong>伴侣设置 → 设置 → 配置备份与迁移</strong> 点击<strong>「导出」</strong>保存一份 <code>.json</code>（会自动剔除所有 API 密钥明文），到新酒馆里点<strong>「导入」</strong>就能一键复原全部排版、条目库、主题分组联动与书架设置。</p>
+              <p>如果需要<strong>换新酒馆或新设备迁移</strong>，直接打开 <strong>伴侣设置 → 设置 → 配置备份与迁移</strong> 点击<strong>「导出」</strong>保存一份 <code>.json</code>（会自动剔除所有 API 密钥明文），到新酒馆里点<strong>「导入」</strong>就能一键复原全部排版、条目库、主题分组联动与书架设置。单张角色卡导出时还支持勾选附带绑定 User 人设与真实头像，另一台设备打开档案即可一键导入绑定。</p>
             </div>
           </details>
 
           <details class="faq-item">
-            <summary>手机上套了美化主题后，正文左右留白太大怎么铺满屏幕？</summary>
+            <summary>手机上套了美化主题后左右留白太大，或者搭配双语插件出现字距被拉得很宽怎么办？</summary>
             <div class="faq-body">
-              <p>打开 <strong>顶栏 <code>Aa</code> → 铺满屏幕</strong> 一键开关即可自动穿透美化加在多层容器上的窄版心与大留白，同时还能继续用上方「边距」精细微调（2px~48px）；随时关闭开关或点重置都会 100% 无损恢复原美化排版，且绝不影响首页角色书架。</p>
+              <p>打开 <strong>顶栏 <code>Aa</code> → 铺满屏幕</strong> 一键开关即可穿透美化加在多层容器上的窄版心与大留白（平时不开启铺满屏幕、仅调小左右边距时不会误伤气泡卡片的框内留白）。</p>
+              <p>伴侣的两端对齐已自动豁免双语对白行内块；若所选主题本身自带两端对齐引发字距异常，可在 <code>Aa</code> 里将<strong>「对齐」</strong>切为「左对齐」或「跟随主题」，随时点重置 100% 无损恢复原美化。</p>
+            </div>
+          </details>
+
+          <details class="faq-item">
+            <summary>电脑端怎么让预设馆、世界书或 Aa 面板停在侧边不挡正文，甚至同时开两个？</summary>
+            <div class="faq-body">
+              <p>在电脑宽屏（宽度 <code>&gt;= 1200px</code>）下，预设馆、API、角色与世界书、<code>Aa</code> 排版面板顶部会自动出现极简工具条：点<strong>左 / 右</strong>图标即可贴边停靠到聊天区两侧留白，点亮<strong>钉住</strong>图标后在中间聊天区打字翻页也不会自动收起。</p>
+              <p>你还可以按住顶条自由拖到任意位置、拖侧边线调宽，或在左右两侧同时展开两个工作台（如左预设馆 + 右世界书 / 人设馆），编辑时按 <code>Ctrl+S / Cmd+S</code> 直接存盘。</p>
+            </div>
+          </details>
+
+          <details class="faq-item">
+            <summary>开了「伴侣顶栏」后，在书架首页里怎么直接打开世界书或切换预设？</summary>
+            <div class="faq-body">
+              <p>伴侣顶栏模式下，书架大厅默认保持 100% 纯净画廊不放多余横条。手机端在书架最顶部<strong>轻轻向下拉一下</strong>、电脑端滚到最顶后<strong>滚轮向上滚一下</strong>，伴侣顶栏就会丝滑落出，左上角直接放着「世界书」图标和当前预设快捷入口；点左上角收起箭头或下滑卡片即可随时收起。</p>
+            </div>
+          </details>
+
+          <details class="faq-item">
+            <summary>在哪开启「输出完自动回楼顶」，或关闭「拖动其他悬浮球靠近自动收纳」？</summary>
+            <div class="faq-body">
+              <p><strong>输出完自动回楼顶</strong>：打开 <strong>伴侣设置 → 体验优化 → 更多聊天与阅读细节</strong>，开启「输出完自动回楼顶」即可（默认关闭；开启后会在回复完成时平滑滚回本条回复开头，正在看旧楼或回复一屏看全时自动跳过）。</p>
+              <p><strong>关闭拖动靠近自动收纳</strong>：打开 <strong>伴侣设置 → 体验优化 → 悬浮快捷栏与底栏收纳 → 设置</strong>，关掉「拖动小挂件靠近自动收纳」即可；关闭后仍可在收纳仓内手动收起、改名或把单个底栏按钮放回输入框原位。</p>
             </div>
           </details>
 
           <details class="faq-item">
             <summary>安卓 / iOS 的 TauriTavern（TT）突然提示「加载失败：Failed to fetch dynamically imported module」怎么办？</summary>
             <div class="faq-body">
-              <p>这通常是更新扩展时网络波动或切后台导致本地文件没拉全，或者更新后手机 WebView 残留了旧缓存。</p>
-              <p>解决三步：在扩展管理里<strong>删掉 SillyTavern 伴侣</strong>（不丢配置）→ 重新粘贴仓库地址 <code>https://github.com/ayan-atelier/st-mate</code> 安装最新版本 → <strong>把 TT 从手机后台彻底划掉再重开</strong>，即可恢复正常。</p>
+              <p>这通常是更新扩展时<strong>未开代理 / 网络波动</strong>或切后台导致本地文件没拉全，或者更新后手机 WebView 残留了旧缓存。</p>
+              <p>解决三步：先确认代理/梯子畅通，在扩展管理里<strong>删掉 SillyTavern 伴侣</strong>（不丢配置）→ 重新粘贴仓库地址 <code>https://github.com/ayan-atelier/st-mate</code> 安装最新版本 → <strong>把 TT 从手机后台彻底划掉再重开</strong>，即可恢复正常。</p>
             </div>
           </details>
 
           <details class="faq-item">
             <summary>开启「砚台 · 叙事记忆」后，需要我手动去世界书里开启它总结的那本书吗？</summary>
             <div class="faq-body">
-              <p><strong>不需要，保持默认就好！</strong> 首次满轮整理时插件会自动创建并把记忆书绑定成当前聊天的「聊天世界书」，自动与角色自带世界书并存生效。千万不要手动把它挂进「全局世界书」，否则这个聊天的记忆会串到其他角色卡里。</p>
+              <p><strong>不需要，保持默认就好！</strong> 首次满轮整理时插件会自动创建并把记忆书绑定成当前聊天的「聊天世界书」，自动与角色自带世界书并存生效；伴侣世界书也会自动把 <code>砚台记忆-*</code> 归入专属「记忆书」页签与底部折叠区，不和日常设定书混在一起。千万不要手动把它挂进「全局世界书」，否则这个聊天的记忆会串到其他角色卡里。</p>
             </div>
           </details>
 
@@ -295,21 +338,21 @@
             <summary>为什么切卡时绑定的美化主题没有自动切过去，或者被冲回别的主题了？</summary>
             <div class="faq-body">
               <p>常见有两个原因：一是酒馆助手全局脚本里同时开着「主题壁纸绑定」「美化管理」等同样接管主题的脚本，建议停用重叠脚本；二是对应主题后来被改名或删除了。</p>
-              <p>当画面主题与当前角色绑定主题不一致时，顶栏 <code>Aa</code> 和「角色档案 → 绑定美化」旁边都会自动出现<strong>「切回已绑」</strong>按钮，点一下可立刻校准，若缺失也会弹出具体原因提示。</p>
+              <p>当画面主题与当前角色绑定主题不一致时，顶栏 <code>Aa</code> 和「角色档案 → 绑定美化」旁边都会自动出现<strong>「切回已绑」</strong>按钮，点一下可立刻校准，若缺失也会弹出具体原因提示。伴侣也已原生兼容《柏宝箱》美化主题懒加载，并在 TT 切主题时即时落盘防刷新跳回。</p>
             </div>
           </details>
 
           <details class="faq-item">
             <summary>自定义字体输入云端链接后没反应，或者本地 127.0.0.1 / 局域网访问时云端字体失效怎么办？</summary>
             <div class="faq-body">
-              <p>最新版伴侣已经做了云端字体 <code>no-referrer</code> 适配（支持直接贴 CSS 链接、<code>@import</code> / <code>&lt;link&gt;</code> 代码或 ZeoSeven 字体页面网址）。如果个别网络环境或字体源依然受限，最稳的方式是在 <strong>顶栏 Aa → 排版与背景 → 字体 → 自定义</strong> 中点击<strong>「导入本地字体」</strong>（支持 <code>.ttf / .otf / .woff2 / .woff</code>），字体会离线存在当前设备浏览器里，秒开且不占酒馆配置空间；也可以直接填入电脑或手机已经装好的系统字体名称。</p>
+              <p>伴侣已做云端字体 <code>no-referrer</code> 适配（支持直接贴 CSS 链接、<code>@import</code> / <code>&lt;link&gt;</code> 代码或 ZeoSeven 字体页面网址）。如果个别网络环境或字体源依然受限，最稳的方式是在 <strong>顶栏 Aa → 排版与背景 → 字体 → 自定义</strong> 中点击<strong>「导入本地字体」</strong>（支持 <code>.ttf / .otf / .woff2 / .woff</code>），字体会离线存在当前设备浏览器里，秒开且不占酒馆配置空间；也可以直接填入电脑或手机已经装好的系统字体名称。</p>
             </div>
           </details>
 
           <details class="faq-item">
             <summary>在 TauriTavern（TT）里开启了「聊天 DOM 虚拟化（ChatSurface）」能和伴侣一起用吗？</summary>
             <div class="faq-body">
-              <p>可以！伴侣的流畅渲染引擎会自动检测 TT 的虚拟容器并优雅让位，避免弹出 DOM projection 报错；同时伴侣的 <code>Aa</code> 排版、楼底操作条、楼层目录跳楼与《观月札记》都已适配 TT 的嵌套虚拟容器结构。</p>
+              <p>可以！伴侣的流畅渲染引擎会自动检测 TT 的虚拟容器并优雅让位，避免弹出 DOM projection 报错；同时伴侣的 <code>Aa</code> 排版、楼底操作条、楼层目录按楼号精准秒跳、输出完自动回楼顶与《观月札记》都已适配 TT 的嵌套虚拟容器结构。如果你同时想让 TT 的 AI 自查助手调用伴侣里配好的站子，点 API 工作台右上角<strong>「同步酒馆库」</strong>即可一步打通。</p>
             </div>
           </details>
 
@@ -323,14 +366,15 @@
           <details class="faq-item">
             <summary>为什么我按「一键更新」更新了伴侣，但是角色书架或重Roll助手还是旧功能？</summary>
             <div class="faq-body">
-              <p>伴侣本体和「砚台 · 角色书架」「砚台 · 人设馆」「砚台 · 重Roll助手」「砚台 · 叙事记忆」是互相协作的独立仓库。想一起保持最新，可以直接打开 <strong>伴侣设置 → 设置 → 扩展批量管理 → 检查全部更新 → 勾选更新</strong>，一次就能把所有插件一起升到最新并合并刷新。</p>
+              <p>伴侣本体和「砚台 · 角色书架」「砚台 · 人设馆」「砚台 · 重Roll助手」「砚台 · 叙事记忆」是互相协作的独立仓库。想一起保持最新，可以直接打开 <strong>伴侣设置 → 设置 → 扩展、正则与脚本批量管理 → 检查全部更新 → 勾选更新</strong>，一次就能把所有插件一起升到最新并合并刷新。</p>
             </div>
           </details>
 
           <details class="faq-item">
-            <summary>我用了重型全壳接管类的第三方脚本美化（例如自带整套顶栏/底栏/液态玻璃重写的全局脚本），能和伴侣一起开吗？</summary>
+            <summary>我用了第三方首页美化脚本或重型全壳接管脚本，能和伴侣一起开吗？</summary>
             <div class="faq-body">
-              <p>普通的酒馆 CSS 美化主题（以及带小挂件的普通脚本）伴侣基本都能兼容；但如果某个第三方全局脚本把酒馆原版顶栏整条隐藏、并用 <code>position: fixed</code> 强行重排了整页聊天区与输入栏，它和伴侣属于同一层级的外壳接管，同时开启容易互相抢位置。这类脚本建议二选一使用，或者把伴侣切回「原版顶栏」并关闭伴侣排版覆盖后自行测试。</p>
+              <p>普通的酒馆 CSS 美化主题（包括垂坠蕾丝顶栏、Kindle 边框、侧边栏美化）以及常见的首页美化脚本（关闭伴侣「角色书架」后伴侣会自动挂载 <code>stm-native-home</code> 100% 交还首页控制权）伴侣都能顺滑兼容。</p>
+              <p>但如果某个第三方全局脚本在聊天页把酒馆原版顶栏整条隐藏、并用 <code>position: fixed</code> 强行重排了整页聊天区与输入栏，它和伴侣属于同一层级的外壳接管，同时开启容易互相抢位置，这类重型整壳脚本建议二选一使用，或切回「原版顶栏」并关闭伴侣排版覆盖后实测。</p>
             </div>
           </details>
         </div>
@@ -350,19 +394,21 @@
             </thead>
             <tbody>
               <tr><td><code>/stmate</code></td><td>打开「SillyTavern 伴侣设置」中心</td></tr>
-              <tr><td><code>/stmate guide</code></td><td>重新打开「快速上手 / 进阶玩法」使用导览</td></tr>
+              <tr><td><code>/stmate guide</code></td><td>重新打开「快速上手 / 进阶玩法 / 说明文档」使用导览</td></tr>
               <tr><td><code>/stmate reader</code></td><td>展开或收起「Aa 排版与背景」抽屉</td></tr>
-              <tr><td><code>/stmate themes</code></td><td>直接打开「美化管理」工作台（冲突体检、分组联动、角色写美化与《观月札记》）</td></tr>
+              <tr><td><code>/stmate themes</code></td><td>直接打开「美化管理」工作台（批量导入体检、分组联动、角色写美化与《观月札记》）</td></tr>
               <tr><td><code>/stmate preset</code></td><td>展开或收起「预设馆」工作台（含通用条目库）</td></tr>
               <tr><td><code>/stmate assistant</code></td><td>直接唤起「伴侣预设助手」</td></tr>
               <tr><td><code>/stmate api</code></td><td>展开或收起「API 与模型工作台」</td></tr>
               <tr><td><code>/stmate char</code></td><td>打开当前「角色档案」面板</td></tr>
-              <tr><td><code>/stmate world</code></td><td>打开「世界书」管理面板（含通用条目库）</td></tr>
+              <tr><td><code>/stmate world</code></td><td>打开「世界书」管理面板（含通用条目库与记忆书分类）</td></tr>
               <tr><td><code>/stmate archive</code></td><td>打开「存档管理」面板</td></tr>
               <tr><td><code>/stmate music</code></td><td>打开「背景音乐与白噪音」面板</td></tr>
+              <tr><td><code>/stmate limit</code></td><td>打开「限制发给 AI 楼层（自动藏旧楼）」配置窗</td></tr>
+              <tr><td><code>/stmate scripts</code></td><td>直接打开「扩展、正则与脚本批量管理」三页签面板</td></tr>
               <tr><td><code>/stmate import</code></td><td>呼出「万能混传」文件导入窗口</td></tr>
               <tr><td><code>/stmate topbar</code></td><td>一键切换「酒馆原版顶栏 / 伴侣极简顶栏」</td></tr>
-              <tr><td><code>/stmate diag</code></td><td>一键复制零隐私「环境排障体检单」</td></tr>
+              <tr><td><code>/stmate diag</code></td><td>一键复制零隐私「环境排障体检单」（含最近 5 条脱敏报错）</td></tr>
               <tr><td><code>/stmate toggle</code></td><td>一键无损切换「伴侣界面 / 纯原生酒馆」</td></tr>
             </tbody>
           </table>
@@ -374,7 +420,7 @@
         <h2>排障、配置迁移与安全模式</h2>
         <ul>
           <li><strong>配置一键导出与迁移</strong>：在「伴侣设置 → 设置 → 配置备份与迁移」可一键导出或导入全部伴侣偏好、排版字体、通用条目库、美化分组联动与角色书架外观，<strong>自动剔除所有 API 密钥明文</strong>，换新酒馆秒级复原。</li>
-          <li><strong>一键复制体检单</strong>：在「伴侣设置 → 设置 → 排障与环境体检」点「复制」（或在聊天框输入 <code>/stmate diag</code>），它只记录设备尺寸、主题名与已启用的扩展/脚本名，<strong>绝不包含任何聊天记录、角色名、人设或 API 密钥</strong>，反馈问题时顺手贴上就能秒定位。</li>
+          <li><strong>一键复制体检单（含最近 5 条脱敏报错）</strong>：在「伴侣设置 → 设置 → 排障与环境体检」点「复制」（或在聊天框输入 <code>/stmate diag</code>），它只记录设备容器、主题名、已启用的扩展/脚本名以及最近 5 条脱敏前端报错（自动剥离密钥、私网地址与本机路径），<strong>绝不包含任何聊天记录、角色名或人设隐私</strong>，手机端不开控制台也能发给作者或 AI 秒定位。</li>
           <li><strong>安全模式应急进场</strong>：极端多插件冲突导致页面打不开或按钮被盖住时，在酒馆网址末尾加上 <code>?stm_safe=1</code> 刷新，伴侣会自动挂起界面接管、恢复纯原生酒馆方便排查。</li>
           <li><strong>历史版本回退</strong>：在「伴侣设置 → 设置 → 版本与更新」中支持一键回退至任意历史稳定版本，切换前会自动备份你的全部伴侣设置。</li>
         </ul>

@@ -27,7 +27,7 @@
           <svg class="icon" viewBox="0 0 24 24"><path d="M12 3.5l1.8 5.2 5.2 1.8-5.2 1.8L12 17.5l-1.8-5.2-5.2-1.8 5.2-1.8L12 3.5z"/></svg>
         </span>
         <span>砚台 · SillyTavern 伴侣</span>
-        <span class="brand-ver">v1.0.20</span>
+        <span class="brand-ver">v1.0.56</span>
       </a>
       <nav class="header-nav" aria-label="站点导航">
         <a class="nav-link" href="./index.html">使用手册</a>
@@ -51,7 +51,7 @@
         <a class="toc-link" href="#rule-topbar">顶栏与 #sheld 高度留白</a>
         <a class="toc-link" href="#rule-zindex">克制的 z-index 层级</a>
         <a class="toc-link" href="#rule-composer">底栏、翻页箭头与楼底操作条</a>
-        <a class="toc-link" href="#rule-home">兼容首页书架与净空态</a>
+        <a class="toc-link" href="#rule-home">兼容首页书架与第三方首页</a>
         <a class="toc-link" href="#rule-companion">带配套脚本/正则的美化</a>
       </nav>
     </aside>
@@ -86,20 +86,20 @@
    - TT 开启聊天虚拟化（ChatSurface）时会在 `#chat` 与 `.mes` 之间插入虚拟包裹层；请一律改用后代选择器 `#chat .mes`（排除欢迎/书架可用 `#chat .mes:not(.jd-bookshelf *)`）。
 
 2. 严禁无作用域的全局裸标签 `!important` 样式：
-   - 不要直接写 `button { ... !important }`、`input { ... !important }`、`select { ... !important }`、`* { ... !important }` 或 `[role="button"] { ... }`，否则会把所有插件的抽屉、开关、输入框与弹窗冲花。
+   - 不要直接写 `button { ... !important }`、`input { ... !important }`、`select { ... !important }`、`* { ... !important }` 或 `[role="button"] { ... }`，也不要给全局 `input[type="checkbox"]` 叠加 `backdrop-filter` / `transform`（在安卓长列表里容易触发 GPU 渲染超限闪白并冲花插件开关）。
    - 请把样式限定在酒馆主舞台作用域内（如 `#chat`、`#form_sheld`、`#send_form`、`#top-bar`），或在需要放宽时显式排除伴侣与书架容器（`:not([class*="stm-"]):not([class*="jd-"])`）。
 
 3. 顶栏与 `#sheld` 高度留白协作：
    - 不要对 `#top-bar` 写 `display: none !important`，也不要对 `#top-settings-holder` 写 `display: none !important` 或强行锁死 `height: 0`。
    - 不要把 `#sheld` 强行 `position: fixed !important; top: 0 !important;` 钉死在屏幕最顶边，避免顶栏和聊天首楼互相重叠。
-   - 如使用 `#sheld::before` 绘制顶部装饰页头，优先采用正常文档流或预留顶部安全留白，避免 `position: absolute; top: 0` 压住顶栏按钮。
+   - 如使用 `#sheld::before` 绘制顶部装饰页头，优先采用正常文档流或预留顶部安全留白；如使用 `#top-bar::before / ::after` 绘制垂坠蕾丝或丝带，请保持合理装饰高度并设为 `pointer-events: none`，避免大面积透明热区拦截下方工作台按钮点击。
 
 4. `z-index` 层级保持克制：
    - 聊天内容、楼层卡片与输入栏装饰请保持在 `z-index: 1 ~ 100` 以内；
    - 切勿给普通背景、气泡、输入框或翻页按钮写 `z-index: 9999` 以上（如 `999999` / `2147483647`），以免盖住伴侣和酒馆的弹窗、抽屉与浮层菜单。
 
-5. 兼容首页书架与净空态：
-   - 不要强行覆盖 `body.jd-bookshelf-home-active`、`#chat.jd-bookshelf-home` 或 `body.stm-home-cloak` 的布局、边距与隐藏规则，避免把首页书架挤瘦或错位。
+5. 兼容首页书架、净空态与第三方首页美化：
+   - 不要强行覆盖 `body.jd-bookshelf-home-active`、`#chat.jd-bookshelf-home`、`body.stm-home-cloak` 或 `body.stm-native-home` 的布局、边距与隐藏规则，避免把首页书架挤瘦或错位。
 
 6. 翻页角标与输入框留白：
    - 如果把 `.swipe_left` / `.swipeRightBlock` 设为绝对定位贴在楼层右下角，尽量给楼层底部留出适当内边距，不要遮挡 `.mes_buttons` 或楼层底栏。
@@ -134,8 +134,8 @@
 
       <!-- 规则 2 -->
       <section class="doc-section" id="rule-scope">
-        <h2>2. 别用全局裸标签 <code>!important</code> 扫射全页</h2>
-        <p>这是「美化冲坏插件面板」的头号元凶。很多 AI 生成的美化会习惯性给全局 <code>button</code>、<code>input</code>、<code>select</code> 或 <code>*</code> 加上背景色、圆角或 <code>border: none !important</code>，结果把酒馆原生设置、伴侣抽屉、人设馆、预设编辑器的输入框和开关全洗白或透明了。</p>
+        <h2>2. 别用全局裸标签 <code>!important</code> 与全局毛玻璃复选框</h2>
+        <p>这是「美化冲坏插件面板」的头号元凶。很多 AI 生成的美化会习惯性给全局 <code>button</code>、<code>input</code>、<code>select</code> 或 <code>*</code> 加上背景色、圆角或 <code>border: none !important</code>，或者给全局 <code>input[type="checkbox"]</code> 叠加 <code>backdrop-filter</code>，结果把插件抽屉、人设馆和世界书长列表洗白、冲花甚至在安卓 Chrome 触发 GPU 超限闪白。</p>
         <div class="compare-grid">
           <div class="code-card is-bad">
             <div class="code-card-label">会把所有插件弹窗冲花</div>
@@ -159,18 +159,18 @@
       <!-- 规则 3 -->
       <section class="doc-section" id="rule-topbar">
         <h2>3. 顶栏与 <code>#sheld</code> 高度协作</h2>
-        <p><code>SillyTavern 伴侣</code> 默认 100% 保留你的原版顶栏美化，并会自动测量 <code>#top-bar</code> 和 <code>#top-settings-holder</code> 的高度来对齐正文和抽屉顶边。只要注意三点就不会重叠：</p>
+        <p><code>SillyTavern 伴侣</code> 默认 100% 保留你的原版顶栏美化，平时不改动原版顶栏层级，并已内置对流式 <code>#sheld::before</code> 页头、垂坠蕾丝/丝带顶栏伪元素、侧边栏离屏按钮以及 Kindle 拟物机身边框留白的自动测算与退让兼容（隐藏原版顶栏 <code>Aa</code> 时也会卸载 DOM 占位，保住按 <code>:nth-child(9)</code> 换图的主题不错位）。只要注意三点就不会重叠：</p>
         <ul>
           <li>不要写 <code>#top-bar { display: none !important; }</code> 或 <code>#top-settings-holder { display: none !important; }</code>（这会让依赖原生抽屉的插件彻底失灵）。</li>
           <li>不要把 <code>#sheld</code> 写死 <code>position: fixed !important; top: 0 !important;</code>，让酒馆或伴侣自然留出顶栏安全区。</li>
-          <li>如果你用 <code>#sheld::before</code> 画了顶部通知栏/信纸页头，用流式占位（<code>display: block</code>）最稳，伴侣已经内置对流式 <code>#sheld::before</code> 装饰头的顶栏退让兼容。</li>
+          <li>用 <code>#sheld::before</code> 画顶部通知栏/信纸页头时优先用流式占位（<code>display: block</code>）；用 <code>#top-bar::before / ::after</code> 画垂坠蕾丝装饰时建议写上 <code>pointer-events: none</code>，不要把透明热区盖到下方按钮上。</li>
         </ul>
       </section>
 
       <!-- 规则 4 -->
       <section class="doc-section" id="rule-zindex">
         <h2>4. <code>z-index</code> 层级保持克制</h2>
-        <p>酒馆原生弹窗、抽屉以及伴侣的预设馆、世界书、Aa 面板、楼层目录都需要浮在聊天内容之上。给正文气泡、装饰贴纸、输入栏或自定义浮标写 <code>z-index: 99999</code> 会直接挡住抽屉和确认弹窗。建议正文与输入区元素统一控制在 <code>1 ~ 100</code> 以内。</p>
+        <p>酒馆原生弹窗（如原生预设编辑窗与世界书弹窗）、抽屉以及伴侣的预设馆、世界书、Aa 面板、楼层目录都需要浮在聊天内容之上。给正文气泡、装饰贴纸、输入栏或自定义浮标写 <code>z-index: 99999</code> 会直接挡住抽屉和确认弹窗。建议正文与输入区元素统一控制在 <code>1 ~ 100</code> 以内。</p>
       </section>
 
       <!-- 规则 5 -->
@@ -184,16 +184,17 @@
 
       <!-- 规则 6 -->
       <section class="doc-section" id="rule-home">
-        <h2>6. 兼容首页书架与净空态</h2>
+        <h2>6. 兼容首页书架与第三方首页美化</h2>
         <p>玩家切回书架首页时，酒馆 <code>body</code> 会挂上 <code>.jd-bookshelf-home-active</code> 与 <code>.stm-home-cloak</code>，<code>#chat</code> 会挂上 <code>.jd-bookshelf-home</code>。如果美化给 <code>#chat</code> 写了很窄的左右大留白或固定高度，建议加上 <code>:not(.jd-bookshelf-home)</code>，这样聊天页保持你的精致版心，书架首页也能舒展铺开。</p>
+        <p>如果玩家关掉书架改用其他第三方首页美化脚本，伴侣会自动在 <code>body</code> 上挂载 <code>.stm-native-home</code> 并 100% 让出首页布局与输入栏接管，避免多余留白和滚动条。</p>
       </section>
 
       <!-- 规则 7 -->
       <section class="doc-section" id="rule-companion">
-        <h2>7. 带配套脚本 / 全局正则的成套美化 &amp; 装前自查</h2>
+        <h2>7. 带配套脚本 / 全局正则的成套美化 &amp; 批量装前自查</h2>
         <ul>
           <li><strong>推荐组合方式</strong>：一套标准酒馆主题 JSON（承载配色与 CSS）+ 轻量的《酒馆助手》全局脚本 / 全局正则（承载小组件或展示排版）。你可以在发布帖里告诉使用 <strong>SillyTavern 伴侣</strong> 的玩家：在 <strong>伴侣设置 → 配套组件 → 美化管理</strong>（或顶栏 <code>Aa</code> → 主题管理）里点击该主题右侧的<strong>链条图标</strong>，把配套脚本和全局正则绑在一起，以后换美化或切角色卡就能自动成套开关，再也不用手动去勾开关了。</li>
-          <li><strong>作者发布前一键体检</strong>：写完或改完美化 <code>.json</code> 后，可以直接拖进伴侣的 <strong>美化管理 → 导入美化</strong>，0 Token 毫秒级跑一遍冲突体检单，第一时间查出有没有遗漏的裸标签 <code>!important</code>、<code>#chat &gt; .mes</code> 或超高层级。</li>
+          <li><strong>作者发布前一键 / 批量体检</strong>：写完或改完美化 <code>.json</code> 后，可以直接拖进伴侣的 <strong>美化管理 → 导入美化</strong>（支持一次多选批量导入且绝不切走当前主题），0 Token 毫秒级跑一遍冲突体检单，第一时间查出有没有遗漏的裸标签 <code>!important</code>、<code>#chat &gt; .mes</code> 或超高层级。</li>
           <li><strong>关于「整壳接管型」重脚本</strong>：如果脚本把酒馆原版顶栏、底栏、输入框和整页布局全盘删改重画，它本质上已经是一个完整 UI 壳子，与伴侣的顶栏/排版接管属于同层框架，通常建议与玩家说明二选一使用会更稳定。</li>
         </ul>
       </section>
