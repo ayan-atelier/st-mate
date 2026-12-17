@@ -78,7 +78,7 @@ import {
   togglePromptEntryEnabled,
   toggleTtPresetGroupFavorite,
   updatePromptEntryFields,
-} from './preset-backend.js?v=1.0.23';
+} from './preset-backend.js?v=1.0.49';
 import {
   applyDiffItemToCurrent,
   computeLineDiff,
@@ -162,6 +162,7 @@ export function createPresetDock({
   let vaultBatchBusy = false;
   let exportingPresetBusy = false;
   let paramsExpanded = false; // 核心生成参数默认收起为单行摘要
+  let advancedParamsExpanded = false; // 更多采样与联网开关默认收起，保持预设面板清爽
   let vaultListCollapsed = (() => {
     try {
       return globalThis.localStorage?.getItem?.('stm_preset_vault_collapsed') === '1';
@@ -394,7 +395,32 @@ export function createPresetDock({
     const effortOpt = REASONING_EFFORT_OPTIONS.find(o => o.id === gp.reasoningEffort);
     const effortStr =
       effortOpt && effortOpt.id !== 'auto' ? ` · 推理 ${effortOpt.label}` : '';
-    return `上下文 ${formatContextShort(gp.maxContext)} · 回复 ${gp.maxTokens} · 温度 ${tempStr} · ${streamStr}${effortStr}`;
+    const webStr = gp.enableWebSearch ? ' · 联网开' : '';
+    return `上下文 ${formatContextShort(gp.maxContext)} · 回复 ${gp.maxTokens} · 温度 ${tempStr} · ${streamStr}${effortStr}${webStr}`;
+  }
+
+  function formatAdvancedParamsSummary(gp) {
+    const bits = [];
+    if (typeof gp.topP === 'number' && Math.abs(gp.topP - 1) >= 0.005) {
+      bits.push(`Top P ${gp.topP.toFixed(2).replace(/0$/, '')}`);
+    }
+    if (Number(gp.topK) > 0) {
+      bits.push(`Top K ${gp.topK}`);
+    }
+    if (Number(gp.minP) > 0) {
+      bits.push(`Min P ${Number(gp.minP).toFixed(2)}`);
+    }
+    if (Math.abs(Number(gp.frequencyPenalty) || 0) >= 0.005) {
+      bits.push(`频罚 ${Number(gp.frequencyPenalty).toFixed(2)}`);
+    }
+    if (Math.abs(Number(gp.presencePenalty) || 0) >= 0.005) {
+      bits.push(`存罚 ${Number(gp.presencePenalty).toFixed(2)}`);
+    }
+    if (gp.enableWebSearch) bits.push('联网开');
+    if (gp.showThoughts) bits.push('推理显示');
+    if (gp.mediaInlining) bits.push('识图开');
+    if (gp.squashSystemMessages) bits.push('合并Sys');
+    return bits.length > 0 ? bits.join(' · ') : 'Top P / Top K / 惩罚 / 联网搜索';
   }
 
   const cleanups = [];
@@ -512,6 +538,7 @@ export function createPresetDock({
     promptGroupManageOpen = false;
     stitchPanelOpen = false;
     paramsExpanded = false;
+    advancedParamsExpanded = false;
     if (recentImportNotice?.primaryName === clean) {
       recentImportNotice = null;
     }
@@ -1038,12 +1065,13 @@ export function createPresetDock({
       bindingsSig,
       ttpgSig,
       pgSig,
-      `${gp.maxContext}:${gp.maxTokens}:${gp.temperature}:${gp.streaming ? 1 : 0}:${gp.functionCalling ? 1 : 0}:${gp.continuePrefill ? 1 : 0}:${gp.reasoningEffort || 'auto'}`,
+      `${gp.maxContext}:${gp.maxTokens}:${gp.temperature}:${gp.topP}:${gp.topK}:${gp.minP}:${gp.frequencyPenalty}:${gp.presencePenalty}:${gp.streaming ? 1 : 0}:${gp.functionCalling ? 1 : 0}:${gp.continuePrefill ? 1 : 0}:${gp.enableWebSearch ? 1 : 0}:${gp.showThoughts ? 1 : 0}:${gp.mediaInlining ? 1 : 0}:${gp.squashSystemMessages ? 1 : 0}:${gp.reasoningEffort || 'auto'}`,
       `${stats.enabledCount}/${stats.totalCount}:${stats.signature}`,
       assistantOpen ? '1' : '0',
       activeVaultTab,
       vaultListCollapsed ? '1' : '0',
       paramsExpanded ? '1' : '0',
+      advancedParamsExpanded ? '1' : '0',
     ].join('\u0003');
   }
 
@@ -5772,6 +5800,203 @@ export function createPresetDock({
       syncEffortHighlights(genParams.reasoningEffort);
       effortBlock.append(effortHead, effortPills);
       paramCard.append(effortBlock);
+
+      // 3.5 默认折叠的「更多采样与功能」（Top P / Top K / Min P / 频率与存在惩罚 / 联网搜索 / 推理显示 / 内联媒体 / 合并系统消息）
+      const advBlock = el('div', 'stm-param-adv-block');
+      const advToggleBtn = el(
+        'button',
+        `stm-param-adv-toggle${advancedParamsExpanded ? ' is-open' : ''}`,
+      );
+      advToggleBtn.type = 'button';
+      advToggleBtn.setAttribute('aria-expanded', String(advancedParamsExpanded));
+      const advTitleWrap = el('span', 'stm-param-adv-title-wrap');
+      const advSummarySpan = el(
+        'small',
+        'stm-param-adv-summary',
+        formatAdvancedParamsSummary(genParams),
+      );
+      advTitleWrap.append(
+        el('span', 'stm-cell-label', '更多采样与功能'),
+        advSummarySpan,
+      );
+      const advCaret = el(
+        'span',
+        'stm-param-adv-caret',
+        advancedParamsExpanded ? '收起 ▴' : '展开 ▾',
+      );
+      advToggleBtn.append(advTitleWrap, advCaret);
+      advToggleBtn.addEventListener('click', () => {
+        advancedParamsExpanded = !advancedParamsExpanded;
+        renderBodyPreservingVaultScroll();
+      });
+      advBlock.append(advToggleBtn);
+
+      if (advancedParamsExpanded) {
+        const advBody = el('div', 'stm-param-adv-body');
+        const syncAllSummaries = updated => {
+          syncParamSummaryDisplay(updated);
+          advSummarySpan.textContent = formatAdvancedParamsSummary(updated);
+        };
+
+        const makeAdvRangeCell = ({
+          label,
+          hint,
+          value,
+          min,
+          max,
+          step,
+          fixedDigits,
+          paramKey,
+        }) => {
+          const cell = el('div', 'stm-param-row-block stm-param-adv-cell');
+          const head = el('div', 'stm-param-head-line');
+          const labelSpan = el('span', 'stm-cell-label', label);
+          if (hint) labelSpan.title = hint;
+          const numInput = el('input', 'stm-param-num-input stm-temp-num');
+          numInput.type = 'number';
+          numInput.min = String(min);
+          numInput.max = String(max);
+          numInput.step = String(step);
+          numInput.dataset.advParam = paramKey;
+          numInput.value =
+            fixedDigits !== null ? Number(value).toFixed(fixedDigits) : String(value);
+          head.append(labelSpan, numInput);
+
+          const rangeInput = el('input', 'stm-range-input');
+          rangeInput.type = 'range';
+          rangeInput.min = String(min);
+          rangeInput.max = String(max);
+          rangeInput.step = String(step);
+          rangeInput.value = String(value);
+
+          const commitVal = rawVal => {
+            const updated = applyGenerationParams({ [paramKey]: Number(rawVal) }, { getContext, doc });
+            const nextV = updated[paramKey];
+            numInput.value =
+              fixedDigits !== null ? Number(nextV).toFixed(fixedDigits) : String(nextV);
+            rangeInput.value = String(nextV);
+            syncAllSummaries(updated);
+            scheduleAutoPersist();
+          };
+
+          rangeInput.addEventListener('input', () => commitVal(rangeInput.value));
+          numInput.addEventListener('change', () => commitVal(numInput.value));
+          cell.append(head, rangeInput);
+          return cell;
+        };
+
+        const advGrid = el('div', 'stm-api-two-col stm-param-adv-grid');
+        advGrid.append(
+          makeAdvRangeCell({
+            label: 'Top P',
+            hint: '核采样阈值（0–1，1.00 表示不截断）',
+            value: genParams.topP,
+            min: 0,
+            max: 1,
+            step: 0.01,
+            fixedDigits: 2,
+            paramKey: 'topP',
+          }),
+          makeAdvRangeCell({
+            label: 'Top K',
+            hint: '候选词上限（0 表示关闭 / 交给模型默认）',
+            value: genParams.topK,
+            min: 0,
+            max: 500,
+            step: 1,
+            fixedDigits: null,
+            paramKey: 'topK',
+          }),
+          makeAdvRangeCell({
+            label: '频率惩罚',
+            hint: '降低已高频出现词句的重复概率（-2 至 2）',
+            value: genParams.frequencyPenalty,
+            min: -2,
+            max: 2,
+            step: 0.01,
+            fixedDigits: 2,
+            paramKey: 'frequencyPenalty',
+          }),
+          makeAdvRangeCell({
+            label: '存在惩罚',
+            hint: '鼓励引入新话题与新词汇（-2 至 2）',
+            value: genParams.presencePenalty,
+            min: -2,
+            max: 2,
+            step: 0.01,
+            fixedDigits: 2,
+            paramKey: 'presencePenalty',
+          }),
+          makeAdvRangeCell({
+            label: 'Min P',
+            hint: '最小概率过滤阈值（0 表示关闭）',
+            value: genParams.minP,
+            min: 0,
+            max: 1,
+            step: 0.01,
+            fixedDigits: 2,
+            paramKey: 'minP',
+          }),
+        );
+        advBody.append(advGrid);
+
+        advBody.append(
+          makeParamToggleRow({
+            label: '启用联网搜索',
+            hint: '允许支持联网检索的模型（如 Gemini / Claude / OpenAI）实时查询网络资料',
+            checked: genParams.enableWebSearch,
+            ariaLabel: '开启或关闭启用联网搜索',
+            paramKey: 'enableWebSearch',
+            onToggle: val => {
+              const updated = applyGenerationParams({ enableWebSearch: val }, { getContext, doc });
+              syncAllSummaries(updated);
+              scheduleAutoPersist();
+            },
+          }),
+          makeParamToggleRow({
+            label: '请求模型推理（思维链）',
+            hint: '请求并展示支持深度思考模型的思维链过程',
+            checked: genParams.showThoughts,
+            ariaLabel: '开启或关闭请求模型推理',
+            paramKey: 'showThoughts',
+            onToggle: val => {
+              const updated = applyGenerationParams({ showThoughts: val }, { getContext, doc });
+              syncAllSummaries(updated);
+              scheduleAutoPersist();
+            },
+          }),
+          makeParamToggleRow({
+            label: '发送内联图片 / 媒体',
+            hint: '允许将对话内的图片等附件发给支持多模态识图的模型',
+            checked: genParams.mediaInlining,
+            ariaLabel: '开启或关闭发送内联媒体',
+            paramKey: 'mediaInlining',
+            onToggle: val => {
+              const updated = applyGenerationParams({ mediaInlining: val }, { getContext, doc });
+              syncAllSummaries(updated);
+              scheduleAutoPersist();
+            },
+          }),
+          makeParamToggleRow({
+            label: '合并连续系统消息',
+            hint: '将相邻的 system 提示词合并为一条发送（部分反代或 Claude 渠道常用）',
+            checked: genParams.squashSystemMessages,
+            ariaLabel: '开启或关闭合并连续系统消息',
+            paramKey: 'squashSystemMessages',
+            onToggle: val => {
+              const updated = applyGenerationParams(
+                { squashSystemMessages: val },
+                { getContext, doc },
+              );
+              syncAllSummaries(updated);
+              scheduleAutoPersist();
+            },
+          }),
+        );
+
+        advBlock.append(advBody);
+      }
+      paramCard.append(advBlock);
 
       secPrompts.append(paramCard);
     }

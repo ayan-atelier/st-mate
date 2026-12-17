@@ -2432,10 +2432,26 @@ export function readGenerationParams(ctx) {
   const maxTokens = clampInt(oai.openai_max_tokens, 16, 131072, 4096);
   const rawTemp = oai.temp_openai !== undefined ? oai.temp_openai : oai.temperature;
   const temperature = Math.round(clampFloat(rawTemp, 0, 2, 1) * 100) / 100;
+  const rawTopP = oai.top_p_openai !== undefined ? oai.top_p_openai : oai.top_p;
+  const topP = Math.round(clampFloat(rawTopP, 0, 1, 1) * 100) / 100;
+  const rawTopK = oai.top_k_openai !== undefined ? oai.top_k_openai : oai.top_k;
+  const topK = clampInt(rawTopK, 0, 500, 0);
+  const rawMinP = oai.min_p_openai !== undefined ? oai.min_p_openai : oai.min_p;
+  const minP = Math.round(clampFloat(rawMinP, 0, 1, 0) * 1000) / 1000;
+  const rawFreqPen =
+    oai.freq_pen_openai !== undefined ? oai.freq_pen_openai : oai.frequency_penalty;
+  const frequencyPenalty = Math.round(clampFloat(rawFreqPen, -2, 2, 0) * 100) / 100;
+  const rawPresPen =
+    oai.pres_pen_openai !== undefined ? oai.pres_pen_openai : oai.presence_penalty;
+  const presencePenalty = Math.round(clampFloat(rawPresPen, -2, 2, 0) * 100) / 100;
   const maxContextUnlocked = Boolean(oai.max_context_unlocked);
   const streaming = Boolean(oai.stream_openai);
   const functionCalling = Boolean(oai.function_calling);
   const continuePrefill = Boolean(oai.continue_prefill);
+  const enableWebSearch = Boolean(oai.enable_web_search);
+  const showThoughts = Boolean(oai.show_thoughts);
+  const mediaInlining = Boolean(oai.media_inlining);
+  const squashSystemMessages = Boolean(oai.squash_system_messages);
   const rawEffort = typeof oai.reasoning_effort === 'string' ? oai.reasoning_effort.trim().toLowerCase() : '';
   const reasoningEffort = REASONING_EFFORT_SET.has(rawEffort) ? rawEffort : 'auto';
 
@@ -2443,10 +2459,19 @@ export function readGenerationParams(ctx) {
     maxContext,
     maxTokens,
     temperature,
+    topP,
+    topK,
+    minP,
+    frequencyPenalty,
+    presencePenalty,
     maxContextUnlocked,
     streaming,
     functionCalling,
     continuePrefill,
+    enableWebSearch,
+    showThoughts,
+    mediaInlining,
+    squashSystemMessages,
     reasoningEffort,
   };
 }
@@ -2579,6 +2604,72 @@ export function applyGenerationParams(patch = {}, { getContext, doc = globalThis
       effortSelect.dispatchEvent?.(new EventCtor('input', { bubbles: true }));
       effortSelect.dispatchEvent?.(new EventCtor('change', { bubbles: true }));
     }
+  }
+
+  const syncRangeWithCounter = (rangeId, counterId, nextVal, fixedDigits = null) => {
+    const rangeEl = doc?.getElementById?.(rangeId);
+    const counterEl = doc?.getElementById?.(counterId);
+    if (rangeEl) {
+      rangeEl.value = String(nextVal);
+      rangeEl.dispatchEvent?.(new EventCtor('input', { bubbles: true }));
+    }
+    if (counterEl) {
+      counterEl.value = fixedDigits !== null ? Number(nextVal).toFixed(fixedDigits) : String(nextVal);
+    }
+  };
+
+  if (patch.topP !== undefined) {
+    const nextTopP = Math.round(clampFloat(patch.topP, 0, 1, oai.top_p_openai ?? 1) * 100) / 100;
+    oai.top_p_openai = nextTopP;
+    syncRangeWithCounter('top_p_openai', 'top_p_counter_openai', nextTopP, 2);
+  }
+
+  if (patch.topK !== undefined) {
+    const nextTopK = clampInt(patch.topK, 0, 500, oai.top_k_openai ?? 0);
+    oai.top_k_openai = nextTopK;
+    syncRangeWithCounter('top_k_openai', 'top_k_counter_openai', nextTopK, null);
+  }
+
+  if (patch.minP !== undefined) {
+    const nextMinP = Math.round(clampFloat(patch.minP, 0, 1, oai.min_p_openai ?? 0) * 1000) / 1000;
+    oai.min_p_openai = nextMinP;
+    syncRangeWithCounter('min_p_openai', 'min_p_counter_openai', nextMinP, 2);
+  }
+
+  if (patch.frequencyPenalty !== undefined) {
+    const nextFreq = Math.round(clampFloat(patch.frequencyPenalty, -2, 2, oai.freq_pen_openai ?? 0) * 100) / 100;
+    oai.freq_pen_openai = nextFreq;
+    syncRangeWithCounter('freq_pen_openai', 'freq_pen_counter_openai', nextFreq, 2);
+  }
+
+  if (patch.presencePenalty !== undefined) {
+    const nextPres = Math.round(clampFloat(patch.presencePenalty, -2, 2, oai.pres_pen_openai ?? 0) * 100) / 100;
+    oai.pres_pen_openai = nextPres;
+    syncRangeWithCounter('pres_pen_openai', 'pres_pen_counter_openai', nextPres, 2);
+  }
+
+  const syncCheckboxToggle = (field, domId, value) => {
+    const nextBool = Boolean(value);
+    oai[field] = nextBool;
+    const toggleEl = doc?.getElementById?.(domId);
+    if (toggleEl) {
+      toggleEl.checked = nextBool;
+      toggleEl.dispatchEvent?.(new EventCtor('input', { bubbles: true }));
+      toggleEl.dispatchEvent?.(new EventCtor('change', { bubbles: true }));
+    }
+  };
+
+  if (patch.enableWebSearch !== undefined) {
+    syncCheckboxToggle('enable_web_search', 'openai_enable_web_search', patch.enableWebSearch);
+  }
+  if (patch.showThoughts !== undefined) {
+    syncCheckboxToggle('show_thoughts', 'openai_show_thoughts', patch.showThoughts);
+  }
+  if (patch.mediaInlining !== undefined) {
+    syncCheckboxToggle('media_inlining', 'openai_media_inlining', patch.mediaInlining);
+  }
+  if (patch.squashSystemMessages !== undefined) {
+    syncCheckboxToggle('squash_system_messages', 'squash_system_messages', patch.squashSystemMessages);
   }
 
   ctx?.saveSettingsDebounced?.();

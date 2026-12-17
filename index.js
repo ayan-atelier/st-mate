@@ -66,7 +66,7 @@ import {
   getEntityBindingKey,
   primeHostOpenAiModule,
   syncPresetForActiveChat,
-} from './src/modules/preset-backend.js?v=1.0.25';
+} from './src/modules/preset-backend.js?v=1.0.49';
 import {
   createActiveChatAppearanceSyncScheduler,
   createAppearanceBaselineTracker,
@@ -75,7 +75,7 @@ import {
   syncAppearanceForActiveChat,
   syncThemeCompanionsForActiveTheme,
 } from './src/modules/theme-binding.js?v=1.0.15';
-import { createPresetDock } from './src/modules/preset-dock.js?v=1.0.35';
+import { createPresetDock } from './src/modules/preset-dock.js?v=1.0.49';
 import {
   primeHostWorldInfoModule,
   refreshHostWorldInfoList,
@@ -90,8 +90,8 @@ import { syncActiveCompanionThemeOnBoot } from './src/core/companion-kit.js?v=1.
 import { createSettingsDialog } from './src/shell/settings-dialog.js?v=1.0.44';
 import { createWelcomeGuide } from './src/shell/welcome-guide.js?v=1.0.8';
 
-const STM_VERSION = '1.0.48';
-const STM_ASSET_REV = '1.0.48';
+const STM_VERSION = '1.0.49';
+const STM_ASSET_REV = '1.0.49';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，

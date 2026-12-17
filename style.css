@@ -14702,6 +14702,70 @@ html[data-stm-ui-scale] .stm-dialog > .stm-dialog-body > * {
   gap: 5px;
 }
 
+.stm-param-adv-block {
+  padding-top: 8px;
+  border-top: 1px dashed var(--stm-border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.stm-param-adv-toggle {
+  appearance: none;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--stm-border);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--stm-surface) 88%, var(--stm-accent) 4%);
+  color: var(--stm-ink);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.stm-param-adv-toggle:hover,
+.stm-param-adv-toggle.is-open {
+  border-color: color-mix(in srgb, var(--stm-accent) 52%, var(--stm-border));
+}
+
+.stm-param-adv-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.stm-param-adv-summary {
+  font-size: 11px;
+  color: var(--stm-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.stm-param-adv-caret {
+  font-size: 11.5px;
+  color: var(--stm-accent);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.stm-param-adv-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 2px 2px 0;
+}
+
+.stm-param-adv-grid {
+  gap: 10px 12px;
+}
+
 /* 酒馆原生「用户设置」长区块可折叠小三角（纯属性显隐、零 DOM 挪移，搜索时自动全展开，关闭开关 100% 恢复原样） */
 body.stm-shell-active #user-settings-block [data-stm-us-fold-head="1"] {
   cursor: pointer;

@@ -35490,3 +35490,170 @@ test('v1.0.48 角色卡面板跳世界书全链路直达本卡世界书 + 角色
     globalThis.toastr = prevToastr;
   }
 });
+
+test('v1.0.49 预设馆「更多采样与功能」默认折叠抽屉：Top P / Top K / Min P / 惩罚 / 联网搜索 / 推理显示 / 识图 / 合并Sys 全链路同步', async () => {
+  const { readGenerationParams, applyGenerationParams } = await import('../src/modules/preset-backend.js');
+  const { createPresetDock } = await import('../src/modules/preset-dock.js');
+  const { createSettingsStore } = await import('../src/core/schema.js');
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevEvent = globalThis.Event;
+
+  const { doc } = createMiniDomHarness();
+  globalThis.document = doc;
+  globalThis.window = {
+    document: doc,
+    innerWidth: 390,
+    innerHeight: 844,
+    getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1' }),
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  globalThis.Event = class FakeEvent {
+    constructor(type, init = {}) {
+      this.type = type;
+      this.bubbles = Boolean(init.bubbles);
+    }
+  };
+
+  // 创建原生宿主采样滑块与开关 DOM
+  const domIds = [
+    ['top_p_openai', 'input'],
+    ['top_p_counter_openai', 'input'],
+    ['top_k_openai', 'input'],
+    ['top_k_counter_openai', 'input'],
+    ['min_p_openai', 'input'],
+    ['min_p_counter_openai', 'input'],
+    ['freq_pen_openai', 'input'],
+    ['freq_pen_counter_openai', 'input'],
+    ['pres_pen_openai', 'input'],
+    ['pres_pen_counter_openai', 'input'],
+    ['openai_enable_web_search', 'input'],
+    ['openai_show_thoughts', 'input'],
+    ['openai_media_inlining', 'input'],
+    ['squash_system_messages', 'input'],
+  ];
+  const nativeEvents = [];
+  for (const [id, tag] of domIds) {
+    const el = doc.createElement(tag);
+    el.id = id;
+    el.addEventListener('input', () => nativeEvents.push(`${id}:input`));
+    el.addEventListener('change', () => nativeEvents.push(`${id}:change`));
+    doc.body.appendChild(el);
+  }
+
+  let saveCount = 0;
+  const ctx = {
+    chatCompletionSettings: {
+      openai_max_context: 65536,
+      openai_max_tokens: 4096,
+      temp_openai: 1,
+      top_p_openai: 1,
+      top_k_openai: 0,
+      min_p_openai: 0,
+      freq_pen_openai: 0,
+      pres_pen_openai: 0,
+      stream_openai: true,
+      enable_web_search: false,
+      show_thoughts: false,
+      media_inlining: false,
+      squash_system_messages: false,
+      prompts: [],
+      prompt_order: [],
+    },
+    extensionSettings: { st_mate: {} },
+    getPresetManager: () => ({
+      getSelectedPresetName: () => '砚台测试预设',
+      getPresetList: () => ({ preset_names: { 砚台测试预设: 0 }, presets: [ctx.chatCompletionSettings] }),
+      getCompletionPresetByName: () => ctx.chatCompletionSettings,
+    }),
+    saveSettingsDebounced() {
+      saveCount += 1;
+    },
+  };
+
+  const store = createSettingsStore(() => ctx);
+  store.hydrate();
+  const dock = createPresetDock({
+    getContext: () => ctx,
+    store,
+    onBeforeOpen: () => {},
+    onOpenStateChange: () => {},
+  });
+
+  try {
+    // 1) 后端参数读写与范围裁剪 + 原生控件同步
+    const initial = readGenerationParams(ctx);
+    assert.equal(initial.topP, 1);
+    assert.equal(initial.topK, 0);
+    assert.equal(initial.enableWebSearch, false);
+
+    const next = applyGenerationParams(
+      {
+        topP: 0.92,
+        topK: 40,
+        minP: 0.05,
+        frequencyPenalty: 0.25,
+        presencePenalty: -0.15,
+        enableWebSearch: true,
+        showThoughts: true,
+        mediaInlining: true,
+        squashSystemMessages: true,
+      },
+      { getContext: () => ctx, doc },
+    );
+    assert.equal(next.topP, 0.92);
+    assert.equal(next.topK, 40);
+    assert.equal(next.minP, 0.05);
+    assert.equal(next.frequencyPenalty, 0.25);
+    assert.equal(next.presencePenalty, -0.15);
+    assert.equal(next.enableWebSearch, true);
+    assert.equal(next.showThoughts, true);
+    assert.equal(next.mediaInlining, true);
+    assert.equal(next.squashSystemMessages, true);
+    assert.equal(doc.getElementById('top_p_openai').value, '0.92');
+    assert.equal(doc.getElementById('top_k_openai').value, '40');
+    assert.equal(doc.getElementById('openai_enable_web_search').checked, true);
+    assert.equal(doc.getElementById('openai_show_thoughts').checked, true);
+    assert.equal(doc.getElementById('openai_media_inlining').checked, true);
+    assert.equal(doc.getElementById('squash_system_messages').checked, true);
+    assert.ok(nativeEvents.includes('openai_enable_web_search:change'));
+    assert.ok(saveCount >= 1);
+
+    // 2) 预设馆 UI：展开「生成设置」后，「更多采样与功能」默认收起且摘要高亮显示当前非默认项
+    dock.open();
+    const paramBar = doc.querySelector('.stm-param-summary-bar');
+    assert.ok(paramBar, '预设馆应渲染生成设置折叠条');
+    assert.match(paramBar.title || '', /联网开/, '联网搜索开启时，生成设置顶栏摘要应醒目提示「联网开」');
+    paramBar.click();
+
+    const advToggle = doc.querySelector('.stm-param-adv-toggle');
+    assert.ok(advToggle, '展开生成设置后应看到「更多采样与功能」二级折叠条');
+    assert.equal(doc.querySelector('.stm-param-adv-body'), null, '「更多采样与功能」默认必须收起，保持界面清爽');
+    assert.match(doc.querySelector('.stm-param-adv-summary')?.textContent || '', /Top P 0\.92.*Top K 40.*联网开/);
+
+    // 3) 点击展开二级抽屉后，5 项采样 + 4 项功能开关齐全，且原地拨动立即回写宿主
+    advToggle.click();
+    const advBody = doc.querySelector('.stm-param-adv-body');
+    assert.ok(advBody, '点击后应展开「更多采样与功能」抽屉');
+    const advInputs = advBody.querySelectorAll('.stm-param-num-input');
+    assert.deepEqual(
+      advInputs.map(el => el.dataset.advParam),
+      ['topP', 'topK', 'frequencyPenalty', 'presencePenalty', 'minP'],
+    );
+    const webToggle = advBody
+      .querySelectorAll('.stm-param-stream-input')
+      .find(el => el.dataset.paramToggle === 'enableWebSearch');
+    assert.ok(webToggle, '展开后应渲染「启用联网搜索」开关');
+    webToggle.checked = false;
+    webToggle.dispatchEvent(new globalThis.Event('change', { bubbles: true }));
+    assert.equal(ctx.chatCompletionSettings.enable_web_search, false);
+    assert.equal(doc.getElementById('openai_enable_web_search').checked, false);
+  } finally {
+    dock.destroy();
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.Event = prevEvent;
+  }
+});
