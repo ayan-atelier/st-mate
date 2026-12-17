@@ -35819,3 +35819,91 @@ test('v1.0.50 美化管理批量导入 (.json 多选) 与批量多选删除 / �
     globalThis.toastr = prevToastr;
   }
 });
+
+test('v1.0.51 垂坠蕾丝/丝带顶栏美化自动测算伪元素底边 (--stm-native-drawer-top) 且不反向撑高 #top-bar', async () => {
+  const { createTopbar } = await import('../src/shell/topbar.js');
+  const { createSettingsStore } = await import('../src/core/schema.js');
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+
+  const { doc } = createMiniDomHarness();
+  const topBar = doc.createElement('div');
+  topBar.id = 'top-bar';
+  topBar.getBoundingClientRect = () => ({ top: 54, bottom: 98, height: 44, left: 0, right: 393, width: 393 });
+
+  const holder = doc.createElement('div');
+  holder.id = 'top-settings-holder';
+  holder.getBoundingClientRect = () => ({ top: 54, bottom: 98, height: 44, left: 0, right: 393, width: 393 });
+  const d1 = doc.createElement('div');
+  d1.id = 'ai-config-button';
+  d1.className = 'drawer';
+  const t1 = doc.createElement('div');
+  t1.className = 'drawer-toggle';
+  t1.getBoundingClientRect = () => ({ top: 54, bottom: 98, height: 44, left: 0, right: 44, width: 44 });
+  d1.appendChild(t1);
+  holder.appendChild(d1);
+  doc.body.append(topBar, holder);
+
+  // 模拟玉桂狗蕾丝顶栏：#top-bar 透明背景，通过 ::after 在底边下方垂出 24px 蕾丝边（bottom: -24px）
+  const win = {
+    document: doc,
+    innerWidth: 393,
+    innerHeight: 852,
+    getComputedStyle(node, pseudo) {
+      if (node === topBar && pseudo === '::after') {
+        return {
+          content: '""',
+          display: 'block',
+          visibility: 'visible',
+          opacity: '1',
+          position: 'absolute',
+          top: 'auto',
+          bottom: '-24px',
+          height: '24px',
+          backgroundImage: 'url(lace.png)',
+          backgroundColor: 'transparent',
+        };
+      }
+      if (pseudo) {
+        return { content: 'none', display: 'none' };
+      }
+      return {
+        display: 'flex',
+        visibility: 'visible',
+        opacity: '1',
+        backgroundColor: 'rgba(0, 0, 0, 0)',
+        backgroundImage: 'none',
+        borderBottomWidth: '0px',
+      };
+    },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  globalThis.document = doc;
+  globalThis.window = win;
+
+  const ctx = { extensionSettings: { st_mate: { topbarMode: 'native' } }, saveSettingsDebounced() {} };
+  const store = createSettingsStore({ getContext: () => ctx });
+  store.hydrate();
+  const topbar = createTopbar({
+    getContext: () => ctx,
+    store,
+    moduleBridge: { getRegisteredHandle: () => null },
+  });
+
+  try {
+    topbar.refresh();
+    // 工作台顶距必须精准退让到 98 + 24 = 122px（蕾丝垂边下方），避免首行按钮被遮挡
+    assert.equal(doc.documentElement.style.getPropertyValue('--stm-native-drawer-top'), '122px');
+    // 纯 #top-bar 自身高度保持 44px，绝不反向撑高导致滚雪球
+    assert.equal(doc.documentElement.style.getPropertyValue('--stm-native-bar-height'), '44px');
+
+    const css = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+    assert.match(css, /#top-bar::after[\s\S]*?#top-settings-holder::after\s*\{\s*pointer-events:\s*none !important;/);
+  } finally {
+    topbar.destroy();
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});

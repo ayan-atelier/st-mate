@@ -596,27 +596,85 @@ export function createTopbar({
     }
   }
 
+  function isStylePaintingBox(cs) {
+    if (!cs || cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) === 0) {
+      return false;
+    }
+    const bg = String(cs.backgroundColor || '')
+      .replace(/\s+/g, '')
+      .toLowerCase();
+    const hasBgColor =
+      Boolean(bg) &&
+      bg !== 'transparent' &&
+      bg !== 'rgba(0,0,0,0)' &&
+      !bg.endsWith(',0)');
+    const hasBgImg = Boolean(cs.backgroundImage && cs.backgroundImage !== 'none');
+    const hasBorderBottom = parseFloat(cs.borderBottomWidth || '0') > 0;
+    const backdrop = String(cs.backdropFilter || cs.webkitBackdropFilter || '')
+      .trim()
+      .toLowerCase();
+    const hasBackdrop = Boolean(backdrop && backdrop !== 'none');
+    return hasBgColor || hasBgImg || hasBorderBottom || hasBackdrop;
+  }
+
   function isBarElementPaintingBox(win, node) {
     if (!node || typeof win?.getComputedStyle !== 'function') return false;
     try {
-      const cs = win.getComputedStyle(node);
-      if (!cs || cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) === 0) {
-        return false;
-      }
-      const bg = String(cs.backgroundColor || '')
-        .replace(/\s+/g, '')
-        .toLowerCase();
-      const hasBgColor =
-        Boolean(bg) &&
-        bg !== 'transparent' &&
-        bg !== 'rgba(0,0,0,0)' &&
-        !bg.endsWith(',0)');
-      const hasBgImg = Boolean(cs.backgroundImage && cs.backgroundImage !== 'none');
-      const hasBorderBottom = parseFloat(cs.borderBottomWidth || '0') > 0;
-      return hasBgColor || hasBgImg || hasBorderBottom;
+      return isStylePaintingBox(win.getComputedStyle(node));
     } catch {
       return false;
     }
+  }
+
+  /**
+   * 测量 `#top-bar` / `#top-settings-holder` 上由顶栏美化主题挂载的 `::before` / `::after` 可见装饰底边
+   * （如玉桂狗/蕾丝丝带顶栏垂在图标行下方的波浪装饰边），避免下拉工作台顶部按钮被蕾丝垂边遮挡或截断。
+   * 仅作用于工作台顶距 `--stm-native-drawer-top`，绝不反向撑高 `--stm-native-bar-height`，彻底杜绝膨胀循环。
+   */
+  function measureDecoratedPseudoBottom(win, node, nodeBox) {
+    if (!node || !nodeBox || typeof win?.getComputedStyle !== 'function') return 0;
+    let maxBottom = 0;
+    for (const pseudo of ['::before', '::after']) {
+      let pcs = null;
+      try {
+        pcs = win.getComputedStyle(node, pseudo);
+      } catch {
+        continue;
+      }
+      if (!pcs) continue;
+      const content = String(pcs.content || '').trim().toLowerCase();
+      if (!content || content === 'none' || content === 'normal') continue;
+      if (!isStylePaintingBox(pcs)) continue;
+
+      const h = parseFloat(pcs.height || '0');
+      if (!Number.isFinite(h) || h < 4 || h > 180) continue;
+
+      const pos = String(pcs.position || '').trim().toLowerCase();
+      const rawTop = String(pcs.top || '').trim();
+      const rawBottom = String(pcs.bottom || '').trim();
+      const topPx = /^-?\d+(?:\.\d+)?px$/i.test(rawTop) ? parseFloat(rawTop) : NaN;
+      const bottomPx = /^-?\d+(?:\.\d+)?px$/i.test(rawBottom) ? parseFloat(rawBottom) : NaN;
+
+      let pseudoBottom = 0;
+      if (pos === 'fixed') {
+        if (Number.isFinite(topPx) && topPx >= -20 && topPx <= 180) {
+          pseudoBottom = topPx + h;
+        }
+      } else if (pos === 'absolute') {
+        if (Number.isFinite(topPx)) {
+          pseudoBottom = nodeBox.top + topPx + h;
+        } else if (Number.isFinite(bottomPx)) {
+          pseudoBottom = nodeBox.bottom - bottomPx;
+        }
+      } else {
+        pseudoBottom = nodeBox.bottom;
+      }
+
+      if (pseudoBottom > nodeBox.top && pseudoBottom <= 220 && pseudoBottom > maxBottom) {
+        maxBottom = pseudoBottom;
+      }
+    }
+    return maxBottom;
   }
 
   function setBodyClassIfChanged(doc, className, active) {
@@ -874,6 +932,11 @@ export function createTopbar({
     }
 
     const topBarPaints = isBarElementPaintingBox(win, topBar);
+    const topBarPseudoBottom = topBarHidden
+      ? 0
+      : measureDecoratedPseudoBottom(win, topBar, barBox);
+    const holderPseudoBottom = measureDecoratedPseudoBottom(win, holder, holderBox);
+    const decoratedPseudoBottom = Math.max(topBarPseudoBottom, holderPseudoBottom);
     const visibleBarBottom = topBarPaints
       ? Math.max(effectiveHolderBottom, barBottom)
       : effectiveHolderBottom > 0
@@ -881,14 +944,15 @@ export function createTopbar({
         : barBottom;
     // 透明 #top-bar 的区分策略：
     // 1) 悬浮胶囊顶栏（如观月札记，#top-bar 仅比 #top-settings-holder 下沿多出 <=16px 呼吸边距）：正文/书架保留完整呼吸边距；
-    // 2) 超高透明装饰层（如漫画蕾丝系 `background: none; pointer-events: none; height: 100px` 超出 >16px）：
-    //    不再把超额透明高度算入避让偏移，避免顶部空出一大块，且抽屉顶边始终精准贴齐可见顶栏底边。
+    // 2) 超高透明装饰层（如漫画蕾丝系 `background: none; pointer-events: none; height: 100px` 且无可见伪元素底边，超出 >16px）：
+    //    不再把超额透明高度算入避让偏移，避免顶部空出一大块；
+    // 3) 若顶栏通过 `::before` / `::after` 绘制了可见垂坠蕾丝/丝带，抽屉顶边自动退让到可见装饰底边下方，防止盖住工作台首行按钮。
     const transparentOverhang =
       !topBarPaints && effectiveHolderBottom > 0 ? barBottom - effectiveHolderBottom : 0;
     const clearancePx = Math.round(
       transparentOverhang > 16 ? visibleBarBottom : Math.max(effectiveHolderBottom, barBottom),
     );
-    const drawerTopPx = Math.round(visibleBarBottom);
+    const drawerTopPx = Math.round(Math.max(visibleBarBottom, decoratedPseudoBottom));
 
     if (clearancePx >= 16 && clearancePx <= 220) {
       setRootVarIfChanged(doc, '--stm-native-bar-offset', `${clearancePx}px`);

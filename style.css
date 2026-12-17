@@ -86,6 +86,15 @@ html body.stm-shell-active.stm-native-topbar:not(.stm-pure-reading) #top-bar:emp
   pointer-events: none !important;
 }
 
+/* 顶栏美化主题在 #top-bar / #top-settings-holder 自身挂载的垂坠蕾丝/丝带等纯装饰伪元素，
+   工作台展开时禁止拦截下方按钮点击（不影响容器内任何原生图标按钮与脚本按钮） */
+html body.stm-shell-active.stm-native-topbar.stm-dock-open:not(.stm-pure-reading) #top-bar::before,
+html body.stm-shell-active.stm-native-topbar.stm-dock-open:not(.stm-pure-reading) #top-bar::after,
+html body.stm-shell-active.stm-native-topbar.stm-dock-open:not(.stm-pure-reading) #top-settings-holder::before,
+html body.stm-shell-active.stm-native-topbar.stm-dock-open:not(.stm-pure-reading) #top-settings-holder::after {
+  pointer-events: none !important;
+}
+
 html body.stm-shell-active.stm-native-topbar.stm-dock-open:not(.stm-pure-reading):not(.stm-native-topbar-sidebar) #top-bar {
   z-index: 3055 !important;
 }
