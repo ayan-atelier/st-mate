@@ -33293,17 +33293,19 @@ test('v1.0.32 关闭伴侣角色书架使用原生/第三方首页美化(如 Vei
       cssText.includes('html:has(> body.stm-shell-active:not(.movingUI):not(.stm-native-home))'),
       '原生/第三方首页态不应锁死 html/body overflow:hidden',
     );
-    assert.ok(
-      cssText.includes('html body.stm-shell-active:not(.movingUI):not(.waifuMode):not(.stm-home-cloak):not(.stm-native-home) #sheld#sheld'),
+    assert.match(
+      cssText,
+      /html body\.stm-shell-active:not\(\.movingUI\):not\(\.waifuMode\):not\(\.stm-home-cloak\):not\(\.stm-native-home\)(?::not\([^)]+\))*\s+#sheld#sheld/,
       '桌面对话态 #sheld 满视口覆盖必须放行 stm-native-home',
     );
-    assert.ok(
-      cssText.includes('html body.stm-shell-active:not(.movingUI):not(.waifuMode):not(.stm-home-cloak):not(.stm-native-home) #chat#chat:not(.jd-bookshelf-home)'),
+    assert.match(
+      cssText,
+      /html body\.stm-shell-active:not\(\.movingUI\):not\(\.waifuMode\):not\(\.stm-home-cloak\):not\(\.stm-native-home\)(?::not\([^)]+\))*\s+#chat#chat:not\(\.jd-bookshelf-home\)/,
       '桌面对话态 #chat 顶距与 flex 撑高必须放行 stm-native-home',
     );
     assert.ok(
-      cssText.includes('html body.stm-shell-active:not(.waifuMode):not(.stm-home-cloak):not(.stm-native-home) #sheld#sheld') &&
-        cssText.includes('html body.stm-shell-active:not(.waifuMode):not(.stm-home-cloak):not(.stm-native-home) #chat#chat:not(.jd-bookshelf-home)'),
+      /html body\.stm-shell-active:not\(\.waifuMode\):not\(\.stm-home-cloak\):not\(\.stm-native-home\)(?::not\([^)]+\))*\s+#sheld#sheld/.test(cssText) &&
+        /html body\.stm-shell-active:not\(\.waifuMode\):not\(\.stm-home-cloak\):not\(\.stm-native-home\)(?::not\([^)]+\))*\s+#chat#chat:not\(\.jd-bookshelf-home\)/.test(cssText),
       '移动端对话态 #sheld/#chat 覆盖必须放行 stm-native-home',
     );
   } finally {
@@ -35235,4 +35237,51 @@ test('v1.0.46 两端对齐自动豁免 .lx-bi/<lang>/<zh> 双语行内块 + Aa �
   assert.match(dockSrc, /\['left', '左对齐'/);
   assert.match(dockSrc, /\['theme', '跟随主题'/);
   assert.match(dockSrc, /textAlign:\s*'theme'/);
+});
+
+test('v1.0.47 Kindle / 拟物机身边框主题自动检测 (detectFramedSheldTheme) 与 #sheld 满屏退让保护', async () => {
+  const { detectFramedSheldTheme } = await import('../src/shell/topbar.js');
+
+  const makeDoc = (sheldStyle, chatStyle) => {
+    const sheld = { id: 'sheld' };
+    const chat = { id: 'chat' };
+    return {
+      doc: { getElementById: id => (id === 'sheld' ? sheld : id === 'chat' ? chat : null) },
+      win: {
+        getComputedStyle: el => (el === sheld ? sheldStyle : el === chat ? chatStyle : {}),
+      },
+    };
+  };
+
+  // 普通扁平主题：不误判
+  const flat = makeDoc(
+    { borderTopLeftRadius: '0px', borderTopRightRadius: '0px', borderTopWidth: '0px', borderTopStyle: 'none', marginTop: '0px' },
+    { borderTopLeftRadius: '0px', borderTopRightRadius: '0px', borderTopWidth: '0px', borderTopStyle: 'none' },
+  );
+  assert.equal(detectFramedSheldTheme(flat.doc, flat.win), false);
+
+  // Kindle 机身框给 #sheld 加了圆角上边框 -> 精准命中
+  const kindleSheld = makeDoc(
+    { borderTopLeftRadius: '14px', borderTopRightRadius: '14px', borderTopWidth: '1px', borderTopStyle: 'solid', marginTop: '24px' },
+    { borderTopLeftRadius: '0px', borderTopRightRadius: '0px', borderTopWidth: '0px', borderTopStyle: 'none' },
+  );
+  assert.equal(detectFramedSheldTheme(kindleSheld.doc, kindleSheld.win), true);
+
+  // 边框设在 #chat 上的圆角机身框（实线边框或纯阴影拟物框） -> 同样命中
+  const kindleChat = makeDoc(
+    { borderTopLeftRadius: '0px', borderTopRightRadius: '0px', borderTopWidth: '0px', borderTopStyle: 'none', marginTop: '0px' },
+    { borderTopLeftRadius: '12px', borderTopRightRadius: '12px', borderTopWidth: '1px', borderTopStyle: 'solid' },
+  );
+  assert.equal(detectFramedSheldTheme(kindleChat.doc, kindleChat.win), true);
+
+  const kindleShadowChat = makeDoc(
+    { borderTopLeftRadius: '0px', borderTopRightRadius: '0px', borderTopWidth: '0px', borderTopStyle: 'none', marginTop: '0px' },
+    { borderTopLeftRadius: '12px', borderTopRightRadius: '12px', borderTopWidth: '0px', borderTopStyle: 'none', boxShadow: '0 2px 10px rgba(0, 0, 0, 0.14)' },
+  );
+  assert.equal(detectFramedSheldTheme(kindleShadowChat.doc, kindleShadowChat.win), true);
+
+  const css = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  assert.match(css, /:not\(\.stm-sheld-framed\)\s+#sheld/);
+  assert.match(css, /:not\(\.stm-sheld-framed\)\s+#chat/);
+  assert.match(css, /stm-sheld-top-header[^\n]*:not\(\.stm-sheld-framed\)/);
 });

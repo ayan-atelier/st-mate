@@ -115,6 +115,63 @@ export function detectSheldTopHeader(doc, win = globalThis.window || globalThis)
 }
 
 /**
+ * 检测当前美化是否为 Kindle / 电子书 / 拟物机身框类主题（给 #sheld 或 #chat 自身加了圆角外框/上边框/顶部留白）：
+ * 命中时伴侣自动退让对 #sheld 的 `top: 0; height: 100dvh` 满屏拉伸，完整保住机身上边框与圆角；
+ * 仅读取伴侣自身绝不改写的几何属性（borderRadius / borderTopWidth / marginTop），彻底杜绝震荡循环。
+ */
+export function detectFramedSheldTheme(doc, win = globalThis.window || globalThis) {
+  if (!doc || typeof win?.getComputedStyle !== 'function') return false;
+  const parsePx = val => {
+    const n = parseFloat(String(val || '0'));
+    return Number.isFinite(n) ? n : 0;
+  };
+  const isVisibleBorder = (widthVal, styleVal) => {
+    const st = String(styleVal || '').trim().toLowerCase();
+    return Boolean(st && st !== 'none' && st !== 'hidden') && parsePx(widthVal) >= 1;
+  };
+
+  const sheld = doc.getElementById?.('sheld');
+  if (sheld) {
+    try {
+      const cs = win.getComputedStyle(sheld);
+      if (cs) {
+        const rtl = parsePx(cs.borderTopLeftRadius);
+        const rtr = parsePx(cs.borderTopRightRadius);
+        if (rtl >= 6 && rtr >= 6) return true;
+        if (isVisibleBorder(cs.borderTopWidth, cs.borderTopStyle)) return true;
+        if (parsePx(cs.marginTop) >= 8) return true;
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  const chat = doc.getElementById?.('chat');
+  if (chat) {
+    try {
+      const cs = win.getComputedStyle(chat);
+      if (cs) {
+        const rtl = parsePx(cs.borderTopLeftRadius);
+        const rtr = parsePx(cs.borderTopRightRadius);
+        const hasTopBorder = isVisibleBorder(cs.borderTopWidth, cs.borderTopStyle);
+        const hasSideBorder =
+          isVisibleBorder(cs.borderLeftWidth, cs.borderLeftStyle) &&
+          isVisibleBorder(cs.borderRightWidth, cs.borderRightStyle);
+        const boxShadow = String(cs.boxShadow || '').trim().toLowerCase();
+        const hasBoxShadow = Boolean(boxShadow && boxShadow !== 'none');
+        if (rtl >= 8 && rtr >= 8 && (hasTopBorder || hasSideBorder || hasBoxShadow)) {
+          return true;
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  return false;
+}
+
+/**
  * 发现第三方扩展直接挂载到 `#top-settings-holder` 的标准 `.drawer` 抽屉（如 Horae 时光记忆 `#horae_drawer`），
  * 以便在「伴侣顶栏」模式及「原生与设置」里自动透传清爽入口，不因切换布局而消失。
  */
@@ -586,8 +643,11 @@ export function createTopbar({
 
   function syncSheldTopHeaderClass(doc, active) {
     if (!doc?.body?.classList) return;
-    const hasHeader = Boolean(active && detectSheldTopHeader(doc, globalThis.window || globalThis));
+    const win = globalThis.window || globalThis;
+    const hasHeader = Boolean(active && detectSheldTopHeader(doc, win));
     setBodyClassIfChanged(doc, 'stm-sheld-top-header', hasHeader);
+    const hasFramedSheld = Boolean(active && detectFramedSheldTheme(doc, win));
+    setBodyClassIfChanged(doc, 'stm-sheld-framed', hasFramedSheld);
   }
 
   function isStyleHidden(win, node) {
@@ -1861,6 +1921,7 @@ export function createTopbar({
       'stm-native-topbar',
       'stm-native-topbar-10',
       'stm-sheld-top-header',
+      'stm-sheld-framed',
     );
     rootEl?.remove();
     rootEl = null;
@@ -1873,6 +1934,9 @@ export function createTopbar({
       if (cur?.shellEnabled && cur?.topbarMode === 'native') {
         syncNativeBarOffsetNow(globalThis.document);
       }
+    },
+    syncSheldLayoutClasses: () => {
+      syncSheldTopHeaderClass(globalThis.document, Boolean(store.get()?.shellEnabled));
     },
     refresh,
     destroy,
