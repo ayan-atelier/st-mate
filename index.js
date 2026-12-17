@@ -45,7 +45,7 @@ import { createFloatCapsule } from './src/shell/float-capsule.js?v=1.0.44';
 import { createGamesFloat } from './src/shell/games-float.js?v=1.0.8';
 import { createMusicEngine } from './src/core/music-engine.js?v=1.0.8';
 import { createMusicFloat } from './src/shell/music-float.js?v=1.0.8';
-import { createTopbar } from './src/shell/topbar.js?v=1.0.51';
+import { createTopbar } from './src/shell/topbar.js?v=1.0.52';
 import { createHomeCloak } from './src/shell/home-cloak.js?v=1.0.32';
 import { createTapImmersive } from './src/shell/tap-immersive.js?v=1.0.32';
 import { createAtmosphere } from './src/shell/atmosphere.js?v=1.0.46';
@@ -90,8 +90,8 @@ import { syncActiveCompanionThemeOnBoot } from './src/core/companion-kit.js?v=1.
 import { createSettingsDialog } from './src/shell/settings-dialog.js?v=1.0.44';
 import { createWelcomeGuide } from './src/shell/welcome-guide.js?v=1.0.8';
 
-const STM_VERSION = '1.0.51';
-const STM_ASSET_REV = '1.0.51';
+const STM_VERSION = '1.0.52';
+const STM_ASSET_REV = '1.0.52';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，

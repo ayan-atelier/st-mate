@@ -35899,6 +35899,29 @@ test('v1.0.51 垂坠蕾丝/丝带顶栏美化自动测算伪元素底边 (--stm-
     // 纯 #top-bar 自身高度保持 44px，绝不反向撑高导致滚雪球
     assert.equal(doc.documentElement.style.getPropertyValue('--stm-native-bar-height'), '44px');
 
+    // v1.0.52：若装饰伪元素图片自带超长透明尾（例如从 54px 起高 100px 到 154px，超出图标底边 56px），
+    // 额外退让自动收敛在 +26px（98 + 26 = 124px），避免工作台与蕾丝之间裂开大空隙
+    const prevGetCs = win.getComputedStyle;
+    win.getComputedStyle = (node, pseudo) => {
+      if (node === topBar && pseudo === '::after') {
+        return {
+          content: '""',
+          display: 'block',
+          visibility: 'visible',
+          opacity: '1',
+          position: 'absolute',
+          top: '0px',
+          bottom: 'auto',
+          height: '100px',
+          backgroundImage: 'url(tall-lace-with-transparent-tail.png)',
+          backgroundColor: 'transparent',
+        };
+      }
+      return prevGetCs(node, pseudo);
+    };
+    topbar.syncNativeBarOffset();
+    assert.equal(doc.documentElement.style.getPropertyValue('--stm-native-drawer-top'), '124px');
+
     const css = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
     assert.match(css, /#top-bar::after[\s\S]*?#top-settings-holder::after\s*\{\s*pointer-events:\s*none !important;/);
   } finally {

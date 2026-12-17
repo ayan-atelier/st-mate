@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.0.51",
+  "latest": "1.0.52",
   "releases": [
     {
-      "version": "1.0.51",
+      "version": "1.0.52",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "微调垂坠蕾丝/丝带顶栏美化与工作台之间的间距：将装饰伪元素的额外顶距退让温柔收敛至最多 `+26px`（透明尾段已由点击穿透放行），消除高透明边距蕾丝图在顶栏和工作台之间拉出的多余大空隙，视觉贴合更利落。"
+    },
+    {
+      "version": "1.0.51",
+      "branch": "release-1.0.51",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "适配蕾丝/丝带类垂坠装饰顶栏美化主题（如玉桂狗顶栏美化）：自动测算 `#top-bar` 与 `#top-settings-holder` 上可见 `::before` / `::after` 装饰边的真实底边作为工作台起始顶距（`--stm-native-drawer-top`），同时在工作台展开态对顶栏容器自身装饰伪元素放行点击穿透，彻底解决预设/API/角色世界书/排版工作台顶部首行按钮（伴侣助手、导入导出、关闭键等）被顶栏蕾丝遮挡点不到的问题，且绝不误伤任何顶栏功能图标。"

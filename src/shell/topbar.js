@@ -936,7 +936,15 @@ export function createTopbar({
       ? 0
       : measureDecoratedPseudoBottom(win, topBar, barBox);
     const holderPseudoBottom = measureDecoratedPseudoBottom(win, holder, holderBox);
-    const decoratedPseudoBottom = Math.max(topBarPseudoBottom, holderPseudoBottom);
+    const rawPseudoBottom = Math.max(topBarPseudoBottom, holderPseudoBottom);
+    // 装饰蕾丝/丝带 PNG 底部常自带较长透明留白或渐变尾（如高 100px 但实心蕾丝仅垂出 ~20px）；
+    // 配合样式层对顶栏伪元素放行 pointer-events:none，此处将伪元素额外退让上限温柔收敛在 +26px，
+    // 既完整避开蕾丝实心垂边不遮挡首行按钮，又避免工作台与顶栏之间裂开一条过宽的空缝。
+    const MAX_PSEUDO_OVERHANG_PX = 26;
+    const decoratedPseudoBottom =
+      effectiveHolderBottom > 0 && rawPseudoBottom > effectiveHolderBottom + MAX_PSEUDO_OVERHANG_PX
+        ? effectiveHolderBottom + MAX_PSEUDO_OVERHANG_PX
+        : rawPseudoBottom;
     const visibleBarBottom = topBarPaints
       ? Math.max(effectiveHolderBottom, barBottom)
       : effectiveHolderBottom > 0
