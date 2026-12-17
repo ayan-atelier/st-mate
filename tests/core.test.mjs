@@ -36499,3 +36499,95 @@ test('v1.0.55 TT 原生预设面板展开补刷 + theme_fallback 同步防悬空
     globalThis.window = prevWin;
   }
 });
+
+test('v1.0.56 体验优化复杂度分级：首屏精简为 5 项核心 + 「更多聊天与阅读细节」二级子页全量无损微调', async () => {
+  const { createSettingsDialog } = await import('../src/shell/settings-dialog.js');
+  const { createSettingsStore } = await import('../src/core/schema.js');
+  const { doc } = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  globalThis.document = doc;
+  globalThis.window = { innerWidth: 390, innerHeight: 844, document: doc };
+
+  const ctx = {
+    extensionSettings: {
+      st_mate: {
+        shellEnabled: true,
+        topbarMode: 'rp',
+      },
+    },
+    saveSettingsDebounced() {},
+  };
+  const store = createSettingsStore({ getContext: () => ctx });
+  store.hydrate();
+
+  const dlg = createSettingsDialog({
+    getContext: () => ctx,
+    store,
+    moduleBridge: { getRegisteredHandle: () => null },
+  });
+
+  try {
+    dlg.open('experience');
+    const dlgEl = doc.getElementById('stm-settings-dialog');
+    const mainTitles = dlgEl
+      .querySelectorAll('.stm-switch-title')
+      .map(n => n.textContent);
+
+    assert.equal(
+      mainTitles.includes('悬浮快捷栏与底栏收纳'),
+      true,
+      '体验优化主屏应保留高频「悬浮快捷栏与底栏收纳」',
+    );
+    assert.equal(mainTitles.includes('轻触正文全屏'), true, '体验优化主屏应保留「轻触正文全屏」');
+    assert.equal(mainTitles.includes('更多聊天与阅读细节'), true, '体验优化主屏底部应提供「更多聊天与阅读细节」二级入口');
+    assert.equal(
+      mainTitles.includes('输出完自动回楼顶'),
+      false,
+      '低频/进阶开关应下沉到二级子页，保持主屏清爽',
+    );
+    assert.equal(
+      mainTitles.includes('移动端防键盘乱弹'),
+      false,
+      '默认隐形护盾开关应下沉到二级子页，降低主屏心智负担',
+    );
+
+    const moreBar = dlgEl.querySelector('.stm-exp-more-bar');
+    assert.ok(moreBar, '应渲染「更多聊天与阅读细节」可点入口条');
+    moreBar.click();
+
+    const subTitle = dlgEl.querySelector('.stm-subview-title')?.textContent || '';
+    assert.equal(subTitle, '聊天与阅读细节', '点击后应进入「聊天与阅读细节」二级子页');
+    const detailTitles = dlgEl
+      .querySelectorAll('.stm-switch-title')
+      .map(n => n.textContent);
+    for (const expected of [
+      '输出完自动回楼顶',
+      '楼层底部操作与人话菜单',
+      '底栏快捷发图与表情包',
+      '首页隐藏底部输入栏',
+      '移动端防键盘乱弹',
+    ]) {
+      assert.ok(detailTitles.includes(expected), `二级子页应完整保留「${expected}」`);
+    }
+
+    // 拨开「输出完自动回楼顶」后返回主屏，主屏入口徽章同步提示「输出回楼顶已开」
+    const autoTopCard = dlgEl
+      .querySelectorAll('.stm-switch-card')
+      .find(card => card.querySelector('.stm-switch-title')?.textContent === '输出完自动回楼顶');
+    const autoTopInput = autoTopCard?.querySelector('.stm-switch-input');
+    assert.ok(autoTopInput, '二级子页应渲染输出完自动回楼顶开关');
+    autoTopInput.checked = true;
+    autoTopInput.dispatchEvent({ type: 'change' });
+    assert.equal(store.get().autoScrollReplyTop, true);
+
+    dlgEl.querySelector('.stm-subview-back-btn').click();
+    const backBadge =
+      dlgEl.querySelector('.stm-exp-more-entry')?.querySelector('.stm-badge')?.textContent || '';
+    assert.equal(backBadge, '输出回楼顶已开', '返回主屏后入口徽章应体现已开启输出回楼顶');
+  } finally {
+    dlg.destroy();
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});

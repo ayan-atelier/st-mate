@@ -253,7 +253,7 @@ export function createSettingsDialog({
   let bodyEl = null;
   let statusBadgeEl = null;
   let activeTab = 'experience';
-  let activeSubView = ''; // '' | 'tidy' | 'bookshelf' | 'echoes' | 'games' | 'version' | 'extensions'
+  let activeSubView = ''; // '' | 'experience_details' | 'tidy' | 'bookshelf' | 'echoes' | 'games' | 'version' | 'extensions'
   let gamesAddFormOpen = false;
   let gamesDraftName = '';
   let gamesDraftHtml = '';
@@ -2461,92 +2461,9 @@ export function createSettingsDialog({
   }
 
   function renderExperienceTab(container, current) {
+    const doc = globalThis.document;
     const expGroup = el('div', 'stm-settings-group');
-    expGroup.append(
-      makeTopbarVisualSelector(current),
-      makeSwitchRow({
-        helpKey: 'chat_image_button',
-        icon: 'image',
-        title: '底栏快捷发图与表情包',
-        desc: '在聊天输入框右下角嵌入低调半透明图片图标（零挤占打字宽度；支持手机大图自动瘦身防 413 报错，并自动开启底层识图）。',
-        checked: current.chatImageButton,
-        onChange: val => {
-          updateStoreFromDialog({ chatImageButton: val });
-        },
-      }),
-    );
-    const floorBottomOn = current.floorActionsBottom !== false;
-    const floorActionsRow = makeSwitchRow({
-      helpKey: 'floor_actions_bottom',
-      icon: 'more',
-      title: '楼层底部操作与人话菜单',
-      desc: '将每条消息顶部的「··· / 编辑」与长段编辑保存栏挪至楼层底部，点开「···」以清晰中文菜单展示（开新分支、保存此楼、隐藏、删除）并自动收起原生低频图标；点右侧「设置」可选同时保留右上角编辑小铅笔。',
-      actionLabel: floorBottomOn ? (floorActionsFoldOpen ? '收起' : '设置') : '',
-      onAction: () => {
-        floorActionsFoldOpen = !floorActionsFoldOpen;
-        render();
-      },
-      checked: floorBottomOn,
-      onChange: val => {
-        if (!val) floorActionsFoldOpen = false;
-        updateStoreFromDialog({ floorActionsBottom: val });
-      },
-    });
-
-    if (floorBottomOn && floorActionsFoldOpen) {
-      floorActionsRow.classList.add('is-fold-open');
-      const floorFold = el('div', 'stm-native-bar-fold stm-float-step-fold');
-      const keepTopRow = el('div', 'stm-float-subswitch-row');
-      keepTopRow.style.borderTop = '0';
-      keepTopRow.style.paddingTop = '0';
-      keepTopRow.style.marginTop = '0';
-      const keepTopCopy = el('div', 'stm-float-subswitch-copy');
-      keepTopCopy.append(
-        el('span', 'stm-float-step-label', '同时保留右上角原版编辑铅笔'),
-        el('span', 'stm-float-step-hint', '开启后每楼右上角与右下角都会显示小铅笔，跳楼落到楼顶时也能随手点编辑'),
-      );
-      const keepTopToggle = el('label', 'stm-switch-toggle-wrap');
-      const keepTopInput = el('input', 'stm-switch-input stm-floor-keep-top-edit-input');
-      keepTopInput.type = 'checkbox';
-      keepTopInput.checked = Boolean(current.floorKeepTopEdit);
-      keepTopInput.dataset.stmFloorKeepTopEdit = '1';
-      keepTopInput.setAttribute('aria-label', '同时保留右上角原版编辑铅笔');
-      keepTopInput.addEventListener('change', () => {
-        updateStoreFromDialog({ floorKeepTopEdit: keepTopInput.checked });
-      });
-      keepTopToggle.append(keepTopInput, el('span', 'stm-switch-track'));
-      keepTopCopy.addEventListener('click', () => {
-        keepTopInput.checked = !keepTopInput.checked;
-        updateStoreFromDialog({ floorKeepTopEdit: keepTopInput.checked });
-      });
-      keepTopRow.append(keepTopCopy, keepTopToggle);
-      floorFold.append(keepTopRow);
-      floorActionsRow.append(floorFold);
-    }
-
-    expGroup.append(
-      floorActionsRow,
-      makeSwitchRow({
-        helpKey: 'hide_home_composer',
-        icon: 'eyeoff',
-        title: '首页隐藏底部输入栏',
-        desc: '默认开启，在角色书架首页隐藏酒馆原生底部输入栏，画面更清爽；若习惯在书架首页点击底部魔法棒菜单或输入指令，关闭即可恢复显示（注：若所用第三方美化主题自身隐藏了首页输入栏，仍以美化样式为准）。',
-        checked: current.hideHomeComposer !== false,
-        onChange: val => {
-          updateStoreFromDialog({ hideHomeComposer: val });
-          const ctx = getContext?.();
-          const bs = ctx?.extensionSettings?.yantai_bookshelf;
-          if (bs && typeof bs === 'object') {
-            bs.hideHomeComposer = Boolean(val);
-            ctx?.saveSettingsDebounced?.();
-          }
-          const bsCheck = doc.getElementById?.('jd-bookshelf-hide-composer-check');
-          if (bsCheck && bsCheck.checked !== Boolean(val)) {
-            bsCheck.checked = Boolean(val);
-          }
-        },
-      }),
-    );
+    expGroup.append(makeTopbarVisualSelector(current));
 
     const currentStep = Math.min(20, Math.max(1, Math.round(Number(current.floatCapsuleStepFloors) || 5)));
     const currentJumpMode = current.floatCapsuleJumpMode === 'latest_floor' ? 'latest_floor' : 'step';
@@ -2724,28 +2641,58 @@ export function createSettingsDialog({
         ? '本对话已豁免'
         : '';
 
+    const moreHelpKey = 'experience_more_details';
+    const isMoreHelpOpen = expandedHelpKey === moreHelpKey;
+    const moreEntry = el(
+      'div',
+      `stm-shortcut-item is-compact stm-exp-more-entry${isMoreHelpOpen ? ' is-help-open' : ''}`,
+    );
+    const moreBar = el('div', 'stm-shortcut-bar stm-exp-more-bar');
+    moreBar.setAttribute('role', 'button');
+    moreBar.setAttribute('tabindex', '0');
+    const moreCopy = el('div', 'stm-exp-more-copy');
+    const moreHead = el('div', 'stm-switch-head');
+    const moreBadgeText = current.autoScrollReplyTop ? '输出回楼顶已开' : '5 项细调';
+    moreHead.append(
+      createIconNode(doc, 'sliders', 'stm-row-icon'),
+      el('strong', 'stm-switch-title', '更多聊天与阅读细节'),
+      makeHelpTriggerButton(moreHelpKey, '更多聊天与阅读细节'),
+      el('span', 'stm-badge', moreBadgeText),
+    );
+    moreCopy.append(
+      moreHead,
+      el('span', 'stm-exp-more-sub', '输出回楼顶 · 楼层底部菜单 · 快捷发图 · 首页底栏 · 防键盘乱弹'),
+    );
+    moreBar.append(moreCopy, el('span', 'stm-shortcut-arrow', '›'));
+    const openMoreDetails = evt => {
+      const target = evt?.target;
+      if (target && typeof target.closest === 'function' && target.closest('.stm-help-btn')) {
+        return;
+      }
+      activeSubView = 'experience_details';
+      expandedHelpKey = '';
+      render();
+    };
+    moreBar.addEventListener('click', openMoreDetails);
+    moreBar.addEventListener('keydown', evt => {
+      if (evt.key === 'Enter' || evt.key === ' ') {
+        evt.preventDefault?.();
+        openMoreDetails();
+      }
+    });
+    moreEntry.append(moreBar);
+    if (isMoreHelpOpen) {
+      moreEntry.append(
+        el(
+          'div',
+          'stm-switch-help-pop',
+          '收纳 5 项进阶细节开关（输出完自动回楼顶、楼层底部操作与右上角铅笔、底栏快捷发图、首页隐藏底栏、移动端防键盘乱弹）；默认都已配成最顺手的状态，平时无需折腾，需要时点进来微调即可。',
+        ),
+      );
+    }
+
     expGroup.append(
       floatCapsuleRow,
-      makeSwitchRow({
-        helpKey: 'mobile_keyboard_guard',
-        icon: 'shield',
-        title: '移动端防键盘乱弹',
-        desc: '仅在手机/平板触控端生效（电脑端零影响）：发消息、点重生成/继续或刚切进新聊天时，拦截酒馆原生自动抢焦点代码，防止软键盘刚收起又反复弹跳；手指亲点输入框依然瞬时秒弹。',
-        checked: current.mobileKeyboardGuard !== false,
-        onChange: val => {
-          updateStoreFromDialog({ mobileKeyboardGuard: val });
-        },
-      }),
-      makeSwitchRow({
-        helpKey: 'auto_scroll_reply_top',
-        icon: 'topjump',
-        title: '输出完自动回楼顶',
-        desc: '默认关闭；开启后每当 AI 回复生成完成（含重Roll / 续写），自动平滑滚回本条最新回复的正文开头，读长回复不用再手动往上翻（自动跳过后台静默生成、短回复与正在上翻看旧楼的场景）。',
-        checked: Boolean(current.autoScrollReplyTop),
-        onChange: val => {
-          updateStoreFromDialog({ autoScrollReplyTop: val });
-        },
-      }),
       makeSwitchRow({
         helpKey: 'tap_pure_reading',
         icon: 'spark',
@@ -2773,8 +2720,144 @@ export function createSettingsDialog({
           updateStoreFromDialog({ contextFloorLimit: { enabled: val } });
         },
       }),
+      moreEntry,
     );
     container.append(expGroup);
+  }
+
+  function renderExperienceDetailsSubView(container, current) {
+    const doc = globalThis.document;
+    const navRow = el('div', 'stm-subview-bar');
+    const backBtn = el('button', 'stm-subview-back-btn');
+    backBtn.type = 'button';
+    backBtn.append(createIconNode(doc, 'back', 'stm-row-icon'), el('span', '', '返回体验优化'));
+    backBtn.addEventListener('click', () => {
+      activeSubView = '';
+      expandedHelpKey = '';
+      render();
+    });
+    navRow.append(backBtn, el('strong', 'stm-subview-title', '聊天与阅读细节'));
+    container.append(navRow);
+
+    container.append(el('div', 'stm-settings-subhead is-first', '阅读与翻楼习惯'));
+    const readGroup = el('div', 'stm-settings-group');
+    readGroup.append(
+      makeSwitchRow({
+        helpKey: 'auto_scroll_reply_top',
+        icon: 'topjump',
+        title: '输出完自动回楼顶',
+        desc: '默认关闭；开启后每当 AI 回复生成完成（含重Roll / 续写），自动平滑滚回本条最新回复的正文开头，读长回复不用再手动往上翻（自动跳过后台静默生成、短回复与正在上翻看旧楼的场景）。',
+        checked: Boolean(current.autoScrollReplyTop),
+        onChange: val => {
+          updateStoreFromDialog({ autoScrollReplyTop: val });
+        },
+      }),
+    );
+    container.append(readGroup);
+
+    container.append(el('div', 'stm-settings-subhead', '对话交互与底栏细节'));
+    const interactGroup = el('div', 'stm-settings-group');
+
+    const floorBottomOn = current.floorActionsBottom !== false;
+    const floorActionsRow = makeSwitchRow({
+      helpKey: 'floor_actions_bottom',
+      icon: 'more',
+      title: '楼层底部操作与人话菜单',
+      desc: '将每条消息顶部的「··· / 编辑」与长段编辑保存栏挪至楼层底部，点开「···」以清晰中文菜单展示（开新分支、保存此楼、隐藏、删除）并自动收起原生低频图标；点右侧「设置」可选同时保留右上角编辑小铅笔。',
+      actionLabel: floorBottomOn ? (floorActionsFoldOpen ? '收起' : '设置') : '',
+      onAction: () => {
+        floorActionsFoldOpen = !floorActionsFoldOpen;
+        render();
+      },
+      checked: floorBottomOn,
+      onChange: val => {
+        if (!val) floorActionsFoldOpen = false;
+        updateStoreFromDialog({ floorActionsBottom: val });
+      },
+    });
+
+    if (floorBottomOn && floorActionsFoldOpen) {
+      floorActionsRow.classList.add('is-fold-open');
+      const floorFold = el('div', 'stm-native-bar-fold stm-float-step-fold');
+      const keepTopRow = el('div', 'stm-float-subswitch-row');
+      keepTopRow.style.borderTop = '0';
+      keepTopRow.style.paddingTop = '0';
+      keepTopRow.style.marginTop = '0';
+      const keepTopCopy = el('div', 'stm-float-subswitch-copy');
+      keepTopCopy.append(
+        el('span', 'stm-float-step-label', '同时保留右上角原版编辑铅笔'),
+        el('span', 'stm-float-step-hint', '开启后每楼右上角与右下角都会显示小铅笔，跳楼落到楼顶时也能随手点编辑'),
+      );
+      const keepTopToggle = el('label', 'stm-switch-toggle-wrap');
+      const keepTopInput = el('input', 'stm-switch-input stm-floor-keep-top-edit-input');
+      keepTopInput.type = 'checkbox';
+      keepTopInput.checked = Boolean(current.floorKeepTopEdit);
+      keepTopInput.dataset.stmFloorKeepTopEdit = '1';
+      keepTopInput.setAttribute('aria-label', '同时保留右上角原版编辑铅笔');
+      keepTopInput.addEventListener('change', () => {
+        updateStoreFromDialog({ floorKeepTopEdit: keepTopInput.checked });
+      });
+      keepTopToggle.append(keepTopInput, el('span', 'stm-switch-track'));
+      keepTopCopy.addEventListener('click', () => {
+        keepTopInput.checked = !keepTopInput.checked;
+        updateStoreFromDialog({ floorKeepTopEdit: keepTopInput.checked });
+      });
+      keepTopRow.append(keepTopCopy, keepTopToggle);
+      floorFold.append(keepTopRow);
+      floorActionsRow.append(floorFold);
+    }
+
+    interactGroup.append(
+      floorActionsRow,
+      makeSwitchRow({
+        helpKey: 'chat_image_button',
+        icon: 'image',
+        title: '底栏快捷发图与表情包',
+        desc: '在聊天输入框右下角嵌入低调半透明图片图标（零挤占打字宽度；支持手机大图自动瘦身防 413 报错，并自动开启底层识图）。',
+        checked: current.chatImageButton,
+        onChange: val => {
+          updateStoreFromDialog({ chatImageButton: val });
+        },
+      }),
+      makeSwitchRow({
+        helpKey: 'hide_home_composer',
+        icon: 'eyeoff',
+        title: '首页隐藏底部输入栏',
+        desc: '默认开启，在角色书架首页隐藏酒馆原生底部输入栏，画面更清爽；若习惯在书架首页点击底部魔法棒菜单或输入指令，关闭即可恢复显示（注：若所用第三方美化主题自身隐藏了首页输入栏，仍以美化样式为准）。',
+        checked: current.hideHomeComposer !== false,
+        onChange: val => {
+          updateStoreFromDialog({ hideHomeComposer: val });
+          const ctx = getContext?.();
+          const bs = ctx?.extensionSettings?.yantai_bookshelf;
+          if (bs && typeof bs === 'object') {
+            bs.hideHomeComposer = Boolean(val);
+            ctx?.saveSettingsDebounced?.();
+          }
+          const bsCheck = doc.getElementById?.('jd-bookshelf-hide-composer-check');
+          if (bsCheck && bsCheck.checked !== Boolean(val)) {
+            bsCheck.checked = Boolean(val);
+          }
+        },
+      }),
+      makeSwitchRow({
+        helpKey: 'mobile_keyboard_guard',
+        icon: 'shield',
+        title: '移动端防键盘乱弹',
+        desc: '仅在手机/平板触控端生效（电脑端零影响）：发消息、点重生成/继续或刚切进新聊天时，拦截酒馆原生自动抢焦点代码，防止软键盘刚收起又反复弹跳；手指亲点输入框依然瞬时秒弹。',
+        checked: current.mobileKeyboardGuard !== false,
+        onChange: val => {
+          updateStoreFromDialog({ mobileKeyboardGuard: val });
+        },
+      }),
+    );
+    container.append(interactGroup);
+    container.append(
+      el(
+        'p',
+        'stm-ver-foot-hint',
+        '这里的细节开关默认均已调至最顺手的推荐状态，平时无需折腾，按个人习惯随时微调即可。',
+      ),
+    );
   }
 
   function renderComponentsTab(container, current) {
@@ -5863,7 +5946,9 @@ export function createSettingsDialog({
       bodyEl.replaceChildren();
     }
 
-    if (activeSubView === 'tidy') {
+    if (activeSubView === 'experience_details') {
+      renderExperienceDetailsSubView(targetContainer, current);
+    } else if (activeSubView === 'tidy') {
       renderTidySubView(targetContainer, current);
     } else if (activeSubView === 'bookshelf') {
       renderBookshelfSubView(targetContainer, current);
@@ -5899,7 +5984,10 @@ export function createSettingsDialog({
   function open(tabId = null) {
     activeSubView = '';
     gamesAddFormOpen = false;
-    if (tabId === 'tidy') {
+    if (tabId === 'experience_details') {
+      activeTab = 'experience';
+      activeSubView = 'experience_details';
+    } else if (tabId === 'tidy') {
       activeTab = 'components';
       activeSubView = 'tidy';
     } else if (tabId === 'bookshelf') {

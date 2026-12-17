@@ -1880,6 +1880,28 @@ dialog.stm-dialog[open] {
   background: rgba(128, 128, 128, 0.08);
 }
 
+.stm-exp-more-bar {
+  padding-block: 9px;
+}
+
+.stm-exp-more-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.stm-exp-more-sub {
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--stm-muted);
+  padding-left: 22px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .stm-switch-toggle-wrap {
   position: relative;
   display: inline-flex;
