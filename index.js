@@ -84,14 +84,14 @@ import {
 import { createCharWorldDock } from './src/modules/char-world-dock.js?v=1.0.48';
 import { createCharLibraryModal } from './src/modules/char-library-modal.js?v=1.0.48';
 import { createChatArchiveModal } from './src/modules/chat-archive-modal.js?v=1.0.24';
-import { createThemeStudioModal } from './src/modules/theme-studio-modal.js?v=1.0.15';
+import { createThemeStudioModal } from './src/modules/theme-studio-modal.js?v=1.0.50';
 import { createSmartImporterController } from './src/modules/smart-importer.js?v=1.0.15';
 import { syncActiveCompanionThemeOnBoot } from './src/core/companion-kit.js?v=1.0.8';
 import { createSettingsDialog } from './src/shell/settings-dialog.js?v=1.0.44';
 import { createWelcomeGuide } from './src/shell/welcome-guide.js?v=1.0.8';
 
-const STM_VERSION = '1.0.49';
-const STM_ASSET_REV = '1.0.49';
+const STM_VERSION = '1.0.50';
+const STM_ASSET_REV = '1.0.50';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，

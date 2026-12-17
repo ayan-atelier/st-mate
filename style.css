@@ -21029,6 +21029,7 @@ body.stm-active #toast-container .toast.stm-toast-swiping {
 
 .stm-ts-import-btn,
 .stm-ts-grpmgr-btn,
+.stm-ts-batch-btn,
 .stm-ts-sync-btn {
   display: inline-flex;
   align-items: center;
@@ -21252,6 +21253,84 @@ body.stm-active #toast-container .toast.stm-toast-swiping {
 .stm-ts-card.is-active {
   border-color: color-mix(in srgb, var(--stm-accent) 52%, var(--stm-border));
   background: color-mix(in srgb, var(--stm-accent) 8%, var(--stm-sub-bg));
+}
+
+.stm-ts-card.is-batch-mode {
+  cursor: pointer;
+}
+
+.stm-ts-card.is-batch-mode.is-batch-locked {
+  cursor: default;
+  opacity: 0.78;
+}
+
+.stm-ts-card.is-batch-selected {
+  border-color: var(--stm-accent);
+  background: color-mix(in srgb, var(--stm-accent) 11%, var(--stm-sub-bg));
+}
+
+.stm-ts-batch-check {
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
+  accent-color: var(--stm-accent);
+  cursor: pointer;
+}
+
+.stm-ts-batch-lock-tag {
+  font-size: 11px;
+  color: var(--stm-muted);
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--stm-border);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.stm-ts-batch-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--stm-accent) 36%, var(--stm-border));
+  background: color-mix(in srgb, var(--stm-accent) 6%, var(--stm-sub-bg));
+}
+
+.stm-ts-batch-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.stm-ts-batch-count-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.stm-ts-batch-count {
+  font-size: 12.5px;
+  color: var(--stm-ink);
+}
+
+.stm-ts-batch-tip {
+  font-size: 11px;
+  color: var(--stm-muted);
+}
+
+.stm-ts-batch-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.stm-ts-batch-group-select {
+  max-width: 140px;
 }
 
 .stm-ts-card-main {
@@ -22130,6 +22209,11 @@ body.stm-active #toast-container .toast.stm-toast-swiping {
   .stm-ts-card-main {
     flex-direction: column;
     align-items: stretch;
+  }
+
+  .stm-ts-card.is-batch-mode .stm-ts-card-main {
+    flex-direction: row;
+    align-items: center;
   }
 
   .stm-ts-card-actions {

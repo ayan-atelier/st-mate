@@ -108,10 +108,13 @@ export function createThemeStudioModal({
   let writerPaneEl = null;
 
   // 主题库内部常驻控件引用（确保搜索输入绝不失焦）
+  let importBtnEl = null;
   let syncToggleBtn = null;
   let groupMgrBtn = null;
+  let batchModeBtn = null;
   let importBoxSlotEl = null;
   let groupMgrSlotEl = null;
+  let batchBarSlotEl = null;
   let searchInputEl = null;
   let filterBarEl = null;
   let listSlotEl = null;
@@ -151,6 +154,12 @@ export function createThemeStudioModal({
   let renameThemeDraft = '';
   let confirmDeleteTheme = '';
   let busyThemeName = '';
+  let batchMode = false;
+  const batchSelectedThemes = new Set();
+  let batchConfirmDelete = false;
+  let batchDeleting = false;
+  let batchImporting = false;
+  let batchMoveGroupId = '';
   let cachedBackgroundFiles = [];
   let loadingBackgrounds = false;
 
@@ -375,6 +384,10 @@ export function createThemeStudioModal({
     pendingImport = null;
     renamingThemeName = '';
     confirmDeleteTheme = '';
+    batchMode = false;
+    batchSelectedThemes.clear();
+    batchConfirmDelete = false;
+    batchMoveGroupId = '';
 
     if (dialogEl?.open) {
       try {
@@ -592,8 +605,349 @@ export function createThemeStudioModal({
           studio.themeGroups.length > 0 ? `分组 (${studio.themeGroups.length})` : '管理分组';
       }
     }
+    if (batchModeBtn) {
+      batchModeBtn.classList.toggle('is-active', batchMode);
+      batchModeBtn.setAttribute('aria-pressed', String(batchMode));
+      const labelEl = batchModeBtn.querySelector('.stm-ts-batch-label');
+      if (labelEl) {
+        labelEl.textContent = batchMode ? '退出批量' : '批量管理';
+      }
+    }
+    if (importBtnEl) {
+      importBtnEl.disabled = batchImporting;
+      const labelEl = importBtnEl.querySelector('.stm-ts-import-label');
+      if (labelEl) {
+        labelEl.textContent = batchImporting ? '批量导入中…' : '导入美化 (.json)';
+      }
+    }
     renderPendingImportBox();
     renderGroupManagerBox();
+    renderBatchManageBar();
+  }
+
+  function computeVisibleThemeNames() {
+    const ctx = getContext?.();
+    const studio = normalizeAppearanceStudio(store.get().appearanceStudio);
+    const smartGroupsFallback = readSmartGroupsThemeGroups(ctx, themeNames);
+    const groupsState = resolveEffectiveThemeGroups({
+      appearanceStudio: studio,
+      themeNames,
+      fallbackGroupsState: smartGroupsFallback,
+    });
+    const q = searchQuery.trim().toLowerCase();
+
+    let visible = [...themeNames];
+    if (activeFilter === 'fav') {
+      visible = visible.filter(n => groupsState.favoriteSet.has(n));
+    } else if (activeFilter === 'linked') {
+      visible = visible.filter(n => getThemeCompanionBinding(studio, n).totalCount > 0);
+    } else if (activeFilter === '__uncategorized__') {
+      const uncSet = new Set(groupsState.uncategorized);
+      visible = visible.filter(n => uncSet.has(n));
+    } else if (activeFilter !== 'all') {
+      const grp = groupsState.groups.find(g => g.id === activeFilter);
+      const memSet = new Set(grp?.members || []);
+      visible = visible.filter(n => memSet.has(n));
+    }
+
+    if (q) {
+      visible = visible.filter(n => n.toLowerCase().includes(q));
+    }
+
+    visible.sort((a, b) => {
+      if (a === activeThemeName && b !== activeThemeName) return -1;
+      if (b === activeThemeName && a !== activeThemeName) return 1;
+      const favA = groupsState.favoriteSet.has(a);
+      const favB = groupsState.favoriteSet.has(b);
+      if (favA && !favB) return -1;
+      if (favB && !favA) return 1;
+      return 0;
+    });
+
+    return { visible, studio, groupsState };
+  }
+
+  async function handleBatchImportThemeFiles(files) {
+    if (batchImporting || !Array.isArray(files) || files.length === 0) return;
+    batchImporting = true;
+    pendingImport = null;
+    activeTab = 'library';
+    syncTabVisibility();
+    renderLibraryHeaderControls();
+
+    const env = collectRuntimeConflictEnv({ getContext, store });
+    let importedCount = 0;
+    let warnCount = 0;
+    const failedNames = [];
+
+    try {
+      for (const file of files) {
+        const fileName = String(file?.name || 'theme.json');
+        try {
+          const text = await file.text();
+          const parsedRes = parseThemeJsonFileText(text, fileName);
+          if (!parsedRes.ok || !parsedRes.theme) {
+            failedNames.push(fileName);
+            continue;
+          }
+          const scan = scanThemeConflicts(parsedRes.theme, env);
+          if (scan.level === 'danger' || scan.level === 'warn') {
+            warnCount += 1;
+          }
+          const res = await saveThemeToHost(parsedRes.theme, {
+            getContext,
+            fetchImpl,
+            activate: false,
+          });
+          const savedName = res?.name || parsedRes.theme.name;
+          const savedTheme = { ...parsedRes.theme, name: savedName };
+          themesByName.set(savedName, savedTheme);
+          sessionImportedThemes.add(savedName);
+          if (!themeNames.includes(savedName)) {
+            themeNames = [savedName, ...themeNames];
+          }
+          scanCache.set(savedName, scan);
+          importedCount += 1;
+        } catch {
+          failedNames.push(fileName);
+        }
+      }
+    } finally {
+      batchImporting = false;
+    }
+
+    refreshHeaderStatusPill();
+    renderLibraryHeaderControls();
+    renderLibraryFilterPills();
+    renderLibraryListOnly();
+
+    if (importedCount > 0) {
+      const parts = [`已批量导入 ${importedCount} 套美化主题（当前使用中主题未受影响）`];
+      if (warnCount > 0) {
+        parts.push(`其中 ${warnCount} 套含兼容提醒，可在列表点「体检」查看`);
+      }
+      if (failedNames.length > 0) {
+        parts.push(`${failedNames.length} 个文件跳过：${failedNames.slice(0, 3).join('、')}`);
+      }
+      toastMessage(parts.join('；'), failedNames.length > 0 ? 'warning' : 'success');
+    } else {
+      toastMessage(
+        failedNames.length > 0
+          ? `未导入有效美化文件（${failedNames.slice(0, 3).join('、')} 解析失败）`
+          : '未读取到有效的美化 .json 文件',
+        'warning',
+      );
+    }
+  }
+
+  function renderBatchManageBar() {
+    if (!batchBarSlotEl) return;
+    batchBarSlotEl.replaceChildren();
+    if (!batchMode) return;
+
+    // 清理已被移除或正在使用的主题，防止误删当前主题
+    for (const name of [...batchSelectedThemes]) {
+      if (!themeNames.includes(name) || name === activeThemeName) {
+        batchSelectedThemes.delete(name);
+      }
+    }
+
+    const { visible, studio } = computeVisibleThemeNames();
+    const selectableVisible = visible.filter(n => n !== activeThemeName);
+    const allVisibleSelected =
+      selectableVisible.length > 0 && selectableVisible.every(n => batchSelectedThemes.has(n));
+    const selectedCount = batchSelectedThemes.size;
+
+    const bar = el('div', 'stm-ts-batch-bar');
+    const topRow = el('div', 'stm-ts-batch-top');
+
+    const countWrap = el('div', 'stm-ts-batch-count-wrap');
+    countWrap.append(
+      el('strong', 'stm-ts-batch-count', `已选 ${selectedCount} 套`),
+      el('span', 'stm-ts-batch-tip', '当前使用中的主题默认受保护不参与批量删除'),
+    );
+
+    const actions = el('div', 'stm-ts-batch-actions');
+
+    const selectAllBtn = el(
+      'button',
+      'stm-ts-chip-btn stm-ts-batch-select-all',
+      allVisibleSelected ? '取消全选' : `全选当前 (${selectableVisible.length})`,
+    );
+    selectAllBtn.type = 'button';
+    selectAllBtn.disabled = batchDeleting || selectableVisible.length === 0;
+    selectAllBtn.addEventListener('click', () => {
+      batchConfirmDelete = false;
+      if (allVisibleSelected) {
+        for (const name of selectableVisible) batchSelectedThemes.delete(name);
+      } else {
+        for (const name of selectableVisible) batchSelectedThemes.add(name);
+      }
+      renderBatchManageBar();
+      renderLibraryListOnly();
+    });
+    actions.append(selectAllBtn);
+
+    if (studio.themeGroups.length > 0) {
+      const grpSelect = el('select', 'stm-ts-inline-select stm-ts-batch-group-select');
+      grpSelect.setAttribute('aria-label', '选择批量移入的目标分组');
+      if (!batchMoveGroupId || !studio.themeGroups.some(g => g.id === batchMoveGroupId)) {
+        batchMoveGroupId = studio.themeGroups[0].id;
+      }
+      for (const g of studio.themeGroups) {
+        const opt = el('option', '', g.name);
+        opt.value = g.id;
+        opt.selected = g.id === batchMoveGroupId;
+        grpSelect.append(opt);
+      }
+      grpSelect.addEventListener('change', () => {
+        batchMoveGroupId = grpSelect.value;
+      });
+
+      const moveGrpBtn = el('button', 'stm-ts-chip-btn stm-ts-batch-move-btn', '移入分组');
+      moveGrpBtn.type = 'button';
+      moveGrpBtn.disabled = batchDeleting || selectedCount === 0;
+      moveGrpBtn.addEventListener('click', () => {
+        const targetGroup = studio.themeGroups.find(g => g.id === batchMoveGroupId);
+        if (!targetGroup || batchSelectedThemes.size === 0) return;
+        let nextStudio = normalizeAppearanceStudio(store.get().appearanceStudio);
+        let addedCount = 0;
+        for (const name of batchSelectedThemes) {
+          const curGrp = nextStudio.themeGroups.find(g => g.id === targetGroup.id);
+          if (curGrp && !curGrp.themes.includes(name)) {
+            const res = toggleThemeInGroup(nextStudio, targetGroup.id, name);
+            if (res.ok) {
+              nextStudio = res.appearanceStudio;
+              addedCount += 1;
+            }
+          }
+        }
+        updateAppearanceStudio(nextStudio);
+        renderLibraryFilterPills();
+        renderBatchManageBar();
+        renderLibraryListOnly();
+        toastMessage(
+          addedCount > 0
+            ? `已将 ${addedCount} 套美化加入分组「${targetGroup.name}」`
+            : `所选美化均已在分组「${targetGroup.name}」中`,
+          'success',
+        );
+      });
+      actions.append(grpSelect, moveGrpBtn);
+    }
+
+    const delBtn = el(
+      'button',
+      'stm-pill-btn is-danger stm-ts-batch-del-btn',
+      batchDeleting ? '正在删除…' : `批量删除 (${selectedCount})`,
+    );
+    delBtn.type = 'button';
+    delBtn.disabled = batchDeleting || selectedCount === 0;
+    delBtn.addEventListener('click', () => {
+      if (batchSelectedThemes.size === 0 || batchDeleting) return;
+      batchConfirmDelete = !batchConfirmDelete;
+      renderBatchManageBar();
+    });
+    actions.append(delBtn);
+
+    topRow.append(countWrap, actions);
+    bar.append(topRow);
+
+    if (batchConfirmDelete && selectedCount > 0) {
+      const confirmBox = el('div', 'stm-ts-confirm-del-box stm-ts-batch-confirm-box');
+      confirmBox.append(
+        el(
+          'span',
+          'stm-ts-confirm-del-text',
+          `确认从酒馆永久删除已选的 ${selectedCount} 套美化主题？此操作不可撤回，相关分组与角色绑定引用将同步清理。`,
+        ),
+      );
+      const btns = el('div', 'stm-ts-inline-edit-btns');
+      const okBtn = el(
+        'button',
+        'stm-pill-btn is-danger stm-ts-batch-del-confirm',
+        batchDeleting ? '删除中…' : `确认删除 ${selectedCount} 套`,
+      );
+      okBtn.type = 'button';
+      okBtn.disabled = batchDeleting;
+      okBtn.addEventListener('click', async () => {
+        if (batchDeleting) return;
+        const targets = [...batchSelectedThemes].filter(
+          n => n && n !== activeThemeName && themeNames.includes(n),
+        );
+        if (targets.length === 0) {
+          batchConfirmDelete = false;
+          renderBatchManageBar();
+          return;
+        }
+        batchDeleting = true;
+        renderBatchManageBar();
+
+        let deletedCount = 0;
+        const failed = [];
+        try {
+          for (const target of targets) {
+            if (themeNames.length <= 1) {
+              failed.push(`${target}（至少保留一套主题）`);
+              break;
+            }
+            const res = await deleteThemeFromHost(target, {
+              fallbackThemes: themeNames,
+              getContext,
+              store,
+              fetchImpl,
+            });
+            if (res?.ok) {
+              deletedCount += 1;
+              themesByName.delete(target);
+              themeNames = themeNames.filter(n => n !== target);
+              scanCache.delete(target);
+              batchSelectedThemes.delete(target);
+              if (expandedCard.theme === target) {
+                expandedCard = { theme: '', panel: '' };
+              }
+            } else {
+              failed.push(target);
+            }
+          }
+        } finally {
+          batchDeleting = false;
+          batchConfirmDelete = false;
+        }
+
+        if (deletedCount > 0) {
+          onAppearanceChanged?.();
+        }
+        refreshHeaderStatusPill();
+        renderLibraryHeaderControls();
+        renderLibraryFilterPills();
+        renderLibraryListOnly();
+
+        if (deletedCount > 0 && failed.length === 0) {
+          toastMessage(`已批量删除 ${deletedCount} 套美化主题`, 'success');
+        } else if (deletedCount > 0) {
+          toastMessage(
+            `已删除 ${deletedCount} 套，${failed.length} 套未删：${failed.slice(0, 2).join('、')}`,
+            'warning',
+          );
+        } else {
+          toastMessage(`批量删除失败：${failed[0] || '请稍后重试'}`, 'error');
+        }
+      });
+
+      const cancelBtn = el('button', 'stm-pill-btn', '取消');
+      cancelBtn.type = 'button';
+      cancelBtn.disabled = batchDeleting;
+      cancelBtn.addEventListener('click', () => {
+        batchConfirmDelete = false;
+        renderBatchManageBar();
+      });
+      btns.append(okBtn, cancelBtn);
+      confirmBox.append(btns);
+      bar.append(confirmBox);
+    }
+
+    batchBarSlotEl.append(bar);
   }
 
   function renderPendingImportBox() {
@@ -966,6 +1320,7 @@ export function createThemeStudioModal({
       btn.addEventListener('click', () => {
         activeFilter = id;
         renderLibraryFilterPills();
+        if (batchMode) renderBatchManageBar();
         renderLibraryListOnly();
       });
       filterBarEl.append(btn);
@@ -1151,13 +1506,7 @@ export function createThemeStudioModal({
     }
 
     const ctx = getContext?.();
-    const studio = normalizeAppearanceStudio(store.get().appearanceStudio);
-    const smartGroupsFallback = readSmartGroupsThemeGroups(ctx, themeNames);
-    const groupsState = resolveEffectiveThemeGroups({
-      appearanceStudio: studio,
-      themeNames,
-      fallbackGroupsState: smartGroupsFallback,
-    });
+    const { visible, studio, groupsState } = computeVisibleThemeNames();
     const entityInfo = getActiveChatEntityInfo();
     const activeCharBinding = entityInfo.active
       ? getAppearanceBindingForEntity(studio, ctx)
@@ -1165,7 +1514,7 @@ export function createThemeStudioModal({
 
     // 置顶内置精选美化《观月札记》醒目卡片（支持一键切换浅昼/静夜/跟随系统，也支持随时移除隐藏）
     const q = searchQuery.trim().toLowerCase();
-    if (!studio.hideMoonNoteFeatured && activeFilter === 'all' && !q) {
+    if (!batchMode && !studio.hideMoonNoteFeatured && activeFilter === 'all' && !q) {
       const savedMoonNote = listSavedMoonNoteThemes({ doc, getContext });
       const moonCard = el('div', 'stm-ts-moon-card');
       const moonHead = el('div', 'stm-ts-moon-head');
@@ -1288,36 +1637,6 @@ export function createThemeStudioModal({
       listSlotEl.append(moonCard);
     }
 
-    // 过滤
-    let visible = [...themeNames];
-    if (activeFilter === 'fav') {
-      visible = visible.filter(n => groupsState.favoriteSet.has(n));
-    } else if (activeFilter === 'linked') {
-      visible = visible.filter(n => getThemeCompanionBinding(studio, n).totalCount > 0);
-    } else if (activeFilter === '__uncategorized__') {
-      const uncSet = new Set(groupsState.uncategorized);
-      visible = visible.filter(n => uncSet.has(n));
-    } else if (activeFilter !== 'all') {
-      const grp = groupsState.groups.find(g => g.id === activeFilter);
-      const memSet = new Set(grp?.members || []);
-      visible = visible.filter(n => memSet.has(n));
-    }
-
-    if (q) {
-      visible = visible.filter(n => n.toLowerCase().includes(q));
-    }
-
-    // 排序：当前生效最顶，其次收藏，其余保持原序
-    visible.sort((a, b) => {
-      if (a === activeThemeName && b !== activeThemeName) return -1;
-      if (b === activeThemeName && a !== activeThemeName) return 1;
-      const favA = groupsState.favoriteSet.has(a);
-      const favB = groupsState.favoriteSet.has(b);
-      if (favA && !favB) return -1;
-      if (favB && !favA) return 1;
-      return 0;
-    });
-
     if (visible.length === 0) {
       listSlotEl.append(
         el(
@@ -1338,15 +1657,54 @@ export function createThemeStudioModal({
       const companion = getThemeCompanionBinding(studio, themeName);
       const themeGroups = groupsState.groupsByTheme.get(themeName) || [];
       const cachedScan = scanCache.get(themeName) || null;
-      const isExpandedHere = expandedCard.theme === themeName;
+      const isExpandedHere = !batchMode && expandedCard.theme === themeName;
+      const isBatchSelected = batchMode && !isCurrent && batchSelectedThemes.has(themeName);
 
       const card = el(
         'div',
-        `stm-ts-card${isCurrent ? ' is-active' : ''}${isExpandedHere ? ' is-expanded' : ''}`,
+        `stm-ts-card${isCurrent ? ' is-active' : ''}${isExpandedHere ? ' is-expanded' : ''}${
+          batchMode ? ' is-batch-mode' : ''
+        }${isBatchSelected ? ' is-batch-selected' : ''}${
+          batchMode && isCurrent ? ' is-batch-locked' : ''
+        }`,
       );
       card.dataset.themeName = themeName;
 
       const mainRow = el('div', 'stm-ts-card-main');
+
+      if (batchMode) {
+        const cb = el('input', 'stm-ts-batch-check');
+        cb.type = 'checkbox';
+        cb.checked = isBatchSelected;
+        cb.disabled = isCurrent || batchDeleting;
+        cb.setAttribute(
+          'aria-label',
+          isCurrent ? `${themeName}（当前使用中受保护）` : `勾选美化 ${themeName}`,
+        );
+        if (isCurrent) {
+          cb.title = '当前正在使用的主题受保护，不可批量删除';
+        }
+        const toggleSelect = () => {
+          if (isCurrent || batchDeleting) return;
+          batchConfirmDelete = false;
+          if (batchSelectedThemes.has(themeName)) {
+            batchSelectedThemes.delete(themeName);
+          } else {
+            batchSelectedThemes.add(themeName);
+          }
+          renderBatchManageBar();
+          renderLibraryListOnly();
+        };
+        cb.addEventListener('change', evt => {
+          evt.stopPropagation();
+          toggleSelect();
+        });
+        card.addEventListener('click', evt => {
+          if (evt.target === cb) return;
+          toggleSelect();
+        });
+        mainRow.append(cb);
+      }
 
       const info = el('div', 'stm-ts-card-info');
       const titleLine = el('div', 'stm-ts-card-title-line');
@@ -1465,8 +1823,19 @@ export function createThemeStudioModal({
       moreBtn.append(createIconNode(doc, 'more', 'stm-inline-svg'));
       moreBtn.addEventListener('click', () => toggleSubpanel('more'));
 
-      actions.append(switchBtn, scanBtn, grpBtn, linkBtn, moreBtn);
-      mainRow.append(info, actions);
+      if (batchMode) {
+        if (isCurrent) {
+          mainRow.append(
+            info,
+            el('span', 'stm-ts-batch-lock-tag', '使用中 · 保护'),
+          );
+        } else {
+          mainRow.append(info);
+        }
+      } else {
+        actions.append(switchBtn, scanBtn, grpBtn, linkBtn, moreBtn);
+        mainRow.append(info, actions);
+      }
       card.append(mainRow);
 
       // 展开子区
@@ -2178,14 +2547,21 @@ export function createThemeStudioModal({
     const dlg = el('dialog', 'stm-dialog stm-theme-studio-dialog');
     dlg.id = 'stm-theme-studio-dialog';
 
-    // 隐藏文件选择器（仅接收 .json）
+    // 隐藏文件选择器（支持单选或多选批量导入 .json）
     fileInputEl = el('input', 'stm-ts-file-input');
     fileInputEl.type = 'file';
     fileInputEl.accept = '.json,application/json';
+    fileInputEl.multiple = true;
     fileInputEl.hidden = true;
     fileInputEl.addEventListener('change', async () => {
-      const file = fileInputEl?.files?.[0];
-      if (!file) return;
+      const files = Array.from(fileInputEl?.files || []);
+      fileInputEl.value = '';
+      if (files.length === 0) return;
+      if (files.length > 1) {
+        await handleBatchImportThemeFiles(files);
+        return;
+      }
+      const file = files[0];
       try {
         const text = await file.text();
         const parsedRes = parseThemeJsonFileText(text, file.name);
@@ -2207,8 +2583,6 @@ export function createThemeStudioModal({
         renderPendingImportBox();
       } catch (err) {
         toastMessage(err?.message || '读取主题文件失败', 'error');
-      } finally {
-        fileInputEl.value = '';
       }
     });
 
@@ -2261,10 +2635,17 @@ export function createThemeStudioModal({
     const libToolbar = el('div', 'stm-ts-toolbar');
     const libTopRow = el('div', 'stm-ts-action-row');
 
-    const importBtn = el('button', 'stm-pill-btn is-primary stm-ts-import-btn');
-    importBtn.type = 'button';
-    importBtn.append(createIconNode(doc, 'upload', 'stm-inline-svg'), el('span', '', '导入美化 (.json)'));
-    importBtn.addEventListener('click', () => fileInputEl?.click());
+    importBtnEl = el('button', 'stm-pill-btn is-primary stm-ts-import-btn');
+    importBtnEl.type = 'button';
+    importBtnEl.title = '支持单选（弹装前冲突体检单）或一次多选批量导入美化主题 .json';
+    importBtnEl.append(
+      createIconNode(doc, 'upload', 'stm-inline-svg'),
+      el('span', 'stm-ts-import-label', '导入美化 (.json)'),
+    );
+    importBtnEl.addEventListener('click', () => {
+      if (batchImporting) return;
+      fileInputEl?.click();
+    });
 
     groupMgrBtn = el('button', 'stm-pill-btn stm-ts-grpmgr-btn');
     groupMgrBtn.type = 'button';
@@ -2276,6 +2657,27 @@ export function createThemeStudioModal({
       groupMgrOpen = !groupMgrOpen;
       renamingGroupId = '';
       renderLibraryHeaderControls();
+    });
+
+    batchModeBtn = el('button', 'stm-pill-btn stm-ts-batch-btn');
+    batchModeBtn.type = 'button';
+    batchModeBtn.title = '多选批量删除美化或批量移入分组（当前使用中主题自动受保护）';
+    batchModeBtn.append(
+      createIconNode(doc, 'list', 'stm-inline-svg'),
+      el('span', 'stm-ts-batch-label', '批量管理'),
+    );
+    batchModeBtn.addEventListener('click', () => {
+      batchMode = !batchMode;
+      batchConfirmDelete = false;
+      if (!batchMode) {
+        batchSelectedThemes.clear();
+      } else {
+        expandedCard = { theme: '', panel: '' };
+        confirmDeleteTheme = '';
+        renamingThemeName = '';
+      }
+      renderLibraryHeaderControls();
+      renderLibraryListOnly();
     });
 
     syncToggleBtn = el('button', 'stm-pill-btn stm-ts-sync-btn');
@@ -2299,7 +2701,7 @@ export function createThemeStudioModal({
       }
     });
 
-    libTopRow.append(importBtn, groupMgrBtn, syncToggleBtn);
+    libTopRow.append(importBtnEl, groupMgrBtn, batchModeBtn, syncToggleBtn);
 
     const searchWrap = el('div', 'stm-el-search-wrap stm-ts-search-wrap');
     searchWrap.append(createIconNode(doc, 'search', 'stm-el-search-icon'));
@@ -2308,6 +2710,7 @@ export function createThemeStudioModal({
     searchInputEl.placeholder = '搜主题名称…';
     searchInputEl.addEventListener('input', () => {
       searchQuery = searchInputEl.value;
+      if (batchMode) renderBatchManageBar();
       renderLibraryListOnly();
     });
     searchWrap.append(searchInputEl);
@@ -2318,9 +2721,10 @@ export function createThemeStudioModal({
     libToolbar.append(libTopRow, searchWrap, filterBarEl);
     importBoxSlotEl = el('div', 'stm-ts-slot');
     groupMgrSlotEl = el('div', 'stm-ts-slot');
+    batchBarSlotEl = el('div', 'stm-ts-slot');
     listSlotEl = el('div', 'stm-ts-list');
 
-    libraryPaneEl.append(libToolbar, importBoxSlotEl, groupMgrSlotEl, listSlotEl);
+    libraryPaneEl.append(libToolbar, importBoxSlotEl, groupMgrSlotEl, batchBarSlotEl, listSlotEl);
 
     // ---------------- Tab 2: 角色写美化 ----------------
     writerPaneEl = el('div', 'stm-ts-pane stm-ts-writer-pane');
@@ -2487,10 +2891,13 @@ export function createThemeStudioModal({
     tabWriterBtn = null;
     libraryPaneEl = null;
     writerPaneEl = null;
+    importBtnEl = null;
     syncToggleBtn = null;
     groupMgrBtn = null;
+    batchModeBtn = null;
     importBoxSlotEl = null;
     groupMgrSlotEl = null;
+    batchBarSlotEl = null;
     searchInputEl = null;
     filterBarEl = null;
     listSlotEl = null;

@@ -35657,3 +35657,165 @@ test('v1.0.49 预设馆「更多采样与功能」默认折叠抽屉：Top P / T
     globalThis.Event = prevEvent;
   }
 });
+
+test('v1.0.50 美化管理批量导入 (.json 多选) 与批量多选删除 / 移入分组（保护当前主题）', async () => {
+  const { createThemeStudioModal } = await import('../src/modules/theme-studio-modal.js');
+  const { createSettingsStore } = await import('../src/core/schema.js');
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevEvent = globalThis.Event;
+  const prevToastr = globalThis.toastr;
+
+  const { doc } = createMiniDomHarness();
+  globalThis.document = doc;
+  globalThis.window = {
+    document: doc,
+    innerWidth: 420,
+    innerHeight: 844,
+    getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1' }),
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  globalThis.Event = class FakeEvent {
+    constructor(type, init = {}) {
+      this.type = type;
+      this.bubbles = Boolean(init.bubbles);
+    }
+  };
+  const toasts = [];
+  globalThis.toastr = {
+    success(msg) { toasts.push(['success', msg]); },
+    info(msg) { toasts.push(['info', msg]); },
+    warning(msg) { toasts.push(['warning', msg]); },
+    error(msg) { toasts.push(['error', msg]); },
+  };
+
+  // 构建宿主 #themes 下拉
+  const themeSelect = doc.createElement('select');
+  themeSelect.id = 'themes';
+  for (const name of ['当前主力美化', '旧美化A']) {
+    const opt = doc.createElement('option');
+    opt.value = name;
+    opt.textContent = name;
+    themeSelect.append(opt);
+  }
+  themeSelect.value = '当前主力美化';
+  doc.body.appendChild(themeSelect);
+
+  const ctx = {
+    powerUserSettings: { theme: '当前主力美化', custom_css: '' },
+    extensionSettings: {
+      st_mate: {
+        appearanceStudio: {
+          themeGroups: [{ id: 'grp_fav', name: '常用组', themes: [] }],
+        },
+      },
+    },
+    getRequestHeaders: () => ({}),
+    saveSettingsDebounced() {},
+  };
+
+  const savedCalls = [];
+  const deletedCalls = [];
+  const fakeFetch = async (url, init = {}) => {
+    const u = String(url);
+    if (u.includes('/api/settings/get')) {
+      return {
+        ok: true,
+        async json() {
+          return {
+            themes: [
+              { name: '当前主力美化', custom_css: '' },
+              { name: '旧美化A', custom_css: '' },
+            ],
+          };
+        },
+      };
+    }
+    if (u.includes('/api/themes/save')) {
+      const body = JSON.parse(String(init.body || '{}'));
+      savedCalls.push(body.name);
+      return { ok: true, async json() { return { ok: true }; } };
+    }
+    if (u.includes('/api/themes/delete')) {
+      const body = JSON.parse(String(init.body || '{}'));
+      deletedCalls.push(body.name);
+      return { ok: true, async json() { return { ok: true }; } };
+    }
+    return { ok: true, async json() { return {}; } };
+  };
+
+  const store = createSettingsStore({ getContext: () => ctx });
+  store.hydrate();
+  const modal = createThemeStudioModal({
+    getContext: () => ctx,
+    store,
+    fetchImpl: fakeFetch,
+  });
+
+  try {
+    modal.open({ tab: 'library' });
+    await new Promise(r => setTimeout(r, 30));
+
+    // 1) 文件选择器支持多选批量导入，且不会切走当前正在使用的主题
+    const fileInput = doc.querySelector('.stm-ts-file-input');
+    assert.equal(fileInput?.multiple, true, '导入美化选择器必须开启 multiple 支持批量多选');
+
+    const makeFakeJsonFile = (name, content) => ({
+      name,
+      async text() { return content; },
+    });
+    fileInput.files = [
+      makeFakeJsonFile('薄荷轻昼.json', JSON.stringify({ name: '薄荷轻昼', custom_css: '#chat { padding: 12px; }' })),
+      makeFakeJsonFile('落日余晖.json', JSON.stringify({ name: '落日余晖', custom_css: '#sheld { background: #111; }' })),
+      makeFakeJsonFile('坏文件.json', '{not-valid-json'),
+    ];
+    fileInput.dispatchEvent(new globalThis.Event('change'));
+    await new Promise(r => setTimeout(r, 40));
+
+    assert.deepEqual(savedCalls, ['薄荷轻昼', '落日余晖'], '批量导入应保存两套有效主题并跳过损坏文件');
+    assert.equal(ctx.powerUserSettings.theme, '当前主力美化', '批量导入美化绝不得切走当前正在使用的主题');
+    const cardNamesAfterImport = doc.querySelectorAll('.stm-ts-card').map(c => c.dataset.themeName);
+    assert.ok(cardNamesAfterImport.includes('薄荷轻昼') && cardNamesAfterImport.includes('落日余晖'));
+
+    // 2) 进入「批量管理」：当前使用中主题受保护不可勾选，全选仅选非当前主题
+    const batchBtn = doc.querySelector('.stm-ts-batch-btn');
+    assert.ok(batchBtn, '主题库顶栏应渲染「批量管理」开关按钮');
+    batchBtn.click();
+
+    const activeCard = doc.querySelectorAll('.stm-ts-card').find(c => c.dataset.themeName === '当前主力美化');
+    assert.ok(activeCard?.classList?.contains('is-batch-locked'), '当前正在使用的主题必须受保护锁定');
+
+    const selectAllBtn = doc.querySelector('.stm-ts-batch-select-all');
+    assert.ok(selectAllBtn);
+    selectAllBtn.click();
+
+    // 3) 批量移入分组
+    const moveGrpBtn = doc.querySelector('.stm-ts-batch-move-btn');
+    assert.ok(moveGrpBtn);
+    moveGrpBtn.click();
+    const grpThemes = store.get().appearanceStudio.themeGroups[0].themes;
+    assert.ok(grpThemes.includes('薄荷轻昼') && grpThemes.includes('落日余晖') && grpThemes.includes('旧美化A'));
+    assert.equal(grpThemes.includes('当前主力美化'), false);
+
+    // 4) 批量删除：走二次内联确认，删除所选 3 套并保住当前主力美化
+    const batchDelBtn = doc.querySelector('.stm-ts-batch-del-btn');
+    batchDelBtn.click();
+    const confirmDelBtn = doc.querySelector('.stm-ts-batch-del-confirm');
+    assert.ok(confirmDelBtn, '点批量删除应展开内联二次确认按钮');
+    confirmDelBtn.click();
+    await new Promise(r => setTimeout(r, 40));
+
+    assert.equal(deletedCalls.length, 3, '应依次删除已选的 3 套非当前主题');
+    assert.equal(deletedCalls.includes('当前主力美化'), false, '当前正在使用的主题绝不得被批量删除');
+    const remainingNames = doc.querySelectorAll('.stm-ts-card').map(c => c.dataset.themeName);
+    assert.deepEqual(remainingNames, ['当前主力美化']);
+  } finally {
+    modal.destroy();
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.Event = prevEvent;
+    globalThis.toastr = prevToastr;
+  }
+});
