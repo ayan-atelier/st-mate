@@ -19,7 +19,7 @@ import {
   resolveAssetHref,
   returnToHomeScreen,
   toastMessage,
-} from '../shell/host-actions.js?v=1.0.8';
+} from '../shell/host-actions.js?v=1.0.45';
 import {
   formatSubtleImportTime,
   getBoundPresetForEntity,
@@ -159,7 +159,7 @@ import {
   updateWorldInfoBookEntry,
   uploadCharacterGalleryFiles,
   writeCharacterCoverGallery,
-} from './char-world-backend.js?v=1.0.38';
+} from './char-world-backend.js?v=1.0.45';
 
 function appendGroupedBindOptions(doc, select, names, groupsState, { formatLabel, isSelected }) {
   const list = Array.isArray(names) ? names : [];
@@ -7096,7 +7096,7 @@ export function createCharWorldDock({
         }
         await flushAllPendingSaves();
 
-        const res = await deleteHostWorldBooks(list, { getContext });
+        const res = await deleteHostWorldBooks(list, { getContext, preferDirectApi: true });
         confirmDeleteBookName = '';
         confirmBatchDeleteBooks = false;
         for (const name of res.deleted) {

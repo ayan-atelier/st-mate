@@ -222,8 +222,14 @@ export async function returnToHomeScreen(getContext) {
       return false;
     }
     if (core?.isChatSaving) {
-      toastMessage('正在保存当前存档，请稍候一秒再试。', 'info');
-      return false;
+      const deadline = Date.now() + 2500;
+      while (core?.isChatSaving && Date.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 80));
+      }
+      if (core?.isChatSaving) {
+        toastMessage('酒馆仍在保存当前存档（长聊天或后台脚本写盘时较慢），请稍候再试。', 'info');
+        return false;
+      }
     }
 
     closeAllNativeDrawers();

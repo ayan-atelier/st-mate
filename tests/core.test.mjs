@@ -33323,13 +33323,18 @@ test('v1.0.33 原生顶栏不被接管工作台遮挡（层级 3055 + 实测 .dr
   const cssText = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
   assert.match(
     cssText,
-    /html body\.stm-shell-active\.stm-native-topbar:not\(\.stm-pure-reading\):not\(\.stm-native-topbar-sidebar\) #top-bar\s*\{\s*z-index:\s*3055 !important;/,
-    '原版顶栏底板非纯享且非侧边栏态应抬至 3055 置于四个下拉工作台之上，侧边栏态自动让位不遮正文',
+    /html body\.stm-shell-active\.stm-native-topbar:not\(\.stm-pure-reading\) #top-bar:empty\s*\{\s*pointer-events:\s*none !important;/,
+    '原版顶栏空底板 #top-bar:empty 应强制 pointer-events:none 避免在自定义主题下拦截顶栏点击',
   );
   assert.match(
     cssText,
-    /html body\.stm-shell-active\.stm-native-topbar:not\(\.stm-pure-reading\) #top-settings-holder\s*\{\s*z-index:\s*3056 !important;/,
-    '原版顶栏图标与抽屉容器 (#top-settings-holder) 必须始终严格高于 #top-bar (3055)，防止点开原生抽屉 (.openDrawer) 时顶栏黑框反盖图标',
+    /html body\.stm-shell-active\.stm-native-topbar\.stm-dock-open:not\(\.stm-pure-reading\):not\(\.stm-native-topbar-sidebar\) #top-bar\s*\{\s*z-index:\s*3055 !important;/,
+    '原版顶栏底板仅在伴侣工作台展开 (.stm-dock-open) 且非侧边栏态抬至 3055 置于四个下拉工作台之上，平时 100% 尊重主题原生层级',
+  );
+  assert.match(
+    cssText,
+    /html body\.stm-shell-active\.stm-native-topbar\.stm-dock-open:not\(\.stm-pure-reading\) (?:#top-settings-holder)+\s*\{\s*z-index:\s*3056 !important;/,
+    '伴侣工作台展开时原版顶栏图标容器 (#top-settings-holder) 必须严格高于 #top-bar (3055) 且高权重压过主题的 :not(#_a) 锁死规则',
   );
   assert.doesNotMatch(
     cssText,
@@ -34858,12 +34863,12 @@ test('v1.0.42 通用接口拉取 /models 支持 custom_include_headers 宏替换
 test('v1.0.43 原生预设编辑窗 (#completion_prompt_manager_popup) 与世界书弹窗 (#world_popup) 层级严格高于 #top-settings-holder', () => {
   const css = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
   const holderMatch = css.match(
-    /html body\.stm-shell-active\.stm-native-topbar:not\(\.stm-pure-reading\)\s+#top-settings-holder\s*\{\s*z-index:\s*(\d+)/,
+    /html body\.stm-shell-active\.stm-native-topbar\.stm-dock-open:not\(\.stm-pure-reading\)\s+(?:#top-settings-holder)+\s*\{\s*z-index:\s*(\d+)/,
   );
   const popupMatch = css.match(
     /html body\.stm-shell-active\s+#completion_prompt_manager_popup,\s*\r?\nhtml body\.stm-shell-active\s+#world_popup\s*\{\s*z-index:\s*(\d+)\s*!important;/,
   );
-  assert.ok(holderMatch, 'style.css 应声明原版顶栏 #top-settings-holder 层级');
+  assert.ok(holderMatch, 'style.css 应声明原版顶栏伴侣展开态 #top-settings-holder 层级');
   assert.ok(popupMatch, 'style.css 应显式抬升 #completion_prompt_manager_popup 与 #world_popup 层级');
   assert.ok(
     Number(popupMatch[1]) > Number(holderMatch[1]),
@@ -35126,4 +35131,62 @@ test('v1.0.44 TauriTavern 环境下同步写入 tauritavern.modelTarget 并触�
     'claude-opus-4-6',
   );
   assert.ok(emitted.some(e => e.name === 'model_target_updated'));
+});
+
+test('v1.0.45 限制发给 AI 楼层双页签修复为 2 列防溢出 + 批量删世界书直调接口免原生重绘风暴 + 顶栏层级按需抬升', async () => {
+  const css = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  assert.match(
+    css,
+    /\.stm-cfl-scope-tabs\s*\{[\s\S]*?grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\);/,
+    '「仅本对话 / 全局默认」双页签必须使用 2 列网格，不得沿用 3 列导致文字超出圆角边框',
+  );
+  assert.match(css, /\.stm-cfl-scope-btn\s*\{[\s\S]*?min-width:\s*0;/);
+
+  const indexSrc = fs.readFileSync(new URL('../index.js', import.meta.url), 'utf8');
+  assert.match(indexSrc, /function syncCompanionDockOpenBodyClass\(\)/);
+  assert.match(indexSrc, /classList\?\.toggle\?\.\('stm-dock-open', anyOpen\)/);
+
+  // 验证批量删除世界书优先直调 /api/worldinfo/delete，绝不循环调用会触发全量拉取与隐藏重绘的原生 deleteWorldInfo
+  let nativeDeleteCalls = 0;
+  let fetchDeleteCalls = 0;
+  let saveSettingsCalls = 0;
+  const ctx = {
+    worldNames: ['BookA', 'BookB', 'BookC'],
+    worldInfo: { globalSelect: ['BookA', 'BookB'] },
+    powerUserSettings: {
+      persona_description_lorebook: 'BookA',
+      persona_descriptions: { p1: { lorebook: 'BookB' } },
+    },
+    getRequestHeaders: () => ({ 'Content-Type': 'application/json' }),
+    saveSettingsDebounced() {
+      saveSettingsCalls += 1;
+    },
+  };
+  const wiMod = {
+    world_names: ctx.worldNames,
+    selected_world_info: ctx.worldInfo.globalSelect,
+    worldInfoCache: new Map([['BookA', {}], ['BookB', {}]]),
+    async deleteWorldInfo() {
+      nativeDeleteCalls += 1;
+      return true;
+    },
+  };
+  const res = await deleteHostWorldBooks(['BookA', 'BookB'], {
+    getContext: () => ctx,
+    worldInfoModule: wiMod,
+    fetchImpl: async url => {
+      assert.match(String(url), /api\/worldinfo\/delete/);
+      fetchDeleteCalls += 1;
+      return { ok: true };
+    },
+    doc: null,
+  });
+  assert.equal(res.ok, true);
+  assert.deepEqual(res.deleted, ['BookA', 'BookB']);
+  assert.equal(fetchDeleteCalls, 2);
+  assert.equal(nativeDeleteCalls, 0, '有 fetchImpl 时应直调删除接口，避免触发酒馆原生逐本重拉全量设置与隐藏抽屉重绘');
+  assert.equal(saveSettingsCalls, 1, '整批删除后只调用一次 saveSettingsDebounced');
+  assert.deepEqual(ctx.worldNames, ['BookC']);
+  assert.equal(ctx.powerUserSettings.persona_description_lorebook, '');
+  assert.equal(ctx.powerUserSettings.persona_descriptions.p1.lorebook, '');
 });

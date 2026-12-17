@@ -33,7 +33,7 @@ import {
   getOpenNativeDrawerIds,
   installToastSwipeDismiss,
   toastMessage,
-} from './src/shell/host-actions.js?v=1.0.8';
+} from './src/shell/host-actions.js?v=1.0.45';
 import { createDrawerBridge } from './src/shell/drawer-bridge.js?v=1.0.8';
 import { createExtensionsTidy } from './src/shell/extensions-tidy.js?v=1.0.8';
 import { createRegexOrganizer } from './src/shell/regex-organizer.js?v=1.0.15';
@@ -45,7 +45,7 @@ import { createFloatCapsule } from './src/shell/float-capsule.js?v=1.0.44';
 import { createGamesFloat } from './src/shell/games-float.js?v=1.0.8';
 import { createMusicEngine } from './src/core/music-engine.js?v=1.0.8';
 import { createMusicFloat } from './src/shell/music-float.js?v=1.0.8';
-import { createTopbar } from './src/shell/topbar.js?v=1.0.41';
+import { createTopbar } from './src/shell/topbar.js?v=1.0.45';
 import { createHomeCloak } from './src/shell/home-cloak.js?v=1.0.32';
 import { createTapImmersive } from './src/shell/tap-immersive.js?v=1.0.32';
 import { createAtmosphere } from './src/shell/atmosphere.js?v=1.0.29';
@@ -80,8 +80,8 @@ import {
   primeHostWorldInfoModule,
   refreshHostWorldInfoList,
   syncChatWorldBooksForActiveChat,
-} from './src/modules/char-world-backend.js?v=1.0.38';
-import { createCharWorldDock } from './src/modules/char-world-dock.js?v=1.0.38';
+} from './src/modules/char-world-backend.js?v=1.0.45';
+import { createCharWorldDock } from './src/modules/char-world-dock.js?v=1.0.45';
 import { createCharLibraryModal } from './src/modules/char-library-modal.js?v=1.0.25';
 import { createChatArchiveModal } from './src/modules/chat-archive-modal.js?v=1.0.24';
 import { createThemeStudioModal } from './src/modules/theme-studio-modal.js?v=1.0.15';
@@ -90,8 +90,8 @@ import { syncActiveCompanionThemeOnBoot } from './src/core/companion-kit.js?v=1.
 import { createSettingsDialog } from './src/shell/settings-dialog.js?v=1.0.44';
 import { createWelcomeGuide } from './src/shell/welcome-guide.js?v=1.0.8';
 
-const STM_VERSION = '1.0.44';
-const STM_ASSET_REV = '1.0.44';
+const STM_VERSION = '1.0.45';
+const STM_ASSET_REV = '1.0.45';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，
@@ -989,6 +989,16 @@ function createStMateRuntime() {
       }
     }
 
+    function syncCompanionDockOpenBodyClass() {
+      const anyOpen = Boolean(
+        readerDock?.isOpen?.() ||
+          apiDock?.isOpen?.() ||
+          presetDock?.isOpen?.() ||
+          charWorldDock?.isOpen?.(),
+      );
+      globalThis.document?.body?.classList?.toggle?.('stm-dock-open', anyOpen);
+    }
+
     function closeUnpinnedDocks() {
       for (const ctrl of [readerDock, apiDock, presetDock, charWorldDock]) {
         if (!ctrl?.isOpen?.()) continue;
@@ -1022,6 +1032,7 @@ function createStMateRuntime() {
         } else {
           lastDockDismissedAt = Date.now();
         }
+        syncCompanionDockOpenBodyClass();
         ttOverlayBackGuard?.sync();
         topbar?.refresh();
       },
@@ -1046,6 +1057,7 @@ function createStMateRuntime() {
         if (!opened) {
           lastDockDismissedAt = Date.now();
         }
+        syncCompanionDockOpenBodyClass();
         ttOverlayBackGuard?.sync();
         topbar?.refresh();
       },
@@ -1070,6 +1082,7 @@ function createStMateRuntime() {
         if (!opened) {
           lastDockDismissedAt = Date.now();
         }
+        syncCompanionDockOpenBodyClass();
         ttOverlayBackGuard?.sync();
         topbar?.refresh();
       },
@@ -1213,6 +1226,7 @@ function createStMateRuntime() {
         if (!opened) {
           lastDockDismissedAt = Date.now();
         }
+        syncCompanionDockOpenBodyClass();
         ttOverlayBackGuard?.sync();
         topbar?.refresh();
       },
@@ -1754,6 +1768,7 @@ function createStMateRuntime() {
     presetDock?.destroy();
     apiDock?.destroy();
     readerDock?.destroy();
+    globalThis.document?.body?.classList?.remove?.('stm-dock-open');
     readingTools?.destroy();
     contextFloorLimit?.destroy();
     atmosphere?.destroy();

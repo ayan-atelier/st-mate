@@ -633,50 +633,75 @@ async function main() {
     await cdp.send('Page.enable');
     await cdp.send('Runtime.enable');
 
-    // 场景 1：原版顶栏 + 手机端 + 展开原生抽屉（验证零死循环 + 顶栏图标不被 #top-bar 黑框反盖）
+    // 场景 1：原版顶栏 + 手机端 + 《天气预报》高权重样式模拟 + 伴侣展开态层级 + 原生预设编辑窗命中校验
     await runScenario(cdp, {
-      name: '原版顶栏手机端启动 + 展开原生抽屉顶栏图标命中校验',
+      name: '原版顶栏手机端 + 天气预报样式防拦截 + 伴侣展开态与原生弹窗命中校验',
       url: `${server.baseUrl}/smoke.html?topbar=native`,
       width: 412,
       height: 890,
       verifyFn: async client => {
         const res = await client.evaluate(`(() => {
+          // 注入《天气预报》同款高权重顶栏样式：#top-bar fixed + #top-settings-holder 4重ID锁3005
+          const weatherStyle = document.createElement('style');
+          weatherStyle.textContent =
+            'html body:not(#_a) #top-bar { position: fixed !important; top: 0; left: 0; right: 0; height: 44px; }' +
+            'html body #top-settings-holder:not(#_a):not(#_b):not(#_c) { position: relative !important; z-index: 3005 !important; }';
+          document.head.appendChild(weatherStyle);
+
           const holder = document.getElementById('top-settings-holder');
-          const drawerContent = document.getElementById('PersonaManagement');
-          drawerContent.classList.remove('closedDrawer');
-          drawerContent.classList.add('openDrawer');
+          const topBar = document.getElementById('top-bar');
           const toggle = document.querySelector('#extensions-settings-button .drawer-toggle');
           const rect = toggle.getBoundingClientRect();
-          const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
-          const holderZ = Number(getComputedStyle(holder).zIndex || 0);
-          const barZ = Number(getComputedStyle(document.getElementById('top-bar')).zIndex || 0);
-          // 同步验证原生预设抽屉 (#left-nav-panel) 展开时点击小铅笔弹出的 #completion_prompt_manager_popup 不被 #top-settings-holder 压在底下
-          const leftNav = document.getElementById('left-nav-panel');
-          leftNav.classList.remove('closedDrawer');
-          leftNav.classList.add('openDrawer');
+
+          // 1) 未展开伴侣工作台时：绝不改写顶栏原生层级，且空底板穿透可精准点中顶栏
+          const idleBarZ = Number(getComputedStyle(topBar).zIndex || 0);
+          const idleHolderZ = Number(getComputedStyle(holder).zIndex || 0);
+          const idleHit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+
+          // 2) 展开伴侣工作台 (.stm-dock-open) 时：5 重 ID 压过天气预报的 :not(#_a):not(#_b):not(#_c)，图标层仍严格高于底板且可命中
+          const rt = globalThis[Symbol.for('yantai.st_mate.runtime.v1')];
+          rt.openApiDock();
+          const dockOpenClass = document.body.classList.contains('stm-dock-open');
+          const openBarZ = Number(getComputedStyle(topBar).zIndex || 0);
+          const openHolderZ = Number(getComputedStyle(holder).zIndex || 0);
+          const openHit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+
+          // 3) 原生预设小铅笔编辑窗 (#completion_prompt_manager_popup) 层级严格高于 #top-settings-holder
           const pmPopup = document.getElementById('completion_prompt_manager_popup');
           pmPopup.style.display = 'flex';
           const popupZ = Number(getComputedStyle(pmPopup).zIndex || 0);
           const popupHit = document.elementFromPoint(200, 180);
           pmPopup.style.display = 'none';
-          leftNav.classList.remove('openDrawer');
-          leftNav.classList.add('closedDrawer');
+          document.querySelector('.stm-api-dock-close')?.click();
+          const dockClosedClass = !document.body.classList.contains('stm-dock-open');
+          weatherStyle.remove();
+
           return {
-            hitInsideHolder: Boolean(hit && holder.contains(hit)),
-            hitId: hit?.id || hit?.className || '',
-            holderZ,
-            barZ,
+            idleBarZ,
+            idleHolderZ,
+            idleHitInside: Boolean(idleHit && holder.contains(idleHit)),
+            idleHitId: idleHit?.id || idleHit?.className || '',
+            dockOpenClass,
+            dockClosedClass,
+            openBarZ,
+            openHolderZ,
+            openHitInside: Boolean(openHit && holder.contains(openHit)),
+            openHitId: openHit?.id || openHit?.className || '',
             popupZ,
             popupHitInside: Boolean(popupHit && pmPopup.contains(popupHit)),
             popupHitId: popupHit?.id || popupHit?.className || '',
             barHeight: document.documentElement.style.getPropertyValue('--stm-native-bar-height'),
           };
         })()`);
-        assert.equal(res.hitInsideHolder, true, `展开原生抽屉后顶栏图标必须可点，实际命中: ${res.hitId}`);
-        assert.ok(res.holderZ > res.barZ, `图标层 zIndex (${res.holderZ}) 必须严格高于顶栏底板 (${res.barZ})`);
-        assert.ok(res.popupZ > res.holderZ, `原生预设编辑弹窗 zIndex (${res.popupZ}) 必须严格高于 #top-settings-holder (${res.holderZ})`);
+        assert.equal(res.idleHitInside, true, `常态天气预报样式下顶栏必须可点，实际命中: ${res.idleHitId}`);
+        assert.equal(res.idleBarZ, 3005, `未展开伴侣工作台时不得强抬 #top-bar 层级，实际: ${res.idleBarZ}`);
+        assert.equal(res.dockOpenClass, true, '打开伴侣工作台应自动挂载 body.stm-dock-open');
+        assert.equal(res.dockClosedClass, true, '关闭伴侣工作台应自动卸载 body.stm-dock-open');
+        assert.equal(res.openHitInside, true, `展开伴侣工作台后顶栏图标必须可点，实际命中: ${res.openHitId}`);
+        assert.ok(res.openHolderZ > res.openBarZ, `展开工作台时图标层 zIndex (${res.openHolderZ}) 必须严格高于顶栏底板 (${res.openBarZ})`);
+        assert.ok(res.popupZ > res.openHolderZ, `原生预设编辑弹窗 zIndex (${res.popupZ}) 必须严格高于 #top-settings-holder (${res.openHolderZ})`);
         assert.equal(res.popupHitInside, true, `原生预设编辑弹窗必须浮在最前可命中，实际命中: ${res.popupHitId}`);
-        return `popupZ=${res.popupZ} > holderZ=${res.holderZ} > barZ=${res.barZ}, barH=${res.barHeight || 'auto'}`;
+        return `idle=${res.idleBarZ}/${res.idleHolderZ}, dockOpen=${res.popupZ}>${res.openHolderZ}>${res.openBarZ}, barH=${res.barHeight || 'auto'}`;
       },
     });
 

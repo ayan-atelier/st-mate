@@ -74,16 +74,23 @@ html body.stm-shell-active.stm-native-topbar.stm-home-cloak #top-bar {
   height: var(--stm-native-bar-height, var(--topBarBlockSize, 44px)) !important;
 }
 
-/* 原版顶栏模式非纯享态：将原生顶栏底板 (#top-bar = 3055) 与图标/抽屉容器 (#top-settings-holder = 3056)
-   温和置于四个伴侣下拉工作台 (3050~3054) 之上，确保展开任意普通原生抽屉 (.openDrawer) 时
-   #top-settings-holder 始终严格高于 #top-bar，彻底杜绝 #top-bar 黑框反盖顶栏图标；
-   侧边栏美化/隐藏顶栏模式 (.stm-native-topbar-sidebar) 下不强行抬升 #top-bar 也不强撑其高度，避免黑框遮挡手机端正文；
-   最大化/浮层态原生抽屉保留酒馆原生 4005 层级，其余状态继续让位于伴侣全屏弹窗 (3065/3070/3200/20500) */
-html body.stm-shell-active.stm-native-topbar:not(.stm-pure-reading):not(.stm-native-topbar-sidebar) #top-bar {
+/* 原版顶栏模式非纯享态：
+   1. 平时（未展开伴侣工作台时）严禁强改 #top-bar / #top-settings-holder 的原生 z-index，
+      100% 尊重《天气预报》等自定义顶栏美化主题及其脚本按钮的原生叠放层级；
+   2. 空底板 #top-bar:empty 强制 pointer-events:none，彻底杜绝纯装饰底板在任意主题下拦截顶栏点击；
+   3. 仅在四个伴侣下拉工作台实际展开 (.stm-dock-open) 时，将原生顶栏底板 (#top-bar = 3055) 与图标容器
+      (#top-settings-holder = 3056，5 重 ID 高权重压过主题的 :not(#_a):not(#_b):not(#_c) 锁死规则) 温和置于工作台 (3050~3054) 之上；
+   4. 侧边栏美化/隐藏顶栏模式 (.stm-native-topbar-sidebar) 下不强行抬升 #top-bar 也不强撑其高度，避免黑框遮挡手机端正文；
+   5. 最大化/浮层态原生抽屉保留酒馆原生 4005 层级，其余状态继续让位于伴侣全屏弹窗 (3065/3070/3200/20500) */
+html body.stm-shell-active.stm-native-topbar:not(.stm-pure-reading) #top-bar:empty {
+  pointer-events: none !important;
+}
+
+html body.stm-shell-active.stm-native-topbar.stm-dock-open:not(.stm-pure-reading):not(.stm-native-topbar-sidebar) #top-bar {
   z-index: 3055 !important;
 }
 
-html body.stm-shell-active.stm-native-topbar:not(.stm-pure-reading) #top-settings-holder {
+html body.stm-shell-active.stm-native-topbar.stm-dock-open:not(.stm-pure-reading) #top-settings-holder#top-settings-holder#top-settings-holder#top-settings-holder#top-settings-holder {
   z-index: 3056 !important;
 }
 
@@ -23456,7 +23463,14 @@ body.stm-shell-active #regex_container [data-stm-rx-head="1"] > .stm-rx-count:em
 }
 
 .stm-cfl-scope-tabs {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   margin-top: 0;
+}
+
+.stm-cfl-scope-btn {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .stm-cfl-card {

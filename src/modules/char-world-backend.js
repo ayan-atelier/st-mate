@@ -3876,6 +3876,7 @@ export async function deleteHostWorldBooks(
     worldInfoModule = null,
     fetchImpl = globalThis.fetch,
     doc = globalThis.document,
+    preferDirectApi = false,
   } = {},
 ) {
   const rawList = Array.isArray(bookNames) ? bookNames : [bookNames];
@@ -3905,6 +3906,7 @@ export async function deleteHostWorldBooks(
 
   const deleted = [];
   const failed = [];
+  let needSaveSettings = false;
 
   for (const target of targets) {
     const activeCharBefore =
@@ -3917,8 +3919,28 @@ export async function deleteHostWorldBooks(
 
     let ok = false;
     let handledByHostFn = false;
+    const useDirectFirst = Boolean(preferDirectApi || targets.length > 1);
 
-    if (hostDeleteFn) {
+    // 伴侣世界书面板或批量删除时优先直调 /api/worldinfo/delete + 轻量精准内存/DOM 清理，避免每删一本就触发酒馆原生 deleteWorldInfo 的
+    // 全量 /api/settings/get 拉取与 $('#world_editor_select').trigger('change') 隐藏抽屉暴涨重绘（批量删书在手机端易引发黑屏卡顿）
+    if (useDirectFirst && typeof fetchImpl === 'function') {
+      try {
+        const headers =
+          typeof ctx?.getRequestHeaders === 'function'
+            ? ctx.getRequestHeaders()
+            : { 'Content-Type': 'application/json' };
+        const res = await fetchImpl(resolveEndpointHref('api/worldinfo/delete', doc), {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ name: target }),
+        });
+        ok = Boolean(res?.ok);
+      } catch {
+        ok = false;
+      }
+    }
+
+    if (!ok && hostDeleteFn) {
       try {
         ok = Boolean(await hostDeleteFn(target));
         handledByHostFn = ok;
@@ -3927,7 +3949,7 @@ export async function deleteHostWorldBooks(
       }
     }
 
-    if (!ok && typeof fetchImpl === 'function') {
+    if (!ok && !useDirectFirst && typeof fetchImpl === 'function') {
       try {
         const headers =
           typeof ctx?.getRequestHeaders === 'function'
@@ -3946,7 +3968,6 @@ export async function deleteHostWorldBooks(
 
     if (ok) {
       removeWorldBookFromMemoryAndDom(target, { ctx, wiMod, doc });
-      // 若走的是纯后端回退路径且刚删掉当前角色主书，顺手持久化清空该角色 world 死链并存盘设置
       if (!handledByHostFn) {
         if (wasPrimaryOnActiveChar && typeof fetchImpl === 'function') {
           try {
@@ -3958,12 +3979,29 @@ export async function deleteHostWorldBooks(
             // 内存已清空，忽略离线环境保存异常
           }
         }
-        ctx?.saveSettingsDebounced?.();
+        const pu = ctx?.powerUserSettings;
+        if (pu && typeof pu === 'object') {
+          if (String(pu.persona_description_lorebook || '').trim() === target) {
+            pu.persona_description_lorebook = '';
+          }
+          if (pu.persona_descriptions && typeof pu.persona_descriptions === 'object') {
+            for (const desc of Object.values(pu.persona_descriptions)) {
+              if (desc && typeof desc === 'object' && String(desc.lorebook || '').trim() === target) {
+                desc.lorebook = '';
+              }
+            }
+          }
+        }
+        needSaveSettings = true;
       }
       deleted.push(target);
     } else {
       failed.push(target);
     }
+  }
+
+  if (needSaveSettings) {
+    ctx?.saveSettingsDebounced?.();
   }
 
   return {
