@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.0.47",
+  "latest": "1.0.48",
   "releases": [
     {
-      "version": "1.0.47",
+      "version": "1.0.48",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "角色卡跳世界书全链路修复 + 角色卡库导入自动刷新与手动刷新按钮：（1）【角色卡面板直达本卡世界书】无论开启伴侣清爽世界书还是使用酒馆原生世界书，在原生角色卡点地球 `#world_button` 或在伴侣角色档案点「角色世界书 / 查看 › / 世界书页签」均直接弹到世界书界面并精准选中展示当前角色绑定的世界书内容；（2）【角色卡库导入秒刷 + 右上角刷新按钮】修复角色卡库点「＋」找错万能导入框 ID（`stm-smart-import-input` -> 直连万能导入器）并补监听 `CHARACTER_PAGE_LOADED`，导入新卡后立刻自动刷出，同时右上角新增手动「刷新」图标按钮支持一键重拉最新角色卡列表。"
+    },
+    {
+      "version": "1.0.47",
+      "branch": "release-1.0.47",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "自动兼容 Kindle / 电子书 / 拟物机身边框类美化主题：新增轻量几何识别（仅检测 `#sheld` 自身圆角/上边框/顶部留白或 `#chat` 圆角外框，零震荡且不误伤常规主题），命中时自动挂载 `body.stm-sheld-framed` 让出聊天框的 `top: 0; height: 100dvh` 强制满屏拉伸，完整保住 Kindle 等美化自带的顶部留白与圆角上边框。"

@@ -9,7 +9,10 @@
  */
 
 import { createIconNode, svgMarkup } from '../core/icons.js?v=1.0.8';
-import { ensureCharacterUnshallowed } from './char-world-backend.js?v=1.0.25';
+import {
+  ensureCharacterUnshallowed,
+  refreshHostWorldInfoList,
+} from './char-world-backend.js?v=1.0.45';
 import {
   CHAR_LIBRARY_NO_TAGS,
   CHAR_LIBRARY_SORT_OPTIONS,
@@ -76,8 +79,14 @@ function getActiveEntityKey(ctx) {
   return '';
 }
 
-function triggerCharacterImport(doc) {
-  const smartInput = doc?.getElementById?.('stm-smart-import-input');
+function triggerCharacterImport(doc, onImportCharacter = null) {
+  if (typeof onImportCharacter === 'function') {
+    onImportCharacter();
+    return;
+  }
+  const smartInput =
+    doc?.getElementById?.('stm-universal-import-input') ||
+    doc?.getElementById?.('stm-smart-import-input');
   if (smartInput && typeof smartInput.click === 'function') {
     smartInput.click();
     return;
@@ -96,12 +105,14 @@ export function createCharLibraryModal({
   onOpenStateChange = null,
   onFlushPendingSaves = null,
   onCharacterSwitched = null,
+  onImportCharacter = null,
 } = {}) {
   let backdropEl = null;
   let dialogEl = null;
   let isOpen = false;
   let internalMutating = false;
   let openingEntityBusy = false;
+  let refreshingBusy = false;
 
   // 浏览态状态
   let activeScope = 'all'; // 'all' | 'favorites' | 'unfiled' | 'folder:...'
@@ -1415,14 +1426,34 @@ export function createCharLibraryModal({
       render();
     });
 
+    const refreshBtn = el(
+      'button',
+      `stm-charlib-icon-btn stm-charlib-refresh-btn${refreshingBusy ? ' is-spinning' : ''}`,
+    );
+    refreshBtn.type = 'button';
+    refreshBtn.disabled = refreshingBusy;
+    refreshBtn.title = '刷新角色卡库列表（同步最新导入或修改的角色卡）';
+    refreshBtn.setAttribute('aria-label', '刷新角色卡库');
+    refreshBtn.append(createIconNode(doc, 'refresh', 'stm-inline-svg'));
+    refreshBtn.addEventListener('click', () => {
+      void reloadCharacterLibraryFromHost();
+    });
+
     const importBtn = el('button', 'stm-charlib-icon-btn');
     importBtn.type = 'button';
     importBtn.title = '导入角色卡（PNG / JSON / CHARX）';
     importBtn.setAttribute('aria-label', '导入角色卡');
     importBtn.append(createIconNode(doc, 'plus', 'stm-inline-svg'));
-    importBtn.addEventListener('click', () => triggerCharacterImport(doc));
+    importBtn.addEventListener('click', () => triggerCharacterImport(doc, onImportCharacter));
 
-    headerActions.append(newFolderBtn, organizeBtn, viewToggleBtn, importBtn, buildCloseButton());
+    headerActions.append(
+      newFolderBtn,
+      organizeBtn,
+      viewToggleBtn,
+      refreshBtn,
+      importBtn,
+      buildCloseButton(),
+    );
     header.append(headerLeft, headerActions);
     dialogEl.append(header);
 
@@ -2231,6 +2262,52 @@ export function createCharLibraryModal({
     }
     close();
     return true;
+  }
+
+  async function reloadCharacterLibraryFromHost() {
+    if (refreshingBusy) return;
+    refreshingBusy = true;
+    const doc = globalThis.document;
+    const btn = dialogEl?.querySelector?.('.stm-charlib-refresh-btn');
+    if (btn) {
+      btn.disabled = true;
+      btn.classList.add('is-spinning');
+    }
+    try {
+      const ctx = getContext?.();
+      if (typeof ctx?.getCharacters === 'function') {
+        await ctx.getCharacters();
+      } else {
+        const base = doc?.baseURI || globalThis.location?.href;
+        if (base && /^https?:/i.test(base)) {
+          const coreMod = await import(new URL('script.js', base).href).catch(() => null);
+          if (typeof coreMod?.getCharacters === 'function') {
+            await coreMod.getCharacters();
+          }
+        }
+      }
+      if (typeof ctx?.getGroups === 'function') {
+        await ctx.getGroups().catch(() => {});
+      }
+      await refreshHostWorldInfoList({ getContext, doc }).catch(() => {});
+      previewChatsCache.clear();
+      lastRenderedSignature = '';
+      const latestCtx = getContext?.();
+      const latestEntities = buildCharLibraryEntities(latestCtx, { doc });
+      if (isOpen && dialogEl) {
+        render();
+      }
+      toastMessage(`已刷新角色卡库（共 ${latestEntities.length} 张）`, 'success');
+    } catch (err) {
+      toastMessage(err?.message || '刷新角色卡库失败，请稍后重试', 'warning');
+    } finally {
+      refreshingBusy = false;
+      const curBtn = dialogEl?.querySelector?.('.stm-charlib-refresh-btn');
+      if (curBtn) {
+        curBtn.disabled = false;
+        curBtn.classList.remove('is-spinning');
+      }
+    }
   }
 
   function refresh({ force = false } = {}) {

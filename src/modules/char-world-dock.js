@@ -258,6 +258,7 @@ export function createCharWorldDock({
   onAppearanceChanged = null,
   onCharacterChanged,
   onOpenCharLibrary = null,
+  onImportCharacter = null,
   onDesktopLayoutChange = null,
 }) {
   let dockEl = null;
@@ -1071,7 +1072,7 @@ export function createCharWorldDock({
     await flushAllPendingSaves();
     if (switchToWorldTab && !isTabTakeoverEnabled('world')) {
       close();
-      fallbackOpenNativeDrawer('world', false);
+      fallbackOpenNativeDrawer('world', false, { bookName: clean });
       return;
     }
     selectedWorldBook = clean;
@@ -1170,17 +1171,32 @@ export function createCharWorldDock({
       countPill,
     );
     worldTabBtn.addEventListener('click', async () => {
+      const preferredBook =
+        profile.primaryWorld ||
+        activation.extraCharBooks?.[0] ||
+        activation.chatBook ||
+        activation.defaultBookName ||
+        '';
       if (!isTabTakeoverEnabled('world')) {
         await flushAllPendingSaves();
         close();
-        fallbackOpenNativeDrawer('world', false);
+        fallbackOpenNativeDrawer('world', false, { bookName: preferredBook });
         return;
       }
       if (activeTab === 'world') return;
       await flushAllPendingSaves();
       charSwitcherOpen = false;
       activeTab = 'world';
-      if (!selectedWorldBook && activation.defaultBookName) {
+      const charActiveBooks = new Set(
+        [
+          profile.primaryWorld,
+          ...(Array.isArray(activation.extraCharBooks) ? activation.extraCharBooks : []),
+          activation.chatBook,
+        ].filter(Boolean),
+      );
+      if (preferredBook && (!selectedWorldBook || (charActiveBooks.size > 0 && !charActiveBooks.has(selectedWorldBook)))) {
+        selectedWorldBook = preferredBook;
+      } else if (!selectedWorldBook && activation.defaultBookName) {
         selectedWorldBook = activation.defaultBookName;
       }
       renderHeader();
@@ -2206,6 +2222,14 @@ export function createCharWorldDock({
         activation.extraCharBooks?.[0] ||
         activation.defaultBookName ||
         '';
+
+      if (targetJumpBook) {
+        wLabel.classList.add('is-clickable');
+        wLabel.title = `点击查看角色世界书「${targetJumpBook}」内容`;
+        wLabel.addEventListener('click', () => {
+          void selectWorldBookAndLoad(targetJumpBook, { switchToWorldTab: true });
+        });
+      }
 
       const jumpWorldBtn = el('button', 'stm-cw-inline-link', '查看 ›');
       jumpWorldBtn.type = 'button';
@@ -3910,7 +3934,13 @@ export function createCharWorldDock({
   }
 
   function triggerHostCharacterImport(doc) {
-    const smartInput = doc?.getElementById?.('stm-smart-import-input');
+    if (typeof onImportCharacter === 'function') {
+      onImportCharacter();
+      return;
+    }
+    const smartInput =
+      doc?.getElementById?.('stm-universal-import-input') ||
+      doc?.getElementById?.('stm-smart-import-input');
     if (smartInput && typeof smartInput.click === 'function') {
       smartInput.click();
       return;
@@ -9432,19 +9462,65 @@ export function createCharWorldDock({
     return dockEl;
   }
 
-  function fallbackOpenNativeDrawer(requestedTab = 'char', toggleIfOpen = true) {
-    const drawerId = requestedTab === 'world' ? 'WI-SP-button' : 'rightNavHolder';
-    openNativeDrawer(drawerId, { toggleIfOpen, getContext });
+  function selectBookInNativeWorldEditor(bookName) {
+    const clean = typeof bookName === 'string' ? bookName.trim() : '';
+    if (!clean) return false;
+    const doc = globalThis.document;
+    const selectEl = doc?.getElementById?.('world_editor_select');
+    if (!selectEl) return false;
+
+    const options = Array.from(selectEl.options || []);
+    let targetOption = options.find(opt => String(opt.textContent || '').trim() === clean);
+    if (!targetOption) {
+      const ctx = getContext?.();
+      const idx = Array.isArray(ctx?.worldNames) ? ctx.worldNames.indexOf(clean) : -1;
+      if (idx >= 0) {
+        targetOption = options.find(opt => String(opt.value) === String(idx));
+      }
+    }
+    if (!targetOption) return false;
+
+    const nextVal = String(targetOption.value);
+    const jq = globalThis.jQuery || globalThis.$;
+    if (typeof jq === 'function') {
+      try {
+        jq(selectEl).val(nextVal).trigger('change');
+        return true;
+      } catch {
+        // fall back to native DOM dispatch
+      }
+    }
+    selectEl.value = nextVal;
+    if (typeof globalThis.Event === 'function') {
+      selectEl.dispatchEvent(new globalThis.Event('change', { bubbles: true }));
+    }
+    return true;
   }
 
-  function open(initialTab = null) {
+  function fallbackOpenNativeDrawer(requestedTab = 'char', toggleIfOpen = true, options = {}) {
+    const drawerId = requestedTab === 'world' ? 'WI-SP-button' : 'rightNavHolder';
+    openNativeDrawer(drawerId, { toggleIfOpen, getContext });
+    const targetBook =
+      requestedTab === 'world' && typeof options?.bookName === 'string'
+        ? options.bookName.trim()
+        : '';
+    if (targetBook && !selectBookInNativeWorldEditor(targetBook)) {
+      globalThis.setTimeout?.(() => {
+        selectBookInNativeWorldEditor(targetBook);
+      }, 120);
+    }
+  }
+
+  function open(initialTab = null, options = {}) {
     const normalizedTab =
       initialTab === 'world' ? 'world' : initialTab === 'char' ? 'char' : null;
     const targetTab =
       normalizedTab || (!hasActiveChatSelection(getContext?.()) ? 'world' : activeTab || 'char');
+    const requestedBook =
+      typeof options?.bookName === 'string' ? options.bookName.trim() : '';
 
     if (!isTabTakeoverEnabled(targetTab)) {
-      fallbackOpenNativeDrawer(targetTab, false);
+      fallbackOpenNativeDrawer(targetTab, false, { bookName: requestedBook });
       return;
     }
 
@@ -9464,7 +9540,11 @@ export function createCharWorldDock({
     }
 
     const activation = readWorldActivation();
-    if (
+    if (requestedBook) {
+      selectedWorldBook = requestedBook;
+      expandedEntryUid = null;
+      wiEntryOpenSnapshot = null;
+    } else if (
       selectedWorldBook &&
       activation.worldNames.length > 0 &&
       !activation.worldNames.includes(selectedWorldBook)

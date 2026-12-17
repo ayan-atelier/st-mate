@@ -1307,6 +1307,65 @@ export function createTopbar({
     }
   }
 
+  /**
+   * 兼容原生角色卡面板（#right-nav-panel）内的世界书地球图标 (#world_button)：
+   * 当用户启用伴侣「清爽世界书」但处于原生角色卡面板点该图标时，
+   * 模拟原生 openWorldInfoEditor(worldName) 语义，直接切到伴侣世界书界面并定位展示该角色的绑定世界书。
+   * 若按住 Shift/Alt（原生换绑弹窗）或角色未绑书/需导入内嵌书，则 100% 放行原生逻辑。
+   */
+  function onNativeWorldButtonClickCapture(event) {
+    if (globalThis.__stmBypassNativeCapture) return;
+    if (event?.shiftKey || event?.altKey) return;
+    const current = store.get();
+    if (!current.shellEnabled) return;
+    const worldEnabled = Boolean(current.modules.worldBook ?? current.modules.charWorld);
+    if (!worldEnabled) return;
+
+    const rawTarget = event?.target;
+    const elTarget =
+      rawTarget && typeof rawTarget.closest === 'function' ? rawTarget : rawTarget?.parentElement;
+    const worldBtn = elTarget?.closest?.('#world_button');
+    if (!worldBtn) return;
+
+    const doc = globalThis.document;
+    const ctx = getContext?.();
+    const setWorldEl = doc?.getElementById?.('set_character_world');
+    const jqChid = globalThis.jQuery?.('#set_character_world')?.data?.('chid');
+    const rawChid =
+      jqChid !== undefined && jqChid !== null && jqChid !== ''
+        ? jqChid
+        : setWorldEl?.dataset?.chid !== undefined && setWorldEl.dataset.chid !== ''
+          ? setWorldEl.dataset.chid
+          : ctx?.characterId;
+    const chid = Number(rawChid);
+    if (!Number.isInteger(chid) || chid < 0) return;
+
+    const worldName = String(ctx?.characters?.[chid]?.data?.extensions?.world || '').trim();
+    if (!worldName) return;
+
+    const knownWorldNames = Array.isArray(ctx?.worldNames) ? ctx.worldNames : [];
+    const editorSelect = doc?.getElementById?.('world_editor_select');
+    const selectHasBook = editorSelect
+      ? Array.from(editorSelect.options || []).some(
+          opt => String(opt.textContent || '').trim() === worldName,
+        )
+      : false;
+    if (!knownWorldNames.includes(worldName) && !selectHasBook) {
+      return;
+    }
+
+    event.preventDefault?.();
+    event.stopPropagation?.();
+    event.stopImmediatePropagation?.();
+    closeAllNativeDrawers();
+    if (typeof onOpenCharWorldTab === 'function') {
+      onOpenCharWorldTab('world', { bookName: worldName });
+    } else {
+      onToggleCharWorldDock?.();
+    }
+    syncActiveDrawerHighlights();
+  }
+
   function mountDom() {
     const doc = globalThis.document;
     if (!doc || rootEl?.isConnected) return;
@@ -1597,6 +1656,8 @@ export function createTopbar({
     }
 
     const doc = globalThis.document;
+    doc?.removeEventListener?.('click', onNativeWorldButtonClickCapture, true);
+    doc?.addEventListener?.('click', onNativeWorldButtonClickCapture, true);
     globalThis.addEventListener?.('resize', scheduleSheldBounds, { passive: true });
 
     const topBarEl = doc?.getElementById?.('top-bar');
@@ -1907,6 +1968,7 @@ export function createTopbar({
       boundHolder = null;
     }
     const doc = globalThis.document;
+    doc?.removeEventListener?.('click', onNativeWorldButtonClickCapture, true);
     clearNativeBarOffset(doc);
     ensureNativeReaderButton(doc, { shellEnabled: false });
     ensureNativeGamesButton(doc, { shellEnabled: false });

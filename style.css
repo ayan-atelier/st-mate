@@ -10358,6 +10358,15 @@ body.stm-shell-active.stm-pure-reading .stm-char-world-dock {
   flex-shrink: 0;
 }
 
+.stm-cw-inline-bind-label.is-clickable {
+  cursor: pointer;
+  transition: color 0.14s ease;
+}
+
+.stm-cw-inline-bind-label.is-clickable:hover {
+  color: var(--stm-accent);
+}
+
 .stm-cw-inline-binds .stm-cw-inline-bind-label {
   font-size: 11.5px;
   gap: 4px;
@@ -16352,6 +16361,15 @@ body.stm-charlib-wand-active #extensionsMenu #jd-bookshelf-open {
 .stm-charlib-icon-btn:hover {
   border-color: var(--stm-accent);
   color: var(--stm-ink);
+}
+
+@keyframes stm-spin {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+.stm-charlib-refresh-btn.is-spinning svg {
+  animation: stm-spin 0.8s linear infinite;
 }
 
 .stm-charlib-icon-btn.is-fav {

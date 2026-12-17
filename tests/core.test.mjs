@@ -35285,3 +35285,208 @@ test('v1.0.47 Kindle / 拟物机身边框主题自动检测 (detectFramedSheldTh
   assert.match(css, /:not\(\.stm-sheld-framed\)\s+#chat/);
   assert.match(css, /stm-sheld-top-header[^\n]*:not\(\.stm-sheld-framed\)/);
 });
+
+test('v1.0.48 角色卡面板跳世界书全链路直达本卡世界书 + 角色卡库直连万能导入与手动刷新按钮', async () => {
+  const { createTopbar } = await import('../src/shell/topbar.js');
+  const { createCharWorldDock } = await import('../src/modules/char-world-dock.js');
+  const { createCharLibraryModal } = await import('../src/modules/char-library-modal.js');
+  const { createSettingsStore } = await import('../src/core/schema.js');
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevEvent = globalThis.Event;
+  const prevToastr = globalThis.toastr;
+
+  const { doc } = createMiniDomHarness();
+  const win = {
+    document: doc,
+    innerWidth: 390,
+    innerHeight: 844,
+    getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1' }),
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  globalThis.document = doc;
+  globalThis.window = win;
+  globalThis.Event = class FakeEvent {
+    constructor(type, init = {}) {
+      this.type = type;
+      this.bubbles = Boolean(init.bubbles);
+    }
+  };
+  const toasts = [];
+  globalThis.toastr = {
+    success(msg) { toasts.push(['success', msg]); },
+    info(msg) { toasts.push(['info', msg]); },
+    warning(msg) { toasts.push(['warning', msg]); },
+    error(msg) { toasts.push(['error', msg]); },
+  };
+
+  // 构建最小宿主 DOM：#top-settings-holder + #WI-SP-button + #world_editor_select + 原生 #world_button
+  const holder = doc.createElement('div');
+  holder.id = 'top-settings-holder';
+  const wiDrawerWrap = doc.createElement('div');
+  wiDrawerWrap.id = 'WI-SP-button';
+  wiDrawerWrap.className = 'drawer';
+  const wiToggle = doc.createElement('div');
+  wiToggle.className = 'drawer-toggle';
+  const wiIcon = doc.createElement('div');
+  wiIcon.id = 'WIDrawerIcon';
+  wiIcon.className = 'drawer-icon closedIcon';
+  let wiToggleClicked = 0;
+  wiToggle.addEventListener('click', () => { wiToggleClicked += 1; });
+  wiToggle.appendChild(wiIcon);
+  const wiContent = doc.createElement('div');
+  wiContent.id = 'WorldInfo';
+  wiContent.className = 'drawer-content closedDrawer';
+  const wiSelect = doc.createElement('select');
+  wiSelect.id = 'world_editor_select';
+  const opt0 = doc.createElement('option');
+  opt0.value = '0';
+  opt0.textContent = 'OtherLore';
+  const opt1 = doc.createElement('option');
+  opt1.value = '1';
+  opt1.textContent = 'HeroLore';
+  wiSelect.append(opt0, opt1);
+  let wiSelectChangeCount = 0;
+  wiSelect.addEventListener('change', () => { wiSelectChangeCount += 1; });
+  wiContent.appendChild(wiSelect);
+  wiDrawerWrap.append(wiToggle, wiContent);
+  holder.appendChild(wiDrawerWrap);
+
+  const setCharWorld = doc.createElement('option');
+  setCharWorld.id = 'set_character_world';
+  setCharWorld.dataset.chid = '0';
+  const worldBtn = doc.createElement('div');
+  worldBtn.id = 'world_button';
+  doc.body.append(holder, setCharWorld, worldBtn);
+
+  const characters = [
+    {
+      name: '清砚',
+      avatar: 'qingyan.png',
+      description: 'desc',
+      first_mes: 'hello',
+      data: { name: '清砚', extensions: { world: 'HeroLore' } },
+    },
+  ];
+  let getCharactersCalls = 0;
+  const ctx = {
+    characterId: 0,
+    characters,
+    groups: [],
+    worldNames: ['OtherLore', 'HeroLore'],
+    chatMetadata: {},
+    extensionSettings: { st_mate: {} },
+    async getCharacters() {
+      getCharactersCalls += 1;
+      if (characters.length === 1) {
+        characters.push({
+          name: '新导入角色',
+          avatar: 'new_card.png',
+          description: '',
+          first_mes: 'hi',
+          data: { name: '新导入角色', extensions: {} },
+        });
+      }
+    },
+    saveSettingsDebounced() {},
+  };
+
+  const store = createSettingsStore(() => ctx);
+  store.hydrate();
+
+  const openedWorldCalls = [];
+  const topbar = createTopbar({
+    getContext: () => ctx,
+    store,
+    moduleBridge: { getRegisteredHandle: () => null },
+    onOpenCharWorldTab: (tab, opts) => openedWorldCalls.push({ tab, opts }),
+    onToggleCharWorldDock: () => {},
+  });
+
+  try {
+    // 1) 原生角色卡面板点 #world_button（世界书接管开启时）-> 直接打开伴侣世界书并传 bookName
+    topbar.refresh();
+    doc.dispatchEvent({
+      type: 'click',
+      target: worldBtn,
+      shiftKey: false,
+      altKey: false,
+      preventDefault() { this.defaultPrevented = true; },
+      stopPropagation() {},
+      stopImmediatePropagation() {},
+    });
+    assert.deepEqual(openedWorldCalls, [{ tab: 'world', opts: { bookName: 'HeroLore' } }]);
+
+    // Shift+点击不拦截（放行原生换绑弹窗）
+    openedWorldCalls.length = 0;
+    doc.dispatchEvent({
+      type: 'click',
+      target: worldBtn,
+      shiftKey: true,
+      altKey: false,
+      preventDefault() { this.defaultPrevented = true; },
+      stopPropagation() {},
+      stopImmediatePropagation() {},
+    });
+    assert.equal(openedWorldCalls.length, 0, 'Shift+点击 #world_button 必须放行原生换绑弹窗');
+
+    // 2) 伴侣「角色档案」开、但「清爽世界书」关时：从角色卡跳世界书 -> 打开原生抽屉并自动选中本卡世界书
+    store.update({ modules: { charCard: true, worldBook: false } });
+    const dock = createCharWorldDock({
+      getContext: () => ctx,
+      store,
+      onBeforeOpen: () => {},
+      onOpenStateChange: () => {},
+    });
+    dock.open('char');
+    const worldRow = doc.querySelector('.is-world-row');
+    assert.ok(worldRow, '角色卡面板应渲染角色世界书行');
+    const worldLabel = worldRow.querySelector('.stm-cw-inline-bind-label');
+    assert.ok(worldLabel?.classList?.contains('is-clickable'), '角色世界书标签应可直接点击跳转');
+    const jumpBtn = worldRow.querySelector('.stm-cw-inline-link');
+    assert.ok(jumpBtn, '角色卡面板应渲染世界书「查看 ›」入口');
+    jumpBtn.click();
+    await new Promise(r => setTimeout(r, 30));
+    assert.ok(wiToggleClicked >= 1, '关闭伴侣世界书接管时点查看应拉开酒馆原生世界书抽屉');
+    assert.equal(wiSelect.value, '1', '切回原生世界书抽屉后必须自动选中当前角色的主世界书 HeroLore');
+    assert.ok(wiSelectChangeCount >= 1, '选中后必须派发 change 事件触发原生渲染条目');
+    dock.destroy();
+
+    // 3) 角色卡库：点「＋」直连万能导入器 + 右上角手动刷新按钮重拉角色并立即渲染新卡
+    let smartImportCalls = 0;
+    const lib = createCharLibraryModal({
+      getContext: () => ctx,
+      store,
+      onImportCharacter: () => { smartImportCalls += 1; },
+    });
+    lib.open();
+    const headerBtns = doc.querySelectorAll('.stm-charlib-icon-btn');
+    const importBtn = headerBtns.find(b => b.getAttribute?.('aria-label') === '导入角色卡');
+    assert.ok(importBtn, '角色卡库右上角应存在导入按钮');
+    importBtn.click();
+    assert.equal(smartImportCalls, 1, '角色卡库点导入应直连万能导入器，不再找错旧 ID');
+
+    const refreshBtn = doc.querySelector('.stm-charlib-refresh-btn');
+    assert.ok(refreshBtn, '角色卡库右上角应新增手动刷新按钮');
+    refreshBtn.click();
+    await new Promise(r => setTimeout(r, 30));
+    assert.equal(getCharactersCalls, 1, '点击刷新按钮应调用酒馆 getCharacters 重拉列表');
+    const cardNames = doc.querySelectorAll('.stm-charlib-card-name').map(n => n.textContent);
+    assert.ok(cardNames.includes('新导入角色'), `刷新后新导入的角色卡应立即出现在卡库中，当前: ${cardNames.join(', ')}`);
+    lib.destroy();
+
+    // 4) index.js 静态守护：补监听 CHARACTER_PAGE_LOADED，确保原生导入也能自动刷新卡库
+    const indexSrc = fs.readFileSync(new URL('../index.js', import.meta.url), 'utf8');
+    assert.match(indexSrc, /CHARACTER_PAGE_LOADED/);
+    assert.match(indexSrc, /onImportCharacter:\s*\(\)\s*=>\s*smartImporter\?\.openPicker\?\.\(\)/);
+  } finally {
+    await new Promise(r => setTimeout(r, 20));
+    topbar.destroy();
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.Event = prevEvent;
+    globalThis.toastr = prevToastr;
+  }
+});
