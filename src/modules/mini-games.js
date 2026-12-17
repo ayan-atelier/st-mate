@@ -504,6 +504,11 @@ function createFlappyGame({ doc, container, isActive }) {
 
   const saved = readStore(STORAGE_FLAPPY, null);
   let best = Math.max(0, Number(saved?.best) || 0);
+  let bestDirty = false;
+  let cachedPalette = null;
+  let cachedSkyGrad = null;
+  let cachedSkyGradKey = '';
+  let cachedDpr = 0;
 
   let mode = 'ready'; // 'ready' | 'playing' | 'paused' | 'over'
   let score = 0;
@@ -549,6 +554,7 @@ function createFlappyGame({ doc, container, isActive }) {
   canvas.className = 'stm-gflappy-canvas';
   canvas.width = W;
   canvas.height = H;
+  const ctx2d = canvas.getContext?.('2d') || null;
   stage.append(canvas);
 
   const hint = doc.createElement('div');
@@ -577,8 +583,24 @@ function createFlappyGame({ doc, container, isActive }) {
     lastTs = 0;
   }
 
+  function refreshPaletteCache() {
+    const nextPal = readCanvasPalette(wrap);
+    if (!cachedPalette || cachedPalette.skyTop !== nextPal.skyTop || cachedPalette.skyBot !== nextPal.skyBot) {
+      cachedSkyGrad = null;
+      cachedSkyGradKey = '';
+    }
+    cachedPalette = nextPal;
+  }
+
+  function flushBestScoreIfDirty() {
+    if (!bestDirty) return;
+    bestDirty = false;
+    writeStore(STORAGE_FLAPPY, { best });
+  }
+
   function startLoop() {
     if (rafId || mode !== 'playing') return;
+    refreshPaletteCache();
     lastTs = 0;
     const req = globalThis.requestAnimationFrame || (fn => setTimeout(() => fn(Date.now()), 16));
     const tick = ts => {
@@ -588,7 +610,8 @@ function createFlappyGame({ doc, container, isActive }) {
         return;
       }
       const now = Number(ts) || Date.now();
-      const dt = lastTs ? Math.min(0.04, Math.max(0.001, (now - lastTs) / 1000)) : 0.016;
+      // 主线程偶发被后台流式吐字/正则占满后，把单帧步长温柔压在 33ms 内，避免小鸟瞬移撞管
+      const dt = lastTs ? Math.min(0.033, Math.max(0.001, (now - lastTs) / 1000)) : 0.016;
       lastTs = now;
       stepPhysics(dt);
       drawFrame();
@@ -653,6 +676,7 @@ function createFlappyGame({ doc, container, isActive }) {
     if (mode !== 'playing') return;
     mode = 'paused';
     stopLoop();
+    flushBestScoreIfDirty();
     syncHeader();
     drawFrame();
   }
@@ -663,8 +687,9 @@ function createFlappyGame({ doc, container, isActive }) {
     stopLoop();
     if (score > best) {
       best = score;
-      writeStore(STORAGE_FLAPPY, { best });
+      bestDirty = true;
     }
+    flushBestScoreIfDirty();
     syncHeader();
     drawFrame();
   }
@@ -694,7 +719,7 @@ function createFlappyGame({ doc, container, isActive }) {
         score += 1;
         if (score > best) {
           best = score;
-          writeStore(STORAGE_FLAPPY, { best });
+          bestDirty = true;
         }
         syncHeader();
       }
@@ -727,23 +752,32 @@ function createFlappyGame({ doc, container, isActive }) {
   }
 
   function drawFrame() {
-    const ctx = canvas.getContext?.('2d');
+    const ctx = ctx2d || canvas.getContext?.('2d');
     if (!ctx) return;
 
     const dpr = Math.min(2, Math.max(1, Number(globalThis.devicePixelRatio) || 1));
-    if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) {
+    if (cachedDpr !== dpr || canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) {
+      cachedDpr = dpr;
       canvas.width = Math.round(W * dpr);
       canvas.height = Math.round(H * dpr);
+      cachedSkyGrad = null;
+      cachedSkyGradKey = '';
     }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    const pal = readCanvasPalette(wrap);
+    // 游玩循环中严禁每帧 60Hz 调用 getComputedStyle（后台流式吐字改 DOM 时会强迫全页同步样式重算导致周期性掉帧卡顿）
+    const pal = cachedPalette || (cachedPalette = readCanvasPalette(wrap));
 
-    // Sky gradient
-    const sky = ctx.createLinearGradient(0, 0, 0, H - GROUND_H);
-    sky.addColorStop(0, pal.skyTop);
-    sky.addColorStop(1, pal.skyBot);
-    ctx.fillStyle = sky;
+    // Sky gradient（按色板复用渐变对象，避免 60Hz 反复创建 CanvasGradient）
+    const gradKey = `${pal.skyTop}|${pal.skyBot}`;
+    if (!cachedSkyGrad || cachedSkyGradKey !== gradKey) {
+      const sky = ctx.createLinearGradient(0, 0, 0, H - GROUND_H);
+      sky.addColorStop(0, pal.skyTop);
+      sky.addColorStop(1, pal.skyBot);
+      cachedSkyGrad = sky;
+      cachedSkyGradKey = gradKey;
+    }
+    ctx.fillStyle = cachedSkyGrad;
     ctx.fillRect(0, 0, W, H);
 
     // Distant minimalist hills
@@ -933,14 +967,17 @@ function createFlappyGame({ doc, container, isActive }) {
   return {
     el: wrap,
     onActivate: () => {
+      refreshPaletteCache();
       syncHeader();
       drawFrame();
     },
     onDeactivate: () => {
       pauseGame();
+      flushBestScoreIfDirty();
     },
     destroy: () => {
       stopLoop();
+      flushBestScoreIfDirty();
       doc.removeEventListener('keydown', onKeyDown);
       doc.removeEventListener('visibilitychange', onVisibility);
       wrap.remove();

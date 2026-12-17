@@ -501,7 +501,7 @@ export function createGamesFloat({
       const loader =
         typeof loadGamesModule === 'function'
           ? loadGamesModule
-          : () => import('../modules/mini-games.js?v=1.0.8');
+          : () => import('../modules/mini-games.js?v=1.0.53');
       gamesModPromise = Promise.resolve()
         .then(() => loader())
         .then(mod => {

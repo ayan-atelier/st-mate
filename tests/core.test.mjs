@@ -35930,3 +35930,107 @@ test('v1.0.51 垂坠蕾丝/丝带顶栏美化自动测算伪元素底边 (--stm-
     globalThis.window = prevWin;
   }
 });
+
+test('v1.0.53 小游戏「飞鸟」60fps 循环零 getComputedStyle 同步重排 + 渐变复用 + 延迟落盘最高分', async () => {
+  const { createMiniGameInstance } = await import('../src/modules/mini-games.js');
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevRaf = globalThis.requestAnimationFrame;
+  const prevCancelRaf = globalThis.cancelAnimationFrame;
+
+  const { doc } = createMiniDomHarness();
+  let getComputedStyleCalls = 0;
+  let createGradCalls = 0;
+  const fakeCtx = {
+    setTransform() {},
+    createLinearGradient() {
+      createGradCalls += 1;
+      return { addColorStop() {} };
+    },
+    fillRect() {},
+    strokeRect() {},
+    beginPath() {},
+    moveTo() {},
+    lineTo() {},
+    quadraticCurveTo() {},
+    closePath() {},
+    fill() {},
+    stroke() {},
+    arc() {},
+    ellipse() {},
+    save() {},
+    restore() {},
+    translate() {},
+    rotate() {},
+    fillText() {},
+  };
+
+  const origCreateEl = doc.createElement.bind(doc);
+  doc.createElement = tag => {
+    const el = origCreateEl(tag);
+    if (String(tag).toLowerCase() === 'canvas') {
+      el.getContext = () => fakeCtx;
+    }
+    return el;
+  };
+
+  const rafQueue = [];
+  globalThis.requestAnimationFrame = fn => {
+    rafQueue.push(fn);
+    return rafQueue.length;
+  };
+  globalThis.cancelAnimationFrame = () => {};
+  globalThis.document = doc;
+  globalThis.window = {
+    document: doc,
+    getComputedStyle() {
+      getComputedStyleCalls += 1;
+      return {
+        getPropertyValue: () => '',
+        backgroundColor: '#1c232d',
+      };
+    },
+  };
+
+  const host = doc.createElement('div');
+  doc.body.appendChild(host);
+  const game = createMiniGameInstance('flappy', {
+    doc,
+    container: host,
+    isActive: () => true,
+  });
+
+  try {
+    const canvas = host.querySelector('.stm-gflappy-canvas');
+    assert.ok(canvas, '应渲染飞鸟画布');
+    // 轻点起飞进入游玩循环
+    canvas.dispatchEvent({ type: 'pointerdown', preventDefault() {} });
+    const csAfterStart = getComputedStyleCalls;
+    const gradAfterStart = createGradCalls;
+
+    // 连续模拟 30 帧游玩渲染：期间必须 0 次 getComputedStyle 且 0 次重复创建渐变对象
+    for (let i = 1; i <= 30; i += 1) {
+      const fn = rafQueue.shift();
+      assert.ok(typeof fn === 'function', `第 ${i} 帧应持续调度 rAF`);
+      fn(1000 + i * 16);
+    }
+
+    assert.equal(
+      getComputedStyleCalls,
+      csAfterStart,
+      '游玩循环期间每帧绝不得调用 getComputedStyle 引发流式吐字同步样式重排卡顿',
+    );
+    assert.equal(
+      createGradCalls,
+      gradAfterStart,
+      '游玩循环期间天空渐变对象应缓存复用，不每帧重复分配',
+    );
+  } finally {
+    game.destroy();
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.requestAnimationFrame = prevRaf;
+    globalThis.cancelAnimationFrame = prevCancelRaf;
+  }
+});

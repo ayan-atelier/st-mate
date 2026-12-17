@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.0.52",
+  "latest": "1.0.53",
   "releases": [
     {
-      "version": "1.0.52",
+      "version": "1.0.53",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "候场小游戏「飞鸟」流畅度优化：缓存色板、Canvas 上下文与天空渐变（彻底消除 60fps 逐帧调用 `getComputedStyle` 在后台 AI 流式吐字时强迫整页同步样式重算引发的周期性卡顿）、将破纪录写 `localStorage` 延迟到暂停/本局结束并启用 GPU 合成层隔离与 33ms 步长防瞬移保护。"
+    },
+    {
+      "version": "1.0.52",
+      "branch": "release-1.0.52",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "微调垂坠蕾丝/丝带顶栏美化与工作台之间的间距：将装饰伪元素的额外顶距退让温柔收敛至最多 `+26px`（透明尾段已由点击穿透放行），消除高透明边距蕾丝图在顶栏和工作台之间拉出的多余大空隙，视觉贴合更利落。"

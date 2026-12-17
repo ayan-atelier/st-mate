@@ -18198,6 +18198,8 @@ html[data-stm-ui-tone="light"] .stm-g2048-cell[data-val="64"] { background: #c76
   border: 1px solid var(--stm-border);
   cursor: pointer;
   touch-action: none;
+  contain: layout paint;
+  transform: translateZ(0);
 }
 
 /* --- Game 3: 羊了个羊 --- */
