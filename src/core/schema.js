@@ -38,6 +38,7 @@ const NATIVE_TOPBAR_OPTIONAL_ID_SET = new Set(NATIVE_TOPBAR_OPTIONAL_IDS);
 export const RP_TOPBAR_ICON_ITEMS = Object.freeze([
   { id: 'games', label: '小游戏', icon: 'gamepad', defaultVisible: false },
   { id: 'api', label: 'API 连接', icon: 'plug', defaultVisible: true },
+  { id: 'worldbook', label: '世界书', icon: 'globe', defaultVisible: false },
   { id: 'persona', label: '人设管理', icon: 'user', defaultVisible: true },
   { id: 'reader', label: '排版与背景', icon: 'typography', defaultVisible: true },
   { id: 'extensions', label: '扩展管理', icon: 'grid', defaultVisible: false },
@@ -75,6 +76,13 @@ export const FONT_CHOICES = Object.freeze([
 export const TEXT_DECO_STYLES = Object.freeze(['none', 'marker', 'dashed', 'solid', 'wavy', 'mist']);
 export const EM_ITALIC_MODES = Object.freeze(['default', 'normal', 'italic']);
 export const VERTEX_AUTH_MODES = Object.freeze(['express', 'full']);
+export const CUSTOM_API_FORMATS = Object.freeze([
+  'openai_compat',
+  'gemini_generate_content',
+  'claude_messages',
+  'openai_responses',
+  'gemini_interactions',
+]);
 export const AUX_API_MODES = Object.freeze(['follow_main', 'station']);
 
 export const CHAT_COMPLETION_SOURCE_IDS = Object.freeze([
@@ -540,6 +548,10 @@ export function normalizeCustomFontUrl(rawInput) {
 export function normalizeApiStation(raw = {}, fallbackIndex = 0) {
   const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const source = pickEnum(src.source, CHAT_COMPLETION_SOURCE_IDS, 'custom');
+  const customApiFormat =
+    source === 'custom'
+      ? pickEnum(src.customApiFormat, CUSTOM_API_FORMATS, 'openai_compat')
+      : '';
   const vertexAuthMode = pickEnum(src.vertexAuthMode, VERTEX_AUTH_MODES, 'express');
   const derivedSecretType = resolveDefaultSecretKey(source, vertexAuthMode);
   const rawSecretKeyType = typeof src.secretKeyType === 'string' ? src.secretKeyType.trim().slice(0, 80) : '';
@@ -565,6 +577,7 @@ export function normalizeApiStation(raw = {}, fallbackIndex = 0) {
     id,
     name,
     source,
+    customApiFormat,
     url: sanitizeEndpointUrl(src.url),
     secretKeyType,
     secretId: typeof src.secretId === 'string' ? src.secretId.trim().slice(0, 120) : '',

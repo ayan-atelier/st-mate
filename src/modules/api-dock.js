@@ -9,7 +9,7 @@
 import { computeDockContentBounds } from '../core/env.js?v=1.0.8';
 import { createDesktopDockController } from '../core/desktop-dock-layout.js?v=1.0.35';
 import { createIconNode, svgMarkup } from '../core/icons.js?v=1.0.34';
-import { normalizeApiStation, sanitizeEndpointUrl } from '../core/schema.js?v=1.0.8';
+import { normalizeApiStation, sanitizeEndpointUrl } from '../core/schema.js?v=1.0.57';
 import {
   closeAllNativeDrawers,
   isExternalFloatingOverlayTarget,
@@ -18,9 +18,12 @@ import {
 } from '../shell/host-actions.js?v=1.0.8';
 import {
   API_SOURCES,
+  CUSTOM_API_FORMAT_SPECS,
   MORE_SOURCE_IDS,
   POST_PROCESSING_OPTIONS,
   PRIMARY_SOURCE_IDS,
+  TT_CUSTOM_MORE_VARIANTS,
+  TT_CUSTOM_PRIMARY_VARIANTS,
   appendV1Suffix,
   applyStationToHost,
   duplicateApiStation,
@@ -28,14 +31,19 @@ import {
   filterModelsByQuery,
   formatStationCompactSummary,
   generateStationId,
+  getCustomApiFormatSpec,
   getSourceMeta,
+  hostSupportsCustomApiFormats,
+  hostSupportsModelTargets,
   inspectStationSecretStatus,
   mergeImportedStations,
   needsV1Suffix,
+  parseStationSourceSelectValue,
   primeHostScriptModule,
   readHostOnlineStatus,
   readSecretsMap,
   resolveSecretKeyForStation,
+  resolveStationSourceSelectValue,
   rotateStationSecret,
   setPrimaryDefaultStation,
   sortApiStationsList,
@@ -45,7 +53,7 @@ import {
   testStationChatReply,
   toggleFavoriteModel,
   writeStationSecret,
-} from './api-backend.js?v=1.0.44';
+} from './api-backend.js?v=1.0.57';
 
 export function createApiDock({
   getContext,
@@ -82,6 +90,8 @@ export function createApiDock({
   let busyTesting = false;
   let busyImporting = false;
   let busySyncingHostLib = false;
+  let syncHostBarOpen = false;
+  let syncAlsoWriteLegacyProfiles = false;
   let busyPullingAux = false;
   let showPlainSecret = false;
   let lastRenderedSignature = '';
@@ -1316,16 +1326,10 @@ export function createApiDock({
       }
     });
 
-    const syncHostLibBtn = el('button', 'stm-ghost-link stm-sync-host-lib-btn');
-    syncHostLibBtn.type = 'button';
-    syncHostLibBtn.disabled = busySyncingHostLib || busyImporting;
-    syncHostLibBtn.title =
-      '将伴侣内已选好模型的站子同步写入酒馆原生连接配置库（TauriTavern 会同步写入模型目标，供 AI 自查助手与其他扩展直接调用）';
-    syncHostLibBtn.append(
-      createIconNode(doc, 'upload', 'stm-inline-svg'),
-      el('span', '', busySyncingHostLib ? '同步中…' : '同步酒馆库'),
-    );
-    syncHostLibBtn.addEventListener('click', async () => {
+    const runSyncToHostLibrary = async ({
+      includeProfiles = undefined,
+      pruneManagedProfiles = undefined,
+    } = {}) => {
       if (busySyncingHostLib) return;
       flushPendingFormInputs({ syncHostIfActive: true, commitTypedModelWhenNoList: true });
       busySyncingHostLib = true;
@@ -1343,15 +1347,22 @@ export function createApiDock({
         const res = await syncStationsToHostConnectionLibrary(latestStations, {
           getContext,
           secretsMap: secretsCache,
+          includeProfiles,
+          pruneManagedProfiles,
         });
+        syncHostBarOpen = false;
         if (!res.ok) {
           toastMessage('未能读取酒馆上下文，请刷新页面后重试', 'error');
         } else if (res.syncedCount > 0) {
           const skipSuffix = res.skippedNoModel > 0 ? `（${res.skippedNoModel} 个未填模型已跳过）` : '';
+          const pruneSuffix =
+            res.prunedProfiles > 0 ? `，已清理 ${res.prunedProfiles} 条旧重复连接配置` : '';
           const targetHint = res.hasModelTargets
-            ? '酒馆连接库与 TauriTavern 模型目标'
+            ? includeProfiles
+              ? 'TauriTavern「模型」与「连接配置文件」'
+              : 'TauriTavern「模型」库'
             : '酒馆原生连接库';
-          toastMessage(`已同步 ${res.syncedCount} 个站子到${targetHint}${skipSuffix}`, 'success');
+          toastMessage(`已同步 ${res.syncedCount} 个站子到${targetHint}${pruneSuffix}${skipSuffix}`, 'success');
         } else if (res.skippedNoModel > 0) {
           toastMessage('请先为站子选好或填写一个模型名称，再同步到酒馆连接库', 'warning');
         } else {
@@ -1361,6 +1372,30 @@ export function createApiDock({
         busySyncingHostLib = false;
         if (isOpen) renderBody();
       }
+    };
+
+    const isTtModelTargetHost = hostSupportsModelTargets({ getContext });
+    const syncHostLibBtn = el(
+      'button',
+      `stm-ghost-link stm-sync-host-lib-btn${syncHostBarOpen ? ' is-active' : ''}`,
+    );
+    syncHostLibBtn.type = 'button';
+    syncHostLibBtn.disabled = busySyncingHostLib || busyImporting;
+    syncHostLibBtn.title = isTtModelTargetHost
+      ? '将伴侣内已选好模型的站子同步到 TauriTavern「模型」库（单份不重复，供 TT AI 助手与原生切模型调用）'
+      : '将伴侣内已选好模型的站子同步写入酒馆原生连接配置库（供第三方扩展直接调用）';
+    syncHostLibBtn.append(
+      createIconNode(doc, 'upload', 'stm-inline-svg'),
+      el('span', '', busySyncingHostLib ? '同步中…' : '同步酒馆库'),
+    );
+    syncHostLibBtn.addEventListener('click', () => {
+      if (busySyncingHostLib) return;
+      if (isTtModelTargetHost) {
+        syncHostBarOpen = !syncHostBarOpen;
+        renderBody();
+        return;
+      }
+      void runSyncToHostLibrary({ includeProfiles: true, pruneManagedProfiles: false });
     });
 
     const nativeLinkBtn = el('button', 'stm-ghost-link', '原生面板 ›');
@@ -1381,6 +1416,47 @@ export function createApiDock({
     headRight.append(importBtn, syncHostLibBtn, nativeLinkBtn, closeBtn);
     topHead.append(headLeft, headRight);
     secStations.append(topHead);
+
+    if (syncHostBarOpen && isTtModelTargetHost) {
+      const syncBar = el('div', 'stm-api-sync-bar');
+      syncBar.append(
+        el(
+          'div',
+          'stm-api-sync-bar-desc',
+          '默认仅同步到 TauriTavern「模型」库（单份不重复、无预设弹窗，供 TT AI 助手与原生切模型调用）。',
+        ),
+      );
+      const legacyCheckLabel = el('label', 'stm-api-sync-check');
+      const legacyCheck = el('input', 'stm-api-sync-checkbox');
+      legacyCheck.type = 'checkbox';
+      legacyCheck.checked = syncAlsoWriteLegacyProfiles;
+      legacyCheck.addEventListener('change', () => {
+        syncAlsoWriteLegacyProfiles = Boolean(legacyCheck.checked);
+      });
+      legacyCheckLabel.append(
+        legacyCheck,
+        el('span', '', '同时写入传统「连接配置文件」（仅老第三方扩展读取原生连接库时勾选）'),
+      );
+      const syncActions = el('div', 'stm-api-sync-bar-actions');
+      const confirmSyncBtn = el('button', 'stm-mini-pill is-accent stm-api-sync-confirm-btn', '确认同步');
+      confirmSyncBtn.type = 'button';
+      confirmSyncBtn.disabled = busySyncingHostLib;
+      confirmSyncBtn.addEventListener('click', () => {
+        void runSyncToHostLibrary({
+          includeProfiles: syncAlsoWriteLegacyProfiles,
+          pruneManagedProfiles: !syncAlsoWriteLegacyProfiles,
+        });
+      });
+      const cancelSyncBtn = el('button', 'stm-ghost-link', '取消');
+      cancelSyncBtn.type = 'button';
+      cancelSyncBtn.addEventListener('click', () => {
+        syncHostBarOpen = false;
+        renderBody();
+      });
+      syncActions.append(confirmSyncBtn, cancelSyncBtn);
+      syncBar.append(legacyCheckLabel, syncActions);
+      secStations.append(syncBar);
+    }
 
     // 当前站子下拉触发栏（左侧站子名，右侧融合真实酒馆连接态与下拉箭头）+ 右侧 [+ 新建]
     const hostOnline = readHostOnlineStatus({ getContext, doc });
@@ -1667,13 +1743,29 @@ export function createApiDock({
       const sourceSelect = el('select', 'stm-api-select stm-more-source-select');
       sourceSelect.setAttribute('aria-label', '接口类型');
 
+      const showTtCustomFormats =
+        hostSupportsCustomApiFormats({ getContext, doc }) ||
+        Boolean(station.source === 'custom' && station.customApiFormat && station.customApiFormat !== 'openai_compat');
+      const curSourceSelectVal = resolveStationSourceSelectValue(station);
+
       const primaryGroup = doc.createElement('optgroup');
       primaryGroup.label = '常用接口';
       for (const srcId of PRIMARY_SOURCE_IDS) {
         const opt = el('option', '', API_SOURCES[srcId].label);
         opt.value = srcId;
-        opt.selected = station.source === srcId;
+        opt.selected = curSourceSelectVal === srcId;
         primaryGroup.append(opt);
+        if (srcId === 'custom' && showTtCustomFormats) {
+          for (const variantVal of TT_CUSTOM_PRIMARY_VARIANTS) {
+            const parsedV = parseStationSourceSelectValue(variantVal);
+            const fmtSpec = CUSTOM_API_FORMAT_SPECS[parsedV.customApiFormat];
+            if (!fmtSpec) continue;
+            const vOpt = el('option', '', fmtSpec.label);
+            vOpt.value = variantVal;
+            vOpt.selected = curSourceSelectVal === variantVal;
+            primaryGroup.append(vOpt);
+          }
+        }
       }
 
       const moreGroup = doc.createElement('optgroup');
@@ -1681,28 +1773,46 @@ export function createApiDock({
       for (const srcId of MORE_SOURCE_IDS) {
         const opt = el('option', '', API_SOURCES[srcId].label);
         opt.value = srcId;
-        opt.selected = station.source === srcId;
+        opt.selected = curSourceSelectVal === srcId;
         moreGroup.append(opt);
       }
 
-      sourceSelect.append(primaryGroup, moreGroup);
-      sourceSelect.value = station.source;
+      if (showTtCustomFormats) {
+        const ttCustomGroup = doc.createElement('optgroup');
+        ttCustomGroup.label = '更多自定义协议 (TT)';
+        for (const variantVal of TT_CUSTOM_MORE_VARIANTS) {
+          const parsedV = parseStationSourceSelectValue(variantVal);
+          const fmtSpec = CUSTOM_API_FORMAT_SPECS[parsedV.customApiFormat];
+          if (!fmtSpec) continue;
+          const vOpt = el('option', '', fmtSpec.label);
+          vOpt.value = variantVal;
+          vOpt.selected = curSourceSelectVal === variantVal;
+          ttCustomGroup.append(vOpt);
+        }
+        sourceSelect.append(primaryGroup, ttCustomGroup, moreGroup);
+      } else {
+        sourceSelect.append(primaryGroup, moreGroup);
+      }
+
+      sourceSelect.value = curSourceSelectVal;
       sourceSelect.addEventListener('change', () => {
         const chosen = sourceSelect.value;
-        if (!chosen || chosen === station.source) return;
+        if (!chosen || chosen === curSourceSelectVal) return;
+        const { source: nextSource, customApiFormat: nextCustomFmt } = parseStationSourceSelectValue(chosen);
         const flushed = flushPendingFormInputs({ syncHostIfActive: false }) || station;
-        const nextSecretType = resolveSecretKeyForStation({ ...flushed, source: chosen });
-        const updated = updateStationById(
-          station.id,
-          {
-            source: chosen,
-            secretKeyType: nextSecretType,
-            secretId: '',
-            secretLabel: '',
-            cachedModels: [],
-          },
-          { silent: true },
-        );
+        const isSameSource = nextSource === station.source;
+        const nextSecretType = resolveSecretKeyForStation({ ...flushed, source: nextSource });
+        const patch = {
+          source: nextSource,
+          customApiFormat: nextSource === 'custom' ? nextCustomFmt || 'openai_compat' : '',
+          cachedModels: [],
+        };
+        if (!isSameSource) {
+          patch.secretKeyType = nextSecretType;
+          patch.secretId = '';
+          patch.secretLabel = '';
+        }
+        const updated = updateStationById(station.id, patch, { silent: true });
         if (updated) applyStationToHost(updated, { getContext });
         connectionBanner = { tone: 'idle', text: '' };
         confirmProbeId = '';
@@ -1716,13 +1826,17 @@ export function createApiDock({
 
       // 第二行：接口地址（支持 URL 的来源显示）
       if (meta.urlMode !== 'none') {
+        const customFmtSpec =
+          station.source === 'custom' ? getCustomApiFormatSpec(station.customApiFormat) : null;
         const urlField = el('div', 'stm-api-field');
         urlField.append(
           el(
             'label',
             'stm-cell-label',
             station.source === 'custom'
-              ? '接口地址 (Base URL)'
+              ? station.customApiFormat === 'gemini_generate_content'
+                ? '接口地址 (Gemini Base URL)'
+                : '接口地址 (Base URL)'
               : station.source === 'azure_openai'
                 ? 'Azure 资源端点 (Base URL)'
                 : '反向代理地址（官方直连留空）',
@@ -1733,13 +1847,13 @@ export function createApiDock({
         const urlInput = el('input', 'stm-api-input');
         urlInput.type = 'url';
         urlInput.value = station.url;
-        urlInput.placeholder = meta.urlPlaceholder || 'https://...';
+        urlInput.placeholder = customFmtSpec?.urlPlaceholder || meta.urlPlaceholder || 'https://...';
         liveRefs.urlInput = urlInput;
 
         const v1Btn = el('button', 'stm-v1-chip-btn', '补全 /v1');
         v1Btn.type = 'button';
         v1Btn.title = '一键在地址末尾补上 /v1';
-        v1Btn.hidden = !needsV1Suffix(station.url, station.source);
+        v1Btn.hidden = !needsV1Suffix(station.url, station.source, station.customApiFormat);
         liveRefs.v1Btn = v1Btn;
 
         const commitUrl = rawVal => {
@@ -1750,12 +1864,12 @@ export function createApiDock({
           }
           const updated = updateStationById(station.id, { url: trimmed }, { silent: true });
           if (updated) applyStationToHost(updated, { getContext });
-          v1Btn.hidden = !needsV1Suffix(trimmed, station.source);
+          v1Btn.hidden = !needsV1Suffix(trimmed, station.source, station.customApiFormat);
           return true;
         };
 
         urlInput.addEventListener('input', () => {
-          v1Btn.hidden = !needsV1Suffix(urlInput.value, station.source);
+          v1Btn.hidden = !needsV1Suffix(urlInput.value, station.source, station.customApiFormat);
         });
         urlInput.addEventListener('change', () => {
           commitUrl(urlInput.value);
@@ -2673,6 +2787,7 @@ export function createApiDock({
     pendingRefreshAfterPointerUp = false;
     confirmDeleteId = '';
     confirmProbeId = '';
+    syncHostBarOpen = false;
     stationPickerOpen = false;
     stationFilterText = '';
     modelDropdownOpen = false;
@@ -2734,6 +2849,8 @@ export function createApiDock({
     switchingStationId = '';
     busyConnecting = false;
     busyTesting = false;
+    busySyncingHostLib = false;
+    syncHostBarOpen = false;
     busyPullingAux = false;
     if (mainDropdownPointerTimer) {
       clearTimeout(mainDropdownPointerTimer);

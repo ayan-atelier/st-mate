@@ -9,10 +9,69 @@
 
 import {
   CHAT_COMPLETION_SOURCE_IDS,
+  CUSTOM_API_FORMATS,
   normalizeApiStation,
   resolveDefaultSecretKey,
   sanitizeEndpointUrl,
-} from '../core/schema.js?v=1.0.8';
+} from '../core/schema.js?v=1.0.57';
+
+export const CUSTOM_API_FORMAT_SPECS = Object.freeze({
+  openai_compat: Object.freeze({
+    id: 'openai_compat',
+    variant: 'custom',
+    label: '兼容 OpenAI (中转站 / 通用)',
+    shortLabel: '通用接口',
+    hint: '各类 API 站子 / 商业中转 / 公益站 / 兼容 OpenAI 接口',
+    urlPlaceholder: 'https://接口或站子地址/v1',
+  }),
+  gemini_generate_content: Object.freeze({
+    id: 'gemini_generate_content',
+    variant: 'custom_gemini_generate_content',
+    label: '兼容 Gemini (generateContent · TT)',
+    shortLabel: '兼容 Gemini',
+    hint: 'TauriTavern 原生自定义 Gemini 协议（支持 /v1 或 /v1beta，未填版本自动补 /v1beta）',
+    urlPlaceholder: 'https://地址/v1beta',
+  }),
+  claude_messages: Object.freeze({
+    id: 'claude_messages',
+    variant: 'custom_claude_messages',
+    label: '兼容 Claude (Messages · TT)',
+    shortLabel: '兼容 Claude',
+    hint: 'TauriTavern 原生自定义 Claude Messages 协议接口',
+    urlPlaceholder: 'https://地址/v1',
+  }),
+  openai_responses: Object.freeze({
+    id: 'openai_responses',
+    variant: 'custom_openai_responses',
+    label: '兼容 OpenAI Responses (TT)',
+    shortLabel: 'OpenAI Responses',
+    hint: 'TauriTavern 原生自定义 OpenAI Responses 协议接口',
+    urlPlaceholder: 'https://地址/v1',
+  }),
+  gemini_interactions: Object.freeze({
+    id: 'gemini_interactions',
+    variant: 'custom_gemini_interactions',
+    label: '兼容 Gemini Interactions (TT)',
+    shortLabel: 'Gemini Interactions',
+    hint: 'TauriTavern 原生自定义 Gemini Interactions 协议接口',
+    urlPlaceholder: 'https://地址/v1beta',
+  }),
+});
+
+export const CUSTOM_SOURCE_VARIANT_TO_FORMAT = Object.freeze({
+  custom: 'openai_compat',
+  custom_gemini_generate_content: 'gemini_generate_content',
+  custom_claude_messages: 'claude_messages',
+  custom_openai_responses: 'openai_responses',
+  custom_gemini_interactions: 'gemini_interactions',
+});
+
+export const TT_CUSTOM_PRIMARY_VARIANTS = Object.freeze(['custom_gemini_generate_content']);
+export const TT_CUSTOM_MORE_VARIANTS = Object.freeze([
+  'custom_claude_messages',
+  'custom_openai_responses',
+  'custom_gemini_interactions',
+]);
 
 export const PRIMARY_SOURCE_IDS = Object.freeze([
   'custom',
@@ -369,6 +428,62 @@ export function getSourceMeta(source) {
   return API_SOURCES[source] || API_SOURCES.custom;
 }
 
+export function getCustomApiFormatSpec(format = 'openai_compat') {
+  return CUSTOM_API_FORMAT_SPECS[format] || CUSTOM_API_FORMAT_SPECS.openai_compat;
+}
+
+export function resolveStationSourceSelectValue(station) {
+  if (!station || station.source !== 'custom') {
+    return station?.source || 'custom';
+  }
+  return getCustomApiFormatSpec(station.customApiFormat || 'openai_compat').variant;
+}
+
+export function parseStationSourceSelectValue(rawValue) {
+  const key = String(rawValue || '').trim();
+  if (Object.prototype.hasOwnProperty.call(CUSTOM_SOURCE_VARIANT_TO_FORMAT, key)) {
+    return {
+      source: 'custom',
+      customApiFormat: CUSTOM_SOURCE_VARIANT_TO_FORMAT[key],
+    };
+  }
+  return {
+    source: API_SOURCES[key] ? key : 'custom',
+    customApiFormat: key === 'custom' ? 'openai_compat' : '',
+  };
+}
+
+export function hostSupportsModelTargets({ getContext = null, root = globalThis } = {}) {
+  const ctx = getContext?.();
+  const existingCm = ctx?.extensionSettings?.connectionManager;
+  return Boolean(
+    Array.isArray(existingCm?.modelTargets) ||
+      ctx?.eventTypes?.MODEL_TARGET_CREATED ||
+      root?.__TAURITAVERN__?.api?.llmConnections,
+  );
+}
+
+export function hostSupportsCustomApiFormats({
+  getContext = null,
+  doc = globalThis.document,
+  root = globalThis,
+} = {}) {
+  if (hostSupportsModelTargets({ getContext, root }) || root?.__TAURITAVERN__) {
+    return true;
+  }
+  const ctx = getContext?.();
+  if (typeof ctx?.chatCompletionSettings?.custom_api_format === 'string') {
+    return true;
+  }
+  const srcSelect = doc?.getElementById?.('chat_completion_source');
+  if (srcSelect && srcSelect.options) {
+    return Array.from(srcSelect.options).some(
+      opt => opt && opt.value === 'custom_gemini_generate_content',
+    );
+  }
+  return false;
+}
+
 export function resolveSecretKeyForStation(station) {
   const src = station?.source || 'custom';
   return resolveDefaultSecretKey(src, station?.vertexAuthMode || 'express');
@@ -502,6 +617,12 @@ export function formatStationCompactSummary(station, secStatus = {}) {
 
   if (station.source === 'vertexai') {
     parts.push(`Vertex AI (${station.vertexRegion || 'global'})`);
+  } else if (
+    station.source === 'custom' &&
+    station.customApiFormat &&
+    station.customApiFormat !== 'openai_compat'
+  ) {
+    parts.push(getCustomApiFormatSpec(station.customApiFormat).shortLabel);
   } else {
     parts.push(meta.shortLabel);
   }
@@ -538,8 +659,14 @@ export function formatStationCompactSummary(station, secStatus = {}) {
  * 判断自定义兼容 OpenAI 地址是否可以提示一键补全 `/v1`。
  * 仅当来源为 `custom`、URL 合法非空、且路径尚未以 `/v1` 或 `/v1/` 结尾时返回 true。
  */
-export function needsV1Suffix(rawUrl, source = 'custom') {
+export function needsV1Suffix(rawUrl, source = 'custom', customApiFormat = 'openai_compat') {
   if (source !== 'custom' || typeof rawUrl !== 'string') return false;
+  if (
+    customApiFormat === 'gemini_generate_content' ||
+    customApiFormat === 'gemini_interactions'
+  ) {
+    return false;
+  }
   const trimmed = rawUrl.trim();
   if (!trimmed) return false;
   try {
@@ -650,6 +777,8 @@ function resolveEndpointHref(apiPath) {
 
 let hostScriptModPromise = null;
 let cachedHostScriptMod = null;
+let hostOpenAiModPromise = null;
+let cachedHostOpenAiMod = null;
 
 function resolveHostBaseHref(doc = globalThis.document) {
   const candidates = [doc?.baseURI, globalThis.location?.href];
@@ -684,6 +813,27 @@ export async function primeHostScriptModule({ doc = globalThis.document } = {}) 
 
 export function getCachedHostScriptModule() {
   return cachedHostScriptMod;
+}
+
+/**
+ * 惰性加载酒馆原生 `scripts/openai.js`（用于同步 `proxies` 运行时数组，
+ * 避免 `script.js` 仅序列化模块级 `proxies` 导致同步到连接库的反代预设丢失或报「Proxy preset not found」）。
+ */
+export async function primeHostOpenAiProxies({ doc = globalThis.document } = {}) {
+  if (Array.isArray(cachedHostOpenAiMod?.proxies)) return cachedHostOpenAiMod.proxies;
+  const base = resolveHostBaseHref(doc);
+  if (!base) return null;
+  hostOpenAiModPromise ||= import(new URL('scripts/openai.js', base).href)
+    .then(mod => {
+      cachedHostOpenAiMod = mod || null;
+      return cachedHostOpenAiMod;
+    })
+    .catch(() => {
+      hostOpenAiModPromise = null;
+      return null;
+    });
+  const mod = await hostOpenAiModPromise;
+  return Array.isArray(mod?.proxies) ? mod.proxies : null;
 }
 
 /**
@@ -1066,7 +1216,18 @@ export function guessFriendlyStationName(source, url, fallbackLabel = '') {
 export function buildStationFromCurrentHost(ctx, secretsMap = {}) {
   const oai = ctx?.chatCompletionSettings || {};
   const rawSource = typeof oai.chat_completion_source === 'string' ? oai.chat_completion_source.trim() : 'custom';
-  const source = API_SOURCES[rawSource] ? rawSource : 'custom';
+  const parsed = parseStationSourceSelectValue(rawSource);
+  const source = parsed.source;
+  const rawCustomFmt =
+    typeof oai.custom_api_format === 'string' && CUSTOM_API_FORMATS.includes(oai.custom_api_format.trim())
+      ? oai.custom_api_format.trim()
+      : '';
+  const customApiFormat =
+    source === 'custom'
+      ? parsed.customApiFormat && parsed.customApiFormat !== 'openai_compat'
+        ? parsed.customApiFormat
+        : rawCustomFmt || 'openai_compat'
+      : '';
   const vertexAuthMode = oai.vertexai_auth_mode === 'full' ? 'full' : 'express';
   const secretKeyType = resolveDefaultSecretKey(source, vertexAuthMode);
   const url = getHostUrlForSource(oai, source);
@@ -1079,6 +1240,7 @@ export function buildStationFromCurrentHost(ctx, secretsMap = {}) {
     id: generateStationId(),
     name: guessFriendlyStationName(source, url, activeSecret?.label || ''),
     source,
+    customApiFormat,
     url,
     secretKeyType,
     secretId: activeSecret?.id || '',
@@ -1096,6 +1258,9 @@ export function buildStationFromCurrentHost(ctx, secretsMap = {}) {
 function resolveProfileChatSource(profileApi, ctx) {
   const key = String(profileApi || '').trim().toLowerCase();
   if (!key) return null;
+  if (Object.prototype.hasOwnProperty.call(CUSTOM_SOURCE_VARIANT_TO_FORMAT, key)) {
+    return 'custom';
+  }
   const fromHostMap = ctx?.CONNECT_API_MAP?.[key];
   if (fromHostMap) {
     if (fromHostMap.selected === 'openai' && fromHostMap.source && API_SOURCES[fromHostMap.source]) {
@@ -1107,67 +1272,92 @@ function resolveProfileChatSource(profileApi, ctx) {
   return API_SOURCES[aliased] ? aliased : null;
 }
 
+function resolveProfileCustomFormat(record, source) {
+  if (source !== 'custom') return '';
+  const explicit = String(record?.['custom-api-format'] || '').trim();
+  if (explicit && CUSTOM_API_FORMATS.includes(explicit)) return explicit;
+  const apiKey = String(record?.api || '').trim().toLowerCase();
+  return CUSTOM_SOURCE_VARIANT_TO_FORMAT[apiKey] || 'openai_compat';
+}
+
 /**
- * 从酒馆原生 `extensionSettings.connectionManager.profiles` 提取所有聊天补全配置（保留 secret-id）。
+ * 从酒馆原生 `extensionSettings.connectionManager.profiles` 与 TauriTavern `modelTargets` 提取所有聊天补全配置（保留 secret-id 与 custom-api-format）。
  */
 export function extractStationsFromConnectionProfiles(ctx, secretsMap = {}) {
-  const profiles = ctx?.extensionSettings?.connectionManager?.profiles;
-  if (!Array.isArray(profiles) || profiles.length === 0) return [];
+  const cm = ctx?.extensionSettings?.connectionManager;
+  const profiles = Array.isArray(cm?.profiles) ? cm.profiles : [];
+  const modelTargets = Array.isArray(cm?.modelTargets) ? cm.modelTargets : [];
+  if (profiles.length === 0 && modelTargets.length === 0) return [];
 
   const proxies = Array.isArray(ctx?.chatCompletionSettings?.proxies)
     ? ctx.chatCompletionSettings.proxies
     : [];
   const extracted = [];
 
-  for (let i = 0; i < profiles.length; i += 1) {
-    const p = profiles[i];
-    if (!p || typeof p !== 'object') continue;
-    if (p.mode && p.mode !== 'cc') continue;
+  const pushRecord = (p, idx, idPrefix) => {
+    if (!p || typeof p !== 'object') return;
+    if (p.mode && p.mode !== 'cc') return;
 
     const source = resolveProfileChatSource(p.api, ctx);
-    if (!source) continue;
+    if (!source) return;
+    const customApiFormat = resolveProfileCustomFormat(p, source);
 
     let url = typeof p['api-url'] === 'string' ? p['api-url'].trim() : '';
-    if (!url && typeof p.proxy === 'string' && p.proxy.trim()) {
+    if (!url && typeof p.proxy === 'string' && p.proxy.trim() && p.proxy !== 'None') {
       const matchedProxy = proxies.find(pr => pr && pr.name === p.proxy);
       if (matchedProxy?.url) {
         url = String(matchedProxy.url).trim();
       }
     }
 
-    const secretId = typeof p['secret-id'] === 'string' ? p['secret-id'].trim() : '';
+    const secretId =
+      typeof p['secret-id'] === 'string' && p['secret-id'].trim()
+        ? p['secret-id'].trim()
+        : typeof p.secretRef?.id === 'string'
+          ? p.secretRef.id.trim()
+          : '';
     const secretHit = findSecretMetaById(secretsMap, secretId);
+    const refKey = typeof p.secretRef?.key === 'string' ? p.secretRef.key.trim() : '';
     const model = typeof p.model === 'string' ? p.model.trim() : '';
 
     extracted.push(
       normalizeApiStation(
         {
-          id: `cm_${String(p.id || i + 1).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48)}`,
+          id: `${idPrefix}${String(p.id || idx + 1).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48)}`,
           name: typeof p.name === 'string' && p.name.trim() ? p.name.trim() : guessFriendlyStationName(source, url),
           source,
+          customApiFormat,
           url,
-          secretKeyType: secretHit?.keyType || resolveDefaultSecretKey(source, 'express'),
+          secretKeyType: secretHit?.keyType || refKey || resolveDefaultSecretKey(source, 'express'),
           secretId,
-          secretLabel: secretHit?.label || '',
+          secretLabel: secretHit?.label || String(p.secretRef?.labelSnapshot || '').trim(),
           model,
           favoriteModels: model ? [model] : [],
           postProcessing: typeof p['prompt-post-processing'] === 'string' ? p['prompt-post-processing'] : '',
         },
-        i,
+        idx,
       ),
     );
+  };
+
+  for (let i = 0; i < modelTargets.length; i += 1) {
+    pushRecord(modelTargets[i], i, 'ttm_');
+  }
+  for (let i = 0; i < profiles.length; i += 1) {
+    pushRecord(profiles[i], i, 'cm_');
   }
 
   return extracted;
 }
 
 function stationFingerprint(st) {
-  return `${st.source}|${(st.url || '').replace(/\/+$/, '').toLowerCase()}|${st.secretId || ''}`;
+  const fmt = st.source === 'custom' ? st.customApiFormat || 'openai_compat' : '';
+  return `${st.source}|${fmt}|${(st.url || '').replace(/\/+$/, '').toLowerCase()}|${st.secretId || ''}`;
 }
 
 /**
  * 首次智能接管或增量导入酒馆已有连接：
- * - 若现有 `existingStations` 为空，优先接管当前活跃设置，并合并导入 `connectionManager.profiles`；
+ * - 若现有 `existingStations` 为空，优先接管当前活跃设置，并合并导入 `connectionManager.modelTargets / profiles`；
  * - 若已有站子，则增量合并不重复的新配置（不覆盖用户已编辑的站子）。
  */
 export function mergeImportedStations({ existingStations = [], ctx, secretsMap = {} } = {}) {
@@ -1176,6 +1366,8 @@ export function mergeImportedStations({ existingStations = [], ctx, secretsMap =
   for (const st of nextList) {
     const managedPid = buildManagedConnectionProfileId(st.id);
     seenIds.add(`cm_${managedPid.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48)}`);
+    const managedTid = buildManagedModelTargetId(st.id);
+    seenIds.add(`ttm_${managedTid.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48)}`);
   }
   const seenPrints = new Set(nextList.map(stationFingerprint));
   let addedCount = 0;
@@ -1302,7 +1494,35 @@ function ensureUniqueConnectionName(list, baseName, ignoreIndex = -1) {
   return `${cleanBase} (伴侣 ${seq})`;
 }
 
-function ensureHostProxyPresetForStation(oai, station) {
+function upsertProxyEntryInArray(arr, entry) {
+  if (!Array.isArray(arr) || !entry?.name) return;
+  const hit = arr.find(item => item && item.name === entry.name);
+  if (hit) {
+    hit.url = entry.url;
+    if (typeof entry.password === 'string' && (!hit.password || entry.password)) {
+      hit.password = entry.password;
+    }
+  } else {
+    arr.push({ name: entry.name, url: entry.url, password: entry.password || '' });
+  }
+}
+
+function ensureHostProxyPresetOptionInDom(doc, presetName) {
+  const selectEl = doc?.getElementById?.('openai_proxy_preset');
+  if (!selectEl || !presetName || typeof doc?.createElement !== 'function') return;
+  const options = Array.from(selectEl.options || []);
+  if (options.some(opt => opt && opt.value === presetName)) return;
+  const opt = doc.createElement('option');
+  opt.value = presetName;
+  opt.textContent = presetName;
+  if (typeof selectEl.appendChild === 'function') {
+    selectEl.appendChild(opt);
+  } else if (Array.isArray(selectEl.options)) {
+    selectEl.options.push(opt);
+  }
+}
+
+function ensureHostProxyPresetForStation(oai, station, { doc = null, hostProxies = null } = {}) {
   const meta = getSourceMeta(station?.source);
   if (meta.urlMode !== 'reverse_proxy' || !station?.url) return '';
   if (!oai || typeof oai !== 'object') return '';
@@ -1310,37 +1530,142 @@ function ensureHostProxyPresetForStation(oai, station) {
     oai.proxies = [{ name: 'None', url: '', password: '' }];
   }
   const slotName = buildHostProxyPresetName(station.id);
-  const bySlot = oai.proxies.find(item => item && item.name === slotName);
-  if (bySlot) {
-    bySlot.url = station.url;
-    return bySlot.name;
-  }
   const cleanUrl = station.url.replace(/\/+$/, '').toLowerCase();
-  const byUrl = oai.proxies.find(
-    item =>
-      item &&
-      item.name &&
-      item.name !== 'None' &&
-      typeof item.url === 'string' &&
-      item.url.trim().replace(/\/+$/, '').toLowerCase() === cleanUrl,
-  );
-  if (byUrl) return byUrl.name;
+  const liveList = Array.isArray(hostProxies) ? hostProxies : null;
+
+  const findBySlot = arr => (Array.isArray(arr) ? arr.find(item => item && item.name === slotName) : null);
+  const findByUrl = arr =>
+    Array.isArray(arr)
+      ? arr.find(
+          item =>
+            item &&
+            item.name &&
+            item.name !== 'None' &&
+            typeof item.url === 'string' &&
+            item.url.trim().replace(/\/+$/, '').toLowerCase() === cleanUrl,
+        )
+      : null;
+
+  const existingSlot = findBySlot(liveList) || findBySlot(oai.proxies);
+  if (existingSlot) {
+    const entry = {
+      name: existingSlot.name,
+      url: station.url,
+      password: typeof existingSlot.password === 'string' ? existingSlot.password : '',
+    };
+    upsertProxyEntryInArray(oai.proxies, entry);
+    if (liveList && liveList !== oai.proxies) {
+      upsertProxyEntryInArray(liveList, entry);
+    }
+    ensureHostProxyPresetOptionInDom(doc, entry.name);
+    return entry.name;
+  }
+
+  const existingByUrl = findByUrl(liveList) || findByUrl(oai.proxies);
+  if (existingByUrl) {
+    const entry = {
+      name: existingByUrl.name,
+      url: existingByUrl.url,
+      password: typeof existingByUrl.password === 'string' ? existingByUrl.password : '',
+    };
+    upsertProxyEntryInArray(oai.proxies, entry);
+    if (liveList && liveList !== oai.proxies) {
+      upsertProxyEntryInArray(liveList, entry);
+    }
+    ensureHostProxyPresetOptionInDom(doc, entry.name);
+    return entry.name;
+  }
 
   const hostReverseUrl = String(oai.reverse_proxy || '').trim().replace(/\/+$/, '').toLowerCase();
   const inheritedPwd =
     hostReverseUrl && hostReverseUrl === cleanUrl && typeof oai.proxy_password === 'string'
       ? oai.proxy_password
       : '';
-  oai.proxies.push({ name: slotName, url: station.url, password: inheritedPwd });
+  const created = { name: slotName, url: station.url, password: inheritedPwd };
+  upsertProxyEntryInArray(oai.proxies, created);
+  if (liveList && liveList !== oai.proxies) {
+    upsertProxyEntryInArray(liveList, created);
+  }
+  ensureHostProxyPresetOptionInDom(doc, slotName);
   return slotName;
 }
 
-function syncNativeConnectionProfilesSelect(doc, profiles) {
+function syncNativeConnectionProfilesSelect(
+  doc,
+  profiles = [],
+  { modelTargets = [], hasModelTargets = false, removedProfileIds = [] } = {},
+) {
   const selectEl = doc?.getElementById?.('connection_profiles');
   if (!selectEl || typeof doc?.createElement !== 'function') return;
-  if (selectEl.querySelector?.('optgroup')) return;
+
+  const removedSet = new Set(removedProfileIds);
+  const optgroups = Array.from(selectEl.querySelectorAll?.('optgroup') || []);
+
+  if (hasModelTargets || optgroups.length > 0) {
+    let profileGroup = null;
+    let modelGroup = null;
+    for (const grp of optgroups) {
+      const firstOptVal = String(grp?.children?.[0]?.value || grp?.options?.[0]?.value || '');
+      const lbl = String(grp?.label || '').toLowerCase();
+      if (firstOptVal.startsWith('modelTarget:') || /\bmodels?\b|模型/.test(lbl)) {
+        modelGroup = grp;
+      } else if (firstOptVal.startsWith('profile:') || /profile|连接配置/.test(lbl)) {
+        profileGroup = grp;
+      }
+    }
+
+    const syncGroup = (groupEl, fallbackLabel, items, valuePrefix, removeIds) => {
+      if (removeIds && removeIds.size > 0 && groupEl) {
+        const children = Array.from(groupEl.children || []);
+        for (const child of children) {
+          const val = String(child?.value || '');
+          const rawId = val.startsWith(valuePrefix) ? val.slice(valuePrefix.length) : val;
+          if (removeIds.has(rawId)) {
+            child.remove?.();
+          }
+        }
+        if ((groupEl.children?.length || 0) === 0 && items.length === 0) {
+          groupEl.remove?.();
+          return;
+        }
+      }
+      if (!Array.isArray(items) || items.length === 0) return;
+      let targetGroup = groupEl;
+      if (!targetGroup) {
+        targetGroup = doc.createElement('optgroup');
+        targetGroup.label = fallbackLabel;
+        selectEl.appendChild?.(targetGroup);
+      }
+      const existing = Array.from(targetGroup.children || []);
+      const byVal = new Map(existing.map(opt => [opt.value, opt]));
+      for (const item of items) {
+        if (!item?.id || !item?.name) continue;
+        const val = `${valuePrefix}${item.id}`;
+        const hit = byVal.get(val);
+        if (hit) {
+          if (hit.textContent !== item.name) hit.textContent = item.name;
+        } else {
+          const opt = doc.createElement('option');
+          opt.value = val;
+          opt.textContent = item.name;
+          targetGroup.appendChild?.(opt);
+        }
+      }
+    };
+
+    syncGroup(profileGroup, 'Connection Profiles', profiles, 'profile:', removedSet);
+    if (hasModelTargets) {
+      syncGroup(modelGroup, 'Models', modelTargets, 'modelTarget:', null);
+    }
+    return;
+  }
+
   const existingOptions = Array.from(selectEl.options || []);
   const byValue = new Map(existingOptions.map(opt => [opt.value, opt]));
+  for (const rid of removedSet) {
+    const stale = byValue.get(rid);
+    stale?.remove?.();
+  }
   for (const p of profiles) {
     if (!p?.id || !p?.name) continue;
     const hit = byValue.get(p.id);
@@ -1357,9 +1682,10 @@ function syncNativeConnectionProfilesSelect(doc, profiles) {
 
 /**
  * 将伴侣站子同步写入酒馆原生 Connection Manager 连接库：
- * 1. 通用 SillyTavern / TauriTavern：`extensionSettings.connectionManager.profiles`（供所有依赖 ConnectionManagerRequestService 的第三方插件直接调用，自动 exclude 预设字段防覆盖当前对话预设）；
- * 2. TauriTavern 专属扩展：`extensionSettings.connectionManager.modelTargets`（`kind: 'tauritavern.modelTarget'`，并派发 `MODEL_TARGET_CREATED / MODEL_TARGET_UPDATED` 供 TT 的 AI 自查助手 / Agent 即时物化与拉取）；
- * 3. `onlyExistingManaged: true` 时仅刷新之前已同步过的条目，绝不擅自写入未同步过的站子。
+ * 1. TauriTavern 环境下默认仅写入 `extensionSettings.connectionManager.modelTargets`（「模型」分组，单份不重复、零预设弹窗、供 TT AI 自查助手与原生切模型直接调用），并可按需传入 `includeProfiles: true` 同时写入传统 `profiles`；
+ * 2. 标准 SillyTavern 环境下写入 `extensionSettings.connectionManager.profiles`（自动 exclude 预设字段防覆盖当前对话预设）；
+ * 3. 反代类渠道自动同步注册代理预设到 `openai.js` 运行时 `proxies` 数组、`oai.proxies` 与 `#openai_proxy_preset` 下拉框，彻底消除「Proxy preset not found」报错；
+ * 4. `onlyExistingManaged: true` 时仅刷新之前已同步过的条目，绝不擅自写入未同步过的站子。
  */
 export async function syncStationsToHostConnectionLibrary(
   stations,
@@ -1369,6 +1695,10 @@ export async function syncStationsToHostConnectionLibrary(
     doc = globalThis.document,
     root = globalThis,
     onlyExistingManaged = false,
+    includeProfiles = undefined,
+    includeModelTargets = undefined,
+    pruneManagedProfiles = undefined,
+    hostProxies = undefined,
   } = {},
 ) {
   const ctx = getContext?.();
@@ -1378,6 +1708,7 @@ export async function syncStationsToHostConnectionLibrary(
       syncedCount: 0,
       createdProfiles: 0,
       updatedProfiles: 0,
+      prunedProfiles: 0,
       createdModelTargets: 0,
       updatedModelTargets: 0,
       skippedNoModel: 0,
@@ -1387,11 +1718,15 @@ export async function syncStationsToHostConnectionLibrary(
 
   const list = Array.isArray(stations) ? stations : stations ? [stations] : [];
   const existingCm = ctx.extensionSettings.connectionManager;
-  const hasModelTargets = Boolean(
-    Array.isArray(existingCm?.modelTargets) ||
-      ctx.eventTypes?.MODEL_TARGET_CREATED ||
-      root?.__TAURITAVERN__?.api?.llmConnections,
-  );
+  const hasModelTargets = hostSupportsModelTargets({ getContext, root });
+  const shouldWriteModelTargets =
+    typeof includeModelTargets === 'boolean' ? Boolean(includeModelTargets && hasModelTargets) : hasModelTargets;
+  const shouldWriteProfiles =
+    typeof includeProfiles === 'boolean' ? includeProfiles : !hasModelTargets;
+  const shouldPruneManagedProfiles =
+    typeof pruneManagedProfiles === 'boolean'
+      ? pruneManagedProfiles
+      : Boolean(hasModelTargets && !shouldWriteProfiles && !onlyExistingManaged);
 
   if (onlyExistingManaged) {
     const hasAnyProfiles = Array.isArray(existingCm?.profiles) && existingCm.profiles.length > 0;
@@ -1402,6 +1737,7 @@ export async function syncStationsToHostConnectionLibrary(
         syncedCount: 0,
         createdProfiles: 0,
         updatedProfiles: 0,
+        prunedProfiles: 0,
         createdModelTargets: 0,
         updatedModelTargets: 0,
         skippedNoModel: 0,
@@ -1418,12 +1754,19 @@ export async function syncStationsToHostConnectionLibrary(
   if (hasModelTargets && !Array.isArray(cm.modelTargets)) cm.modelTargets = [];
 
   const oai = ctx.chatCompletionSettings;
+  const customFormatSupported = hostSupportsCustomApiFormats({ getContext, doc, root });
+  const liveHostProxies = Array.isArray(hostProxies)
+    ? hostProxies
+    : await primeHostOpenAiProxies({ doc });
+
   let syncedCount = 0;
   let createdProfiles = 0;
   let updatedProfiles = 0;
+  let prunedProfiles = 0;
   let createdModelTargets = 0;
   let updatedModelTargets = 0;
   let skippedNoModel = 0;
+  const removedProfileIds = [];
 
   for (let i = 0; i < list.length; i += 1) {
     const station = normalizeApiStation(list[i], i);
@@ -1436,12 +1779,15 @@ export async function syncStationsToHostConnectionLibrary(
     const managedProfileId = buildManagedConnectionProfileId(station.id);
     const managedTargetId = buildManagedModelTargetId(station.id);
     const cmOriginId = station.id.startsWith('cm_') ? station.id.slice(3) : '';
+    const ttmOriginId = station.id.startsWith('ttm_') ? station.id.slice(4) : '';
 
     const profileIdx = cm.profiles.findIndex(
       p => p && (p.id === managedProfileId || (cmOriginId && p.id === cmOriginId)),
     );
     const targetIdx = hasModelTargets
-      ? cm.modelTargets.findIndex(t => t && t.id === managedTargetId)
+      ? cm.modelTargets.findIndex(
+          t => t && (t.id === managedTargetId || (ttmOriginId && t.id === ttmOriginId)),
+        )
       : -1;
 
     if (onlyExistingManaged && profileIdx < 0 && targetIdx < 0) {
@@ -1455,7 +1801,12 @@ export async function syncStationsToHostConnectionLibrary(
       secStatus.secretKeyType || resolveSecretKeyForStation(station) || '',
     ).trim();
     const effectiveSecretLabel = String(secStatus.secretLabel || station.secretLabel || '').trim();
-    const proxyPresetName = ensureHostProxyPresetForStation(oai, station);
+    const proxyPresetName = ensureHostProxyPresetForStation(oai, station, {
+      doc,
+      hostProxies: liveHostProxies,
+    });
+    const effectiveCustomFmt =
+      station.source === 'custom' ? station.customApiFormat || 'openai_compat' : '';
 
     let apiUrl = '';
     if (meta.urlMode === 'custom_url' || meta.urlMode === 'azure_base_url') {
@@ -1467,7 +1818,8 @@ export async function syncStationsToHostConnectionLibrary(
     let touchedStation = false;
 
     // 1. 写入 / 更新标准 SillyTavern Connection Manager Profile
-    if (!onlyExistingManaged || profileIdx >= 0) {
+    const writeProfileHere = onlyExistingManaged ? profileIdx >= 0 : shouldWriteProfiles;
+    if (writeProfileHere) {
       const prevProfile = profileIdx >= 0 ? { ...cm.profiles[profileIdx] } : null;
       const profileName = ensureUniqueConnectionName(cm.profiles, station.name, profileIdx);
       const nextProfile = {
@@ -1480,6 +1832,9 @@ export async function syncStationsToHostConnectionLibrary(
           ? [...prevProfile.exclude]
           : [...DEFAULT_PROFILE_EXCLUDE_FIELDS],
       };
+      if (effectiveCustomFmt && (customFormatSupported || effectiveCustomFmt !== 'openai_compat')) {
+        nextProfile['custom-api-format'] = effectiveCustomFmt;
+      }
       if (apiUrl) nextProfile['api-url'] = apiUrl;
       if (effectiveSecretId) nextProfile['secret-id'] = effectiveSecretId;
       if (proxyPresetName) nextProfile.proxy = proxyPresetName;
@@ -1514,7 +1869,9 @@ export async function syncStationsToHostConnectionLibrary(
     }
 
     // 2. 在 TauriTavern 环境下同步写入 / 更新 `tauritavern.modelTarget`
-    if (hasModelTargets && (!onlyExistingManaged || targetIdx >= 0)) {
+    const writeTargetHere =
+      hasModelTargets && (onlyExistingManaged ? targetIdx >= 0 : shouldWriteModelTargets);
+    if (writeTargetHere) {
       const prevTarget = targetIdx >= 0 ? { ...cm.modelTargets[targetIdx] } : null;
       const targetName = ensureUniqueConnectionName(cm.modelTargets, station.name, targetIdx);
       const nextTarget = {
@@ -1527,7 +1884,7 @@ export async function syncStationsToHostConnectionLibrary(
         model: effectiveModel,
       };
       if (station.source === 'custom') {
-        nextTarget['custom-api-format'] = 'openai_compat';
+        nextTarget['custom-api-format'] = effectiveCustomFmt || 'openai_compat';
         if (station.url) nextTarget['api-url'] = station.url;
       } else if (station.source === 'vertexai' && station.vertexRegion) {
         nextTarget['api-url'] = station.vertexRegion;
@@ -1572,8 +1929,39 @@ export async function syncStationsToHostConnectionLibrary(
     if (touchedStation) syncedCount += 1;
   }
 
-  if (syncedCount > 0) {
-    syncNativeConnectionProfilesSelect(doc, cm.profiles);
+  // 在 TT 仅同步「模型」模式时，自动清理此前由伴侣生成的重复 `stm-profile-*`（绝不触碰用户自建的连接配置）
+  if (shouldPruneManagedProfiles && Array.isArray(cm.profiles) && cm.profiles.length > 0) {
+    const kept = [];
+    for (const p of cm.profiles) {
+      if (p && typeof p.id === 'string' && p.id.startsWith(STM_MANAGED_PROFILE_PREFIX)) {
+        prunedProfiles += 1;
+        removedProfileIds.push(p.id);
+        if (cm.selectedProfile === p.id) cm.selectedProfile = null;
+        if (cm.selectedItem?.kind === 'profile' && cm.selectedItem?.id === p.id) {
+          cm.selectedItem = null;
+        }
+        try {
+          if (ctx.eventTypes?.CONNECTION_PROFILE_DELETED) {
+            await ctx.eventSource?.emit?.(ctx.eventTypes.CONNECTION_PROFILE_DELETED, p);
+          }
+        } catch {
+          // ignore host listener errors
+        }
+      } else {
+        kept.push(p);
+      }
+    }
+    if (prunedProfiles > 0) {
+      cm.profiles = kept;
+    }
+  }
+
+  if (syncedCount > 0 || prunedProfiles > 0) {
+    syncNativeConnectionProfilesSelect(doc, cm.profiles, {
+      modelTargets: hasModelTargets ? cm.modelTargets : [],
+      hasModelTargets,
+      removedProfileIds,
+    });
     ctx.saveSettingsDebounced?.();
   }
 
@@ -1582,6 +1970,7 @@ export async function syncStationsToHostConnectionLibrary(
     syncedCount,
     createdProfiles,
     updatedProfiles,
+    prunedProfiles,
     createdModelTargets,
     updatedModelTargets,
     skippedNoModel,
@@ -1748,13 +2137,28 @@ export function applyStationToHost(station, { getContext, doc = globalThis.docum
     }
   }
 
-  // 3. 同步聊天补全来源（跨来源切换时原生监听器可能清空 .model_custom_select，由第 4 步立即补回）
+  // 3. 同步聊天补全来源与 TauriTavern 自定义协议格式（跨来源切换时原生监听器可能清空 .model_custom_select，由第 4 步立即补回）
+  const effectiveCustomFmt =
+    station.source === 'custom' ? station.customApiFormat || 'openai_compat' : '';
   if (oai && typeof oai === 'object') {
     oai.chat_completion_source = station.source;
+    if (
+      station.source === 'custom' &&
+      (effectiveCustomFmt !== 'openai_compat' || typeof oai.custom_api_format === 'string')
+    ) {
+      oai.custom_api_format = effectiveCustomFmt;
+    }
   }
   const sourceSelect = doc?.getElementById?.('chat_completion_source');
-  if (sourceSelect && sourceSelect.value !== station.source) {
-    ensureSelectOptionAndValue(doc, sourceSelect, station.source, root);
+  if (sourceSelect) {
+    const desiredVariant = resolveStationSourceSelectValue(station);
+    const hasVariantOption = Array.from(sourceSelect.options || []).some(
+      opt => opt && opt.value === desiredVariant,
+    );
+    const selectTargetVal = hasVariantOption ? desiredVariant : station.source;
+    if (sourceSelect.value !== selectTargetVal) {
+      ensureSelectOptionAndValue(doc, sourceSelect, selectTargetVal, root);
+    }
   }
 
   // 4. 同步对应来源模型（若原生 <select> 无该 option 或刚被 source change 清空，动态补齐再设值，防吞空！）
@@ -1771,11 +2175,15 @@ export function applyStationToHost(station, { getContext, doc = globalThis.docum
       dispatchDomEvent(modelInput, 'input', root);
     }
   }
-  // 二次强制锁死 oai_settings[modelField] 与 URL 字段，彻底免疫原生异步/同步回写覆盖
+  // 二次强制锁死 oai_settings[modelField] 与 URL / 自定义格式字段，彻底免疫原生异步/同步回写覆盖
   if (oai && typeof oai === 'object') {
     oai[meta.modelField] = targetModel;
-    if (meta.urlMode === 'custom_url') oai.custom_url = targetUrl;
-    else if (meta.urlMode === 'azure_base_url') oai.azure_base_url = targetUrl;
+    if (station.source === 'custom') {
+      oai.custom_url = targetUrl;
+      if (effectiveCustomFmt !== 'openai_compat' || typeof oai.custom_api_format === 'string') {
+        oai.custom_api_format = effectiveCustomFmt;
+      }
+    } else if (meta.urlMode === 'azure_base_url') oai.azure_base_url = targetUrl;
     else if (meta.urlMode === 'reverse_proxy') oai.reverse_proxy = targetUrl;
   }
 
@@ -1847,6 +2255,10 @@ export function buildStatusRequestBody(station, oaiSettings = {}, { substitutePa
   }
   if (station.source === 'custom') {
     body.custom_url = station.url || '';
+    const customFmt = station.customApiFormat || 'openai_compat';
+    if (customFmt !== 'openai_compat' || typeof oaiSettings?.custom_api_format === 'string') {
+      body.custom_api_format = customFmt;
+    }
     const rawHeaders = oaiSettings?.custom_include_headers || '';
     body.custom_include_headers =
       rawHeaders && typeof substituteParams === 'function'
@@ -2040,6 +2452,10 @@ export function buildProbeGenerateBody(station, oaiSettings = {}) {
 
   if (station.source === 'custom') {
     body.custom_url = station.url || '';
+    const customFmt = station.customApiFormat || 'openai_compat';
+    if (customFmt !== 'openai_compat' || typeof oaiSettings?.custom_api_format === 'string') {
+      body.custom_api_format = customFmt;
+    }
     body.custom_include_headers = oaiSettings?.custom_include_headers || '';
     body.custom_include_body = oaiSettings?.custom_include_body || '';
     body.custom_exclude_body = oaiSettings?.custom_exclude_body || '';
@@ -2328,7 +2744,7 @@ export async function testStationChatReply(
         };
       }
       if (status === 404) {
-        const v1Tip = needsV1Suffix(station.url, station.source)
+        const v1Tip = needsV1Suffix(station.url, station.source, station.customApiFormat)
           ? '建议点地址栏旁「补全 /v1」后再试'
           : '请检查接口地址路径或模型名拼写';
         return {

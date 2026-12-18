@@ -30,7 +30,7 @@ import {
   NATIVE_TOPBAR_DRAWER_ITEMS,
   RP_TOPBAR_ICON_ITEMS,
   parseHexColorInput,
-} from '../core/schema.js?v=1.0.55';
+} from '../core/schema.js?v=1.0.57';
 import {
   batchCheckExtensionUpdates,
   batchDeleteExtensions,
@@ -62,7 +62,7 @@ import { createVersionManager } from '../core/version-manager.js?v=1.0.8';
 import { discoverOptionsMenuEntries } from './atmosphere.js?v=1.0.14';
 import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=1.0.8';
 import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=1.0.8';
-import { discoverExternalTopbarDrawers } from './topbar.js?v=1.0.8';
+import { discoverExternalTopbarDrawers } from './topbar.js?v=1.0.57';
 
 const TABS = Object.freeze([
   { id: 'experience', icon: 'spark', label: '体验优化' },
@@ -799,7 +799,7 @@ export function createSettingsDialog({
           el(
             'div',
             'stm-native-bar-fold-hint',
-            '最右侧「设置中心」始终保留；按需勾选「小游戏」「扩展管理」「界面主题」或「推理与格式」即可在伴侣顶栏 1 步直达，手机窄屏也可取消不常用的图标保持清爽。',
+            '最右侧「设置中心」始终保留；按需勾选「世界书」「小游戏」「扩展管理」「界面主题」或「推理与格式」即可在伴侣顶栏 1 步直达，手机窄屏也可取消不常用的图标保持清爽。',
           ),
         );
         const iconGrid = el('div', 'stm-native-icon-grid');

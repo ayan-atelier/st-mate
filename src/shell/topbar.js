@@ -16,11 +16,11 @@ import { svgMarkup } from '../core/icons.js?v=1.0.8';
 import {
   DEFAULT_RP_TOPBAR_RIGHT_ICONS,
   NATIVE_TOPBAR_DRAWER_ITEMS,
-} from '../core/schema.js?v=1.0.8';
+} from '../core/schema.js?v=1.0.57';
 import {
   primeHostScriptModule,
   readHostOnlineStatus,
-} from '../modules/api-backend.js?v=1.0.8';
+} from '../modules/api-backend.js?v=1.0.57';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,
@@ -248,6 +248,7 @@ export function createTopbar({
   let btnGames = null;
   let btnApi = null;
   let btnApiAlert = null;
+  let btnRightWorld = null;
   let btnPersona = null;
   let btnReader = null;
   let btnExtensions = null;
@@ -1873,6 +1874,9 @@ export function createTopbar({
     btnApiAlert.textContent = '!';
     btnApiAlert.hidden = true;
     btnApi.append(btnApiAlert);
+    btnRightWorld = makeIconBtn('globe', '世界书工作台', handleWorldClick);
+    btnRightWorld.classList.add('stm-topbar-right-world-btn');
+    btnRightWorld.hidden = true;
     btnPersona = makeIconBtn('user', '人设馆与用户设定', handlePersonaClick);
     btnPersona.classList.add('stm-topbar-persona-btn');
     btnReader = makeIconBtn('typography', '页面排版与背景', () => {
@@ -1921,6 +1925,7 @@ export function createTopbar({
       btnQuietSide,
       btnGames,
       btnApi,
+      btnRightWorld,
       btnPersona,
       btnReader,
       btnExtensions,
@@ -2195,17 +2200,21 @@ export function createTopbar({
       );
     }
 
+    const worldOpen =
+      (Boolean(isCharWorldDockOpen?.()) && (getCharWorldActiveTab?.() || 'char') === 'world') ||
+      openIds.includes('WI-SP-button');
+    const rightWorldVisible = Boolean(btnRightWorld && !btnRightWorld.hidden);
     identityBtn?.classList.toggle(
       'is-active',
-      Boolean(isCharWorldDockOpen?.()) ||
-        openIds.includes('rightNavHolder') ||
-        openIds.includes('WI-SP-button'),
+      rightWorldVisible
+        ? (Boolean(isCharWorldDockOpen?.()) && (getCharWorldActiveTab?.() || 'char') !== 'world') ||
+          openIds.includes('rightNavHolder')
+        : Boolean(isCharWorldDockOpen?.()) ||
+          openIds.includes('rightNavHolder') ||
+          openIds.includes('WI-SP-button'),
     );
-    btnWorld?.classList.toggle(
-      'is-active',
-      (Boolean(isCharWorldDockOpen?.()) && (getCharWorldActiveTab?.() || 'char') === 'world') ||
-        openIds.includes('WI-SP-button'),
-    );
+    btnWorld?.classList.toggle('is-active', worldOpen);
+    btnRightWorld?.classList.toggle('is-active', worldOpen);
     presetBtn?.classList.toggle(
       'is-active',
       Boolean(isPresetDockOpen?.()) || openIds.includes('ai-config-button'),
@@ -2337,6 +2346,9 @@ export function createTopbar({
     if (btnWorld) {
       btnWorld.hidden = showIdentity;
     }
+    if (btnRightWorld) {
+      btnRightWorld.hidden = !(showIdentity && visibleRpIcons.has('worldbook'));
+    }
     presetBtn.hidden = false;
     if (showIdentity) {
       if (avatarImg.getAttribute('src') !== meta.thumbUrl) {
@@ -2392,6 +2404,7 @@ export function createTopbar({
     btnGames = null;
     btnApi = null;
     btnApiAlert = null;
+    btnRightWorld = null;
     btnBackgrounds = null;
     presetSelectObserver = null;
     apiOnlineObserver = null;

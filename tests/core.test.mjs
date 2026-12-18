@@ -33,6 +33,7 @@ import {
 import { ICON_NAMES, svgMarkup } from '../src/core/icons.js';
 import {
   CHAT_COMPLETION_SOURCE_IDS,
+  DEFAULT_RP_TOPBAR_RIGHT_ICONS,
   DEFAULT_SETTINGS,
   RP_TOPBAR_ICON_ITEMS,
   STM_SCHEMA_VERSION,
@@ -70,9 +71,11 @@ import {
   buildManagedConnectionProfileId,
   buildManagedModelTargetId,
   buildProbeGenerateBody,
+  buildStatusRequestBody,
   duplicateApiStation,
   extractCompletionPayload,
   extractProbeReplyText,
+  extractStationsFromConnectionProfiles,
   fetchStationModels,
   filterModelsByQuery,
   formatStationCompactSummary,
@@ -84,9 +87,11 @@ import {
   maskSecretValueDisplay,
   mergeImportedStations,
   needsV1Suffix,
+  parseStationSourceSelectValue,
   readSecretsMap,
   resolveAuxApiChannel,
   resolveSecretKeyForStation,
+  resolveStationSourceSelectValue,
   rotateStationSecret,
   setPrimaryDefaultStation,
   sortApiStationsList,
@@ -17117,13 +17122,15 @@ test('rp topbar right-side icon customization: 默认极简 3+1，支持按需�
     assert.ok(rpFold, '伴侣顶栏模式下应显示对称的「伴侣顶栏右侧图标设置」折叠条');
     const foldToggle = rpFold.querySelector('.stm-native-bar-fold-btn');
     assert.ok(
-      foldToggle.querySelector('.stm-native-bar-fold-title')?.textContent?.includes('3/8'),
-      '默认应提示已选 3/8',
+      foldToggle
+        .querySelector('.stm-native-bar-fold-title')
+        ?.textContent?.includes(`3/${RP_TOPBAR_ICON_ITEMS.length}`),
+      `默认应提示已选 3/${RP_TOPBAR_ICON_ITEMS.length}`,
     );
     foldToggle.click();
 
     const pills = dialogEl.querySelector('.stm-rp-bar-fold').querySelectorAll('.stm-native-icon-pill');
-    assert.equal(pills.length, 8, '应展示 8 枚可自选图标胶囊');
+    assert.equal(pills.length, RP_TOPBAR_ICON_ITEMS.length, `应展示 ${RP_TOPBAR_ICON_ITEMS.length} 枚可自选图标胶囊`);
     const extPill = pills.find(p => p.dataset.rpIconId === 'extensions');
     const formatPill = pills.find(p => p.dataset.rpIconId === 'format');
     const readerPill = pills.find(p => p.dataset.rpIconId === 'reader');
@@ -35088,7 +35095,7 @@ test('v1.0.44 TauriTavern 环境下同步写入 tauritavern.modelTarget 并触�
   assert.equal(silentBefore.syncedCount, 0);
   assert.equal(ctx.extensionSettings.connectionManager.modelTargets.length, 1);
 
-  // 手动同步 st1 -> 同时写入 profiles 和 tauritavern.modelTarget 并派发 MODEL_TARGET_CREATED
+  // 手动同步 st1 -> 在 TauriTavern 下默认仅写入 tauritavern.modelTarget（不重复写入 profiles）并派发 MODEL_TARGET_CREATED
   const res = await syncStationsToHostConnectionLibrary([st1], {
     getContext: () => ctx,
     secretsMap,
@@ -35096,7 +35103,7 @@ test('v1.0.44 TauriTavern 环境下同步写入 tauritavern.modelTarget 并触�
     root: {},
   });
   assert.equal(res.hasModelTargets, true);
-  assert.equal(res.createdProfiles, 1);
+  assert.equal(res.createdProfiles, 0, 'TT 默认仅写 modelTargets，防止在原生下拉框出现两份重复项');
   assert.equal(res.createdModelTargets, 1);
   const target = ctx.extensionSettings.connectionManager.modelTargets.find(
     t => t.id === buildManagedModelTargetId('st_tt_1'),
@@ -36587,6 +36594,275 @@ test('v1.0.56 体验优化复杂度分级：首屏精简为 5 项核心 + 「更
     assert.equal(backBadge, '输出回楼顶已开', '返回主屏后入口徽章应体现已开启输出回楼顶');
   } finally {
     dlg.destroy();
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});
+
+test('v1.0.57 TT 同步反代预设注册三端一致 + 兼容 Gemini generateContent 全链路 + 清理旧重复 stm-profile', async () => {
+  const { doc } = createMiniDomHarness();
+  const proxySelect = doc.createElement('select');
+  proxySelect.id = 'openai_proxy_preset';
+  const noneOpt = doc.createElement('option');
+  noneOpt.value = 'None';
+  noneOpt.textContent = 'None';
+  proxySelect.append(noneOpt);
+  doc.body.append(proxySelect);
+
+  const cmSelect = doc.createElement('select');
+  cmSelect.id = 'connection_profiles';
+  const profGroup = doc.createElement('optgroup');
+  profGroup.label = '连接配置文件';
+  const staleOpt = doc.createElement('option');
+  staleOpt.value = 'profile:stm-profile-st-old';
+  staleOpt.textContent = '旧重复站';
+  const userOpt = doc.createElement('option');
+  userOpt.value = 'profile:user-manual-1';
+  userOpt.textContent = '用户自建配置';
+  profGroup.append(staleOpt, userOpt);
+  const modelGroup = doc.createElement('optgroup');
+  modelGroup.label = '模型';
+  cmSelect.append(profGroup, modelGroup);
+  doc.body.append(cmSelect);
+
+  const sourceSelect = doc.createElement('select');
+  sourceSelect.id = 'chat_completion_source';
+  for (const v of ['custom', 'custom_gemini_generate_content', 'makersuite']) {
+    const o = doc.createElement('option');
+    o.value = v;
+    o.textContent = v;
+    sourceSelect.append(o);
+  }
+  doc.body.append(sourceSelect);
+
+  // 模拟酒馆 openai.js 独立模块级 proxies 数组（与 oai.proxies 不是同一引用！）
+  const liveHostProxies = [{ name: 'None', url: '', password: '' }];
+  const emitted = [];
+  const ctx = {
+    chatCompletionSettings: {
+      chat_completion_source: 'custom',
+      custom_api_format: 'openai_compat',
+      proxies: [],
+      reverse_proxy: '',
+      proxy_password: '',
+    },
+    extensionSettings: {
+      connectionManager: {
+        profiles: [
+          { id: 'stm-profile-st-old', mode: 'cc', name: '旧重复站', api: 'makersuite', model: 'gemini-2.5-pro' },
+          { id: 'user-manual-1', mode: 'cc', name: '用户自建配置', api: 'openai', model: 'gpt-4o' },
+        ],
+        modelTargets: [],
+        selectedProfile: 'stm-profile-st-old',
+      },
+    },
+    eventTypes: {
+      CONNECTION_PROFILE_DELETED: 'connection_profile_deleted',
+      MODEL_TARGET_CREATED: 'model_target_created',
+      MODEL_TARGET_UPDATED: 'model_target_updated',
+    },
+    eventSource: {
+      async emit(name, ...args) {
+        emitted.push({ name, args });
+      },
+    },
+    saveSettingsDebounced() {},
+  };
+
+  // 1. 验证 custom_gemini_generate_content 解析与 /v1 豁免
+  const parsedGemini = parseStationSourceSelectValue('custom_gemini_generate_content');
+  assert.deepEqual(parsedGemini, { source: 'custom', customApiFormat: 'gemini_generate_content' });
+  assert.equal(
+    needsV1Suffix('https://odyfree.spinsnow.fun/v1beta', 'custom', 'gemini_generate_content'),
+    false,
+    'Gemini 原生 generateContent 地址不应提示补全 /v1',
+  );
+
+  const geminiCustomStation = normalizeApiStation({
+    id: 'st_tt_gemini',
+    name: '公益站 Gemini',
+    source: 'custom',
+    customApiFormat: 'gemini_generate_content',
+    url: 'https://odyfree.spinsnow.fun/v1beta',
+    model: 'gemini-4-hydrogen',
+    secretKeyType: 'api_key_custom',
+    secretId: 'sec-gemini-1',
+    secretLabel: '公益密钥',
+  });
+  assert.equal(resolveStationSourceSelectValue(geminiCustomStation), 'custom_gemini_generate_content');
+  assert.ok(formatStationCompactSummary(geminiCustomStation).includes('兼容 Gemini'));
+
+  // 2. applyStationToHost 正确同步 oai.custom_api_format 与 #chat_completion_source 选中项
+  applyStationToHost(geminiCustomStation, { getContext: () => ctx, doc, root: globalThis });
+  assert.equal(ctx.chatCompletionSettings.chat_completion_source, 'custom');
+  assert.equal(ctx.chatCompletionSettings.custom_api_format, 'gemini_generate_content');
+  assert.equal(sourceSelect.value, 'custom_gemini_generate_content');
+
+  // 3. status 与 probe 请求体都携带 custom_api_format
+  const statusBody = buildStatusRequestBody(geminiCustomStation, ctx.chatCompletionSettings);
+  assert.equal(statusBody.custom_api_format, 'gemini_generate_content');
+  const probeBody = buildProbeGenerateBody(geminiCustomStation, ctx.chatCompletionSettings);
+  assert.equal(probeBody.custom_api_format, 'gemini_generate_content');
+
+  // 4. Google AI Studio 反代站子同步：必须同时注册进 oai.proxies、liveHostProxies 与 #openai_proxy_preset
+  const makersuiteProxyStation = normalizeApiStation({
+    id: 'st_ms_proxy',
+    name: '公益站 AI Studio',
+    source: 'makersuite',
+    url: 'https://odyfree.spinsnow.fun/v1beta',
+    model: 'gemini-2.5-pro',
+    secretKeyType: 'api_key_makersuite',
+    secretId: 'sec-ms-1',
+    secretLabel: 'AIStudio密钥',
+  });
+
+  const secretsMap = {
+    api_key_custom: [{ id: 'sec-gemini-1', label: '公益密钥', active: true }],
+    api_key_makersuite: [{ id: 'sec-ms-1', label: 'AIStudio密钥', active: true }],
+  };
+
+  const syncRes = await syncStationsToHostConnectionLibrary(
+    [geminiCustomStation, makersuiteProxyStation],
+    {
+      getContext: () => ctx,
+      secretsMap,
+      doc,
+      root: globalThis,
+      hostProxies: liveHostProxies,
+    },
+  );
+  assert.equal(syncRes.ok, true);
+  assert.equal(syncRes.createdModelTargets, 2);
+  assert.equal(syncRes.createdProfiles, 0, 'TT 默认不同步重复连接配置');
+  assert.equal(syncRes.prunedProfiles, 1, '应自动清理伴侣旧版生成的 stm-profile-* 重复项');
+  assert.equal(ctx.extensionSettings.connectionManager.profiles.length, 1);
+  assert.equal(
+    ctx.extensionSettings.connectionManager.profiles[0].id,
+    'user-manual-1',
+    '用户自建连接配置必须原样保留',
+  );
+
+  const expectedProxyName = buildHostProxyPresetName('st_ms_proxy');
+  assert.ok(
+    liveHostProxies.some(p => p.name === expectedProxyName && p.url === 'https://odyfree.spinsnow.fun/v1beta'),
+    '反代预设必须写入 openai.js 模块级 proxies 数组，杜绝 Proxy preset not found',
+  );
+  assert.ok(
+    ctx.chatCompletionSettings.proxies.some(p => p.name === expectedProxyName),
+    '反代预设同步写入 oai.proxies',
+  );
+  assert.ok(
+    Array.from(proxySelect.options).some(opt => opt.value === expectedProxyName),
+    '反代预设同步补入 #openai_proxy_preset 下拉框选项',
+  );
+
+  const ttGeminiTarget = ctx.extensionSettings.connectionManager.modelTargets.find(
+    t => t.id === buildManagedModelTargetId('st_tt_gemini'),
+  );
+  assert.equal(ttGeminiTarget['custom-api-format'], 'gemini_generate_content');
+  assert.equal(ttGeminiTarget['api-url'], 'https://odyfree.spinsnow.fun/v1beta');
+
+  // 5. #connection_profiles TT optgroup DOM 即时更新且已移除旧重复 option
+  const modelOpts = Array.from(modelGroup.children).map(o => o.value);
+  assert.ok(modelOpts.includes(`modelTarget:${buildManagedModelTargetId('st_tt_gemini')}`));
+  assert.ok(modelOpts.includes(`modelTarget:${buildManagedModelTargetId('st_ms_proxy')}`));
+  assert.equal(
+    Array.from(profGroup.children).some(o => o.value === 'profile:stm-profile-st-old'),
+    false,
+  );
+
+  // 6. extractStationsFromConnectionProfiles 可从 TT modelTargets 还原 customApiFormat
+  const extracted = extractStationsFromConnectionProfiles(ctx, secretsMap);
+  const reimportedGemini = extracted.find(s => s.name === '公益站 Gemini');
+  assert.ok(reimportedGemini);
+  assert.equal(reimportedGemini.source, 'custom');
+  assert.equal(reimportedGemini.customApiFormat, 'gemini_generate_content');
+});
+
+test('v1.0.57 伴侣顶栏右侧可选「世界书」图标：默认关闭、开启后聊内直达且大厅不重复', () => {
+  assert.ok(
+    RP_TOPBAR_ICON_ITEMS.some(item => item.id === 'worldbook' && item.defaultVisible === false),
+    'RP_TOPBAR_ICON_ITEMS 应包含默认关闭的 worldbook 选项',
+  );
+  assert.equal(
+    DEFAULT_RP_TOPBAR_RIGHT_ICONS.includes('worldbook'),
+    false,
+    '老用户默认顶栏右侧图标集合不应强制塞入 worldbook',
+  );
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const { doc } = createMiniDomHarness();
+  const sheld = doc.createElement('div');
+  sheld.id = 'sheld';
+  doc.body.append(sheld);
+  globalThis.document = doc;
+  globalThis.window = { innerWidth: 390, innerHeight: 844, document: doc };
+
+  let hasChat = true;
+  let openedTab = '';
+  let dockOpen = false;
+  let activeTab = 'char';
+
+  const ctx = {
+    characterId: 0,
+    characters: [{ name: '林照', avatar: 'linzhao.png' }],
+    groupId: null,
+    extensionSettings: {
+      st_mate: {
+        shellEnabled: true,
+        topbarMode: 'rp',
+      },
+    },
+    saveSettingsDebounced() {},
+  };
+  const store = createSettingsStore({ getContext: () => ctx });
+  store.hydrate();
+
+  const topbar = createTopbar({
+    getContext: () => (hasChat ? ctx : { ...ctx, characterId: undefined, characters: [] }),
+    store,
+    onOpenCharWorldTab: tab => {
+      openedTab = tab;
+      dockOpen = true;
+      activeTab = tab;
+    },
+    onCloseCharWorldDock: () => {
+      dockOpen = false;
+    },
+    getCharWorldActiveTab: () => activeTab,
+    isCharWorldDockOpen: () => dockOpen,
+  });
+
+  try {
+    topbar.refresh();
+    const rightWorldBtn = doc.querySelector('.stm-topbar-right-world-btn');
+    const lobbyWorldBtn = doc.querySelector('.stm-topbar-world-btn');
+    const identityBtn = doc.querySelector('.stm-topbar-identity');
+    assert.ok(rightWorldBtn, '伴侣顶栏右侧应挂载可选世界书按钮节点');
+    assert.equal(rightWorldBtn.hidden, true, '默认未勾选时聊内右侧世界书按钮应隐藏');
+
+    // 在设置中勾选「世界书」
+    store.update({ rpTopbarRightIcons: [...DEFAULT_RP_TOPBAR_RIGHT_ICONS, 'worldbook'] });
+    topbar.refresh();
+    assert.equal(rightWorldBtn.hidden, false, '勾选后聊内右侧世界书按钮应显示');
+    assert.equal(lobbyWorldBtn.hidden, true, '聊内左侧大厅世界书按钮仍隐藏，不重复');
+
+    // 点击右侧世界书按钮应直接打开世界书页签，且高亮落在右侧世界书而非角色头像
+    rightWorldBtn.click();
+    topbar.refresh();
+    assert.equal(openedTab, 'world');
+    assert.equal(rightWorldBtn.classList.contains('is-active'), true);
+    assert.equal(identityBtn.classList.contains('is-active'), false);
+
+    // 退回书架大厅后：左侧大厅世界书显示，右侧世界书自动隐藏不出现两个地球
+    hasChat = false;
+    dockOpen = false;
+    topbar.refresh();
+    assert.equal(lobbyWorldBtn.hidden, false, '大厅态左侧世界书入口正常显示');
+    assert.equal(rightWorldBtn.hidden, true, '大厅态右侧世界书自动去重隐藏');
+  } finally {
+    topbar.destroy();
     globalThis.document = prevDoc;
     globalThis.window = prevWin;
   }
