@@ -4513,6 +4513,173 @@ body.stm-shell-active.stm-pure-reading .stm-reader-dock {
     0 0 0 3px rgba(0, 0, 0, 0.24);
 }
 
+.stm-recipe-chip-wrap {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  border: 1px solid var(--stm-border);
+  background: rgba(128, 128, 128, 0.09);
+  overflow: hidden;
+}
+
+.stm-recipe-chip-wrap:hover {
+  border-color: color-mix(in srgb, var(--stm-accent) 60%, var(--stm-border));
+}
+
+.stm-recipe-chip-wrap.is-active {
+  border-color: var(--stm-accent);
+  background: color-mix(in srgb, var(--stm-accent) 16%, transparent);
+}
+
+.stm-recipe-chip.is-custom {
+  border: none;
+  background: transparent;
+  padding-right: 4px;
+  border-radius: 0;
+}
+
+.stm-recipe-chip.is-custom.is-active {
+  background: transparent;
+}
+
+.stm-recipe-del {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 22px;
+  padding: 0 3px 0 0;
+  margin: 0;
+  border: none;
+  background: transparent;
+  color: var(--stm-muted);
+  cursor: pointer;
+  opacity: 0.72;
+}
+
+.stm-recipe-del svg {
+  width: 11px;
+  height: 11px;
+}
+
+.stm-recipe-del:hover {
+  color: var(--stm-ink);
+  opacity: 1;
+}
+
+.stm-recipe-save-bar {
+  padding-top: 6px;
+  border-top: 1px dashed color-mix(in srgb, var(--stm-border) 75%, transparent);
+}
+
+.stm-recipe-add-toggle {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  padding: 2px 9px;
+  margin: 0;
+  border-radius: 7px;
+  border: 1px dashed color-mix(in srgb, var(--stm-border) 95%, transparent);
+  background: transparent;
+  color: var(--stm-muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.stm-recipe-add-toggle:hover {
+  color: var(--stm-ink);
+  border-color: var(--stm-accent);
+  background: color-mix(in srgb, var(--stm-accent) 10%, transparent);
+}
+
+.stm-recipe-save-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.stm-recipe-name-input {
+  flex: 1 1 120px;
+  min-width: 100px;
+  height: 26px;
+  padding: 0 8px;
+  margin: 0;
+  border-radius: 7px;
+  border: 1px solid var(--stm-border);
+  background: var(--stm-input-bg, rgba(128, 128, 128, 0.1));
+  color: var(--stm-ink);
+  font-size: 11.5px;
+  outline: none;
+}
+
+.stm-recipe-name-input:focus {
+  border-color: var(--stm-accent);
+}
+
+.stm-recipe-tone-seg {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 7px;
+  border: 1px solid var(--stm-border);
+  background: rgba(128, 128, 128, 0.08);
+  padding: 1px;
+  gap: 1px;
+}
+
+.stm-recipe-tone-btn {
+  appearance: none;
+  height: 22px;
+  padding: 0 8px;
+  margin: 0;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--stm-muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.stm-recipe-tone-btn.is-active {
+  background: color-mix(in srgb, var(--stm-accent) 20%, transparent);
+  color: var(--stm-ink);
+  font-weight: 600;
+}
+
+.stm-recipe-save-confirm {
+  appearance: none;
+  height: 26px;
+  padding: 0 10px;
+  margin: 0;
+  border-radius: 7px;
+  border: 1px solid var(--stm-accent);
+  background: color-mix(in srgb, var(--stm-accent) 18%, transparent);
+  color: var(--stm-ink);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.stm-recipe-save-cancel {
+  appearance: none;
+  height: 26px;
+  padding: 0 7px;
+  margin: 0;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--stm-muted);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.stm-recipe-save-cancel:hover {
+  color: var(--stm-ink);
+}
+
 .stm-tray-row {
   display: flex;
   flex-wrap: wrap;

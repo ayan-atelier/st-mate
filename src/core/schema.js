@@ -267,6 +267,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
     emMarkColor: '', // '' 跟随字色自动柔化，或 '#rrggbb' 自定义内心底纹色
     emItalic: 'default', // 'default' (跟随原美化) | 'normal' (正体) | 'italic' (斜体)
   }),
+  customTextRecipes: Object.freeze([]),
   tidy: Object.freeze({
     enabled: true,
     optimizeOptionsMenu: true,
@@ -778,6 +779,44 @@ export function normalizeVibeSnapshot(rawVibe = {}, { omitLargeDataUrl = false }
     emMarkColor: sanitizeHexColor(rv.emMarkColor),
     emItalic: pickEnum(rv.emItalic, EM_ITALIC_MODES, DEFAULT_SETTINGS.vibe.emItalic),
   };
+}
+
+export const TEXT_RECIPE_TONES = Object.freeze(['dark', 'light']);
+
+/**
+ * 归一化「文字样式 -> 经典搭配」用户自定义深底/浅底配色方案列表（最多保留 40 套）。
+ */
+export function normalizeCustomTextRecipes(rawList) {
+  if (!Array.isArray(rawList)) return [];
+  const seenIds = new Set();
+  const out = [];
+  for (let i = 0; i < rawList.length && out.length < 40; i += 1) {
+    const item = rawList[i];
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const label = typeof item.label === 'string' ? item.label.trim().slice(0, 24) : '';
+    if (!label) continue;
+    const rawId = typeof item.id === 'string' ? item.id.trim() : '';
+    const id = /^[a-z0-9_-]{1,64}$/i.test(rawId) ? rawId : `usr_recipe_${i + 1}`;
+    if (seenIds.has(id)) continue;
+    seenIds.add(id);
+    out.push({
+      id,
+      tone: pickEnum(item.tone, TEXT_RECIPE_TONES, 'dark'),
+      label,
+      bodyColor: sanitizeHexColor(item.bodyColor),
+      quoteColor: sanitizeHexColor(item.quoteColor),
+      quoteStyle: pickEnum(item.quoteStyle, TEXT_DECO_STYLES, 'none'),
+      quoteMarkColor: sanitizeHexColor(item.quoteMarkColor),
+      quoteBold: pickBool(item.quoteBold, false),
+      quoteGlow: pickBool(item.quoteGlow, false),
+      quoteGlowColor: sanitizeHexColor(item.quoteGlowColor),
+      emColor: sanitizeHexColor(item.emColor),
+      emStyle: pickEnum(item.emStyle, TEXT_DECO_STYLES, 'none'),
+      emMarkColor: sanitizeHexColor(item.emMarkColor),
+      emItalic: pickEnum(item.emItalic, EM_ITALIC_MODES, 'default'),
+    });
+  }
+  return out;
 }
 
 export const WORLD_ENTRY_SORT_MODES = Object.freeze([
@@ -1540,6 +1579,7 @@ export function normalizeSettings(raw = {}) {
     },
     contextFloorLimit: normalizeContextFloorLimit(src.contextFloorLimit),
     vibe: normalizedVibe,
+    customTextRecipes: normalizeCustomTextRecipes(src.customTextRecipes),
     tidy: {
       enabled: pickBool(rawTidy.enabled, DEFAULT_SETTINGS.tidy.enabled),
       optimizeOptionsMenu: pickBool(rawTidy.optimizeOptionsMenu, DEFAULT_SETTINGS.tidy.optimizeOptionsMenu),

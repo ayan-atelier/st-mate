@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.0.60",
+  "latest": "1.0.61",
   "releases": [
     {
-      "version": "1.0.60",
+      "version": "1.0.61",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "Aa 排版面板「文字样式 -> 经典搭配」支持自定义保存与管理深底/浅底配色方案：在经典搭配托盘底部点击「+ 存当前文字样式为自定义搭配」，起名并选择归入「深底」或「浅底」（自动按当前底图与主题明暗预选）即可把当前正文/对话/内心字色、加粗、发光、荧光笔/虚线装饰与正斜体完整保存（即使尚未单调也会自动采样当前主题文字色，方便跨主题复用），与内置经典搭配并排一键切换、同名同色系自动更新、随时点小叉移除，绝不改动背景图与亮度。"
+    },
+    {
+      "version": "1.0.60",
+      "branch": "release-1.0.60",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "修复同时安装柏宝箱（ST-BaiBai-Tools）时在 SillyTavern 伴侣里缝合或拖进分组的预设条目重开后掉回分组外的问题：检测到柏宝箱接管原生列表（__baiBaiToolkitPresetVueListPatched）时，自动启用轻量「分组防旧快照回滚自愈护盾」——当酒馆生成回复、保存设置（SETTINGS_UPDATED）或柏宝箱后台同步把开机旧缓存反手覆写回 oai_settings 时瞬间自动还原伴侣最新分组并同步回宿主服务与缓存副本（若用户在原生面板主动改出全新分组则自动放行，在伴侣点撤回或切预设也会准确对齐，未装柏宝箱用户零介入）；同时统一 preset-stitch.js 宿主模块实例，补齐 pm.serviceSettings.extensions 同步、删条同步 fallbackPreset，以及万象合鸣等双格式预设下 entryGrouping 同名兜底对齐。"

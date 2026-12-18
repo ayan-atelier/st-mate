@@ -37499,3 +37499,196 @@ test('v1.0.60: 柏宝箱旧缓存防回滚自愈护盾、伴侣撤回对齐、�
 
   clearPresetPromptGroupGuard();
 });
+
+test('v1.0.61: Aa「文字样式 -> 经典搭配」支持自定义保存、切换、同名更新与删除深底/浅底配色方案', async () => {
+  const {
+    createSettingsStore,
+    normalizeCustomTextRecipes,
+    normalizeSettings,
+  } = await import('../src/core/schema.js');
+  const {
+    buildCustomTextRecipeSnapshot,
+    createReaderDock,
+    removeCustomTextRecipe,
+    upsertCustomTextRecipe,
+  } = await import('../src/shell/reader-dock.js');
+
+  // 1) schema 归一化：合法字段保留、非法色号/空名剔除、上限 40 条
+  const normalizedList = normalizeCustomTextRecipes([
+    {
+      id: 'my_night_1',
+      tone: 'dark',
+      label: '  雾蓝夜读  ',
+      bodyColor: '#E8E4DC',
+      quoteColor: '#8FB3D9',
+      quoteStyle: 'marker',
+      quoteMarkColor: '#223344',
+      quoteBold: true,
+      quoteGlow: true,
+      quoteGlowColor: '#8FB3D9',
+      emColor: '#9DA3AE',
+      emStyle: 'dashed',
+      emMarkColor: '',
+      emItalic: 'normal',
+    },
+    { id: 'bad_empty', tone: 'light', label: '   ' },
+    { id: 'my_night_1', tone: 'light', label: '重复ID应跳过' },
+  ]);
+  assert.equal(normalizedList.length, 1);
+  assert.equal(normalizedList[0].label, '雾蓝夜读');
+  assert.equal(normalizedList[0].bodyColor, '#e8e4dc');
+  assert.equal(normalizedList[0].quoteBold, true);
+  assert.equal(normalizedList[0].quoteGlow, true);
+  assert.equal(normalizedList[0].emItalic, 'normal');
+
+  const normSettings = normalizeSettings({ customTextRecipes: normalizedList });
+  assert.equal(normSettings.customTextRecipes.length, 1);
+
+  // 2) 全默认状态采样当前主题色 & upsert/remove 纯逻辑
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const harness = createMiniDomHarness();
+  const doc = harness.doc;
+  const win = harness.win || { document: doc };
+  win.document = doc;
+  globalThis.document = doc;
+  globalThis.window = win;
+
+  try {
+    doc.documentElement.style.setProperty('--SmartThemeBodyColor', '#222428');
+    doc.documentElement.style.setProperty('--SmartThemeQuoteColor', '#446688');
+    doc.documentElement.style.setProperty('--SmartThemeEmColor', '#666a70');
+
+    const defaultSnap = buildCustomTextRecipeSnapshot(doc, {}, { label: '抄原主题浅底', tone: 'light' });
+    assert.ok(defaultSnap);
+    assert.equal(defaultSnap.tone, 'light');
+    assert.equal(defaultSnap.bodyColor, '#222428', '未单调时保存应自动采样当前主题实际正文色');
+    assert.equal(defaultSnap.quoteColor, '#446688');
+    assert.equal(defaultSnap.emColor, '#666a70');
+
+    const up1 = upsertCustomTextRecipe([], defaultSnap);
+    assert.equal(up1.action, 'added');
+    assert.equal(up1.recipes.length, 1);
+    const up2 = upsertCustomTextRecipe(up1.recipes, { ...defaultSnap, quoteStyle: 'wavy' });
+    assert.equal(up2.action, 'updated', '同色系同名保存应原地覆盖更新而不重复堆积');
+    assert.equal(up2.recipes.length, 1);
+    assert.equal(up2.recipes[0].quoteStyle, 'wavy');
+
+    const rem = removeCustomTextRecipe(up2.recipes, up2.saved.id);
+    assert.equal(rem.recipes.length, 0);
+    assert.equal(rem.removed?.label, '抄原主题浅底');
+
+    // 3) 完整 Aa 抽屉 DOM 交互：调好深底文字样式 -> 存成自定义深底搭配 -> 切其他搭配 -> 一键切回自定义搭配 -> 删除
+    const hostExt = {};
+    const ctx = {
+      extensionSettings: hostExt,
+      characters: [{ name: '测试角色', avatar: 'c.png' }],
+      characterId: 0,
+      chatId: 'c1',
+      saveSettingsDebounced() {},
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.update({
+      shellEnabled: true,
+      modules: { reader: true },
+      vibe: {
+        backdropMode: 'custom',
+        backdropBrightness: 38,
+        bodyColor: '#ede9e0',
+        quoteColor: '#b9c9e0',
+        quoteStyle: 'mist',
+        quoteMarkColor: '#263245',
+        quoteBold: true,
+        quoteGlow: true,
+        quoteGlowColor: '#9db8dc',
+        emColor: '#a6aeb8',
+        emStyle: 'dashed',
+        emMarkColor: '',
+        emItalic: 'normal',
+      },
+    });
+
+    const dock = createReaderDock({ getContext: () => ctx, store });
+    dock.open('vibe');
+    const dockEl = doc.getElementById('stm-reader-dock');
+    assert.ok(dockEl);
+
+    // 展开「经典搭配」托盘
+    const toggleBtn = dockEl.querySelector('.stm-recipes-toggle');
+    assert.ok(toggleBtn);
+    toggleBtn.click();
+
+    // 点击「+ 存当前文字样式为自定义搭配」
+    const addBtn = dockEl.querySelector('.stm-recipe-add-toggle');
+    assert.ok(addBtn, '经典搭配托盘底部应呈现自定义搭配保存入口');
+    addBtn.click();
+
+    const nameInput = dockEl.querySelector('.stm-recipe-name-input');
+    assert.ok(nameInput);
+    nameInput.value = '霜蓝夜读';
+    nameInput.dispatchEvent({ type: 'input', target: nameInput });
+
+    // 选择「深底」并保存
+    const darkToneBtn = dockEl
+      .querySelectorAll('.stm-recipe-tone-btn')
+      .find(b => b.dataset?.recipeTone === 'dark');
+    assert.ok(darkToneBtn);
+    darkToneBtn.click();
+    const saveBtn = dockEl.querySelector('.stm-recipe-save-confirm');
+    assert.ok(saveBtn);
+    saveBtn.click();
+
+    const savedRecipes = store.get().customTextRecipes;
+    assert.equal(savedRecipes.length, 1);
+    assert.equal(savedRecipes[0].label, '霜蓝夜读');
+    assert.equal(savedRecipes[0].tone, 'dark');
+    assert.equal(savedRecipes[0].quoteBold, true);
+    assert.equal(savedRecipes[0].quoteGlow, true);
+
+    // 标题按钮应立即命中当前自定义搭配名
+    assert.ok(
+      (dockEl.querySelector('.stm-recipes-toggle')?.textContent || '').includes('霜蓝夜读'),
+      '当前样式命中自定义搭配时顶部按钮应显示搭配名称',
+    );
+
+    // 切到内置浅底方案「晴空梦幻」，验证背景图亮度未改动、文字样式已切换
+    const dreamBtn = dockEl
+      .querySelectorAll('.stm-recipe-chip')
+      .find(b => b.dataset?.recipe === 'dream_sky');
+    assert.ok(dreamBtn);
+    dreamBtn.click();
+    assert.equal(store.get().vibe.bodyColor, '#262422');
+    assert.equal(store.get().vibe.quoteBold, false);
+    assert.equal(store.get().vibe.backdropBrightness, 38, '切换文字搭配绝不能篡改背景亮度');
+
+    // 再一键切回自定义深底方案「霜蓝夜读」，所有 11 项文字样式应完整还原
+    const customChip = dockEl
+      .querySelectorAll('.stm-recipe-chip')
+      .find(b => b.dataset?.customRecipe === 'true');
+    assert.ok(customChip);
+    customChip.click();
+    assert.equal(store.get().vibe.bodyColor, '#ede9e0');
+    assert.equal(store.get().vibe.quoteColor, '#b9c9e0');
+    assert.equal(store.get().vibe.quoteStyle, 'mist');
+    assert.equal(store.get().vibe.quoteMarkColor, '#263245');
+    assert.equal(store.get().vibe.quoteBold, true);
+    assert.equal(store.get().vibe.quoteGlow, true);
+    assert.equal(store.get().vibe.quoteGlowColor, '#9db8dc');
+    assert.equal(store.get().vibe.emItalic, 'normal');
+
+    // 点击删除小叉，干净移除该自定义搭配
+    const delBtn = dockEl.querySelector('.stm-recipe-del');
+    assert.ok(delBtn);
+    delBtn.click();
+    assert.equal(store.get().customTextRecipes.length, 0);
+    assert.equal(
+      dockEl.querySelectorAll('.stm-recipe-chip').find(b => b.dataset?.customRecipe === 'true') || null,
+      null,
+    );
+
+    dock.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});

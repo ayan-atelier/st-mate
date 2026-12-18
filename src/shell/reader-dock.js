@@ -19,7 +19,7 @@ import {
   parseHexColorInput,
   sanitizeAssetUrl,
   sanitizeHexColor,
-} from '../core/schema.js?v=1.0.58';
+} from '../core/schema.js?v=1.0.61';
 import { warmBuiltinFontPreconnect } from './atmosphere.js?v=1.0.14';
 import {
   closeAllNativeDrawers,
@@ -296,9 +296,13 @@ function cssColorToHex(raw, fallbackHex = '#ece8df') {
 
 function resolveThemeColorHex(doc, cssVar, fallbackHex) {
   try {
-    const rootVal = globalThis.getComputedStyle?.(doc.documentElement)?.getPropertyValue?.(cssVar)?.trim();
+    const rootVal =
+      globalThis.getComputedStyle?.(doc.documentElement)?.getPropertyValue?.(cssVar)?.trim() ||
+      doc?.documentElement?.style?.getPropertyValue?.(cssVar)?.trim();
     if (rootVal) return cssColorToHex(rootVal, fallbackHex);
-    const bodyVal = globalThis.getComputedStyle?.(doc.body)?.getPropertyValue?.(cssVar)?.trim();
+    const bodyVal =
+      globalThis.getComputedStyle?.(doc.body)?.getPropertyValue?.(cssVar)?.trim() ||
+      doc?.body?.style?.getPropertyValue?.(cssVar)?.trim();
     if (bodyVal) return cssColorToHex(bodyVal, fallbackHex);
   } catch {
     // ignore
@@ -332,24 +336,110 @@ export function inferSmartPaletteTone(doc, vibe) {
   return isLightTheme ? 'light' : 'dark';
 }
 
-function matchActiveStyleRecipe(vibe) {
+function matchStyleRecipeFields(vibe, r) {
   return (
-    TEXT_STYLE_RECIPES.find(
-      r =>
-        vibe.bodyColor === r.bodyColor &&
-        vibe.quoteColor === r.quoteColor &&
-        (vibe.quoteStyle || 'none') === r.quoteStyle &&
-        (vibe.quoteMarkColor || '') === r.quoteMarkColor &&
-        Boolean(vibe.quoteBold) === Boolean(r.quoteBold) &&
-        Boolean(vibe.quoteGlow) === Boolean(r.quoteGlow) &&
-        (vibe.quoteGlow ? vibe.quoteGlowColor || '' : '') ===
-          (r.quoteGlow ? r.quoteGlowColor || '' : '') &&
-        vibe.emColor === r.emColor &&
-        (vibe.emStyle || 'none') === r.emStyle &&
-        (vibe.emMarkColor || '') === r.emMarkColor &&
-        (vibe.emItalic || 'default') === r.emItalic,
-    ) || null
+    (vibe.bodyColor || '') === (r.bodyColor || '') &&
+    (vibe.quoteColor || '') === (r.quoteColor || '') &&
+    (vibe.quoteStyle || 'none') === (r.quoteStyle || 'none') &&
+    (vibe.quoteMarkColor || '') === (r.quoteMarkColor || '') &&
+    Boolean(vibe.quoteBold) === Boolean(r.quoteBold) &&
+    Boolean(vibe.quoteGlow) === Boolean(r.quoteGlow) &&
+    (vibe.quoteGlow ? vibe.quoteGlowColor || '' : '') ===
+      (r.quoteGlow ? r.quoteGlowColor || '' : '') &&
+    (vibe.emColor || '') === (r.emColor || '') &&
+    (vibe.emStyle || 'none') === (r.emStyle || 'none') &&
+    (vibe.emMarkColor || '') === (r.emMarkColor || '') &&
+    (vibe.emItalic || 'default') === (r.emItalic || 'default')
   );
+}
+
+function matchActiveStyleRecipe(vibe, customRecipes = []) {
+  const customList = Array.isArray(customRecipes) ? customRecipes : [];
+  return (
+    customList.find(r => r && matchStyleRecipeFields(vibe, r)) ||
+    TEXT_STYLE_RECIPES.find(r => matchStyleRecipeFields(vibe, r)) ||
+    null
+  );
+}
+
+/**
+ * 将当前 Aa「文字样式」捕获为可复用的深底/浅底自定义搭配对象。
+ * 若用户尚未单调过任何文字样式（全字段默认），自动采样当前美化主题的实渲染字色，方便直接把心仪主题的文字配色存下来跨主题复用。
+ */
+export function buildCustomTextRecipeSnapshot(
+  doc,
+  vibe = {},
+  { label = '', tone = 'dark', id = '' } = {},
+) {
+  const cleanLabel = String(label || '').trim().slice(0, 24);
+  if (!cleanLabel) return null;
+  const cleanTone = tone === 'light' ? 'light' : 'dark';
+  const cleanId =
+    typeof id === 'string' && /^[a-z0-9_-]{1,64}$/i.test(id.trim())
+      ? id.trim()
+      : `usr_recipe_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+
+  const fromDefault = isDefaultTextStyle(vibe);
+  const bodyColor = fromDefault
+    ? resolveThemeColorHex(doc, '--SmartThemeBodyColor', cleanTone === 'light' ? '#262422' : '#ece8df')
+    : sanitizeHexColor(vibe.bodyColor);
+  const quoteColor = fromDefault
+    ? resolveThemeColorHex(doc, '--SmartThemeQuoteColor', cleanTone === 'light' ? '#3d6082' : '#e2caa5')
+    : sanitizeHexColor(vibe.quoteColor);
+  const emColor = fromDefault
+    ? resolveThemeColorHex(doc, '--SmartThemeEmColor', cleanTone === 'light' ? '#6b655e' : '#9da3ae')
+    : sanitizeHexColor(vibe.emColor);
+
+  return {
+    id: cleanId,
+    tone: cleanTone,
+    label: cleanLabel,
+    bodyColor,
+    quoteColor,
+    quoteStyle: vibe.quoteStyle || 'none',
+    quoteMarkColor: sanitizeHexColor(vibe.quoteMarkColor),
+    quoteBold: Boolean(vibe.quoteBold),
+    quoteGlow: Boolean(vibe.quoteGlow),
+    quoteGlowColor: sanitizeHexColor(vibe.quoteGlowColor),
+    emColor,
+    emStyle: vibe.emStyle || 'none',
+    emMarkColor: sanitizeHexColor(vibe.emMarkColor),
+    emItalic: vibe.emItalic || 'default',
+  };
+}
+
+export function upsertCustomTextRecipe(existingList = [], nextRecipe = null) {
+  if (!nextRecipe || !nextRecipe.label) {
+    return { recipes: Array.isArray(existingList) ? [...existingList] : [], saved: null, action: 'noop' };
+  }
+  const list = Array.isArray(existingList) ? existingList.map(r => ({ ...r })) : [];
+  const normLabel = nextRecipe.label.trim().toLowerCase();
+  const matchIdx = list.findIndex(
+    r => r && r.tone === nextRecipe.tone && String(r.label || '').trim().toLowerCase() === normLabel,
+  );
+  if (matchIdx >= 0) {
+    const updated = { ...nextRecipe, id: list[matchIdx].id };
+    list[matchIdx] = updated;
+    return { recipes: list.slice(0, 40), saved: updated, action: 'updated' };
+  }
+  const nextList = [...list, { ...nextRecipe }].slice(-40);
+  return { recipes: nextList, saved: nextRecipe, action: 'added' };
+}
+
+export function removeCustomTextRecipe(existingList = [], recipeId = '') {
+  const cleanId = String(recipeId || '').trim();
+  const list = Array.isArray(existingList) ? existingList : [];
+  if (!cleanId) return { recipes: [...list], removed: null };
+  let removed = null;
+  const next = [];
+  for (const item of list) {
+    if (item && item.id === cleanId) {
+      removed = item;
+    } else if (item) {
+      next.push({ ...item });
+    }
+  }
+  return { recipes: next, removed };
 }
 
 function isDefaultTextStyle(vibe) {
@@ -402,6 +492,9 @@ export function createReaderDock({
   let fontDrawerOpen = false;
   let styleTrayMode = 'none'; // 'none' | 'recipes' | 'body' | 'quote' | 'em'
   let manualPaletteTone = ''; // '' 跟随上方背景与主题智能联动 | 'dark' | 'light'
+  let recipeCreateOpen = false;
+  let recipeDraftName = '';
+  let recipeDraftTone = ''; // '' 自动跟随当前明暗 | 'dark' | 'light'
   let showUrlInput = false;
   let busyUploading = false;
   let bindIncludeTheme = true;
@@ -2439,7 +2532,8 @@ export function createReaderDock({
     secColorHead.append(el('span', 'stm-sec-title', '文字样式'));
 
     const colorPresetsBar = el('div', 'stm-color-presets');
-    const matchedRecipe = matchActiveStyleRecipe(vibe);
+    const customRecipes = Array.isArray(current.customTextRecipes) ? current.customTextRecipes : [];
+    const matchedRecipe = matchActiveStyleRecipe(vibe, customRecipes);
     const recipesOpen = styleTrayMode === 'recipes';
     const recipesBtn = el(
       'button',
@@ -2449,9 +2543,12 @@ export function createReaderDock({
         : `经典搭配 ${recipesOpen ? '▴' : '▾'}`,
     );
     recipesBtn.type = 'button';
-    recipesBtn.title = '展开深色底/浅色底精选成套文字搭配（只改文字样式，绝不改动背景图与亮度）';
+    recipesBtn.title = '展开深色底/浅色底精选与自定义成套文字搭配（只改文字样式，绝不改动背景图与亮度）';
     recipesBtn.addEventListener('click', () => {
       styleTrayMode = recipesOpen ? 'none' : 'recipes';
+      if (styleTrayMode !== 'recipes') {
+        recipeCreateOpen = false;
+      }
       renderBodyPreservingScroll({ revealSelector: styleTrayMode === 'recipes' ? '.stm-style-tray' : '' });
     });
     colorPresetsBar.append(recipesBtn);
@@ -2567,7 +2664,7 @@ export function createReaderDock({
     }
     secColor.append(colorGrid);
 
-    // 互斥展开内联托盘：经典搭配面板 或 单项调色/装饰/底纹面板
+    // 互斥展开内联托盘：经典搭配面板（内置 + 用户自定义深底/浅底方案）或 单项调色/装饰/底纹面板
     if (styleTrayMode === 'recipes') {
       const tray = el('div', 'stm-style-tray is-recipes');
       const smartTone = inferSmartPaletteTone(doc, vibe);
@@ -2575,6 +2672,23 @@ export function createReaderDock({
         { tone: 'dark', title: '深底推荐' },
         { tone: 'light', title: '浅底推荐' },
       ];
+      const applyRecipe = recipe => {
+        manualPaletteTone = '';
+        commitVibe({
+          bodyColor: recipe.bodyColor || '',
+          quoteColor: recipe.quoteColor || '',
+          quoteStyle: recipe.quoteStyle || 'none',
+          quoteMarkColor: recipe.quoteMarkColor || '',
+          quoteBold: Boolean(recipe.quoteBold),
+          quoteGlow: Boolean(recipe.quoteGlow),
+          quoteGlowColor: recipe.quoteGlowColor || '',
+          emColor: recipe.emColor || '',
+          emStyle: recipe.emStyle || 'none',
+          emMarkColor: recipe.emMarkColor || '',
+          emItalic: recipe.emItalic || 'default',
+        });
+      };
+
       for (const grp of groups) {
         const grpRow = el(
           'div',
@@ -2587,7 +2701,10 @@ export function createReaderDock({
         grpRow.append(grpLabel);
 
         const chipsWrap = el('div', 'stm-recipe-chips');
-        for (const recipe of TEXT_STYLE_RECIPES.filter(r => r.tone === grp.tone)) {
+        const builtinList = TEXT_STYLE_RECIPES.filter(r => r.tone === grp.tone);
+        const userList = customRecipes.filter(r => r.tone === grp.tone);
+
+        for (const recipe of builtinList) {
           const isMatched = matchedRecipe?.id === recipe.id;
           const chip = el(
             'button',
@@ -2604,28 +2721,179 @@ export function createReaderDock({
             dot.classList.add('has-mark');
           }
           chip.append(dot, el('span', 'stm-recipe-name', recipe.label));
-
-          chip.addEventListener('click', () => {
-            manualPaletteTone = '';
-            commitVibe({
-              bodyColor: recipe.bodyColor,
-              quoteColor: recipe.quoteColor,
-              quoteStyle: recipe.quoteStyle,
-              quoteMarkColor: recipe.quoteMarkColor,
-              quoteBold: Boolean(recipe.quoteBold),
-              quoteGlow: Boolean(recipe.quoteGlow),
-              quoteGlowColor: recipe.quoteGlowColor || '',
-              emColor: recipe.emColor,
-              emStyle: recipe.emStyle,
-              emMarkColor: recipe.emMarkColor,
-              emItalic: recipe.emItalic,
-            });
-          });
+          chip.addEventListener('click', () => applyRecipe(recipe));
           chipsWrap.append(chip);
         }
+
+        for (const recipe of userList) {
+          const isMatched = matchedRecipe?.id === recipe.id;
+          const wrap = el(
+            'span',
+            `stm-recipe-chip-wrap is-custom${isMatched ? ' is-active' : ''}`,
+          );
+          wrap.dataset.customRecipeId = recipe.id;
+
+          const chip = el(
+            'button',
+            `stm-recipe-chip is-custom${isMatched ? ' is-active' : ''}`,
+          );
+          chip.type = 'button';
+          chip.dataset.recipe = recipe.id;
+          chip.dataset.customRecipe = 'true';
+          chip.title = `自定义${grp.tone === 'light' ? '浅底' : '深底'}搭配：${recipe.label}（点击一键套用，绝不改动背景）`;
+
+          const dot = el('span', 'stm-recipe-dot');
+          dot.style.setProperty(
+            '--stm-dot-color',
+            recipe.quoteColor || recipe.bodyColor || (grp.tone === 'light' ? '#3d6082' : '#d4b98c'),
+          );
+          if (recipe.quoteMarkColor) {
+            dot.style.setProperty('--stm-dot-ring', recipe.quoteMarkColor);
+            dot.classList.add('has-mark');
+          }
+          chip.append(dot, el('span', 'stm-recipe-name', recipe.label));
+          chip.addEventListener('click', () => applyRecipe(recipe));
+
+          const delBtn = el('button', 'stm-recipe-del');
+          delBtn.type = 'button';
+          delBtn.dataset.deleteRecipe = recipe.id;
+          delBtn.title = `删除自定义搭配「${recipe.label}」`;
+          delBtn.setAttribute('aria-label', `删除自定义搭配「${recipe.label}」`);
+          delBtn.innerHTML = svgMarkup('close');
+          delBtn.addEventListener('click', evt => {
+            evt.preventDefault();
+            evt.stopPropagation();
+            const curList = Array.isArray(store.get().customTextRecipes)
+              ? store.get().customTextRecipes
+              : [];
+            const res = removeCustomTextRecipe(curList, recipe.id);
+            store.update({ customTextRecipes: res.recipes });
+            if (res.removed) {
+              toastMessage(`已删除自定义搭配「${res.removed.label}」`, 'info');
+            }
+            if (isOpen) {
+              renderBodyPreservingScroll();
+            }
+          });
+
+          wrap.append(chip, delBtn);
+          chipsWrap.append(wrap);
+        }
+
         grpRow.append(chipsWrap);
         tray.append(grpRow);
       }
+
+      // 底部轻量「存当前样式为自定义深底/浅底搭配」入口
+      const saveBar = el('div', 'stm-recipe-save-bar');
+      if (!recipeCreateOpen) {
+        const addBtn = el('button', 'stm-recipe-add-toggle', '+ 存当前文字样式为自定义搭配');
+        addBtn.type = 'button';
+        addBtn.title = '把当前调好的正文/对话/内心颜色与样式存进「深底推荐」或「浅底推荐」，方便跨主题一键复用';
+        addBtn.addEventListener('click', () => {
+          recipeCreateOpen = true;
+          recipeDraftTone = smartTone;
+          recipeDraftName = '';
+          renderBodyPreservingScroll({ revealSelector: '.stm-recipe-save-bar' });
+          setTimeout(() => {
+            dockEl?.querySelector?.('.stm-recipe-name-input')?.focus?.();
+          }, 0);
+        });
+        saveBar.append(addBtn);
+      } else {
+        const chosenTone = recipeDraftTone === 'light' || recipeDraftTone === 'dark' ? recipeDraftTone : smartTone;
+        const form = el('div', 'stm-recipe-save-form');
+
+        const nameInput = el('input', 'stm-recipe-name-input');
+        nameInput.type = 'text';
+        nameInput.maxLength = 20;
+        nameInput.placeholder = '输入搭配名（如：雾蓝夜读）…';
+        nameInput.value = recipeDraftName;
+        nameInput.setAttribute('aria-label', '自定义文字样式搭配名称');
+        nameInput.addEventListener('input', () => {
+          recipeDraftName = nameInput.value;
+        });
+
+        const toneSeg = el('div', 'stm-recipe-tone-seg');
+        toneSeg.setAttribute('role', 'radiogroup');
+        toneSeg.setAttribute('aria-label', '选择自定义搭配归属面板');
+        for (const [toneVal, toneLabel] of [
+          ['dark', '深底'],
+          ['light', '浅底'],
+        ]) {
+          const isSel = chosenTone === toneVal;
+          const tBtn = el('button', `stm-recipe-tone-btn${isSel ? ' is-active' : ''}`, toneLabel);
+          tBtn.type = 'button';
+          tBtn.dataset.recipeTone = toneVal;
+          tBtn.setAttribute('role', 'radio');
+          tBtn.setAttribute('aria-checked', String(isSel));
+          tBtn.addEventListener('click', () => {
+            recipeDraftTone = toneVal;
+            renderBodyPreservingScroll({ revealSelector: '.stm-recipe-save-bar' });
+          });
+          toneSeg.append(tBtn);
+        }
+
+        const commitSaveRecipe = () => {
+          const cleanName = String(recipeDraftName || nameInput.value || '').trim();
+          if (!cleanName) {
+            toastMessage('请先给这套文字样式起个名字', 'warning');
+            nameInput.focus?.();
+            return;
+          }
+          const latestState = store.get();
+          const snap = buildCustomTextRecipeSnapshot(doc, latestState.vibe || vibe, {
+            label: cleanName,
+            tone: chosenTone,
+          });
+          if (!snap) return;
+          const existing = Array.isArray(latestState.customTextRecipes)
+            ? latestState.customTextRecipes
+            : [];
+          const res = upsertCustomTextRecipe(existing, snap);
+          store.update({ customTextRecipes: res.recipes });
+          recipeCreateOpen = false;
+          recipeDraftName = '';
+          const toneName = chosenTone === 'light' ? '浅底' : '深底';
+          toastMessage(
+            res.action === 'updated'
+              ? `已更新${toneName}自定义搭配「${snap.label}」`
+              : `已保存至${toneName}搭配「${snap.label}」`,
+            'success',
+          );
+          if (isOpen) {
+            renderBodyPreservingScroll({ revealSelector: '.stm-style-tray' });
+          }
+        };
+
+        nameInput.addEventListener('keydown', evt => {
+          if (evt.key === 'Enter') {
+            evt.preventDefault();
+            commitSaveRecipe();
+          } else if (evt.key === 'Escape') {
+            evt.preventDefault();
+            recipeCreateOpen = false;
+            recipeDraftName = '';
+            renderBodyPreservingScroll();
+          }
+        });
+
+        const okBtn = el('button', 'stm-recipe-save-confirm', '保存');
+        okBtn.type = 'button';
+        okBtn.addEventListener('click', commitSaveRecipe);
+
+        const cancelBtn = el('button', 'stm-recipe-save-cancel', '取消');
+        cancelBtn.type = 'button';
+        cancelBtn.addEventListener('click', () => {
+          recipeCreateOpen = false;
+          recipeDraftName = '';
+          renderBodyPreservingScroll();
+        });
+
+        form.append(nameInput, toneSeg, okBtn, cancelBtn);
+        saveBar.append(form);
+      }
+      tray.append(saveBar);
       secColor.append(tray);
     } else if (styleTrayMode !== 'none') {
       const activeSlot = TEXT_COLOR_SLOTS.find(s => s.id === styleTrayMode);
@@ -3312,6 +3580,7 @@ export function createReaderDock({
     return [
       activeTab,
       JSON.stringify(s.vibe || {}),
+      JSON.stringify(s.customTextRecipes || []),
       JSON.stringify(binding || null),
       hostTheme.activeTheme,
       String(hostTheme.themeNames.length),
@@ -3331,6 +3600,8 @@ export function createReaderDock({
       fontDrawerOpen ? '1' : '0',
       styleTrayMode,
       manualPaletteTone,
+      recipeCreateOpen ? '1' : '0',
+      recipeDraftTone,
       showUrlInput ? '1' : '0',
       busyUploading ? '1' : '0',
       isAutoScrollActive?.() ? '1' : '0',
@@ -3493,6 +3764,9 @@ export function createReaderDock({
     showUrlInput = false;
     styleTrayMode = 'none';
     manualPaletteTone = '';
+    recipeCreateOpen = false;
+    recipeDraftName = '';
+    recipeDraftTone = '';
     fontDrawerOpen = false;
     renamingThemeGroupId = '';
     batchAssignGroupId = '';
