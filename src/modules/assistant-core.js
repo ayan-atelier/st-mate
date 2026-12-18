@@ -22,7 +22,7 @@ import {
   needsV1Suffix,
   resolveAuxApiChannel,
   resolveSecretKeyForStation,
-} from './api-backend.js?v=1.0.57';
+} from './api-backend.js?v=1.0.59';
 
 export const DEFAULT_ASSISTANT_TIMEOUT_MS = 90000;
 export const DEFAULT_MAX_HISTORY_TURNS = 8;

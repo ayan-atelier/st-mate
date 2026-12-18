@@ -10,10 +10,11 @@
 import {
   CHAT_COMPLETION_SOURCE_IDS,
   CUSTOM_API_FORMATS,
+  POST_PROCESSING_IDS,
   normalizeApiStation,
   resolveDefaultSecretKey,
   sanitizeEndpointUrl,
-} from '../core/schema.js?v=1.0.57';
+} from '../core/schema.js?v=1.0.58';
 
 export const CUSTOM_API_FORMAT_SPECS = Object.freeze({
   openai_compat: Object.freeze({
@@ -384,6 +385,111 @@ export const POST_PROCESSING_OPTIONS = Object.freeze([
   { id: 'strict_tools', label: '严格交替 + 工具调用' },
   { id: 'single', label: '合并为单条用户消息 (Single)' },
 ]);
+
+export function normalizePostProcessingValue(raw) {
+  const s = String(raw ?? '').trim();
+  return POST_PROCESSING_IDS.includes(s) ? s : '';
+}
+
+export function readHostPostProcessing({ getContext, doc = globalThis.document } = {}) {
+  const ctx = getContext?.();
+  const oai = ctx?.chatCompletionSettings;
+  if (oai && typeof oai === 'object' && typeof oai.custom_prompt_post_processing === 'string') {
+    return normalizePostProcessingValue(oai.custom_prompt_post_processing);
+  }
+  const ppSelect = doc?.getElementById?.('custom_prompt_post_processing');
+  if (ppSelect && typeof ppSelect.value === 'string') {
+    return normalizePostProcessingValue(ppSelect.value);
+  }
+  return '';
+}
+
+/**
+ * 判断某个站子当前是否与酒馆宿主正在生效的聊天补全连接一致（同来源，且通用接口时同 URL 或同模型），
+ * 用于安全执行「原生面板 -> 伴侣活动站子」反向字段对齐，绝不误改未激活的其他站子。
+ */
+export function doesStationMatchHostApi(station, { getContext, doc = globalThis.document } = {}) {
+  if (!station || typeof station !== 'object') return false;
+  const ctx = getContext?.();
+  const oai = ctx?.chatCompletionSettings;
+  if (!oai || typeof oai !== 'object') return false;
+
+  const hostSource = String(oai.chat_completion_source || '').trim();
+  if (hostSource && hostSource !== station.source) return false;
+
+  const meta = getSourceMeta(station.source);
+  if (meta.urlMode === 'custom_url') {
+    const hostUrl = sanitizeEndpointUrl(oai.custom_url || doc?.getElementById?.('custom_api_url_text')?.value || '');
+    const stUrl = sanitizeEndpointUrl(station.url || '');
+    if (hostUrl && stUrl && hostUrl !== stUrl) return false;
+  } else if (meta.urlMode === 'reverse_proxy') {
+    const hostUrl = sanitizeEndpointUrl(oai.reverse_proxy || '');
+    const stUrl = sanitizeEndpointUrl(station.url || '');
+    if (hostUrl && stUrl && hostUrl !== stUrl) return false;
+  }
+  return true;
+}
+
+/**
+ * 同步「提示词后处理」到酒馆 `oai_settings.custom_prompt_post_processing` 与原生 `#custom_prompt_post_processing` 下拉，
+ * 兼容 `<optgroup>` 嵌套选项、原生/jQuery 事件与 TauriTavern 懒挂载补对齐。
+ */
+export function syncHostPostProcessingControl(
+  rawValue,
+  { getContext, doc = globalThis.document, root = globalThis, forceTrigger = false } = {},
+) {
+  const val = normalizePostProcessingValue(rawValue);
+  const ctx = getContext?.();
+  const oai = ctx?.chatCompletionSettings;
+  if (oai && typeof oai === 'object') {
+    oai.custom_prompt_post_processing = val;
+  }
+
+  const ppSelect = doc?.getElementById?.('custom_prompt_post_processing');
+  if (!ppSelect) {
+    return { value: val, domSynced: false, changed: false };
+  }
+
+  const optNodes =
+    typeof ppSelect.querySelectorAll === 'function'
+      ? Array.from(ppSelect.querySelectorAll('option'))
+      : Array.from(ppSelect.options || []);
+  const changed = String(ppSelect.value ?? '') !== val;
+  if (val && !optNodes.some(opt => opt && opt.value === val) && doc && typeof doc.createElement === 'function') {
+    const opt = doc.createElement('option');
+    opt.value = val;
+    opt.textContent = val;
+    if (typeof ppSelect.appendChild === 'function') ppSelect.appendChild(opt);
+    else if (Array.isArray(ppSelect.options)) ppSelect.options.push(opt);
+    optNodes.push(opt);
+  }
+  for (const opt of optNodes) {
+    if (opt && 'selected' in opt) {
+      opt.selected = String(opt.value ?? '') === val;
+    }
+  }
+  ppSelect.value = val;
+
+  const jq = root?.jQuery || root?.$ || globalThis.jQuery || globalThis.$;
+  const isRealDomEl = typeof root?.HTMLElement === 'function' && ppSelect instanceof root.HTMLElement;
+  if (typeof jq === 'function' && isRealDomEl) {
+    try {
+      jq(ppSelect).val(val);
+    } catch {
+      // ignore
+    }
+  }
+
+  if (changed || forceTrigger) {
+    dispatchDomEvent(ppSelect, 'change', root);
+  }
+
+  // 二次锁死内存值，防止原生或美化监听期间读到陈旧选项
+  if (oai && typeof oai === 'object') {
+    oai.custom_prompt_post_processing = val;
+  }
+  return { value: val, domSynced: true, changed };
+}
 
 /**
  * 酒馆后端 /status 未实现远程列表探测、而是依赖前端静态模型框的来源集合
@@ -2083,7 +2189,7 @@ export function applyStationToHost(station, { getContext, doc = globalThis.docum
       oai.vertexai_express_project_id = station.vertexProjectId || '';
     }
 
-    oai.custom_prompt_post_processing = station.postProcessing || '';
+    oai.custom_prompt_post_processing = normalizePostProcessingValue(station.postProcessing);
     oai[meta.modelField] = targetModel;
   }
 
@@ -2187,11 +2293,12 @@ export function applyStationToHost(station, { getContext, doc = globalThis.docum
     else if (meta.urlMode === 'reverse_proxy') oai.reverse_proxy = targetUrl;
   }
 
-  // 5. 同步消息后处理下拉框
-  const ppSelect = doc?.getElementById?.('custom_prompt_post_processing');
-  if (ppSelect) {
-    ensureSelectOptionAndValue(doc, ppSelect, station.postProcessing || '', root);
-  }
+  // 5. 同步消息后处理下拉框（兼容 <optgroup>、jQuery 与懒挂载抽屉，并锁死内存字段）
+  syncHostPostProcessingControl(station.postProcessing || '', {
+    getContext,
+    doc,
+    root,
+  });
 
   // 6. 守护预设字段绝不被改动，并防抖持久化
   if (oai && preservedPreset !== undefined && oai.preset_settings_openai !== preservedPreset) {

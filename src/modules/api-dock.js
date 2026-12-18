@@ -9,7 +9,8 @@
 import { computeDockContentBounds } from '../core/env.js?v=1.0.8';
 import { createDesktopDockController } from '../core/desktop-dock-layout.js?v=1.0.35';
 import { createIconNode, svgMarkup } from '../core/icons.js?v=1.0.34';
-import { normalizeApiStation, sanitizeEndpointUrl } from '../core/schema.js?v=1.0.57';
+import { normalizeApiStation, sanitizeEndpointUrl } from '../core/schema.js?v=1.0.58';
+import { flushHostSettingsNow } from './theme-binding.js?v=1.0.58';
 import {
   closeAllNativeDrawers,
   isExternalFloatingOverlayTarget,
@@ -26,6 +27,7 @@ import {
   TT_CUSTOM_PRIMARY_VARIANTS,
   appendV1Suffix,
   applyStationToHost,
+  doesStationMatchHostApi,
   duplicateApiStation,
   fetchStationModels,
   filterModelsByQuery,
@@ -38,9 +40,11 @@ import {
   inspectStationSecretStatus,
   mergeImportedStations,
   needsV1Suffix,
+  normalizePostProcessingValue,
   parseStationSourceSelectValue,
   primeHostScriptModule,
   readHostOnlineStatus,
+  readHostPostProcessing,
   readSecretsMap,
   resolveSecretKeyForStation,
   resolveStationSourceSelectValue,
@@ -48,12 +52,13 @@ import {
   setPrimaryDefaultStation,
   sortApiStationsList,
   syncHostOnlineStatus,
+  syncHostPostProcessingControl,
   syncReverseProxyCredentialToHost,
   syncStationsToHostConnectionLibrary,
   testStationChatReply,
   toggleFavoriteModel,
   writeStationSecret,
-} from './api-backend.js?v=1.0.57';
+} from './api-backend.js?v=1.0.59';
 
 export function createApiDock({
   getContext,
@@ -66,6 +71,8 @@ export function createApiDock({
   let bodyEl = null;
   let isOpen = false;
   let lastOpenedAt = 0;
+  let syncingHostPostProcessing = false;
+  let nativePostProcessingAlignTimers = [];
   let boundsRaf = 0;
 
   const desktopLayout = createDesktopDockController({
@@ -208,6 +215,60 @@ export function createApiDock({
       { silent },
     );
     return nextStations.find(st => st.id === stationId) || null;
+  }
+
+  function applyStationToHostGuarded(station) {
+    if (!station) return false;
+    syncingHostPostProcessing = true;
+    try {
+      return applyStationToHost(station, { getContext });
+    } finally {
+      syncingHostPostProcessing = false;
+    }
+  }
+
+  function clearNativePostProcessingAlignTimers() {
+    while (nativePostProcessingAlignTimers.length) {
+      globalThis.clearTimeout?.(nativePostProcessingAlignTimers.pop());
+    }
+  }
+
+  function scheduleAlignNativePostProcessingDom() {
+    clearNativePostProcessingAlignTimers();
+    const runAlign = () => {
+      const doc = globalThis.document;
+      const ctx = getContext?.();
+      const oai = ctx?.chatCompletionSettings;
+      const desired =
+        oai && typeof oai.custom_prompt_post_processing === 'string'
+          ? normalizePostProcessingValue(oai.custom_prompt_post_processing)
+          : normalizePostProcessingValue(getActiveStation()?.postProcessing);
+      const ppSelect = doc?.getElementById?.('custom_prompt_post_processing');
+      if (!ppSelect || String(ppSelect.value ?? '') === desired) return;
+      syncingHostPostProcessing = true;
+      try {
+        syncHostPostProcessingControl(desired, { getContext, doc });
+      } finally {
+        syncingHostPostProcessing = false;
+      }
+    };
+    runAlign();
+    nativePostProcessingAlignTimers.push(
+      globalThis.setTimeout?.(runAlign, 0),
+      globalThis.setTimeout?.(runAlign, 120),
+    );
+  }
+
+  function syncActiveStationPostProcessingFromHost({ renderIfOpen = false } = {}) {
+    const active = getActiveStation();
+    if (!active || !doesStationMatchHostApi(active, { getContext })) return false;
+    const hostPp = readHostPostProcessing({ getContext });
+    if (hostPp === normalizePostProcessingValue(active.postProcessing)) return false;
+    updateStationById(active.id, { postProcessing: hostPp }, { silent: true });
+    if (renderIfOpen && isOpen && !pointerInsideDown) {
+      renderBody();
+    }
+    return true;
   }
 
   function syncBoundsToSheldNow() {
@@ -359,6 +420,14 @@ export function createApiDock({
       }
     }
 
+    if (liveRefs.ppSelect) {
+      const nextPp = normalizePostProcessingValue(liveRefs.ppSelect.value);
+      if (nextPp !== normalizePostProcessingValue(cur.postProcessing)) {
+        patch.postProcessing = nextPp;
+        hasPatch = true;
+      }
+    }
+
     if (
       commitTypedModelWhenNoList &&
       modelFilterTouched &&
@@ -377,7 +446,7 @@ export function createApiDock({
     if (!hasPatch) return cur;
     const updated = updateStationById(cur.id, patch, { silent: true }) || cur;
     if (syncHostIfActive) {
-      applyStationToHost(updated, { getContext });
+      applyStationToHostGuarded(updated);
     }
     return updated;
   }
@@ -435,7 +504,7 @@ export function createApiDock({
 
     switchingStationId = '';
     const latestTarget = getStudioState().stations.find(s => s.id === target.id) || target;
-    applyStationToHost(latestTarget, { getContext });
+    applyStationToHostGuarded(latestTarget);
     const secStatus = inspectStationSecretStatus(latestTarget, secretsCache);
     const hostOnlineBeforeSwitch = readHostOnlineStatus({ getContext });
 
@@ -464,7 +533,7 @@ export function createApiDock({
               ) || latestTarget;
             modelFilterText = nextModel;
             modelFilterTouched = false;
-            applyStationToHost(syncedStation, { getContext });
+            applyStationToHostGuarded(syncedStation);
           }
           connectionBanner = {
             tone: 'ok',
@@ -586,7 +655,7 @@ export function createApiDock({
       },
       { silent: true },
     );
-    applyStationToHost(cloned, { getContext });
+    applyStationToHostGuarded(cloned);
     toastMessage(`已复制站子：${cloned.name}`, 'success');
     if (isOpen) renderBody();
   }
@@ -710,7 +779,7 @@ export function createApiDock({
       }
     }
 
-    applyStationToHost(latestStation, { getContext });
+    applyStationToHostGuarded(latestStation);
     return latestStation;
   }
 
@@ -758,7 +827,7 @@ export function createApiDock({
           ) || latestStation;
         modelFilterText = nextModel;
         modelFilterTouched = false;
-        applyStationToHost(latestStation, { getContext });
+        applyStationToHostGuarded(latestStation);
         modelDropdownOpen = true;
       }
 
@@ -885,7 +954,7 @@ export function createApiDock({
     const cleaned = String(nextModel || '').trim();
     const updated = updateStationById(station.id, { model: cleaned }, { silent: true });
     if (updated) {
-      applyStationToHost(updated, { getContext });
+      applyStationToHostGuarded(updated);
       void syncStationsToHostConnectionLibrary([updated], {
         getContext,
         secretsMap: secretsCache,
@@ -1404,6 +1473,7 @@ export function createApiDock({
     nativeLinkBtn.addEventListener('click', () => {
       close();
       openNativeDrawer('sys-settings-button', { getContext });
+      scheduleAlignNativePostProcessingDom();
     });
 
     const closeBtn = el('button', 'stm-dock-close-btn stm-api-dock-close');
@@ -1813,7 +1883,7 @@ export function createApiDock({
           patch.secretLabel = '';
         }
         const updated = updateStationById(station.id, patch, { silent: true });
-        if (updated) applyStationToHost(updated, { getContext });
+        if (updated) applyStationToHostGuarded(updated);
         connectionBanner = { tone: 'idle', text: '' };
         confirmProbeId = '';
         configExpanded = true;
@@ -1863,7 +1933,7 @@ export function createApiDock({
             return false;
           }
           const updated = updateStationById(station.id, { url: trimmed }, { silent: true });
-          if (updated) applyStationToHost(updated, { getContext });
+          if (updated) applyStationToHostGuarded(updated);
           v1Btn.hidden = !needsV1Suffix(trimmed, station.source, station.customApiFormat);
           return true;
         };
@@ -1924,7 +1994,7 @@ export function createApiDock({
               },
               { silent: true },
             );
-            if (updated) applyStationToHost(updated, { getContext });
+            if (updated) applyStationToHostGuarded(updated);
             renderBody();
           });
           authToggle.append(b);
@@ -1944,7 +2014,7 @@ export function createApiDock({
             { vertexRegion: regionInput.value.trim() || 'global' },
             { silent: true },
           );
-          if (updated) applyStationToHost(updated, { getContext });
+          if (updated) applyStationToHostGuarded(updated);
         });
         regionCol.append(regionInput);
 
@@ -2118,13 +2188,19 @@ export function createApiDock({
           opt.selected = station.postProcessing === item.id;
           ppSelect.append(opt);
         }
+        liveRefs.ppSelect = ppSelect;
         ppSelect.addEventListener('change', () => {
+          const nextPp = normalizePostProcessingValue(ppSelect.value);
           const updated = updateStationById(
             station.id,
-            { postProcessing: ppSelect.value },
+            { postProcessing: nextPp },
             { silent: true },
           );
-          if (updated) applyStationToHost(updated, { getContext });
+          if (updated) {
+            applyStationToHostGuarded(updated);
+            void flushHostSettingsNow({ getContext });
+            renderBody();
+          }
         });
         ppField.append(ppSelect);
         advBox.append(ppField);
@@ -2143,7 +2219,7 @@ export function createApiDock({
               { vertexProjectId: projInput.value.trim() },
               { silent: true },
             );
-            if (updated) applyStationToHost(updated, { getContext });
+            if (updated) applyStationToHostGuarded(updated);
           });
           projCol.append(projInput);
           advBox.append(projCol);
@@ -2308,7 +2384,7 @@ export function createApiDock({
         { model: targetModel, favoriteModels: nextFavs },
         { silent: true },
       );
-      if (updated) applyStationToHost(updated, { getContext });
+      if (updated) applyStationToHostGuarded(updated);
       renderBody();
     });
 
@@ -2688,16 +2764,31 @@ export function createApiDock({
           close();
         }
       };
+      const onDocChange = evt => {
+        if (syncingHostPostProcessing) return;
+        const target = evt?.target;
+        if (!target || target.id !== 'custom_prompt_post_processing') return;
+        const nextPp = normalizePostProcessingValue(target.value);
+        const active = getActiveStation();
+        if (!active || normalizePostProcessingValue(active.postProcessing) === nextPp) return;
+        if (!doesStationMatchHostApi(active, { getContext })) return;
+        updateStationById(active.id, { postProcessing: nextPp }, { silent: true });
+        if (isOpen && !pointerInsideDown) {
+          renderBody();
+        }
+      };
       doc.addEventListener('pointerdown', onDocPointerDown, true);
       doc.addEventListener('pointerup', onDocPointerUp, true);
       doc.addEventListener('pointercancel', onDocPointerUp, true);
       doc.addEventListener('keydown', onDocKeyDown, true);
+      doc.addEventListener('change', onDocChange, true);
       globalThis.addEventListener?.('resize', scheduleSheldBounds, { passive: true });
       cleanups.push(
         () => doc.removeEventListener('pointerdown', onDocPointerDown, true),
         () => doc.removeEventListener('pointerup', onDocPointerUp, true),
         () => doc.removeEventListener('pointercancel', onDocPointerUp, true),
         () => doc.removeEventListener('keydown', onDocKeyDown, true),
+        () => doc.removeEventListener('change', onDocChange, true),
         () => globalThis.removeEventListener?.('resize', scheduleSheldBounds),
       );
     }
@@ -2752,6 +2843,8 @@ export function createApiDock({
           { silent: true },
         );
       }
+    } else {
+      syncActiveStationPostProcessingFromHost({ renderIfOpen: false });
     }
 
     renderBody();
@@ -2841,10 +2934,12 @@ export function createApiDock({
       return;
     }
 
+    syncActiveStationPostProcessingFromHost({ renderIfOpen: false });
     renderBodyPreservingScroll();
   }
 
   function destroy() {
+    clearNativePostProcessingAlignTimers();
     opSeq += 1;
     switchingStationId = '';
     busyConnecting = false;

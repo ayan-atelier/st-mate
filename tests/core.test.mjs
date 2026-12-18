@@ -37133,3 +37133,160 @@ test('v1.0.58 批量导入美化免刷新立即切换 + 野生悬浮挂件内联
     globalThis.window = prevWin;
   }
 });
+
+test('v1.0.59 API 工作台与酒馆原生面板「提示词消息后处理」完整双向同步 + TT 懒挂载打开补对齐', async () => {
+  const { createApiDock } = await import('../src/modules/api-dock.js');
+  const { syncHostPostProcessingControl } = await import('../src/modules/api-backend.js');
+  const { createSettingsStore } = await import('../src/core/schema.js');
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const harness = createMiniDomHarness();
+  const doc = harness.doc;
+  const win = harness.win || { document: doc };
+  win.document = doc;
+  globalThis.document = doc;
+  globalThis.window = win;
+
+  try {
+    // 构造原生带 <optgroup> 的 #custom_prompt_post_processing 下拉框
+    const nativePp = doc.createElement('select');
+    nativePp.id = 'custom_prompt_post_processing';
+    const optNone = doc.createElement('option');
+    optNone.value = '';
+    optNone.textContent = '未选择';
+    optNone.selected = true;
+    const grp = doc.createElement('optgroup');
+    const optStrict = doc.createElement('option');
+    optStrict.value = 'strict';
+    optStrict.textContent = '严格交替';
+    const optMerge = doc.createElement('option');
+    optMerge.value = 'merge';
+    optMerge.textContent = '合并同角色';
+    grp.append(optStrict, optMerge);
+    nativePp.append(optNone, grp);
+    nativePp.value = '';
+
+    let nativePpChanges = 0;
+    const oai = {
+      chat_completion_source: 'custom',
+      custom_url: 'http://127.0.0.1:7860/v1',
+      custom_model: 'gemini-4-carbon',
+      custom_prompt_post_processing: '',
+    };
+    nativePp.addEventListener('change', () => {
+      nativePpChanges += 1;
+      oai.custom_prompt_post_processing = String(nativePp.value || '');
+    });
+    doc.body.append(nativePp);
+
+    const ctx = {
+      chatCompletionSettings: oai,
+      extensionSettings: {
+        st_mate: {
+          shellEnabled: true,
+          modules: { api: true },
+          apiStudio: {
+            activeStationId: 'st-local',
+            stations: [
+              {
+                id: 'st-local',
+                name: '127.0.0.1:7860',
+                source: 'custom',
+                url: 'http://127.0.0.1:7860/v1',
+                model: 'gemini-4-carbon',
+                postProcessing: 'strict',
+              },
+            ],
+          },
+        },
+      },
+      saveSettingsDebounced() {},
+      getRequestHeaders: () => ({}),
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+
+    const apiDock = createApiDock({
+      getContext: () => ctx,
+      store,
+    });
+
+    // 1) 原生当前是 ''（未选择），打开伴侣 API 面板时活动站子应自动对齐原生值，不再残留旧的 strict
+    apiDock.open();
+    assert.equal(
+      store.get().apiStudio.stations[0].postProcessing,
+      '',
+      '打开伴侣 API 工作台时，当前匹配站子的后处理应自动与原生面板对齐',
+    );
+
+    // 2) 在伴侣里展开配置与高级选项，改为 strict，原生内存与 <optgroup> 下拉均同步更新且摘要刷新
+    const readText = node =>
+      [node?.textContent || '', ...(node?.children || []).map(c => readText(c))].join('');
+    const dockEl = doc.getElementById('stm-api-dock');
+    const expandCfgBtn = dockEl
+      .querySelectorAll('button')
+      .find(b => readText(b).includes('配置连接') || readText(b).includes('展开配置'));
+    if (expandCfgBtn) expandCfgBtn.click();
+    const advBtn = dockEl
+      .querySelectorAll('button')
+      .find(b => readText(b).includes('高级选项'));
+    assert.ok(advBtn, '应能展开高级选项');
+    advBtn.click();
+
+    const dockPpSelect = dockEl
+      .querySelectorAll('select')
+      .find(s => s.classList?.contains?.('stm-api-select') && Array.from(s.children || []).some(o => o.value === 'strict'));
+    assert.ok(dockPpSelect, '高级选项内应渲染提示词消息后处理下拉框');
+    dockPpSelect.value = 'strict';
+    dockPpSelect.dispatchEvent({ type: 'change', target: dockPpSelect });
+
+    assert.equal(oai.custom_prompt_post_processing, 'strict', '伴侣修改后应立即同步至 oai_settings');
+    assert.equal(nativePp.value, 'strict', '伴侣修改后原生 #custom_prompt_post_processing 下拉应立即变更为 strict');
+    assert.equal(optStrict.selected, true, '嵌套在 <optgroup> 内的目标 option.selected 应同步为 true');
+    assert.ok(nativePpChanges >= 1, '应触发原生下拉 change 事件');
+
+    // 3) 反过来在酒馆原生面板改为 merge，伴侣站子应实时跟着同步为 merge
+    nativePp.value = 'merge';
+    nativePp.dispatchEvent({ type: 'change', target: nativePp, bubbles: true });
+    doc.dispatchEvent({ type: 'change', target: nativePp, bubbles: true });
+    assert.equal(oai.custom_prompt_post_processing, 'merge');
+    assert.equal(
+      store.get().apiStudio.stations[0].postProcessing,
+      'merge',
+      '原生面板改动提示词后处理后，伴侣活动站子应实时反向同步',
+    );
+
+    // 4) 模拟 TauriTavern 懒挂载原生下拉框：更改时 DOM 尚不存在，仅写进 oai，随后挂载再对齐
+    nativePp.remove();
+    const offDomRes = syncHostPostProcessingControl('strict', { getContext: () => ctx, doc });
+    assert.equal(offDomRes.domSynced, false);
+    assert.equal(oai.custom_prompt_post_processing, 'strict');
+
+    const lazyNativePp = doc.createElement('select');
+    lazyNativePp.id = 'custom_prompt_post_processing';
+    const lazyOptNone = doc.createElement('option');
+    lazyOptNone.value = '';
+    const lazyOptStrict = doc.createElement('option');
+    lazyOptStrict.value = 'strict';
+    lazyNativePp.append(lazyOptNone, lazyOptStrict);
+    lazyNativePp.value = '';
+    doc.body.append(lazyNativePp);
+
+    const nativeLinkBtn = dockEl
+      .querySelectorAll('button')
+      .find(b => (b.textContent || '').includes('原生面板'));
+    assert.ok(nativeLinkBtn);
+    nativeLinkBtn.click();
+    assert.equal(
+      lazyNativePp.value,
+      'strict',
+      '点「原生面板 ›」后应对齐懒挂载的 #custom_prompt_post_processing 下拉框',
+    );
+
+    apiDock.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});
