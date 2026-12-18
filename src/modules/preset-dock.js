@@ -63,6 +63,7 @@ import {
   readStoredPresetByName,
   readTtPresetGroupsState,
   recordPresetImportedAt,
+  recordTrustedPresetPromptGroupsState,
   relocatePromptEntry,
   renameHostPreset,
   renamePresetPromptGroup,
@@ -79,7 +80,7 @@ import {
   togglePromptEntryEnabled,
   toggleTtPresetGroupFavorite,
   updatePromptEntryFields,
-} from './preset-backend.js?v=1.0.55';
+} from './preset-backend.js?v=1.0.60';
 import {
   applyDiffItemToCurrent,
   computeLineDiff,
@@ -91,7 +92,7 @@ import {
   readWorldbookEntriesForStitch,
   stitchPromptEntriesIntoCurrent,
   stitchWorldbookEntriesIntoCurrent,
-} from './preset-stitch.js?v=1.0.8';
+} from './preset-stitch.js?v=1.0.60';
 import {
   loadHostWorldBook,
   resolveWorldInfoActivationState,
@@ -328,7 +329,9 @@ export function createPresetDock({
           if (!oaiNow) return;
           let removed = 0;
           for (const id of insertedIds) {
-            const res = deleteCustomPromptEntry(oaiNow, id);
+            const res = deleteCustomPromptEntry(oaiNow, id, {
+              fallbackPreset: editTarget.fallbackPreset,
+            });
             if (res?.ok) removed += 1;
           }
           if (removed > 0) {
@@ -746,6 +749,10 @@ export function createPresetDock({
     oai.prompts = safeDeepClone(step.structureSnap.prompts);
     oai.prompt_order = safeDeepClone(step.structureSnap.prompt_order);
     oai.extensions = safeDeepClone(step.structureSnap.extensions);
+    if (editTarget.fallbackPreset && editTarget.fallbackPreset !== oai) {
+      editTarget.fallbackPreset.extensions = safeDeepClone(step.structureSnap.extensions);
+    }
+    recordTrustedPresetPromptGroupsState(oai, { fallbackPreset: editTarget.fallbackPreset });
     confirmDeletePromptId = '';
     promptOpenSnapshot = null;
     if (
@@ -2861,7 +2868,7 @@ export function createPresetDock({
           flushTypingSync({ immediateRender: false });
           const preBarDelSnap = captureOaiStructureSnapshot(oai);
           const prevGid = groupState.prompts[entry.identifier]?.groupId || '';
-          const res = deleteCustomPromptEntry(oai, entry.identifier);
+          const res = deleteCustomPromptEntry(oai, entry.identifier, { fallbackPreset });
           if (res.ok) {
             pushPresetEditUndoStep(oai, activePresetName, `删除「${entry.name}」`, {
               structureSnap: preBarDelSnap,
@@ -3412,7 +3419,7 @@ export function createPresetDock({
               flushTypingSync({ immediateRender: false });
               const preFootDelSnap = captureOaiStructureSnapshot(oai);
               const prevGid = groupState.prompts[entry.identifier]?.groupId || '';
-              const res = deleteCustomPromptEntry(oai, entry.identifier);
+              const res = deleteCustomPromptEntry(oai, entry.identifier, { fallbackPreset });
               if (res.ok) {
                 pushPresetEditUndoStep(oai, activePresetName, `删除「${entry.name}」`, {
                   structureSnap: preFootDelSnap,

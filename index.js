@@ -61,14 +61,17 @@ import {
 } from './src/modules/assistant-core.js?v=1.0.59';
 import { createApiDock } from './src/modules/api-dock.js?v=1.0.59';
 import {
+  clearPresetPromptGroupGuard,
   createActiveChatPresetSyncScheduler,
   evaluateChatChangedPresetSync,
   flushDeferredNativePromptRender,
   getChatBindingKey,
   getEntityBindingKey,
+  isBaiBaiPromptGroupRuntimeActive,
   primeHostOpenAiModule,
+  reconcileGuardedPresetPromptGroups,
   syncPresetForActiveChat,
-} from './src/modules/preset-backend.js?v=1.0.55';
+} from './src/modules/preset-backend.js?v=1.0.60';
 import {
   createActiveChatAppearanceSyncScheduler,
   createAppearanceBaselineTracker,
@@ -77,13 +80,13 @@ import {
   syncAppearanceForActiveChat,
   syncThemeCompanionsForActiveTheme,
 } from './src/modules/theme-binding.js?v=1.0.58';
-import { createPresetDock } from './src/modules/preset-dock.js?v=1.0.55';
+import { createPresetDock } from './src/modules/preset-dock.js?v=1.0.60';
 import {
   primeHostWorldInfoModule,
   refreshHostWorldInfoList,
   syncChatWorldBooksForActiveChat,
 } from './src/modules/char-world-backend.js?v=1.0.55';
-import { createCharWorldDock } from './src/modules/char-world-dock.js?v=1.0.58';
+import { createCharWorldDock } from './src/modules/char-world-dock.js?v=1.0.60';
 import { createCharLibraryModal } from './src/modules/char-library-modal.js?v=1.0.48';
 import { createChatArchiveModal } from './src/modules/chat-archive-modal.js?v=1.0.24';
 import { createThemeStudioModal } from './src/modules/theme-studio-modal.js?v=1.0.58';
@@ -92,7 +95,7 @@ import { syncActiveCompanionThemeOnBoot } from './src/core/companion-kit.js?v=1.
 import { createSettingsDialog } from './src/shell/settings-dialog.js?v=1.0.58';
 import { createWelcomeGuide } from './src/shell/welcome-guide.js?v=1.0.8';
 
-const STM_VERSION = '1.0.59';
+const STM_VERSION = '1.0.60';
 const STM_ASSET_REV = '1.0.59';
 
 /**
@@ -171,7 +174,60 @@ function createStMateRuntime() {
   let nativeThemeChangeTimer = 0;
   let normalReplyGenPending = false;
   let autoReplyTopTimer = 0;
+  let baibaiGroupFastTimer = 0;
+  let baibaiGroupDebouncedTimer = 0;
+  let lastBaibaiGroupGuardSaveAt = 0;
   const appearanceBaselineTracker = createAppearanceBaselineTracker();
+
+  function cancelPendingBaibaiGroupGuard() {
+    if (baibaiGroupFastTimer) {
+      globalThis.clearTimeout(baibaiGroupFastTimer);
+      baibaiGroupFastTimer = 0;
+    }
+    if (baibaiGroupDebouncedTimer) {
+      globalThis.clearTimeout(baibaiGroupDebouncedTimer);
+      baibaiGroupDebouncedTimer = 0;
+    }
+  }
+
+  function reconcilePresetGroupsAfterHostEvent({ allowPersist = false } = {}) {
+    if (!enabled) return false;
+    const ctx = getContext?.();
+    const oai = ctx?.chatCompletionSettings;
+    if (!oai) return false;
+    const res = reconcileGuardedPresetPromptGroups(oai);
+    if (!res?.restored) return false;
+    if (allowPersist && typeof ctx?.saveSettingsDebounced === 'function') {
+      const now = Date.now();
+      if (now - lastBaibaiGroupGuardSaveAt >= 3000) {
+        lastBaibaiGroupGuardSaveAt = now;
+        ctx.saveSettingsDebounced();
+      }
+    }
+    presetDock?.refresh?.();
+    return true;
+  }
+
+  function scheduleBaibaiGroupGuardCheck(delayMs = 320, { allowPersist = false, slot = 'fast' } = {}) {
+    if (!enabled || !isBaiBaiPromptGroupRuntimeActive()) return;
+    if (slot === 'debounced') {
+      if (baibaiGroupDebouncedTimer) {
+        globalThis.clearTimeout(baibaiGroupDebouncedTimer);
+      }
+      baibaiGroupDebouncedTimer = globalThis.setTimeout(() => {
+        baibaiGroupDebouncedTimer = 0;
+        reconcilePresetGroupsAfterHostEvent({ allowPersist });
+      }, delayMs);
+      return;
+    }
+    if (baibaiGroupFastTimer) {
+      globalThis.clearTimeout(baibaiGroupFastTimer);
+    }
+    baibaiGroupFastTimer = globalThis.setTimeout(() => {
+      baibaiGroupFastTimer = 0;
+      reconcilePresetGroupsAfterHostEvent({ allowPersist });
+    }, delayMs);
+  }
 
   function cancelPendingAutoReplyTop() {
     if (autoReplyTopTimer) {
@@ -769,6 +825,8 @@ function createStMateRuntime() {
     });
 
     subscribe(types.OAI_PRESET_CHANGED_AFTER || 'oai_preset_changed_after', () => {
+      cancelPendingBaibaiGroupGuard();
+      clearPresetPromptGroupGuard();
       presetDock?.markTokensStale?.();
       refreshAll();
     });
@@ -781,6 +839,7 @@ function createStMateRuntime() {
       mobileKeyboardGuard?.handleGenerationStarted?.();
       chatVision?.setGenerating?.(true);
       gamesFloat?.setGenerating?.(true);
+      scheduleBaibaiGroupGuardCheck(120, { allowPersist: false });
     });
 
     subscribe(types.GENERATION_STOPPED || 'generation_stopped', () => {
@@ -796,6 +855,8 @@ function createStMateRuntime() {
       chatVision?.setGenerating?.(false);
       gamesFloat?.setGenerating?.(false);
       perfEngine?.handleGenerationEnded?.();
+      reconcilePresetGroupsAfterHostEvent({ allowPersist: true });
+      scheduleBaibaiGroupGuardCheck(1150, { allowPersist: true, slot: 'debounced' });
       if (wasNormalReply) {
         scheduleAutoScrollReplyTopIfEnabled();
       }
@@ -822,14 +883,20 @@ function createStMateRuntime() {
 
     subscribe(types.MESSAGE_RECEIVED || 'message_received', () => {
       void contextFloorLimit?.enforceIfActive?.({ silent: true });
+      reconcilePresetGroupsAfterHostEvent({ allowPersist: true });
+      scheduleBaibaiGroupGuardCheck(1150, { allowPersist: true, slot: 'debounced' });
     });
 
     subscribe(types.SETTINGS_UPDATED, () => {
+      reconcilePresetGroupsAfterHostEvent({ allowPersist: false });
+      scheduleBaibaiGroupGuardCheck(320, { allowPersist: false });
       scheduleRefreshAll({ shouldHydrate: true, skipExtensionReorder: true, lightweight: true });
     });
 
     subscribe(types.CHARACTER_EDITED, () => {
       atmosphere?.invalidateCurrentEntityBackdrop();
+      reconcilePresetGroupsAfterHostEvent({ allowPersist: true });
+      scheduleBaibaiGroupGuardCheck(1150, { allowPersist: true, slot: 'debounced' });
       scheduleRefreshAll({ skipExtensionReorder: true, lightweight: true });
     });
 
@@ -855,6 +922,8 @@ function createStMateRuntime() {
     }
 
     subscribe(types.PRESET_CHANGED, () => {
+      cancelPendingBaibaiGroupGuard();
+      clearPresetPromptGroupGuard();
       presetDock?.markTokensStale?.();
       scheduleRefreshAll({ skipExtensionReorder: true, lightweight: true });
     });
@@ -866,7 +935,13 @@ function createStMateRuntime() {
       types.GROUP_UPDATED,
       types.WORLDINFO_SETTINGS_UPDATED,
     ]) {
-      subscribe(evt, () => scheduleRefreshAll({ skipExtensionReorder: true, lightweight: true }));
+      subscribe(evt, () => {
+        if (evt === types.WORLDINFO_SETTINGS_UPDATED) {
+          reconcilePresetGroupsAfterHostEvent({ allowPersist: true });
+          scheduleBaibaiGroupGuardCheck(1150, { allowPersist: true });
+        }
+        scheduleRefreshAll({ skipExtensionReorder: true, lightweight: true });
+      });
     }
 
     const onControlUpdated = evt => {
@@ -1835,6 +1910,8 @@ function createStMateRuntime() {
     pendingRefreshOpts = null;
 
     cancelPendingAutoReplyTop();
+    cancelPendingBaibaiGroupGuard();
+    clearPresetPromptGroupGuard();
     normalReplyGenPending = false;
     ttOverlayBackGuard?.destroy();
     ttOverlayBackGuard = null;

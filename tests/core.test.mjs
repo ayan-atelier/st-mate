@@ -37290,3 +37290,212 @@ test('v1.0.59 API 工作台与酒馆原生面板「提示词消息后处理」�
     globalThis.window = prevWin;
   }
 });
+
+test('v1.0.60: 柏宝箱旧缓存防回滚自愈护盾、伴侣撤回对齐、双格式 entryGrouping 同名同步与删条同步', async () => {
+  const {
+    applyPresetSnapshotToHost,
+    buildPresetPayloadFromHost,
+    clearPresetPromptGroupGuard,
+    deleteCustomPromptEntry,
+    isBaiBaiPromptGroupRuntimeActive,
+    readPresetPromptGroups,
+    reconcileGuardedPresetPromptGroups,
+    relocatePromptEntry,
+    syncHostPromptManagerAndSettings,
+  } = await import('../src/modules/preset-backend.js');
+  const { stitchPromptEntriesIntoCurrent } = await import('../src/modules/preset-stitch.js');
+
+  clearPresetPromptGroupGuard();
+
+  // 构造模拟柏宝箱（ST-BaiBai-Tools）接管原生列表的 promptManager
+  const patchedRender = async () => {};
+  patchedRender.__baiBaiToolkitPresetVueListPatched = true;
+  const splitServiceSettings = { prompts: [], prompt_order: [], extensions: {} };
+  const baiBaiPm = {
+    activeCharacter: { id: 100001 },
+    serviceSettings: splitServiceSettings,
+    renderPromptManagerListItems: patchedRender,
+    render: () => {
+      throw new Error('不应在柏宝箱接管时主动触发 pm.render(false)');
+    },
+  };
+  assert.equal(isBaiBaiPromptGroupRuntimeActive(baiBaiPm), true);
+
+  // 1) 模拟万象/小狗之神双格式预设（baibaiToolkit + entryGrouping 不同 UUID）
+  const initialBaiBaiGroups = {
+    version: 1,
+    groups: [
+      { id: 'bb_g1', name: '顶部', order: 0, collapsed: true, enabled: true },
+      { id: 'bb_g2', name: '文风', order: 1, collapsed: true, enabled: true },
+    ],
+    prompts: {
+      p1: { groupId: 'bb_g1' },
+      p2: { groupId: 'bb_g2' },
+    },
+  };
+  const makeBasePreset = () => ({
+    preset_settings_openai: '小狗之神',
+    prompts: [
+      { identifier: 'p1', name: '顶部条目', role: 'system', content: 'top', system_prompt: false, marker: false },
+      { identifier: 'p2', name: '原本文风', role: 'system', content: 'style', system_prompt: false, marker: false },
+    ],
+    prompt_order: [
+      {
+        character_id: 100001,
+        order: [
+          { identifier: 'p1', enabled: true },
+          { identifier: 'p2', enabled: true },
+        ],
+      },
+    ],
+    extensions: {
+      baibaiToolkit: { presetPromptGroups: structuredClone(initialBaiBaiGroups) },
+      entryGrouping: [
+        { id: 'eg_diff_uuid_2', name: '文风', mode: 'inclusive', startIdentifier: 'p2', endIdentifier: 'p2' },
+      ],
+    },
+  });
+
+  const oai = makeBasePreset();
+  const fallback = structuredClone(oai);
+  delete fallback.preset_settings_openai;
+
+  // 1a) 缝合一条新条目（勾选自动归入新分组）
+  const stitchRes = stitchPromptEntriesIntoCurrent(
+    oai,
+    [{ identifier: 'src_a', name: '缝合文风A', role: 'system', enabled: true, content: 'abc' }],
+    { placement: 'end', createGroup: true, groupName: '缝合 · 来源预设', fallbackPreset: fallback, promptManager: baiBaiPm },
+  );
+  assert.equal(stitchRes.ok, true);
+  const newId = stitchRes.createdIdentifiers[0];
+  assert.ok(stitchRes.group?.id);
+
+  // 1b) 拖进原有「文风」分组（同时应通过唯一同名兜底同步到不同 UUID 的 entryGrouping 范围锚点）
+  const moveRes = relocatePromptEntry(
+    oai,
+    newId,
+    { kind: 'group', groupId: 'bb_g2' },
+    { fallbackPreset: fallback, promptManager: baiBaiPm },
+  );
+  assert.equal(moveRes.ok, true);
+  assert.equal(moveRes.nextGroupId, 'bb_g2');
+  assert.equal(oai.extensions.entryGrouping[0].startIdentifier, 'p2');
+  assert.equal(oai.extensions.entryGrouping[0].endIdentifier, newId, '双格式预设不同 UUID 同名 entryGrouping 范围尾锚点应同步扩展');
+
+  // 1c) 模拟柏宝箱后台用开机旧快照 S0 覆写 oai.extensions.baibaiToolkit.presetPromptGroups
+  oai.extensions.baibaiToolkit.presetPromptGroups = structuredClone(initialBaiBaiGroups);
+  splitServiceSettings.extensions = { baibaiToolkit: { presetPromptGroups: structuredClone(initialBaiBaiGroups) } };
+
+  // 重开伴侣读取分组：护盾应瞬间自愈，缝合条目绝不掉出「文风」分组！
+  const healedRead = readPresetPromptGroups(oai, { fallbackPreset: fallback, promptManager: baiBaiPm });
+  assert.equal(healedRead.prompts[newId]?.groupId, 'bb_g2', '柏宝箱覆写旧快照后重开伴侣，缝合条目仍应稳稳留在目标分组内');
+  assert.equal(
+    splitServiceSettings.extensions.baibaiToolkit.presetPromptGroups.prompts[newId]?.groupId,
+    'bb_g2',
+    '自愈时应一并同步回 promptManager.serviceSettings',
+  );
+
+  // 1d) 模拟柏宝箱在伴侣自动存盘前再次覆写旧快照 S0，buildPresetPayloadFromHost 存盘前也必须先自愈
+  oai.extensions.baibaiToolkit.presetPromptGroups = structuredClone(initialBaiBaiGroups);
+  const savedPayload = buildPresetPayloadFromHost(
+    { chatCompletionSettings: oai },
+    fallback,
+    { openAiMod: { promptManager: baiBaiPm } },
+  );
+  assert.equal(
+    savedPayload.extensions.baibaiToolkit.presetPromptGroups.prompts[newId]?.groupId,
+    'bb_g2',
+    '保存预设到磁盘前应拦住柏宝箱旧快照回滚，不写坏磁盘文件',
+  );
+
+  // 1e) 模拟用户在酒馆原生面板通过柏宝箱主动改出一个全新分组状态 S2（既非 S1 也非旧 S0）-> 护盾必须放行不抢操作
+  const nativeUserEditS2 = structuredClone(initialBaiBaiGroups);
+  nativeUserEditS2.prompts[newId] = { groupId: 'bb_g1' };
+  oai.extensions.baibaiToolkit.presetPromptGroups = nativeUserEditS2;
+  const acceptRes = reconcileGuardedPresetPromptGroups(oai, { fallbackPreset: fallback, promptManager: baiBaiPm });
+  assert.equal(acceptRes.restored, false);
+  assert.equal(acceptRes.reason, 'external_edit_accepted', '用户在原生柏宝箱里真改出的全新分组状态应被放行');
+  assert.equal(readPresetPromptGroups(oai, { fallbackPreset: fallback, promptManager: baiBaiPm }).prompts[newId]?.groupId, 'bb_g1');
+
+  // 2) 零分组预设新建缝合分组后被柏宝箱清空成 { groups: [], prompts: {} } 也能自愈
+  const emptyOai = {
+    preset_settings_openai: '无分组预设',
+    prompts: [{ identifier: 'm1', name: '基础', role: 'system', content: 'hi', system_prompt: false, marker: false }],
+    prompt_order: [{ character_id: 100001, order: [{ identifier: 'm1', enabled: true }] }],
+    extensions: {},
+  };
+  const emptyStitch = stitchPromptEntriesIntoCurrent(
+    emptyOai,
+    [{ identifier: 'src_b', name: '缝入条', role: 'system', enabled: true, content: 'x' }],
+    { placement: 'end', createGroup: true, groupName: '缝合 · 空白', promptManager: baiBaiPm },
+  );
+  assert.equal(emptyStitch.ok, true);
+  const emptyNewId = emptyStitch.createdIdentifiers[0];
+  const emptyNewGid = emptyStitch.group.id;
+  // 柏宝箱覆盖回空分组
+  emptyOai.extensions.baibaiToolkit.presetPromptGroups = { version: 1, groups: [], prompts: {} };
+  const healedEmpty = readPresetPromptGroups(emptyOai, { promptManager: baiBaiPm });
+  assert.equal(healedEmpty.prompts[emptyNewId]?.groupId, emptyNewGid, '零分组预设的新建缝合组被柏宝箱清空后应自愈');
+
+  // 3) 伴侣主动「撤回 / 快照还原」回到 S0 不得被护盾误当成柏宝箱回滚而反恢复
+  await applyPresetSnapshotToHost(
+    {
+      presetName: '无分组预设',
+      payload: {
+        prompts: [{ identifier: 'm1', name: '基础', role: 'system', content: 'hi', system_prompt: false, marker: false }],
+        prompt_order: [{ character_id: 100001, order: [{ identifier: 'm1', enabled: true }] }],
+        extensions: {},
+      },
+    },
+    {
+      getContext: () => ({ chatCompletionSettings: emptyOai }),
+      persistToFile: false,
+      openAiModule: { promptManager: baiBaiPm },
+    },
+  );
+  const afterUndo = readPresetPromptGroups(emptyOai, { promptManager: baiBaiPm });
+  assert.equal(afterUndo.groups.length, 0, '伴侣主动撤回快照后护盾应同步可信状态，不再把已撤回分组复活');
+
+  // 4) 未装柏宝箱时护盾零介入
+  clearPresetPromptGroupGuard();
+  const plainPm = { activeCharacter: { id: 100001 }, renderPromptManagerListItems: async () => {} };
+  assert.equal(isBaiBaiPromptGroupRuntimeActive(plainPm), false);
+  const plainOai = makeBasePreset();
+  plainOai.preset_settings_openai = '纯原版预设';
+  const plainStitch = stitchPromptEntriesIntoCurrent(
+    plainOai,
+    [{ identifier: 'src_c', name: '纯原版条', role: 'system', enabled: true, content: 'y' }],
+    { placement: 'end', createGroup: false, promptManager: plainPm },
+  );
+  relocatePromptEntry(plainOai, plainStitch.createdIdentifiers[0], { kind: 'group', groupId: 'bb_g2' }, { promptManager: plainPm });
+  const plainCheck = reconcileGuardedPresetPromptGroups(plainOai, { promptManager: plainPm });
+  assert.equal(plainCheck.restored, false);
+  assert.equal(plainCheck.reason, 'inactive', '未装柏宝箱时护盾应完全不激活');
+
+  // 5) deleteCustomPromptEntry 同步清理 fallbackPreset 分组引用 & syncHostPromptManagerAndSettings 同步分裂 serviceSettings.extensions
+  const delFallback = structuredClone(plainOai);
+  delete delFallback.preset_settings_openai;
+  const delRes = deleteCustomPromptEntry(plainOai, plainStitch.createdIdentifiers[0], {
+    fallbackPreset: delFallback,
+    promptManager: plainPm,
+  });
+  assert.equal(delRes.ok, true);
+  assert.equal(
+    delFallback.extensions.baibaiToolkit.presetPromptGroups.prompts[plainStitch.createdIdentifiers[0]],
+    undefined,
+    '删除自定义条目时应同步清理 fallbackPreset 中的分组归属',
+  );
+
+  const splitPm2 = {
+    serviceSettings: { prompts: [], prompt_order: [], extensions: {} },
+    renderPromptManagerListItems: patchedRender,
+  };
+  await syncHostPromptManagerAndSettings({
+    getContext: () => ({ chatCompletionSettings: plainOai, saveSettingsDebounced() {} }),
+    promptManager: splitPm2,
+    immediateRender: false,
+  });
+  assert.equal(splitPm2.serviceSettings.extensions, plainOai.extensions, 'serviceSettings 分裂时应同步对齐 extensions 引用');
+
+  clearPresetPromptGroupGuard();
+});

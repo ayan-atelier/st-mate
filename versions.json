@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.0.59",
+  "latest": "1.0.60",
   "releases": [
     {
-      "version": "1.0.59",
+      "version": "1.0.60",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "修复同时安装柏宝箱（ST-BaiBai-Tools）时在 SillyTavern 伴侣里缝合或拖进分组的预设条目重开后掉回分组外的问题：检测到柏宝箱接管原生列表（__baiBaiToolkitPresetVueListPatched）时，自动启用轻量「分组防旧快照回滚自愈护盾」——当酒馆生成回复、保存设置（SETTINGS_UPDATED）或柏宝箱后台同步把开机旧缓存反手覆写回 oai_settings 时瞬间自动还原伴侣最新分组并同步回宿主服务与缓存副本（若用户在原生面板主动改出全新分组则自动放行，在伴侣点撤回或切预设也会准确对齐，未装柏宝箱用户零介入）；同时统一 preset-stitch.js 宿主模块实例，补齐 pm.serviceSettings.extensions 同步、删条同步 fallbackPreset，以及万象合鸣等双格式预设下 entryGrouping 同名兜底对齐。"
+    },
+    {
+      "version": "1.0.59",
+      "branch": "release-1.0.59",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "修复 API 工作台与酒馆原生面板「提示词消息后处理」不同步问题：建立完整双向同步——在 SillyTavern 伴侣 API 工作台修改后处理会立刻写入 `oai_settings.custom_prompt_post_processing`、同步原生 `#custom_prompt_post_processing`（兼容 `<optgroup>` 嵌套选项与 jQuery 下拉）、即时刷新顶部摘要并立即落盘；在原生面板修改「提示词后处理」也会实时回流到当前匹配的伴侣站子（打开面板时同样自动对齐）；同时点「原生面板 ›」打开酒馆原生 API 抽屉时自动补对齐懒挂载下拉框（适配 TauriTavern 折叠卸载 DOM 场景）。"
