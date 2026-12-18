@@ -6,6 +6,8 @@
 
 export const STM_NAMESPACE = 'st_mate';
 export const STM_SCHEMA_VERSION = 6;
+export const MAX_THEME_GROUPS = 200;
+export const MAX_THEMES_PER_GROUP = 1000;
 
 export const TOPBAR_MODES = Object.freeze(['rp', 'native']);
 export const UI_THEME_MODES = Object.freeze(['follow', 'dark', 'light', 'custom']);
@@ -1154,7 +1156,7 @@ export function normalizeAppearanceStudio(raw = {}) {
   const themeGroups = [];
   if (Array.isArray(src.themeGroups)) {
     const seenGroupIds = new Set();
-    for (let i = 0; i < src.themeGroups.length && themeGroups.length < 48; i += 1) {
+    for (let i = 0; i < src.themeGroups.length && themeGroups.length < MAX_THEME_GROUPS; i += 1) {
       const rawGroup = src.themeGroups[i];
       if (!rawGroup || typeof rawGroup !== 'object' || Array.isArray(rawGroup)) continue;
       const name = typeof rawGroup.name === 'string' ? rawGroup.name.trim().slice(0, 60) : '';
@@ -1170,7 +1172,7 @@ export function normalizeAppearanceStudio(raw = {}) {
       themeGroups.push({
         id,
         name,
-        themes: cleanStringList(rawGroup.themes, 200, 160),
+        themes: cleanStringList(rawGroup.themes, MAX_THEMES_PER_GROUP, 160),
       });
     }
   }

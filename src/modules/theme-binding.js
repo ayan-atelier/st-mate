@@ -20,9 +20,12 @@ import {
 } from '../core/companion-kit.js?v=1.0.58';
 import { hasActiveChatSelection } from '../core/env.js?v=1.0.8';
 import {
+  MAX_THEME_GROUPS,
   normalizeAppearanceStudio,
   normalizeVibeSnapshot,
-} from '../core/schema.js?v=1.0.58';
+} from '../core/schema.js?v=1.0.62';
+
+export { MAX_THEME_GROUPS };
 
 /**
  * 为当前打开的角色卡或群聊生成稳定唯一键（与 preset-backend 保持同源格式）。
@@ -1019,7 +1022,7 @@ export function createThemeGroup(appearanceStudio, rawName) {
   if (!name) {
     return { ok: false, reason: 'empty_name', appearanceStudio: studio };
   }
-  if (studio.themeGroups.length >= 48) {
+  if (studio.themeGroups.length >= MAX_THEME_GROUPS) {
     return { ok: false, reason: 'max_groups', appearanceStudio: studio };
   }
   const lower = name.toLowerCase();

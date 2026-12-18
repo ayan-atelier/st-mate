@@ -20,7 +20,7 @@ import {
 } from '../core/companion-kit.js?v=1.0.58';
 import { hasActiveChatSelection } from '../core/env.js?v=1.0.8';
 import { createIconNode, svgMarkup } from '../core/icons.js?v=1.0.8';
-import { normalizeAppearanceStudio } from '../core/schema.js?v=1.0.58';
+import { MAX_THEME_GROUPS, normalizeAppearanceStudio } from '../core/schema.js?v=1.0.62';
 import { toastMessage } from '../shell/host-actions.js?v=1.0.8';
 import { readSecretsMap } from './api-backend.js?v=1.0.8';
 import {
@@ -52,7 +52,7 @@ import {
   toggleThemeCompanionRegex,
   toggleThemeCompanionScript,
   toggleThemeInGroup,
-} from './theme-binding.js?v=1.0.58';
+} from './theme-binding.js?v=1.0.62';
 import {
   CHARACTER_THEME_QUICK_PROMPTS,
   DEFAULT_THEME_LAYOUT_ID,
@@ -81,7 +81,7 @@ import {
   saveThemeToHost,
   scanThemeConflicts,
   unbindThemeFromEntityKey,
-} from './theme-studio-backend.js?v=1.0.58';
+} from './theme-studio-backend.js?v=1.0.62';
 
 function formatByteLabel(bytes = 0) {
   const n = Number(bytes) || 0;
@@ -151,6 +151,7 @@ export function createThemeStudioModal({
   let moonNoteBusy = false;
   let moonNoteRemoveConfirm = false;
   let newGroupDraft = '';
+  let groupMgrSearchQuery = '';
   let renamingGroupId = '';
   let renameGroupDraft = '';
   let expandedCard = { theme: '', panel: '' }; // panel: 'scan' | 'group' | 'companion' | 'more'
@@ -1131,7 +1132,11 @@ export function createThemeStudioModal({
       const res = createThemeGroup(store.get().appearanceStudio, clean);
       if (!res.ok) {
         toastMessage(
-          res.reason === 'duplicate_name' ? `分组「${clean}」已存在` : '新建分组失败',
+          res.reason === 'duplicate_name'
+            ? `分组「${clean}」已存在`
+            : res.reason === 'max_groups'
+              ? `最多支持 ${MAX_THEME_GROUPS} 个主题分组`
+              : '新建分组失败',
           'warning',
         );
         return;
@@ -1195,75 +1200,104 @@ export function createThemeStudioModal({
 
     if (nativeGroups.length > 0) {
       const list = el('div', 'stm-ts-group-mgr-list');
-      for (const g of nativeGroups) {
-        const row = el('div', 'stm-ts-group-mgr-item');
-        if (renamingGroupId === g.id) {
-          const rInput = el('input', 'stm-ts-inline-input');
-          rInput.type = 'text';
-          rInput.value = renameGroupDraft;
-          rInput.addEventListener('input', () => {
-            renameGroupDraft = rInput.value;
-          });
-          const saveRename = () => {
-            const res = renameThemeGroup(store.get().appearanceStudio, g.id, renameGroupDraft);
-            if (!res.ok) {
-              toastMessage('改名失败或与已有分组重名', 'warning');
-              return;
-            }
-            renamingGroupId = '';
-            renameGroupDraft = '';
-            updateAppearanceStudio(res.appearanceStudio);
-            renderLibraryHeaderControls();
-            renderLibraryFilterPills();
-            renderLibraryListOnly();
-          };
-          rInput.addEventListener('keydown', evt => {
-            if (evt.key === 'Enter') {
-              evt.preventDefault();
-              saveRename();
-            } else if (evt.key === 'Escape') {
+      const renderGroupListRows = () => {
+        list.replaceChildren();
+        const q = String(groupMgrSearchQuery || '').trim().toLowerCase();
+        const matched = q
+          ? nativeGroups.filter(g => String(g.name || '').toLowerCase().includes(q))
+          : nativeGroups;
+        if (matched.length === 0) {
+          list.append(
+            el('div', 'stm-ts-group-mgr-empty', `未找到包含「${groupMgrSearchQuery.trim()}」的分组`),
+          );
+          return;
+        }
+        for (const g of matched) {
+          const row = el('div', 'stm-ts-group-mgr-item');
+          if (renamingGroupId === g.id) {
+            const rInput = el('input', 'stm-ts-inline-input');
+            rInput.type = 'text';
+            rInput.value = renameGroupDraft;
+            rInput.addEventListener('input', () => {
+              renameGroupDraft = rInput.value;
+            });
+            const saveRename = () => {
+              const res = renameThemeGroup(store.get().appearanceStudio, g.id, renameGroupDraft);
+              if (!res.ok) {
+                toastMessage('改名失败或与已有分组重名', 'warning');
+                return;
+              }
               renamingGroupId = '';
-              renderGroupManagerBox();
-            }
-          });
-          const okBtn = el('button', 'stm-pill-btn is-primary', '确认');
-          okBtn.type = 'button';
-          okBtn.addEventListener('click', saveRename);
-          const cancelBtn = el('button', 'stm-pill-btn', '取消');
-          cancelBtn.type = 'button';
-          cancelBtn.addEventListener('click', () => {
-            renamingGroupId = '';
-            renderGroupManagerBox();
-          });
-          row.append(rInput, okBtn, cancelBtn);
-        } else {
-          row.append(el('span', 'stm-ts-group-mgr-name', `${g.name} (${g.themes.length})`));
-          const ops = el('div', 'stm-ts-group-mgr-ops');
-          const editBtn = el('button', 'stm-ts-chip-btn', '改名');
-          editBtn.type = 'button';
-          editBtn.addEventListener('click', () => {
-            renamingGroupId = g.id;
-            renameGroupDraft = g.name;
-            renderGroupManagerBox();
-          });
-          const delBtn = el('button', 'stm-ts-chip-btn is-danger', '删除');
-          delBtn.type = 'button';
-          delBtn.addEventListener('click', () => {
-            const res = deleteThemeGroup(store.get().appearanceStudio, g.id);
-            if (res.ok) {
-              if (activeFilter === g.id) activeFilter = 'all';
+              renameGroupDraft = '';
               updateAppearanceStudio(res.appearanceStudio);
               renderLibraryHeaderControls();
               renderLibraryFilterPills();
               renderLibraryListOnly();
-              toastMessage(`已删除分组「${g.name}」（主题本身保留）`, 'info');
-            }
-          });
-          ops.append(editBtn, delBtn);
-          row.append(ops);
+            };
+            rInput.addEventListener('keydown', evt => {
+              if (evt.key === 'Enter') {
+                evt.preventDefault();
+                saveRename();
+              } else if (evt.key === 'Escape') {
+                renamingGroupId = '';
+                renderGroupManagerBox();
+              }
+            });
+            const okBtn = el('button', 'stm-pill-btn is-primary', '确认');
+            okBtn.type = 'button';
+            okBtn.addEventListener('click', saveRename);
+            const cancelBtn = el('button', 'stm-pill-btn', '取消');
+            cancelBtn.type = 'button';
+            cancelBtn.addEventListener('click', () => {
+              renamingGroupId = '';
+              renderGroupManagerBox();
+            });
+            row.append(rInput, okBtn, cancelBtn);
+          } else {
+            row.append(el('span', 'stm-ts-group-mgr-name', `${g.name} (${g.themes.length})`));
+            const ops = el('div', 'stm-ts-group-mgr-ops');
+            const editBtn = el('button', 'stm-ts-chip-btn', '改名');
+            editBtn.type = 'button';
+            editBtn.addEventListener('click', () => {
+              renamingGroupId = g.id;
+              renameGroupDraft = g.name;
+              renderGroupManagerBox();
+            });
+            const delBtn = el('button', 'stm-ts-chip-btn is-danger', '删除');
+            delBtn.type = 'button';
+            delBtn.addEventListener('click', () => {
+              const res = deleteThemeGroup(store.get().appearanceStudio, g.id);
+              if (res.ok) {
+                if (activeFilter === g.id) activeFilter = 'all';
+                updateAppearanceStudio(res.appearanceStudio);
+                renderLibraryHeaderControls();
+                renderLibraryFilterPills();
+                renderLibraryListOnly();
+                toastMessage(`已删除分组「${g.name}」（主题本身保留）`, 'info');
+              }
+            });
+            ops.append(editBtn, delBtn);
+            row.append(ops);
+          }
+          list.append(row);
         }
-        list.append(row);
+      };
+
+      if (nativeGroups.length > 8) {
+        const filterRow = el('div', 'stm-ts-group-search-row');
+        const qInput = el('input', 'stm-ts-inline-input stm-ts-group-search-input');
+        qInput.type = 'search';
+        qInput.placeholder = `搜 ${nativeGroups.length} 个分组名（上限 ${MAX_THEME_GROUPS}）…`;
+        qInput.value = groupMgrSearchQuery;
+        qInput.addEventListener('input', () => {
+          groupMgrSearchQuery = qInput.value;
+          renderGroupListRows();
+        });
+        filterRow.append(qInput);
+        box.append(filterRow);
       }
+
+      renderGroupListRows();
       box.append(list);
     }
 
@@ -1327,35 +1361,77 @@ export function createThemeStudioModal({
     }
     filterBarEl.hidden = false;
 
-    const addPill = (id, label) => {
-      const btn = el(
-        'button',
-        `stm-archive-filter-pill${activeFilter === id ? ' is-active' : ''}`,
-        label,
-      );
-      btn.type = 'button';
-      btn.dataset.filter = id;
-      btn.addEventListener('click', () => {
-        activeFilter = id;
-        renderLibraryFilterPills();
-        if (batchMode) renderBatchManageBar();
-        renderLibraryListOnly();
-      });
-      filterBarEl.append(btn);
-    };
-
-    addPill('all', `全部 (${themeNames.length})`);
+    const filterEntries = [{ id: 'all', label: `全部 (${themeNames.length})` }];
     if (groupsState.favoriteSet.size > 0) {
-      addPill('fav', `收藏 (${groupsState.favoriteSet.size})`);
+      filterEntries.push({ id: 'fav', label: `收藏 (${groupsState.favoriteSet.size})` });
     }
     if (linkedCount > 0) {
-      addPill('linked', `已绑联动 (${linkedCount})`);
+      filterEntries.push({ id: 'linked', label: `已绑联动 (${linkedCount})` });
     }
     for (const g of groupsState.groups) {
-      addPill(g.id, `${g.name} (${g.members.length})`);
+      filterEntries.push({ id: g.id, label: `${g.name} (${g.members.length})` });
     }
     if (groupsState.hasGroups && groupsState.uncategorized.length > 0) {
-      addPill('__uncategorized__', `未分组 (${groupsState.uncategorized.length})`);
+      filterEntries.push({
+        id: '__uncategorized__',
+        label: `未分组 (${groupsState.uncategorized.length})`,
+      });
+    }
+
+    const selectFilter = nextId => {
+      activeFilter = nextId;
+      renderLibraryFilterPills();
+      if (batchMode) renderBatchManageBar();
+      renderLibraryListOnly();
+    };
+
+    const manyFilters = filterEntries.length > 8;
+    filterBarEl.classList.toggle('is-many', manyFilters);
+
+    const buildPillBtn = entry => {
+      const btn = el(
+        'button',
+        `stm-archive-filter-pill${activeFilter === entry.id ? ' is-active' : ''}`,
+        entry.label,
+      );
+      btn.type = 'button';
+      btn.dataset.filter = entry.id;
+      btn.addEventListener('click', () => selectFilter(entry.id));
+      return btn;
+    };
+
+    if (manyFilters) {
+      const selectEl = el('select', 'stm-ts-group-select');
+      selectEl.setAttribute('aria-label', '按分组筛选主题');
+      for (const entry of filterEntries) {
+        const opt = el('option', '', entry.label);
+        opt.value = entry.id;
+        selectEl.append(opt);
+      }
+      selectEl.value = activeFilter;
+      selectEl.addEventListener('change', () => {
+        selectFilter(selectEl.value || 'all');
+      });
+
+      const stripEl = el('div', 'stm-ts-filters-strip');
+      let activePillNode = null;
+      for (const entry of filterEntries) {
+        const btn = buildPillBtn(entry);
+        if (activeFilter === entry.id) activePillNode = btn;
+        stripEl.append(btn);
+      }
+      filterBarEl.append(selectEl, stripEl);
+      if (activePillNode && typeof activePillNode.scrollIntoView === 'function') {
+        try {
+          activePillNode.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        } catch {
+          // 忽略低版本 WebView 参数不支持
+        }
+      }
+    } else {
+      for (const entry of filterEntries) {
+        filterBarEl.append(buildPillBtn(entry));
+      }
     }
   }
 

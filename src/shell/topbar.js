@@ -1594,7 +1594,7 @@ export function createTopbar({
       consume();
       closeAllNativeDrawers();
       if (hasActiveChatSelection(getContext?.())) {
-        onToggleReaderDock();
+        onToggleReaderDock(hasActiveChatSelection(getContext?.()) ? '' : 'themes');
       } else {
         toastMessage('请先进入任意角色对话后再调整页面排版与背景', 'info');
       }
@@ -1881,7 +1881,7 @@ export function createTopbar({
     btnPersona.classList.add('stm-topbar-persona-btn');
     btnReader = makeIconBtn('typography', '页面排版与背景', () => {
       closeAllNativeDrawers();
-      onToggleReaderDock?.();
+      onToggleReaderDock?.(hasActiveChatSelection(getContext?.()) ? '' : 'themes');
     });
     btnReader.classList.add('stm-topbar-reader-btn');
     btnExtensions = makeIconBtn('grid', '扩展程序、正则与酒馆助手', () => {
@@ -2323,7 +2323,7 @@ export function createTopbar({
       btnPersona.hidden = !visibleRpIcons.has('persona');
     }
     if (btnReader) {
-      btnReader.hidden = !(hasChat && current.modules.reader && visibleRpIcons.has('reader'));
+      btnReader.hidden = !(current.modules.reader && visibleRpIcons.has('reader'));
     }
     if (btnExtensions) {
       btnExtensions.hidden = !visibleRpIcons.has('extensions');

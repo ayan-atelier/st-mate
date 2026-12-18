@@ -12,7 +12,7 @@ import { getActiveHostThemeName } from '../core/companion-kit.js?v=1.0.58';
 import {
   applyCompanionConfigBackup,
   buildCompanionConfigBackup,
-} from '../core/config-backup.js?v=1.0.39';
+} from '../core/config-backup.js?v=1.0.62';
 import {
   BUILTIN_MINI_GAMES,
   CUSTOM_GAME_AI_PROMPT,

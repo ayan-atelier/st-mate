@@ -13,13 +13,14 @@ import { svgMarkup } from '../core/icons.js?v=1.0.34';
 import { clearLocalFontFile, saveLocalFontFile } from '../core/local-font-store.js?v=1.0.8';
 import {
   LOCAL_FONT_SENTINEL,
+  MAX_THEME_GROUPS,
   SYSTEM_FONT_PREFIX,
   hexLuminance,
   normalizeCustomFontUrl,
   parseHexColorInput,
   sanitizeAssetUrl,
   sanitizeHexColor,
-} from '../core/schema.js?v=1.0.61';
+} from '../core/schema.js?v=1.0.62';
 import { warmBuiltinFontPreconnect } from './atmosphere.js?v=1.0.14';
 import {
   closeAllNativeDrawers,
@@ -60,7 +61,7 @@ import {
   toggleThemeCompanionScript,
   toggleThemeInGroup,
   unbindAppearanceForEntity,
-} from '../modules/theme-binding.js?v=1.0.58';
+} from '../modules/theme-binding.js?v=1.0.62';
 import { readSmartGroupsThemeGroups } from '../modules/preset-backend.js?v=1.0.8';
 
 const FONT_OPTIONS = Object.freeze([
@@ -1682,7 +1683,7 @@ export function createReaderDock({
     });
     statusRight.append(syncToggleBtn);
     if (typeof onOpenThemeStudio === 'function') {
-      const openStudioBtn = el('button', 'stm-theme-mini-btn is-studio', '美化工作台 ›');
+      const openStudioBtn = el('button', 'stm-theme-mini-btn is-studio', '完整美化管理 ›');
       openStudioBtn.type = 'button';
       openStudioBtn.title = '打开完整美化管理（装前冲突体检、导入导出改名、让角色写美化）';
       openStudioBtn.addEventListener('click', () => {
@@ -1749,7 +1750,11 @@ export function createReaderDock({
         const res = createThemeGroup(store.get().appearanceStudio, clean);
         if (!res.ok) {
           toastMessage(
-            res.reason === 'duplicate_name' ? `分组「${clean}」已存在` : '新建分组失败',
+            res.reason === 'duplicate_name'
+              ? `分组「${clean}」已存在`
+              : res.reason === 'max_groups'
+                ? `最多支持 ${MAX_THEME_GROUPS} 个主题分组`
+                : '新建分组失败',
             'warning',
           );
           return;
@@ -1940,32 +1945,73 @@ export function createReaderDock({
         n => getThemeCompanionBinding(studio, n).totalCount > 0,
       ).length;
 
-      const addPill = (key, label) => {
+      const filterEntries = [{ key: 'all', label: `全部 (${hostTheme.themeNames.length})` }];
+      if (groupsState.favoriteSet.size > 0) {
+        filterEntries.push({ key: 'fav', label: `收藏 (${groupsState.favoriteSet.size})` });
+      }
+      if (linkedCount > 0) {
+        filterEntries.push({ key: 'linked', label: `已绑联动 (${linkedCount})` });
+      }
+      for (const grp of groupsState.groups) {
+        filterEntries.push({ key: grp.id, label: `${grp.name} (${grp.members.length})` });
+      }
+      if (groupsState.groups.length > 0 && groupsState.uncategorized.length > 0) {
+        filterEntries.push({
+          key: '__uncategorized__',
+          label: `未分组 (${groupsState.uncategorized.length})`,
+        });
+      }
+
+      const buildPill = entry => {
         const btn = el(
           'button',
-          `stm-theme-filter-pill${activeThemeGroupFilter === key ? ' is-active' : ''}`,
-          label,
+          `stm-theme-filter-pill${activeThemeGroupFilter === entry.key ? ' is-active' : ''}`,
+          entry.label,
         );
         btn.type = 'button';
         btn.addEventListener('click', () => {
-          activeThemeGroupFilter = activeThemeGroupFilter === key && key !== 'all' ? 'all' : key;
+          activeThemeGroupFilter =
+            activeThemeGroupFilter === entry.key && entry.key !== 'all' ? 'all' : entry.key;
           renderBodyPreservingScroll();
         });
-        pillsRow.append(btn);
+        return btn;
       };
 
-      addPill('all', `全部 (${hostTheme.themeNames.length})`);
-      if (groupsState.favoriteSet.size > 0) {
-        addPill('fav', `收藏 (${groupsState.favoriteSet.size})`);
-      }
-      if (linkedCount > 0) {
-        addPill('linked', `已绑联动 (${linkedCount})`);
-      }
-      for (const grp of groupsState.groups) {
-        addPill(grp.id, `${grp.name} (${grp.members.length})`);
-      }
-      if (groupsState.groups.length > 0 && groupsState.uncategorized.length > 0) {
-        addPill('__uncategorized__', `未分组 (${groupsState.uncategorized.length})`);
+      const manyFilters = filterEntries.length > 8;
+      pillsRow.classList.toggle('is-many', manyFilters);
+      if (manyFilters) {
+        const selectEl = el('select', 'stm-theme-group-select');
+        selectEl.setAttribute('aria-label', '按分组筛选主题');
+        for (const entry of filterEntries) {
+          const opt = el('option', '', entry.label);
+          opt.value = entry.key;
+          selectEl.append(opt);
+        }
+        selectEl.value = activeThemeGroupFilter;
+        selectEl.addEventListener('change', () => {
+          activeThemeGroupFilter = selectEl.value || 'all';
+          renderBodyPreservingScroll();
+        });
+
+        const stripEl = el('div', 'stm-theme-filter-strip');
+        let activeNode = null;
+        for (const entry of filterEntries) {
+          const btn = buildPill(entry);
+          if (activeThemeGroupFilter === entry.key) activeNode = btn;
+          stripEl.append(btn);
+        }
+        pillsRow.append(selectEl, stripEl);
+        if (activeNode && typeof activeNode.scrollIntoView === 'function') {
+          try {
+            activeNode.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+          } catch {
+            // 忽略低版本 WebView 参数不支持
+          }
+        }
+      } else {
+        for (const entry of filterEntries) {
+          pillsRow.append(buildPill(entry));
+        }
       }
       secThemes.append(pillsRow);
     }
@@ -3774,9 +3820,9 @@ export function createReaderDock({
     onOpenStateChange?.(false);
   }
 
-  function toggle() {
+  function toggle(initialTab = '') {
     if (isOpen) close();
-    else open();
+    else open(initialTab);
   }
 
   function refresh() {

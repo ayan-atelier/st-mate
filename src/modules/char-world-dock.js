@@ -9,6 +9,7 @@
 
 import { computeDockContentBounds, hasActiveChatSelection } from '../core/env.js?v=1.0.8';
 import { createDesktopDockController } from '../core/desktop-dock-layout.js?v=1.0.35';
+import { saveExportBlob } from '../core/file-saver.js?v=1.0.8';
 import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=1.0.8';
 import { createIconNode, svgMarkup } from '../core/icons.js?v=1.0.34';
 import { copyTextSafely } from '../core/suite-guard.js?v=1.0.23';
@@ -42,7 +43,21 @@ import {
   reapplyBoundAppearanceForEntity,
   resolveEffectiveThemeGroups,
   setBoundThemeForEntity,
-} from './theme-binding.js?v=1.0.58';
+} from './theme-binding.js?v=1.0.62';
+import {
+  bindQrSetToScope,
+  createAndBindQrSet,
+  createQrItem,
+  deleteQrItem,
+  executeQrItem,
+  importQrSetAndBind,
+  readCharacterQrState,
+  serializeQrSetExport,
+  setBoundQrSetVisible,
+  setQuickReplyGlobalEnabled,
+  unbindQrSetFromScope,
+  updateQrItem,
+} from './char-qr-backend.js?v=1.0.62';
 import { importWorldBookFileToHost } from './smart-importer.js?v=1.0.58';
 import {
   deleteLibraryCharacterCard,
@@ -326,6 +341,18 @@ export function createCharWorldDock({
   let scopedRegexQuery = '';
   let adoptDisableGlobal = true;
   const selectedGlobalRegexIds = new Set();
+  let qrSectionOpen = false;
+  let qrBusy = false;
+  let qrPickerOpen = false;
+  let qrPickerScope = 'character';
+  let qrPickerQuery = '';
+  let qrCreateOpen = false;
+  let qrCreateScope = 'character';
+  let qrCreateNameDraft = '';
+  const expandedQrSetKeys = new Set();
+  let editingQrTargetKey = ''; // `${setName}::${qrId}` | `${setName}::__new__`
+  let qrItemEditorDraft = null;
+  let confirmDeleteQrKey = '';
   const openFieldSections = new Set(); // 核心设定默认全部折叠，保持角色画册感与防剧透
   const expandedEditorIds = new Set(); // 长文本编辑框「展开大框」态记忆
   const charDraftMap = new Map(); // avatar -> unsaved patch overlay
@@ -2859,6 +2886,12 @@ export function createCharWorldDock({
       sheetList.append(scopedRegexItem);
     }
 
+    // 4.16 第 1.6 项：本角色 / 当前聊天「快速回复 (QR)」管理（互通酒馆原生 Quick Reply V2）
+    const charQrItem = buildCharacterQrSheetItem(ctx, profile);
+    if (charQrItem) {
+      sheetList.append(charQrItem);
+    }
+
     // 4.2 第 2~7 项：核心设定折叠查看与编辑（自动双写 V1 + V2）
     for (const def of CORE_FIELD_DEFS) {
       const isExpanded = openFieldSections.has(def.id);
@@ -3137,6 +3170,7 @@ export function createCharWorldDock({
   function resetScopedRegexUiState({ keepSectionOpen = false } = {}) {
     if (!keepSectionOpen) {
       scopedRegexSectionOpen = false;
+      qrSectionOpen = false;
     }
     editingRegexId = '';
     regexEditorDraft = null;
@@ -3145,6 +3179,14 @@ export function createCharWorldDock({
     globalRegexQuery = '';
     scopedRegexQuery = '';
     selectedGlobalRegexIds.clear();
+    qrPickerOpen = false;
+    qrPickerQuery = '';
+    qrCreateOpen = false;
+    qrCreateNameDraft = '';
+    expandedQrSetKeys.clear();
+    editingQrTargetKey = '';
+    qrItemEditorDraft = null;
+    confirmDeleteQrKey = '';
   }
 
   function buildScopedRegexSheetItem(ctx, profile) {
@@ -3838,6 +3880,763 @@ export function createCharWorldDock({
 
     renderScopedRegexCardsInto(listWrap);
     bodyBox.append(listWrap);
+    itemEl.append(bodyBox);
+    return itemEl;
+  }
+
+  function buildCharacterQrSheetItem(ctx, profile) {
+    const doc = globalThis.document;
+    const isGroup = profile?.kind === 'group';
+    const avatar = isGroup ? '' : String(profile?.avatar || '').trim();
+    const state = readCharacterQrState(ctx, { avatar, isGroup });
+    const defaultScope = state.canBindChar ? 'character' : 'chat';
+
+    if (qrPickerScope === 'character' && !state.canBindChar) {
+      qrPickerScope = 'chat';
+    }
+    if (qrCreateScope === 'character' && !state.canBindChar) {
+      qrCreateScope = 'chat';
+    }
+
+    const runQrOp = async fn => {
+      if (qrBusy) return;
+      qrBusy = true;
+      try {
+        return await fn();
+      } finally {
+        qrBusy = false;
+        if (isOpen) renderBodyPreservingScroll();
+      }
+    };
+
+    const itemEl = el(
+      'div',
+      `stm-cw-sheet-item stm-cw-qr-section${qrSectionOpen ? ' is-open' : ''}`,
+    );
+
+    const headBtn = el('button', 'stm-cw-regex-fold-head stm-cw-qr-fold-head');
+    headBtn.type = 'button';
+    headBtn.setAttribute('aria-expanded', String(qrSectionOpen));
+
+    const leftSpan = el('span', 'stm-cw-field-title', '快速回复 (QR)');
+    const rightMeta = el('span', 'stm-cw-field-meta');
+    let summaryText = '未绑定';
+    let summaryClass = 'stm-cw-char-count';
+    if (!state.supported) {
+      summaryText = '未加载';
+    } else if (state.boundCount === 0) {
+      summaryText = '未绑定';
+    } else if (!state.isEnabled) {
+      summaryText = `已暂停 · ${state.boundCount} 套`;
+      summaryClass = 'stm-cw-char-count is-warn';
+    } else if (state.charSets.length > 0 && state.chatSets.length > 0) {
+      summaryText = `角色 ${state.charSets.length} · 聊天 ${state.chatSets.length}`;
+      summaryClass = 'stm-cw-char-count has-text';
+    } else if (state.charSets.length > 0) {
+      summaryText = `角色 ${state.charSets.length} 套`;
+      summaryClass = 'stm-cw-char-count has-text';
+    } else {
+      summaryText = `聊天 ${state.chatSets.length} 套`;
+      summaryClass = 'stm-cw-char-count has-text';
+    }
+    rightMeta.append(
+      el('span', summaryClass, summaryText),
+      createIconNode(doc, 'chevron', 'stm-cw-chevron'),
+    );
+    headBtn.append(leftSpan, rightMeta);
+    headBtn.addEventListener('click', () => {
+      qrSectionOpen = !qrSectionOpen;
+      confirmDeleteQrKey = '';
+      renderBodyPreservingScroll();
+    });
+    itemEl.append(headBtn);
+
+    if (!qrSectionOpen) {
+      return itemEl;
+    }
+
+    const bodyBox = el('div', 'stm-cw-field-body stm-cw-qr-body');
+
+    if (!state.supported) {
+      bodyBox.append(
+        el(
+          'div',
+          'stm-cw-empty-inline',
+          '当前未检测到酒馆内置 Quick Reply 扩展（可在原生扩展面板确认其已加载）。',
+        ),
+      );
+      itemEl.append(bodyBox);
+      return itemEl;
+    }
+
+    // 1. 顶部控制条：QR 总开关 + 导入 JSON / 绑定已有 / 新建
+    const topBar = el('div', 'stm-cw-regex-topbar stm-cw-qr-topbar');
+    const enableLabel = el('label', 'stm-cw-regex-allow-toggle');
+    enableLabel.title = '对应酒馆原生 Quick Reply「启用快速回复」总开关';
+    const enableSwitch = el('span', 'stm-switch');
+    const enableInput = el('input', 'stm-switch-input stm-cw-qr-enable-input');
+    enableInput.type = 'checkbox';
+    enableInput.checked = Boolean(state.isEnabled);
+    enableInput.disabled = qrBusy;
+    enableInput.addEventListener('change', () => {
+      const nextOn = enableInput.checked;
+      setQuickReplyGlobalEnabled(nextOn, { doc });
+      toastMessage(nextOn ? '已开启快速回复 (QR)' : '已暂停快速回复 (QR)', nextOn ? 'success' : 'info');
+      renderBodyPreservingScroll();
+    });
+    enableSwitch.append(enableInput, el('span', 'stm-switch-track'));
+    enableLabel.append(enableSwitch, el('span', 'stm-cw-regex-allow-text', '启用快速回复'));
+
+    const actionsWrap = el('div', 'stm-cw-regex-top-actions');
+
+    const fileInput = el('input', 'stm-cw-qr-file-input');
+    fileInput.type = 'file';
+    fileInput.accept = '.json,application/json';
+    fileInput.multiple = true;
+    fileInput.hidden = true;
+    fileInput.addEventListener('change', async () => {
+      const files = Array.from(fileInput.files || []);
+      fileInput.value = '';
+      if (files.length === 0) return;
+      await runQrOp(async () => {
+        const importedNames = [];
+        let autoEnabledAny = false;
+        const errors = [];
+        for (const f of files) {
+          try {
+            const text = await f.text();
+            const res = await importQrSetAndBind(text, {
+              fileName: f.name,
+              scope: defaultScope,
+              avatar,
+              autoEnable: true,
+              doc,
+            });
+            importedNames.push(res.setName);
+            expandedQrSetKeys.add(`${defaultScope}:${res.setName}`);
+            if (res.autoEnabled) autoEnabledAny = true;
+          } catch (err) {
+            errors.push(`${f.name}: ${err?.message || '导入失败'}`);
+          }
+        }
+        if (importedNames.length > 0) {
+          const scopeLabel = defaultScope === 'character' ? '本角色' : '当前聊天';
+          toastMessage(
+            `已导入并绑定 ${importedNames.length} 套 QR 到${scopeLabel}${autoEnabledAny ? '（已自动启用快速回复）' : ''}`,
+            'success',
+          );
+        }
+        if (errors.length > 0) {
+          toastMessage(errors[0], 'error');
+        }
+      });
+    });
+
+    const importBtn = el('button', 'stm-cw-mini-btn is-accent stm-cw-qr-import-btn');
+    importBtn.type = 'button';
+    importBtn.disabled = qrBusy;
+    importBtn.title = '导入本地快速回复 .json 文件，并自动绑定到当前角色';
+    importBtn.append(createIconNode(doc, 'download', 'stm-inline-svg'), el('span', '', '导入 JSON'));
+    importBtn.addEventListener('click', () => {
+      if (!qrBusy) fileInput.click();
+    });
+
+    const pickBtn = el(
+      'button',
+      `stm-cw-mini-btn stm-cw-qr-pick-toggle${qrPickerOpen ? ' is-active' : ''}`,
+      state.allSetNames.length > 0 ? `绑定已有 (${state.allSetNames.length})` : '绑定已有',
+    );
+    pickBtn.type = 'button';
+    pickBtn.disabled = qrBusy;
+    pickBtn.title = '从酒馆已有 QR 集合中选择并绑定给当前角色或当前聊天';
+    pickBtn.addEventListener('click', () => {
+      qrPickerOpen = !qrPickerOpen;
+      if (qrPickerOpen) {
+        qrCreateOpen = false;
+        qrPickerScope = defaultScope;
+      } else {
+        qrPickerQuery = '';
+      }
+      renderBodyPreservingScroll();
+    });
+
+    const newSetBtn = el(
+      'button',
+      `stm-cw-mini-btn stm-cw-qr-newset-toggle${qrCreateOpen ? ' is-active' : ''}`,
+    );
+    newSetBtn.type = 'button';
+    newSetBtn.disabled = qrBusy;
+    newSetBtn.append(createIconNode(doc, 'plus', 'stm-inline-svg'), el('span', '', '新建'));
+    newSetBtn.addEventListener('click', () => {
+      qrCreateOpen = !qrCreateOpen;
+      if (qrCreateOpen) {
+        qrPickerOpen = false;
+        qrCreateScope = defaultScope;
+        if (!qrCreateNameDraft) {
+          const baseName = String(profile?.name || '').trim();
+          qrCreateNameDraft = baseName ? `${baseName} · QR` : '';
+        }
+      }
+      renderBodyPreservingScroll();
+    });
+
+    actionsWrap.append(importBtn, fileInput, pickBtn, newSetBtn);
+    topBar.append(enableLabel, actionsWrap);
+    bodyBox.append(topBar);
+
+    if (state.boundCount > 0 && !state.isEnabled) {
+      bodyBox.append(
+        el(
+          'div',
+          'stm-cw-regex-warn-banner',
+          '当前已关闭酒馆「启用快速回复」总开关，下方绑定的 QR 按钮暂不显示；拨开左上角开关即可立刻生效。',
+        ),
+      );
+    }
+
+    const buildScopeChips = (currentScope, onChange) => {
+      const wrap = el('div', 'stm-cw-qr-scope-chips');
+      if (state.canBindChar) {
+        const cBtn = el(
+          'button',
+          `stm-cw-mini-btn${currentScope === 'character' ? ' is-active' : ''}`,
+          '绑定到角色（切卡隔离）',
+        );
+        cBtn.type = 'button';
+        cBtn.addEventListener('click', () => onChange('character'));
+        wrap.append(cBtn);
+      }
+      if (state.canBindChat) {
+        const chBtn = el(
+          'button',
+          `stm-cw-mini-btn${currentScope === 'chat' ? ' is-active' : ''}`,
+          '绑定到本聊天',
+        );
+        chBtn.type = 'button';
+        chBtn.addEventListener('click', () => onChange('chat'));
+        wrap.append(chBtn);
+      }
+      return wrap;
+    };
+
+    // 2. 按需展开：绑定已有 QR 集合
+    if (qrPickerOpen) {
+      const pickerBox = el('div', 'stm-cw-regex-picker stm-cw-qr-picker');
+      const pHead = el('div', 'stm-cw-regex-picker-head');
+      pHead.append(el('strong', 'stm-cw-regex-picker-title', '选择酒馆已有 QR 集合'));
+      const closePickerBtn = el('button', 'stm-ghost-link', '收起');
+      closePickerBtn.type = 'button';
+      closePickerBtn.addEventListener('click', () => {
+        qrPickerOpen = false;
+        qrPickerQuery = '';
+        renderBodyPreservingScroll();
+      });
+      pHead.append(closePickerBtn);
+      pickerBox.append(pHead);
+
+      if (state.canBindChar && state.canBindChat) {
+        pickerBox.append(
+          buildScopeChips(qrPickerScope, nextScope => {
+            qrPickerScope = nextScope;
+            renderBodyPreservingScroll();
+          }),
+        );
+      }
+
+      if (state.allSetNames.length === 0) {
+        pickerBox.append(
+          el('div', 'stm-cw-empty-inline', '酒馆里还没有任何 QR 集合，可直接点上方「导入 JSON」或「新建」。'),
+        );
+      } else {
+        const boundSetNames = new Set(
+          (qrPickerScope === 'chat' ? state.chatSets : state.charSets).map(s => s.name),
+        );
+        const qInput = el('input', 'stm-cw-input stm-cw-regex-picker-search');
+        qInput.type = 'text';
+        qInput.placeholder = `搜索 ${state.allSetNames.length} 套 QR 集合名称…`;
+        qInput.value = qrPickerQuery;
+
+        const listBox = el('div', 'stm-cw-regex-picker-list stm-cw-qr-picker-list');
+        const renderQrPickerList = () => {
+          listBox.replaceChildren();
+          const q = String(qrPickerQuery || '').trim().toLowerCase();
+          const matched = q
+            ? state.allSetNames.filter(n => n.toLowerCase().includes(q))
+            : state.allSetNames;
+          if (matched.length === 0) {
+            listBox.append(el('div', 'stm-cw-empty-inline', `未找到包含「${qrPickerQuery}」的 QR 集合`));
+            return;
+          }
+          for (const setName of matched) {
+            const already = boundSetNames.has(setName);
+            const row = el('div', `stm-cw-qr-pick-row${already ? ' is-bound' : ''}`);
+            row.append(el('span', 'stm-cw-qr-pick-name', setName));
+            const actBtn = el(
+              'button',
+              `stm-cw-mini-btn${already ? '' : ' is-accent'}`,
+              already ? '已绑定' : '绑定',
+            );
+            actBtn.type = 'button';
+            actBtn.disabled = already || qrBusy;
+            actBtn.addEventListener('click', () => {
+              const res = bindQrSetToScope(qrPickerScope, setName, { isVisible: true, avatar });
+              if (res.ok) {
+                expandedQrSetKeys.add(`${qrPickerScope}:${setName}`);
+                const scopeText = qrPickerScope === 'chat' ? '当前聊天' : '当前角色';
+                toastMessage(`已将「${setName}」绑定到${scopeText}`, 'success');
+                renderBodyPreservingScroll();
+              } else {
+                toastMessage('绑定 QR 集合失败', 'warning');
+              }
+            });
+            row.append(actBtn);
+            listBox.append(row);
+          }
+        };
+        qInput.addEventListener('input', () => {
+          qrPickerQuery = qInput.value;
+          renderQrPickerList();
+        });
+        renderQrPickerList();
+        pickerBox.append(qInput, listBox);
+      }
+      bodyBox.append(pickerBox);
+    }
+
+    // 3. 按需展开：新建空白 QR 集合并自动绑定
+    if (qrCreateOpen) {
+      const createBox = el('div', 'stm-cw-regex-picker stm-cw-qr-create-box');
+      const cHead = el('div', 'stm-cw-regex-picker-head');
+      cHead.append(el('strong', 'stm-cw-regex-picker-title', '新建快速回复集合并绑定'));
+      const closeCreateBtn = el('button', 'stm-ghost-link', '取消');
+      closeCreateBtn.type = 'button';
+      closeCreateBtn.addEventListener('click', () => {
+        qrCreateOpen = false;
+        renderBodyPreservingScroll();
+      });
+      cHead.append(closeCreateBtn);
+      createBox.append(cHead);
+
+      if (state.canBindChar && state.canBindChat) {
+        createBox.append(
+          buildScopeChips(qrCreateScope, nextScope => {
+            qrCreateScope = nextScope;
+            renderBodyPreservingScroll();
+          }),
+        );
+      }
+
+      const cRow = el('div', 'stm-cw-qr-create-row');
+      const nameInput = el('input', 'stm-cw-input stm-cw-qr-create-input');
+      nameInput.type = 'text';
+      nameInput.placeholder = '输入新 QR 集合名称…';
+      nameInput.value = qrCreateNameDraft;
+      nameInput.addEventListener('input', () => {
+        qrCreateNameDraft = nameInput.value;
+      });
+      const doCreate = () => {
+        void runQrOp(async () => {
+          try {
+            const res = await createAndBindQrSet(qrCreateNameDraft || nameInput.value, {
+              scope: qrCreateScope,
+              avatar,
+              isVisible: true,
+            });
+            qrCreateOpen = false;
+            qrCreateNameDraft = '';
+            expandedQrSetKeys.add(`${qrCreateScope}:${res.setName}`);
+            toastMessage(`已新建并绑定 QR 集合「${res.setName}」`, 'success');
+          } catch (err) {
+            toastMessage(err?.message || '新建 QR 集合失败', 'warning');
+          }
+        });
+      };
+      nameInput.addEventListener('keydown', evt => {
+        if (evt.key === 'Enter') {
+          evt.preventDefault();
+          doCreate();
+        }
+      });
+      const submitBtn = el('button', 'stm-cw-mini-btn is-accent', '创建并绑定');
+      submitBtn.type = 'button';
+      submitBtn.disabled = qrBusy;
+      submitBtn.addEventListener('click', doCreate);
+      cRow.append(nameInput, submitBtn);
+      createBox.append(cRow);
+      bodyBox.append(createBox);
+    }
+
+    // 内联单条 QR 编辑器（新增 / 编辑共用）
+    const buildQrItemEditor = (setName, draft, { isNew = false } = {}) => {
+      const box = el('div', 'stm-cw-qr-item-editor');
+      const labelRow = el('div', 'stm-cw-qr-editor-row');
+      const labelInput = el('input', 'stm-cw-input stm-cw-qr-label-input');
+      labelInput.type = 'text';
+      labelInput.placeholder = '按钮名称（必填，显示在输入栏上方）';
+      labelInput.value = draft.label || '';
+      labelInput.addEventListener('input', () => {
+        draft.label = labelInput.value;
+      });
+      const titleInput = el('input', 'stm-cw-input stm-cw-qr-title-input');
+      titleInput.type = 'text';
+      titleInput.placeholder = '备注提示（可选）';
+      titleInput.value = draft.title || '';
+      titleInput.addEventListener('input', () => {
+        draft.title = titleInput.value;
+      });
+      labelRow.append(labelInput, titleInput);
+      box.append(labelRow);
+
+      const msgHead = el('div', 'stm-cw-qr-editor-head');
+      msgHead.append(el('span', 'stm-cw-sublabel', '发送内容 / Slash 指令'));
+      const fsBtn = el('button', 'stm-ghost-link', '全屏编辑');
+      fsBtn.type = 'button';
+      fsBtn.addEventListener('click', () => {
+        openFullscreenTextEditor({
+          title: `编辑 QR：${draft.label || '未命名按钮'}`,
+          subtitle: `所属集合：${setName}`,
+          value: draft.message || '',
+          placeholder: '输入要发送的文本或 /slash 指令…',
+          onSave: nextVal => {
+            draft.message = String(nextVal ?? '');
+            renderBodyPreservingScroll();
+          },
+        });
+      });
+      msgHead.append(fsBtn);
+      box.append(msgHead);
+
+      const msgArea = el('textarea', 'stm-cw-textarea stm-cw-qr-msg-area');
+      msgArea.rows = 4;
+      msgArea.placeholder = '输入点击按钮后发送的文本，或 /echo /setvar 等酒馆 Slash 指令…';
+      msgArea.value = draft.message || '';
+      msgArea.addEventListener('input', () => {
+        draft.message = msgArea.value;
+      });
+      box.append(msgArea);
+
+      const flagsRow = el('div', 'stm-cw-qr-flags-row');
+      const flagDefs = [
+        ['isHidden', '隐藏按钮'],
+        ['executeBeforeGeneration', '发前'],
+        ['executeOnAi', 'AI后'],
+        ['executeOnUser', '用户后'],
+        ['executeOnChatChange', '切聊'],
+        ['executeOnNewChat', '新聊'],
+      ];
+      for (const [key, text] of flagDefs) {
+        const lbl = el('label', 'stm-cw-qr-flag-chip');
+        const cb = el('input', '');
+        cb.type = 'checkbox';
+        cb.checked = Boolean(draft[key]);
+        cb.addEventListener('change', () => {
+          draft[key] = cb.checked;
+        });
+        lbl.append(cb, el('span', '', text));
+        flagsRow.append(lbl);
+      }
+      box.append(flagsRow);
+
+      const foot = el('div', 'stm-cw-inline-actions');
+      const saveBtn = el('button', 'stm-cw-mini-btn is-accent', isNew ? '添加条目' : '保存修改');
+      saveBtn.type = 'button';
+      saveBtn.addEventListener('click', () => {
+        const cleanLabel = String(draft.label || '').trim();
+        if (!cleanLabel) {
+          toastMessage('请先填写 QR 按钮名称', 'warning');
+          return;
+        }
+        try {
+          if (isNew) {
+            createQrItem(setName, draft);
+            toastMessage(`已添加 QR 条目「${cleanLabel}」`, 'success');
+          } else {
+            updateQrItem(setName, draft.id, draft);
+            toastMessage(`已保存 QR 条目「${cleanLabel}」`, 'success');
+          }
+          editingQrTargetKey = '';
+          qrItemEditorDraft = null;
+          renderBodyPreservingScroll();
+        } catch (err) {
+          toastMessage(err?.message || '保存 QR 条目失败', 'error');
+        }
+      });
+      const cancelBtn = el('button', 'stm-cw-mini-btn', '取消');
+      cancelBtn.type = 'button';
+      cancelBtn.addEventListener('click', () => {
+        editingQrTargetKey = '';
+        qrItemEditorDraft = null;
+        renderBodyPreservingScroll();
+      });
+      foot.append(saveBtn, cancelBtn);
+      box.append(foot);
+      return box;
+    };
+
+    // 4. 已绑定集合清单（角色级 + 聊天级）
+    const boundSets = [...state.charSets, ...state.chatSets];
+    if (boundSets.length === 0) {
+      bodyBox.append(
+        el(
+          'div',
+          'stm-cw-empty-inline',
+          '当前尚未绑定快速回复 (QR) 集合。可直接点上方「导入 JSON」载入随卡 QR，或点「绑定已有」挑选酒馆里已有的 QR 集合。',
+        ),
+      );
+    } else {
+      const setsWrap = el('div', 'stm-cw-qr-set-list');
+      for (const bound of boundSets) {
+        const setKey = `${bound.scope}:${bound.name}`;
+        const setExpanded = expandedQrSetKeys.has(setKey);
+        const setCard = el('div', `stm-cw-qr-set-card${setExpanded ? ' is-open' : ''}`);
+
+        const headRow = el('div', 'stm-cw-qr-set-head');
+        const toggleBtn = el('button', 'stm-cw-qr-set-toggle');
+        toggleBtn.type = 'button';
+        toggleBtn.setAttribute('aria-expanded', String(setExpanded));
+        toggleBtn.append(
+          createIconNode(doc, 'chevron', 'stm-cw-qr-set-chevron'),
+          el('span', 'stm-cw-qr-set-name', bound.name),
+          el(
+            'span',
+            `stm-cw-qr-scope-tag${bound.scope === 'chat' ? ' is-chat' : ''}`,
+            bound.scope === 'chat' ? '本聊天' : '角色',
+          ),
+          el('span', 'stm-cw-qr-set-count', `${bound.itemCount} 条`),
+        );
+        toggleBtn.addEventListener('click', () => {
+          if (expandedQrSetKeys.has(setKey)) expandedQrSetKeys.delete(setKey);
+          else expandedQrSetKeys.add(setKey);
+          renderBodyPreservingScroll();
+        });
+
+        const setOps = el('div', 'stm-cw-qr-set-ops');
+        const visBtn = el(
+          'button',
+          `stm-cw-mini-btn stm-cw-qr-vis-btn${bound.isVisible ? ' is-active' : ''}`,
+        );
+        visBtn.type = 'button';
+        visBtn.title = bound.isVisible
+          ? '按钮栏显示中（点此仅隐藏按钮，自动触发类 QR 仍继续运行）'
+          : '已隐藏按钮栏（点此在输入栏上方显示该集合按钮）';
+        visBtn.append(
+          createIconNode(doc, bound.isVisible ? 'eye' : 'eyeoff', 'stm-inline-svg'),
+          el('span', '', bound.isVisible ? '显示' : '隐藏'),
+        );
+        visBtn.addEventListener('click', () => {
+          const nextVis = !bound.isVisible;
+          const res = setBoundQrSetVisible(bound.scope, bound.name, nextVis, { avatar });
+          if (res.ok) {
+            toastMessage(
+              nextVis ? `已显示「${bound.name}」按钮栏` : `已隐藏「${bound.name}」按钮栏`,
+              'info',
+            );
+            renderBodyPreservingScroll();
+          }
+        });
+
+        const expBtn = el('button', 'stm-cw-mini-btn', '导出');
+        expBtn.type = 'button';
+        expBtn.title = `导出「${bound.name}」为 .json 文件`;
+        expBtn.addEventListener('click', async () => {
+          const exported = serializeQrSetExport(bound.name);
+          if (!exported) {
+            toastMessage('导出 QR 集合失败', 'error');
+            return;
+          }
+          try {
+            const blob = new Blob([exported.content], { type: 'application/json;charset=utf-8' });
+            const res = await saveExportBlob(blob, exported.fileName, {
+              doc,
+              mimeType: 'application/json',
+            });
+            if (!res?.cancelled && res?.saveMode !== 'tauri-fallback') {
+              toastMessage(`已导出 QR 集合：${exported.fileName}`, 'success');
+            }
+          } catch (err) {
+            toastMessage(err?.message || '导出 QR 集合失败', 'error');
+          }
+        });
+
+        const unbindBtn = el('button', 'stm-cw-mini-btn is-danger stm-cw-qr-unbind-btn', '解绑');
+        unbindBtn.type = 'button';
+        unbindBtn.title = '仅解除与当前角色/聊天的绑定，不会删除酒馆里的原 QR 集合';
+        unbindBtn.addEventListener('click', () => {
+          const res = unbindQrSetFromScope(bound.scope, bound.name, { avatar });
+          if (res.ok) {
+            expandedQrSetKeys.delete(setKey);
+            toastMessage(`已解绑「${bound.name}」（原 QR 集合已保留）`, 'info');
+            renderBodyPreservingScroll();
+          }
+        });
+
+        setOps.append(visBtn, expBtn, unbindBtn);
+        headRow.append(toggleBtn, setOps);
+        setCard.append(headRow);
+
+        if (setExpanded) {
+          const itemsWrap = el('div', 'stm-cw-qr-item-list');
+          if (bound.items.length === 0) {
+            itemsWrap.append(el('div', 'stm-cw-empty-inline', '该集合暂无 QR 条目，可点下方按钮新增。'));
+          } else {
+            for (const qr of bound.items) {
+              const itemKey = `${bound.name}::${qr.id}`;
+              const isEditing = editingQrTargetKey === itemKey && qrItemEditorDraft;
+              const isConfirmDel = confirmDeleteQrKey === itemKey;
+              const rowCard = el(
+                'div',
+                `stm-cw-qr-item-card${qr.isHidden ? ' is-hidden-item' : ''}`,
+              );
+
+              const rowTop = el('div', 'stm-cw-qr-item-row');
+              const infoCol = el('div', 'stm-cw-qr-item-info');
+              const titleLine = el('div', 'stm-cw-qr-item-title-line');
+              titleLine.append(
+                el('span', 'stm-cw-qr-item-label', qr.label || '(未命名按钮)'),
+              );
+              if (qr.isHidden) {
+                titleLine.append(el('span', 'stm-cw-qr-item-tag is-dim', '隐藏'));
+              }
+              for (const tag of qr.autoTags) {
+                titleLine.append(el('span', 'stm-cw-qr-item-tag', tag));
+              }
+              infoCol.append(titleLine);
+
+              const previewSource = String(qr.message || qr.title || '')
+                .replace(/\s+/g, ' ')
+                .trim();
+              if (previewSource) {
+                infoCol.append(
+                  el(
+                    'div',
+                    'stm-cw-qr-item-preview',
+                    previewSource.length > 72 ? `${previewSource.slice(0, 72)}…` : previewSource,
+                  ),
+                );
+              }
+
+              const opsCol = el('div', 'stm-cw-qr-item-ops');
+              const runBtn = el('button', 'stm-cw-mini-btn stm-cw-qr-run-btn');
+              runBtn.type = 'button';
+              runBtn.title = `执行「${qr.label || '此 QR'}」`;
+              runBtn.append(createIconNode(doc, 'play', 'stm-inline-svg'), el('span', '', '执行'));
+              runBtn.addEventListener('click', () => {
+                void runQrOp(async () => {
+                  try {
+                    await executeQrItem(bound.name, qr.id ?? qr.label);
+                    toastMessage(`已执行 QR「${qr.label || bound.name}」`, 'success');
+                  } catch (err) {
+                    toastMessage(err?.message || '执行 QR 失败', 'error');
+                  }
+                });
+              });
+
+              const hideBtn = el(
+                'button',
+                'stm-cw-mini-btn stm-cw-qr-item-hide-btn',
+                qr.isHidden ? '显示' : '隐藏',
+              );
+              hideBtn.type = 'button';
+              hideBtn.addEventListener('click', () => {
+                try {
+                  updateQrItem(bound.name, qr.id ?? qr.label, { isHidden: !qr.isHidden });
+                  renderBodyPreservingScroll();
+                } catch (err) {
+                  toastMessage(err?.message || '切换显隐失败', 'error');
+                }
+              });
+
+              const editBtn = el(
+                'button',
+                `stm-cw-mini-btn${isEditing ? ' is-active' : ''}`,
+                isEditing ? '收起' : '编辑',
+              );
+              editBtn.type = 'button';
+              editBtn.addEventListener('click', () => {
+                confirmDeleteQrKey = '';
+                if (isEditing) {
+                  editingQrTargetKey = '';
+                  qrItemEditorDraft = null;
+                } else {
+                  editingQrTargetKey = itemKey;
+                  qrItemEditorDraft = { ...qr };
+                }
+                renderBodyPreservingScroll();
+              });
+
+              const delBtn = el(
+                'button',
+                `stm-cw-mini-btn${isConfirmDel ? ' is-danger is-confirm' : ''}`,
+                isConfirmDel ? '确认删?' : '删除',
+              );
+              delBtn.type = 'button';
+              delBtn.addEventListener('click', () => {
+                if (!isConfirmDel) {
+                  confirmDeleteQrKey = itemKey;
+                  renderBodyPreservingScroll();
+                  return;
+                }
+                try {
+                  deleteQrItem(bound.name, qr.id ?? qr.label);
+                  confirmDeleteQrKey = '';
+                  if (editingQrTargetKey === itemKey) {
+                    editingQrTargetKey = '';
+                    qrItemEditorDraft = null;
+                  }
+                  toastMessage(`已删除 QR 条目「${qr.label || ''}」`, 'info');
+                  renderBodyPreservingScroll();
+                } catch (err) {
+                  toastMessage(err?.message || '删除 QR 条目失败', 'error');
+                }
+              });
+
+              opsCol.append(runBtn, hideBtn, editBtn, delBtn);
+              rowTop.append(infoCol, opsCol);
+              rowCard.append(rowTop);
+
+              if (isEditing) {
+                rowCard.append(buildQrItemEditor(bound.name, qrItemEditorDraft, { isNew: false }));
+              }
+              itemsWrap.append(rowCard);
+            }
+          }
+
+          const newItemKey = `${bound.name}::__new__`;
+          if (editingQrTargetKey === newItemKey && qrItemEditorDraft) {
+            itemsWrap.append(buildQrItemEditor(bound.name, qrItemEditorDraft, { isNew: true }));
+          } else {
+            const addFoot = el('div', 'stm-cw-qr-set-foot');
+            const addBtn = el('button', 'stm-cw-mini-btn stm-cw-qr-add-item-btn');
+            addBtn.type = 'button';
+            addBtn.append(createIconNode(doc, 'plus', 'stm-inline-svg'), el('span', '', '新增 QR 条目'));
+            addBtn.addEventListener('click', () => {
+              confirmDeleteQrKey = '';
+              editingQrTargetKey = newItemKey;
+              qrItemEditorDraft = {
+                label: '',
+                title: '',
+                message: '',
+                isHidden: false,
+                executeBeforeGeneration: false,
+                executeOnAi: false,
+                executeOnUser: false,
+                executeOnChatChange: false,
+                executeOnNewChat: false,
+              };
+              renderBodyPreservingScroll();
+            });
+            addFoot.append(addBtn);
+            itemsWrap.append(addFoot);
+          }
+
+          setCard.append(itemsWrap);
+        }
+
+        setsWrap.append(setCard);
+      }
+      bodyBox.append(setsWrap);
+    }
+
     itemEl.append(bodyBox);
     return itemEl;
   }

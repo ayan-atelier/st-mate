@@ -37692,3 +37692,468 @@ test('v1.0.61: Aa「文字样式 -> 经典搭配」支持自定义保存、切�
     globalThis.window = prevWin;
   }
 });
+
+test('v1.0.62: 美化管理与 Aa 主题管理支持 200 分组、超 8 组自动切下拉+单行横滑、分组内搜索与大厅 Aa 直落主题管理', async () => {
+  const { MAX_THEME_GROUPS, normalizeAppearanceStudio } = await import('../src/core/schema.js');
+  const { createThemeGroup } = await import('../src/modules/theme-binding.js');
+  const { createThemeStudioModal } = await import('../src/modules/theme-studio-modal.js');
+  const { createReaderDock } = await import('../src/shell/reader-dock.js');
+  const { createTopbar } = await import('../src/shell/topbar.js');
+
+  assert.equal(MAX_THEME_GROUPS, 200);
+
+  // 1. 连续创建 55 个分组不再被旧版 48 上限截断
+  let studio = normalizeAppearanceStudio({});
+  for (let i = 1; i <= 55; i += 1) {
+    const res = createThemeGroup(studio, `分组_${String(i).padStart(2, '0')}`);
+    assert.equal(res.ok, true, `第 ${i} 个分组应创建成功`);
+    studio = res.appearanceStudio;
+  }
+  assert.equal(studio.themeGroups.length, 55);
+
+  // 2. 在 200 上限时返回 max_groups，且 normalizeAppearanceStudio 保留最多 200 组
+  const fullGroups = Array.from({ length: 205 }, (_, i) => ({
+    id: `tg_${i + 1}`,
+    name: `批量分组_${i + 1}`,
+    themes: i === 0 ? Array.from({ length: 460 }, (_, j) => `主题_${j + 1}`) : [],
+  }));
+  const normalizedFull = normalizeAppearanceStudio({ themeGroups: fullGroups });
+  assert.equal(normalizedFull.themeGroups.length, 200);
+  assert.equal(normalizedFull.themeGroups[0].themes.length, 460, '单组应可容纳超过 200 套美化');
+  const overCapRes = createThemeGroup(normalizedFull, '第201组');
+  assert.equal(overCapRes.ok, false);
+  assert.equal(overCapRes.reason, 'max_groups');
+
+  // 3. 美化管理与 Aa 主题管理在 55 组下自动切为「下拉分组选择器 + 单行横滑胶囊条」
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const harness = createMiniDomHarness();
+  const doc = harness.doc;
+  const themesSel = doc.createElement('select');
+  themesSel.id = 'themes';
+  for (const name of ['观月札记', '邮驿信纸', '雨夜回响']) {
+    const opt = doc.createElement('option');
+    opt.value = name;
+    opt.textContent = name;
+    themesSel.append(opt);
+  }
+  themesSel.value = '观月札记';
+  doc.body.append(themesSel);
+  const sheld = doc.createElement('div');
+  sheld.id = 'sheld';
+  sheld.getBoundingClientRect = () => ({ left: 0, width: 390, top: 0, bottom: 800, right: 390, height: 800 });
+  doc.body.append(sheld);
+
+  globalThis.document = doc;
+  globalThis.window = {
+    ...(harness.win || {}),
+    document: doc,
+    innerWidth: 390,
+    innerHeight: 800,
+    getComputedStyle: () => ({ getPropertyValue: () => '' }),
+  };
+
+  try {
+    const ctx = {
+      extensionSettings: {},
+      saveSettingsDebounced() {},
+      powerUserSettings: { theme: '观月札记' },
+      characters: [],
+      characterId: undefined,
+      groupId: null,
+    };
+    const store = createSettingsStore(() => ctx);
+    store.update({
+      shellEnabled: true,
+      topbarMode: 'rp',
+      appearanceStudio: {
+        ...studio,
+        themeGroups: studio.themeGroups.map((g, idx) =>
+          idx === 54 ? { ...g, name: '邮驿信纸组', themes: ['邮驿信纸'] } : g,
+        ),
+      },
+    });
+
+    const modal = createThemeStudioModal({
+      getContext: () => ctx,
+      store,
+      fetchImpl: async () => ({
+        ok: true,
+        async json() {
+          return {
+            themes: [
+              { name: '观月札记', main_text_color: '#222222' },
+              { name: '邮驿信纸', main_text_color: '#333333' },
+              { name: '雨夜回响', main_text_color: '#444444' },
+            ],
+          };
+        },
+      }),
+    });
+    await modal.open('library');
+    await new Promise(r => setTimeout(r, 25));
+    const dlg = doc.getElementById('stm-theme-studio-dialog');
+    assert.ok(dlg);
+    const filterBar = dlg.querySelector('.stm-ts-filters');
+    assert.ok(filterBar.classList.contains('is-many'), '超过 8 个筛选项应启用 is-many 防挤压模式');
+    const selectEl = filterBar.querySelector('.stm-ts-group-select');
+    const stripEl = filterBar.querySelector('.stm-ts-filters-strip');
+    assert.ok(selectEl, '应渲染原生下拉分组选择器');
+    assert.ok(stripEl, '应渲染单行横滑胶囊条');
+
+    // 通过下拉选择器直跳第 55 组「邮驿信纸组」
+    const targetGroup = store.get().appearanceStudio.themeGroups[54];
+    selectEl.value = targetGroup.id;
+    selectEl.dispatchEvent({ type: 'change' });
+    const cards = dlg.querySelectorAll('.stm-ts-card');
+    assert.ok(
+      cards.some(c => c.dataset?.themeName === '邮驿信纸'),
+      '下拉选中第 55 组后应立即筛出对应主题',
+    );
+
+    // 展开分组管理，验证 8 组以上具备实时搜分组输入框
+    const grpBtn = dlg.querySelector('.stm-ts-grpmgr-btn');
+    assert.ok(grpBtn);
+    grpBtn.click();
+    const grpSearch = dlg.querySelector('.stm-ts-group-search-input');
+    assert.ok(grpSearch, '分组超过 8 个时分组管理应提供搜索框');
+    grpSearch.value = '邮驿信纸';
+    grpSearch.dispatchEvent({ type: 'input' });
+    const visibleMgrRows = dlg.querySelectorAll('.stm-ts-group-mgr-item');
+    assert.equal(visibleMgrRows.length, 1);
+    assert.ok(
+      (visibleMgrRows[0].querySelector('.stm-ts-group-mgr-name')?.textContent || '').includes('邮驿信纸组'),
+    );
+    modal.close();
+    modal.destroy?.();
+
+    // 4. 大厅态伴侣顶栏露出 Aa，点击后透传 initialTab = 'themes' 且 Aa 主题管理也启用 is-many 下拉
+    let capturedReaderTab = null;
+    const readerDock = createReaderDock({
+      getContext: () => ctx,
+      store,
+      onOpenThemeStudio() {},
+    });
+    const topbar = createTopbar({
+      getContext: () => ctx,
+      store,
+      onToggleReaderDock: tab => {
+        capturedReaderTab = tab;
+        readerDock.toggle(tab);
+      },
+    });
+    topbar.refresh();
+    const btnReader = doc.querySelector('.stm-topbar-reader-btn');
+    assert.ok(btnReader);
+    assert.equal(btnReader.hidden, false, '大厅态伴侣顶栏应开放 Aa 入口以便直达主题管理');
+    btnReader.click();
+    assert.equal(capturedReaderTab, 'themes', '大厅态点 Aa 应默认落到主题管理页签');
+    const readerDockEl = doc.getElementById('stm-reader-dock');
+    const readerFilterBar = readerDockEl.querySelector('.stm-theme-filter-pills');
+    assert.ok(readerFilterBar?.classList?.contains('is-many'), 'Aa 主题管理多组时同样启用防挤压');
+    assert.ok(readerFilterBar?.querySelector('.stm-theme-group-select'));
+
+    readerDock.destroy();
+    topbar.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});
+
+test('v1.0.62: 角色档案「快速回复 (QR)」栏目支持导入防覆写、绑卡/聊天/解绑、显隐切换与单条执行增删改', async () => {
+  const {
+    createQrItem,
+    deleteQrItem,
+    executeQrItem,
+    importQrSetAndBind,
+    parseQrSetImportJson,
+    readCharacterQrState,
+    serializeQrSetExport,
+    setBoundQrSetVisible,
+    setQuickReplyGlobalEnabled,
+    unbindQrSetFromScope,
+    updateQrItem,
+  } = await import('../src/modules/char-qr-backend.js');
+  const { createCharWorldDock } = await import('../src/modules/char-world-dock.js');
+
+  // 1. 纯解析测试：支持 V2、V1 旧格式与单条对象
+  const v2 = parseQrSetImportJson(
+    JSON.stringify({
+      version: 2,
+      name: '状态栏指令',
+      qrList: [{ id: 1, label: '查看背包', message: '/echo bag', executeOnAi: true }],
+    }),
+  );
+  assert.equal(v2.name, '状态栏指令');
+  assert.equal(v2.qrList.length, 1);
+  assert.equal(v2.qrList[0].executeOnAi, true);
+
+  const v1 = parseQrSetImportJson(
+    JSON.stringify({
+      name: '旧版QR',
+      quickReplySlots: [{ label: '掷骰', mes: '/roll 1d20', hidden: true }],
+    }),
+  );
+  assert.equal(v1.name, '旧版QR');
+  assert.equal(v1.qrList[0].message, '/roll 1d20');
+  assert.equal(v1.qrList[0].isHidden, true);
+
+  assert.throws(() => parseQrSetImportJson('{bad json'), /JSON/);
+
+  // 2. 构造完整仿真 quickReplyApi（贴合酒馆原生 QuickReplyApi / QuickReplySet / QuickReplyConfig）
+  const sets = [];
+  const executedCalls = [];
+  let saveSettingsCount = 0;
+
+  const makeMockSet = (name, opts = {}) => {
+    let nextId = 1;
+    const set = {
+      name,
+      disableSend: Boolean(opts.disableSend),
+      placeBeforeInput: Boolean(opts.placeBeforeInput),
+      injectInput: Boolean(opts.injectInput),
+      color: 'transparent',
+      onlyBorderColor: false,
+      isDeleted: false,
+      qrList: [],
+      async save() {},
+      addQuickReply(raw = {}) {
+        const qr = {
+          id: nextId++,
+          label: raw.label ?? '',
+          title: raw.title ?? '',
+          message: raw.message ?? '',
+          icon: raw.icon ?? '',
+          showLabel: Boolean(raw.showLabel),
+          isHidden: Boolean(raw.isHidden),
+          executeOnStartup: Boolean(raw.executeOnStartup),
+          executeOnUser: Boolean(raw.executeOnUser),
+          executeOnAi: Boolean(raw.executeOnAi),
+          executeOnChatChange: Boolean(raw.executeOnChatChange),
+          executeOnNewChat: Boolean(raw.executeOnNewChat),
+          executeBeforeGeneration: Boolean(raw.executeBeforeGeneration),
+          automationId: raw.automationId ?? '',
+          updateIcon(v) { this.icon = v; },
+          updateShowLabel(v) { this.showLabel = v; },
+          updateLabel(v) { this.label = v; },
+          updateMessage(v) { this.message = v; },
+          updateTitle(v) { this.title = v; },
+          onUpdate() {},
+          delete() {
+            const idx = set.qrList.indexOf(this);
+            if (idx > -1) set.qrList.splice(idx, 1);
+          },
+          async execute() {
+            executedCalls.push({ setName: set.name, id: this.id, label: this.label });
+            return 'ok';
+          },
+        };
+        this.qrList.push(qr);
+        return qr;
+      },
+      toJSON() {
+        return {
+          version: 2,
+          name: this.name,
+          disableSend: this.disableSend,
+          placeBeforeInput: this.placeBeforeInput,
+          injectInput: this.injectInput,
+          qrList: this.qrList.map(q => ({ id: q.id, label: q.label, message: q.message })),
+        };
+      },
+    };
+    return set;
+  };
+
+  const makeMockConfig = scope => ({
+    scope,
+    setList: [],
+    setListDom: null,
+    onUpdate: null,
+    hasSet(s) {
+      return this.setList.some(l => l.set === s);
+    },
+    update() {
+      this.onUpdate?.(this);
+    },
+  });
+
+  const globalSet = makeMockSet('京都异妖录QR');
+  globalSet.addQuickReply({ label: '签筒抽签', message: '/echo draw', executeOnAi: true });
+  sets.push(globalSet);
+
+  const mockSettings = {
+    isEnabled: false,
+    config: makeMockConfig('global'),
+    chatConfig: makeMockConfig('chat'),
+    charConfig: makeMockConfig('character'),
+    characterConfigs: {},
+    save() {
+      saveSettingsCount += 1;
+    },
+  };
+  mockSettings.charConfig.onUpdate = () => mockSettings.save();
+  mockSettings.chatConfig.onUpdate = () => mockSettings.save();
+  mockSettings.characterConfigs['kyoto.png'] = mockSettings.charConfig;
+
+  const mockQuickReplyApi = {
+    settings: mockSettings,
+    settingsUi: {
+      isEnabled: { checked: false },
+      rerender() {},
+    },
+    listSets: () => sets.map(s => s.name),
+    getSetByName: name => sets.find(s => s.name === name),
+    getQrByLabel(setName, idOrLabel) {
+      const s = sets.find(it => it.name === setName);
+      if (!s) return undefined;
+      if (Number.isInteger(idOrLabel)) return s.qrList.find(q => q.id === idOrLabel);
+      return s.qrList.find(q => q.label === idOrLabel);
+    },
+    async createSet(name, opts) {
+      const s = makeMockSet(name, opts);
+      sets.push(s);
+      return s;
+    },
+    createQuickReply(setName, label, props = {}) {
+      const s = sets.find(it => it.name === setName);
+      return s.addQuickReply({ label, ...props });
+    },
+    updateQuickReply(setName, idOrLabel, props = {}) {
+      const qr = this.getQrByLabel(setName, idOrLabel);
+      if (props.newLabel !== undefined) qr.updateLabel(props.newLabel);
+      if (props.message !== undefined) qr.updateMessage(props.message);
+      if (props.title !== undefined) qr.updateTitle(props.title);
+      if (props.isHidden !== undefined) qr.isHidden = props.isHidden;
+      if (props.executeOnAi !== undefined) qr.executeOnAi = props.executeOnAi;
+      return qr;
+    },
+    deleteQuickReply(setName, idOrLabel) {
+      const qr = this.getQrByLabel(setName, idOrLabel);
+      qr.delete();
+    },
+    async executeQuickReply(setName, idOrLabel) {
+      const qr = this.getQrByLabel(setName, idOrLabel);
+      return qr.execute();
+    },
+  };
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevQrApi = globalThis.quickReplyApi;
+  const harness = createMiniDomHarness();
+  const doc = harness.doc;
+  const sheld = doc.createElement('div');
+  sheld.id = 'sheld';
+  sheld.getBoundingClientRect = () => ({ left: 0, width: 410, top: 0, bottom: 820, right: 410, height: 820 });
+  doc.body.append(sheld);
+
+  globalThis.document = doc;
+  globalThis.window = {
+    ...(harness.win || {}),
+    document: doc,
+    innerWidth: 410,
+    innerHeight: 820,
+    quickReplyApi: mockQuickReplyApi,
+  };
+  globalThis.quickReplyApi = mockQuickReplyApi;
+
+  try {
+    // 3. 后台链路：同名导入自动重命名为 (2) 防覆盖 + 自动绑定角色 + 自动启用总开关
+    const imp = await importQrSetAndBind(
+      JSON.stringify({
+        version: 2,
+        name: '京都异妖录QR',
+        qrList: [{ label: '夜巡', message: '/echo patrol' }],
+      }),
+      { scope: 'character', avatar: 'kyoto.png', autoEnable: true },
+    );
+    assert.equal(imp.setName, '京都异妖录QR (2)', '同名 QR 集合应自动追加序号避免覆写');
+    assert.equal(imp.autoEnabled, true);
+    assert.equal(mockSettings.isEnabled, true);
+
+    // 显隐切换 / 单条增删改执行 / 导出 / 解绑
+    assert.equal(setBoundQrSetVisible('character', imp.setName, false, { avatar: 'kyoto.png' }).ok, true);
+    const createdItem = createQrItem(imp.setName, { label: '状态速览', message: '/echo status' });
+    assert.equal(createdItem.label, '状态速览');
+    updateQrItem(imp.setName, createdItem.id, { label: '状态面板', isHidden: true });
+    await executeQrItem(imp.setName, createdItem.id);
+    assert.equal(executedCalls.length, 1);
+    assert.equal(executedCalls[0].label, '状态面板');
+    const exp = serializeQrSetExport(imp.setName);
+    assert.ok(exp.fileName.endsWith('.json'));
+    assert.ok(exp.content.includes('状态面板'));
+    deleteQrItem(imp.setName, createdItem.id);
+
+    // 4. 在角色档案面板中渲染「快速回复 (QR)」折叠栏并测试展开、绑定已有、切换总开关与解绑
+    const ctx = {
+      extensionSettings: { regex: [] },
+      saveSettingsDebounced() {},
+      characterId: 0,
+      groupId: null,
+      characters: [
+        {
+          name: '京都异妖录',
+          avatar: 'kyoto.png',
+          description: '妖怪物语',
+          first_mes: '夜色已深。',
+          data: { extensions: { regex_scripts: [] } },
+        },
+      ],
+      chat: [{ mes: '夜色已深。', is_user: false }],
+    };
+    const store = createSettingsStore(() => ctx);
+    store.update({ shellEnabled: true });
+
+    const dock = createCharWorldDock({
+      getContext: () => ctx,
+      store,
+      onOpenNativeDrawer() {},
+    });
+    dock.open('char');
+    const dockEl = doc.getElementById('stm-char-world-dock');
+    const qrFoldHead = dockEl.querySelector('.stm-cw-qr-fold-head');
+    assert.ok(qrFoldHead, '角色档案应渲染「快速回复 (QR)」折叠栏');
+    assert.equal(qrFoldHead.querySelector('.stm-cw-char-count')?.textContent, '角色 1 套');
+
+    // 展开 QR 栏目，点击「绑定已有」并绑定原始「京都异妖录QR」
+    qrFoldHead.click();
+    const pickToggle = dockEl.querySelector('.stm-cw-qr-pick-toggle');
+    assert.ok(pickToggle);
+    pickToggle.click();
+    const pickRows = dockEl.querySelectorAll('.stm-cw-qr-pick-row');
+    const origRow = pickRows.find(
+      r => (r.querySelector('.stm-cw-qr-pick-name')?.textContent || '') === '京都异妖录QR',
+    );
+    assert.ok(origRow);
+    const bindBtn = origRow.querySelector('button');
+    bindBtn.click();
+
+    const stateAfterBind = readCharacterQrState(ctx, { avatar: 'kyoto.png' });
+    assert.equal(stateAfterBind.charSets.length, 2);
+
+    // 点击集合内的「执行」按钮
+    const runBtn = dockEl.querySelector('.stm-cw-qr-run-btn');
+    assert.ok(runBtn, '绑定后应自动展开集合并显示单条执行按钮');
+    runBtn.click();
+    await new Promise(r => setTimeout(r, 20));
+    assert.equal(executedCalls.length, 2);
+
+    // 切换总开关为关
+    setQuickReplyGlobalEnabled(false);
+    assert.equal(mockSettings.isEnabled, false);
+    assert.ok(saveSettingsCount > 0);
+
+    // 解绑集合不删除全局集合
+    unbindQrSetFromScope('character', '京都异妖录QR', { avatar: 'kyoto.png' });
+    assert.ok(mockQuickReplyApi.getSetByName('京都异妖录QR'), '解绑绝不能删除酒馆原生 QR 集合');
+
+    dock.destroy();
+    await new Promise(r => setTimeout(r, 20));
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.quickReplyApi = prevQrApi;
+  }
+});
