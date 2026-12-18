@@ -19,7 +19,7 @@ import {
   parseHexColorInput,
   sanitizeAssetUrl,
   sanitizeHexColor,
-} from '../core/schema.js?v=1.0.8';
+} from '../core/schema.js?v=1.0.58';
 import { warmBuiltinFontPreconnect } from './atmosphere.js?v=1.0.14';
 import {
   closeAllNativeDrawers,
@@ -60,7 +60,7 @@ import {
   toggleThemeCompanionScript,
   toggleThemeInGroup,
   unbindAppearanceForEntity,
-} from '../modules/theme-binding.js?v=1.0.15';
+} from '../modules/theme-binding.js?v=1.0.58';
 import { readSmartGroupsThemeGroups } from '../modules/preset-backend.js?v=1.0.8';
 
 const FONT_OPTIONS = Object.freeze([

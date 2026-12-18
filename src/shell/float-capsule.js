@@ -1817,6 +1817,7 @@ export function createFloatCapsule({
   const markedHiddenNodes = new Set();
   const tempOpenHostNodes = new Set();
   const shadowOrigDisplayMap = new WeakMap();
+  const wildHiddenStyleObservers = new Map();
   const pickedWildMap = new Map();
   const iframePanelObservers = new Map();
   const iframeInteractCleanups = new Map();
@@ -1969,6 +1970,17 @@ export function createFloatCapsule({
     }
     popoverEl.classList?.toggle?.('is-scale-lg', scale === 'lg');
     popoverEl.classList?.toggle?.('is-scale-xl', scale === 'xl');
+  }
+
+  function syncCapsuleVisualStyleClass() {
+    if (!capsuleEl) return;
+    const rawStyle = store.get().floatCapsuleVisualStyle;
+    const styleId = rawStyle === 'pill' || rawStyle === 'dot' ? rawStyle : 'orb';
+    if (capsuleEl.dataset) {
+      capsuleEl.dataset.visualStyle = styleId;
+    }
+    capsuleEl.classList?.toggle?.('is-style-pill', styleId === 'pill');
+    capsuleEl.classList?.toggle?.('is-style-dot', styleId === 'dot');
   }
 
   function clampPopoverVertical() {
@@ -2201,22 +2213,102 @@ export function createFloatCapsule({
     clearFormAttrScanTimer();
   }
 
-  function hideClutterNode(node, doc = root?.document) {
+  function disconnectWildHiddenStyleObserver(node) {
+    const entry = wildHiddenStyleObservers.get(node);
+    if (entry) {
+      entry.disconnect?.();
+      wildHiddenStyleObservers.delete(node);
+    }
+  }
+
+  function clearAllWildHiddenStyleObservers() {
+    for (const entry of wildHiddenStyleObservers.values()) {
+      entry?.disconnect?.();
+    }
+    wildHiddenStyleObservers.clear();
+  }
+
+  function ensureWildHiddenStyleObserver(node) {
+    if (!node || wildHiddenStyleObservers.has(node)) return;
+    if (typeof root?.MutationObserver !== 'function') return;
+    let pendingGuard = false;
+    const obs = new root.MutationObserver(() => {
+      if (
+        !markedHiddenNodes.has(node) ||
+        bypassClutterHide ||
+        tempOpenHostNodes.has(node) ||
+        node.dataset?.stmClicking === '1' ||
+        node.dataset?.stmHostPopupLive === '1'
+      ) {
+        return;
+      }
+      const cur = readInlineStyleProp(node, 'display');
+      if (cur.value.trim().toLowerCase() === 'none' && cur.priority === 'important') {
+        return;
+      }
+      if (pendingGuard) return;
+      pendingGuard = true;
+      const req = root?.requestAnimationFrame || (fn => setTimeout(fn, 0));
+      req(() => {
+        pendingGuard = false;
+        if (
+          !markedHiddenNodes.has(node) ||
+          bypassClutterHide ||
+          tempOpenHostNodes.has(node) ||
+          node.dataset?.stmClicking === '1' ||
+          node.dataset?.stmHostPopupLive === '1'
+        ) {
+          return;
+        }
+        const latest = readInlineStyleProp(node, 'display');
+        if (latest.value.trim().toLowerCase() !== 'none' || latest.priority !== 'important') {
+          setInlineStyleProp(node, 'display', 'none', 'important');
+        }
+      });
+    });
+    try {
+      obs.observe(node, { attributes: true, attributeFilter: ['style'] });
+      wildHiddenStyleObservers.set(node, {
+        disconnect: () => obs.disconnect(),
+      });
+    } catch {
+      // ignore non-DOM mock nodes
+    }
+  }
+
+  function hideClutterNode(
+    node,
+    doc = root?.document,
+    { forceInline = false, watchStyle = false } = {},
+  ) {
     if (!node) return;
     if (node.dataset) {
       node.dataset.stmClutterHidden = '1';
     }
-    if (needsInlineHideNode(node, doc)) {
+    const existingDisplay = readInlineStyleProp(node, 'display');
+    const shouldInline = Boolean(
+      forceInline || needsInlineHideNode(node, doc) || existingDisplay.value.trim(),
+    );
+    if (shouldInline) {
       if (!shadowOrigDisplayMap.has(node)) {
-        shadowOrigDisplayMap.set(node, readInlineStyleProp(node, 'display'));
+        shadowOrigDisplayMap.set(node, existingDisplay);
       }
-      setInlineStyleProp(node, 'display', 'none', 'important');
+      if (
+        existingDisplay.value.trim().toLowerCase() !== 'none' ||
+        existingDisplay.priority !== 'important'
+      ) {
+        setInlineStyleProp(node, 'display', 'none', 'important');
+      }
     }
     markedHiddenNodes.add(node);
+    if (watchStyle) {
+      ensureWildHiddenStyleObserver(node);
+    }
   }
 
   function unhideClutterNode(node) {
     if (!node) return;
+    disconnectWildHiddenStyleObserver(node);
     if (node.dataset) {
       delete node.dataset.stmClutterHidden;
     }
@@ -2278,7 +2370,7 @@ export function createFloatCapsule({
         unhideClutterNode(iframe);
       }
     } else if (iframe.dataset?.stmClutterHidden !== '1') {
-      hideClutterNode(iframe, doc);
+      hideClutterNode(iframe, doc, { forceInline: true, watchStyle: false });
     }
   }
 
@@ -2316,6 +2408,7 @@ export function createFloatCapsule({
 
   function clearAllClutterMarks() {
     clearAllIframeObservers();
+    clearAllWildHiddenStyleObservers();
     for (const node of Array.from(markedHiddenNodes)) {
       unhideClutterNode(node);
       if (node.dataset) {
@@ -2467,6 +2560,12 @@ export function createFloatCapsule({
     const droppedIn = state.moved && (state.overCapsule || isPointerNearCapsule(nx, ny));
 
     if (droppedIn && state.key && isActiveInChat() && isWildDragTuckEnabled()) {
+      pickedWildMap.set(state.key, {
+        node: state.node,
+        key: state.key,
+        shadowHost: state.shadowHost || null,
+        triggerEl: state.triggerEl || null,
+      });
       const desc = buildClutterDescriptor(state.node, state.node, 'wild', 9999, {
         widgetKey: state.key,
         fallbackName: '悬浮挂件',
@@ -2703,6 +2802,7 @@ export function createFloatCapsule({
     const tuckedWildItems = [];
     const untuckedWildItems = [];
     const allHostNodes = [...hostNodes];
+    const tuckedWildHostSet = new Set();
     const tuckedIframeKeyMap = new Map();
     const untuckedIframeEntries = [];
 
@@ -2717,6 +2817,7 @@ export function createFloatCapsule({
       wSeq += 1;
       if (tuckedKeys.has(w.key)) {
         allHostNodes.push(w.node);
+        tuckedWildHostSet.add(w.node);
         tuckedWildItems.push(desc);
         if (isFloatingIframeTag(w.node)) {
           tuckedIframeKeyMap.set(w.node, w.key);
@@ -2759,8 +2860,11 @@ export function createFloatCapsule({
             unhideClutterNode(hNode);
             continue;
           }
+          hideClutterNode(hNode, doc, { forceInline: true, watchStyle: false });
+          continue;
         }
-        hideClutterNode(hNode, doc);
+        const isWildHost = tuckedWildHostSet.has(hNode);
+        hideClutterNode(hNode, doc, { forceInline: isWildHost, watchStyle: isWildHost });
       }
     }
 
@@ -3170,7 +3274,7 @@ export function createFloatCapsule({
     const inShadow = isNodeInShadowDom(hostNode, doc);
     const isShadowHost = Boolean(hostNode?.shadowRoot);
     const isIframeWidget = isFloatingIframeTag(hostNode);
-    const needsInlineVis = needsInlineHideNode(hostNode, doc);
+    const needsInlineVis = needsInlineHideNode(hostNode, doc) || item.zone === 'wild';
     let restoreInlineStyle = null;
     let restoreShadowClickVis = null;
     const capRect =
@@ -3271,7 +3375,11 @@ export function createFloatCapsule({
           tempOpenHostNodes.add(hostNode);
           hostNode.dataset.stmHostPopupLive = '1';
         } else if (isActiveInChat() && !bypassClutterHide) {
-          hideClutterNode(hostNode, doc);
+          const isWildZone = item.zone === 'wild';
+          hideClutterNode(hostNode, doc, {
+            forceInline: isWildZone,
+            watchStyle: isWildZone && !isIframeWidget,
+          });
         }
       };
 
@@ -4483,6 +4591,7 @@ export function createFloatCapsule({
     popoverEl.hidden = true;
 
     capsuleEl.append(track, quickJumpBtn, popoverEl);
+    syncCapsuleVisualStyleClass();
     doc.body.append(capsuleEl);
 
     if (cleanups.length === 0) {
@@ -4544,12 +4653,13 @@ export function createFloatCapsule({
             if (!insideTemp) {
               tempOpenHostNodes.delete(hNode);
               delete hNode.dataset?.stmHostPopupLive;
-              if (
-                isActiveInChat() &&
-                !bypassClutterHide &&
-                cachedClutterItems.some(item => item.hostNode === hNode)
-              ) {
-                hideClutterNode(hNode, doc);
+              const matchedClutter = cachedClutterItems.find(item => item.hostNode === hNode);
+              if (isActiveInChat() && !bypassClutterHide && matchedClutter) {
+                const isWildItem = matchedClutter.zone === 'wild';
+                hideClutterNode(hNode, doc, {
+                  forceInline: isWildItem,
+                  watchStyle: isWildItem && !isFloatingIframeTag(hNode),
+                });
               }
             }
           }
@@ -4697,6 +4807,7 @@ export function createFloatCapsule({
         musicBtn.classList.toggle('is-playing', Boolean(isMusicPlaying?.()));
       }
       if (capsuleEl) {
+        syncCapsuleVisualStyleClass();
         capsuleEl.classList.add('is-home-bag-only');
         capsuleEl.hidden = false;
         syncPositionAndBoundsNow();
@@ -4716,6 +4827,7 @@ export function createFloatCapsule({
     }
     syncStepButtonLabels();
     syncPopoverScaleClass();
+    syncCapsuleVisualStyleClass();
     if (!isWildDragTuckEnabled() && wildDragState) {
       wildDragState = null;
       capsuleEl?.classList?.remove?.('is-drop-ready', 'is-drop-hover');

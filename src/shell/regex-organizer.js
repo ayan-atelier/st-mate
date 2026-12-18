@@ -9,7 +9,7 @@
  */
 
 import { createIconNode, svgMarkup } from '../core/icons.js?v=1.0.8';
-import { applyGlobalRegexStates } from '../modules/theme-binding.js?v=1.0.15';
+import { applyGlobalRegexStates } from '../modules/theme-binding.js?v=1.0.58';
 
 export const REGEX_SECTION_SPECS = Object.freeze([
   { key: 'presets', blockId: 'regex_presets_block', listId: '', isPresetSelect: true },

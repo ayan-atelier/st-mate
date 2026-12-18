@@ -10,22 +10,23 @@
 import {
   applySmartThemeVarsImmediate,
   isMoonNoteThemeName,
-} from '../core/companion-kit.js?v=1.0.8';
+  unregisterSessionImportedTheme,
+} from '../core/companion-kit.js?v=1.0.58';
 import { detectPlatform, parseCssColorRgba } from '../core/env.js?v=1.0.8';
 import { saveExportBlob } from '../core/file-saver.js?v=1.0.8';
-import { normalizeAppearanceStudio } from '../core/schema.js?v=1.0.8';
+import { normalizeAppearanceStudio } from '../core/schema.js?v=1.0.58';
 import {
   normalizeAssistantMessages,
   removeJsonTrailingCommas,
   stripThinkingBlocks,
 } from './assistant-core.js?v=1.0.8';
-import { importThemeObjectToHost } from './smart-importer.js?v=1.0.12';
+import { importThemeObjectToHost } from './smart-importer.js?v=1.0.58';
 import {
   buildAppearanceEntityKey,
   getHostThemeState,
   selectHostThemeByName,
   setBoundThemeForEntity,
-} from './theme-binding.js?v=1.0.15';
+} from './theme-binding.js?v=1.0.58';
 
 export const THEME_COLOR_KEYS = Object.freeze([
   'main_text_color',
@@ -1206,6 +1207,7 @@ export async function renameThemeInHost(
     store.update({ appearanceStudio: migrated }, { silent: true });
   }
 
+  unregisterSessionImportedTheme(srcName);
   ctx?.saveSettingsDebounced?.();
   return { ok: true, oldName: srcName, name: nextName, wasActive };
 }
@@ -1249,6 +1251,7 @@ export async function deleteThemeFromHost(
     }
   }
 
+  unregisterSessionImportedTheme(target);
   const wasActive = hostState.activeTheme === target;
   const sel = doc?.getElementById?.('themes');
   if (sel) {

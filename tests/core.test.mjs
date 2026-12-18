@@ -36867,3 +36867,269 @@ test('v1.0.57 伴侣顶栏右侧可选「世界书」图标：默认关闭、开
     globalThis.window = prevWin;
   }
 });
+
+test('v1.0.58 批量导入美化免刷新立即切换 + 野生悬浮挂件内联强隐防回写 + 悬浮栏三款外观样式 + 当前世界书原位秒搜切书', async () => {
+  const {
+    clearSessionImportedThemeCache,
+    isSessionThemeRegisteredInHost,
+  } = await import('../src/core/companion-kit.js');
+  const { importThemeObjectToHost } = await import('../src/modules/smart-importer.js');
+  const { selectHostThemeByName } = await import('../src/modules/theme-binding.js');
+  const { createFloatCapsule } = await import('../src/shell/float-capsule.js');
+  const { createSettingsDialog } = await import('../src/shell/settings-dialog.js');
+  const { createCharWorldDock } = await import('../src/modules/char-world-dock.js');
+  const { resetCachedHostWorldInfoModule } = await import('../src/modules/char-world-backend.js');
+  const {
+    DEFAULT_SETTINGS,
+    FLOAT_CAPSULE_VISUAL_STYLES,
+    createSettingsStore,
+    normalizeSettings,
+  } = await import('../src/core/schema.js');
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const harness = createMiniDomHarness();
+  const doc = harness.doc;
+  const win = harness.win || { document: doc };
+  win.document = doc;
+  globalThis.document = doc;
+  globalThis.window = win;
+
+  try {
+    // 1) 批量导入美化 (activate: false) 后无论走 selectHostThemeByName 还是原生 #themes change 均免刷新立即生效
+    clearSessionImportedThemeCache();
+    const themeSel = doc.createElement('select');
+    themeSel.id = 'themes';
+    const oldOpt = doc.createElement('option');
+    oldOpt.value = '默认旧主题';
+    oldOpt.textContent = '默认旧主题';
+    oldOpt.selected = true;
+    themeSel.append(oldOpt);
+    themeSel.value = '默认旧主题';
+
+    let updateBtnClicks = 0;
+    const updateBtn = doc.createElement('button');
+    updateBtn.id = 'ui-preset-update-button';
+    updateBtn.addEventListener('click', () => {
+      updateBtnClicks += 1;
+    });
+    const customCssBox = doc.createElement('textarea');
+    customCssBox.id = 'customCSS';
+    doc.body.append(themeSel, updateBtn, customCssBox);
+
+    const hostPu = { theme: '默认旧主题', custom_css: '' };
+    const themeCtx = {
+      powerUserSettings: hostPu,
+      saveSettingsDebounced() {},
+      getRequestHeaders: () => ({}),
+    };
+
+    const batchResA = await importThemeObjectToHost(
+      {
+        name: '批量新美化A',
+        main_text_color: 'rgba(240, 230, 220, 1)',
+        blur_strength: 12,
+        font_scale: 1.05,
+        custom_css: '.batch-a { opacity: 0.98; }',
+      },
+      '批量新美化A',
+      {
+        getContext: () => themeCtx,
+        fetchImpl: async () => ({ ok: true, status: 200 }),
+        doc,
+        activate: false,
+      },
+    );
+    const batchResB = await importThemeObjectToHost(
+      {
+        name: '批量新美化B',
+        main_text_color: 'rgba(200, 215, 235, 1)',
+        custom_css: '.batch-b { letter-spacing: 0.02em; }',
+      },
+      '批量新美化B',
+      {
+        getContext: () => themeCtx,
+        fetchImpl: async () => ({ ok: true, status: 200 }),
+        doc,
+        activate: false,
+      },
+    );
+    assert.equal(batchResA.ok, true);
+    assert.equal(batchResB.ok, true);
+    assert.equal(hostPu.theme, '默认旧主题', '批量导入不改变当前使用中主题');
+    assert.equal(isSessionThemeRegisteredInHost('批量新美化A'), false);
+
+    // 1a) 从 Aa 抽屉 / 角色卡绑定走 selectHostThemeByName 切换
+    const swA = selectHostThemeByName('批量新美化A', {
+      getContext: () => themeCtx,
+      doc,
+      flush: false,
+    });
+    assert.equal(swA.ok, true);
+    assert.equal(swA.directSessionApplied, true, '本会话批量导入主题应走会话直通套用，不因宿主 private themes[] 缺失而失效');
+    assert.equal(hostPu.theme, '批量新美化A');
+    assert.equal(doc.getElementById('custom-style')?.textContent, '.batch-a { opacity: 0.98; }');
+    assert.equal(doc.documentElement.style.getPropertyValue('--blurStrength'), '12');
+    assert.equal(doc.documentElement.style.getPropertyValue('--fontScale'), '1.05');
+    await new Promise(r => setTimeout(r, 20));
+    assert.equal(updateBtnClicks, 1, '首次切到批量导入主题应自动登记进宿主内存 themes[]');
+    assert.equal(isSessionThemeRegisteredInHost('批量新美化A'), true);
+
+    // 1b) 从原生 #themes 下拉直接选批量导入主题 B，也能免刷新立即生效
+    themeSel.value = '批量新美化B';
+    themeSel.dispatchEvent({ type: 'change', target: themeSel });
+    assert.equal(doc.getElementById('custom-style')?.textContent, '.batch-b { letter-spacing: 0.02em; }');
+    await new Promise(r => setTimeout(r, 20));
+    assert.equal(updateBtnClicks, 2, '原生 #themes 下拉切到批量导入主题同样自动登记进宿主内存');
+    assert.equal(isSessionThemeRegisteredInHost('批量新美化B'), true);
+
+    // 2) schema + 悬浮栏三款外观样式 + 野生悬浮挂件内联强隐与还原
+    assert.deepEqual([...FLOAT_CAPSULE_VISUAL_STYLES], ['orb', 'pill', 'dot']);
+    assert.equal(DEFAULT_SETTINGS.floatCapsuleVisualStyle, 'orb');
+    assert.equal(normalizeSettings({ floatCapsuleVisualStyle: 'pill' }).floatCapsuleVisualStyle, 'pill');
+    assert.equal(normalizeSettings({ floatCapsuleVisualStyle: 'dot' }).floatCapsuleVisualStyle, 'dot');
+    assert.equal(normalizeSettings({ floatCapsuleVisualStyle: 'bad' }).floatCapsuleVisualStyle, 'orb');
+
+    const wildDatePill = doc.createElement('div');
+    wildDatePill.id = 'date-status-pill';
+    wildDatePill.textContent = '• 未识别日期';
+    wildDatePill.style.position = 'fixed';
+    wildDatePill.style.setProperty('display', 'inline-flex', 'important');
+    wildDatePill.offsetWidth = 104;
+    wildDatePill.offsetHeight = 30;
+    doc.body.append(wildDatePill);
+
+    const capCtx = {
+      characterId: 0,
+      chatId: 'chat-1',
+      characters: [{ name: '测试角色', avatar: 'test.png' }],
+      chat: [{ mes: 'hi', is_user: false }],
+      extensionSettings: {
+        st_mate: {
+          shellEnabled: true,
+          floatCapsuleEnabled: true,
+          floatCapsuleVisualStyle: 'pill',
+          floatTuckedSelectors: { __global__: ['id:date-status-pill'] },
+        },
+      },
+      saveSettingsDebounced() {},
+    };
+    const capStore = createSettingsStore({ getContext: () => capCtx });
+    capStore.hydrate();
+    const capsule = createFloatCapsule({
+      getContext: () => capCtx,
+      store: capStore,
+      root: win,
+    });
+    capsule.refresh();
+
+    const capEl = doc.getElementById('stm-float-capsule');
+    assert.ok(capEl, '悬浮快捷栏应成功挂载');
+    assert.equal(capEl.classList.contains('is-style-pill'), true, '选择磨砂胶囊应挂载 is-style-pill');
+    assert.equal(capEl.classList.contains('is-style-dot'), false);
+    assert.equal(wildDatePill.dataset.stmClutterHidden, '1', '已收纳的日期挂件应带隐藏标记');
+    assert.equal(
+      wildDatePill.style.getPropertyValue('display'),
+      'none',
+      '带内联 display: inline-flex !important 的野生挂件必须被内联 display: none !important 彻底隐藏',
+    );
+    assert.equal(wildDatePill.style.getPropertyPriority('display'), 'important');
+
+    // 切换为贴边微点并验证样式类切换
+    capStore.update({ floatCapsuleVisualStyle: 'dot' });
+    capsule.refresh();
+    assert.equal(capEl.classList.contains('is-style-pill'), false);
+    assert.equal(capEl.classList.contains('is-style-dot'), true, '切换贴边微点应挂载 is-style-dot');
+
+    // 放回日期挂件后，必须无损还原其原先的 inline-flex !important
+    capStore.update({ floatTuckedSelectors: { __global__: [] } });
+    capsule.refresh();
+    assert.equal(wildDatePill.dataset.stmClutterHidden, undefined);
+    assert.equal(wildDatePill.style.getPropertyValue('display'), 'inline-flex', '放出后应无损还原原 inline-flex');
+    assert.equal(wildDatePill.style.getPropertyPriority('display'), 'important', '放出后应无损还原原 !important 优先级');
+
+    // 设置页「悬浮快捷栏与底栏收纳 -> 设置」应露出 3 个外观样式选项并可切换
+    const settingsDlg = createSettingsDialog({
+      getContext: () => capCtx,
+      store: capStore,
+    });
+    settingsDlg.open('experience');
+    const dlgEl = doc.getElementById('stm-settings-dialog');
+    const foldBtn = dlgEl
+      .querySelectorAll('button')
+      .find(b => (b.textContent || '').trim() === '设置');
+    assert.ok(foldBtn, '体验优化页应存在悬浮快捷栏「设置」展开按钮');
+    foldBtn.click();
+    const stylePills = dlgEl.querySelectorAll('.stm-float-style-pill');
+    assert.equal(stylePills.length, 3, '悬浮快捷栏设置内应提供 3 款外观样式选项');
+    const pillOpt = stylePills.find(b => b.dataset.visualStyle === 'pill');
+    assert.ok(pillOpt);
+    pillOpt.click();
+    assert.equal(capStore.get().floatCapsuleVisualStyle, 'pill', '点击「磨砂胶囊」应写入设置');
+    settingsDlg.destroy();
+    capsule.destroy();
+
+    // 3) 世界书「当前查看」原位秒搜切书（保留原生 select + 搜书按钮展开实时筛选 + 点选/回车直切）
+    resetCachedHostWorldInfoModule();
+    const cwCtx = {
+      characterId: 0,
+      chatId: 'chat-world',
+      characters: [{ name: '测试角色', avatar: 'test.png', data: { extensions: { world: '古风核心设定' } } }],
+      chat: [{ mes: '开场白', is_user: false }],
+      worldNames: ['古风核心设定', '现代都市背景', '赛博规则手册', '砚台记忆-测试角色-1218'],
+      worldInfo: { globalSelect: ['古风核心设定'] },
+      loadWorldInfo: async name => ({ entries: { 0: { uid: 0, comment: `${name}条目`, content: '内容' } } }),
+      saveWorldInfo: async () => {},
+      extensionSettings: {
+        st_mate: {
+          shellEnabled: true,
+          modules: { charWorld: true, worldBook: true, charCard: true },
+        },
+      },
+      saveSettingsDebounced() {},
+      getRequestHeaders: () => ({}),
+    };
+    const cwStore = createSettingsStore({ getContext: () => cwCtx });
+    cwStore.hydrate();
+    const cwDock = createCharWorldDock({
+      getContext: () => cwCtx,
+      store: cwStore,
+    });
+    cwDock.open('world');
+    await new Promise(r => setTimeout(r, 30));
+
+    const cwEl = doc.getElementById('stm-char-world-dock');
+    const jumpSelect = cwEl.querySelector('.stm-cw-book-jump-select');
+    const searchBtn = cwEl.querySelector('.stm-cw-book-jump-search-btn');
+    assert.ok(jumpSelect, '保留「当前查看」原生世界书下拉框');
+    assert.ok(searchBtn, '「当前查看」右侧应提供「搜书」快捷按钮');
+
+    searchBtn.click();
+    const searchInput = cwEl.querySelector('.stm-cw-book-jump-search-input');
+    assert.ok(searchInput, '点开「搜书」应原位展开世界书搜索框');
+    assert.equal(cwEl.querySelectorAll('.stm-cw-book-jump-item').length, 4, '空关键词时列出全部 4 本世界书');
+
+    // 输入关键词筛选「赛博」
+    searchInput.value = '赛博';
+    searchInput.dispatchEvent({ type: 'input', target: searchInput });
+    const filteredItems = cwEl.querySelectorAll('.stm-cw-book-jump-item');
+    assert.equal(filteredItems.length, 1, '输入「赛博」应精准命中 1 本世界书');
+    assert.equal(filteredItems[0].dataset.bookName, '赛博规则手册');
+
+    // 点击命中项应直接切书并自动收起搜索面板
+    filteredItems[0].click();
+    await new Promise(r => setTimeout(r, 30));
+    assert.equal(cwEl.querySelector('.stm-cw-book-jump-search-panel'), null, '点选切书后搜索面板自动收起');
+    const updatedSelect = cwEl.querySelector('.stm-cw-book-jump-select');
+    assert.ok(
+      (updatedSelect?.children?.[0]?.textContent || '').includes('赛博规则手册'),
+      `当前查看世界书应立即切换为「赛博规则手册」，实际: ${updatedSelect?.children?.[0]?.textContent}`,
+    );
+
+    cwDock.destroy();
+  } finally {
+    clearSessionImportedThemeCache();
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});

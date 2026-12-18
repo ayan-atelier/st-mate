@@ -12,11 +12,17 @@
  * 5. 切卡调度器采用微延迟防重入 + 最新序号优先，极速连切多卡绝不乱闪。
  */
 
+import {
+  applySessionThemeObjectToHost,
+  applySmartThemeVarsImmediate,
+  getSessionImportedTheme,
+  isSessionThemeRegisteredInHost,
+} from '../core/companion-kit.js?v=1.0.58';
 import { hasActiveChatSelection } from '../core/env.js?v=1.0.8';
 import {
   normalizeAppearanceStudio,
   normalizeVibeSnapshot,
-} from '../core/schema.js?v=1.0.8';
+} from '../core/schema.js?v=1.0.58';
 
 /**
  * 为当前打开的角色卡或群聊生成稳定唯一键（与 preset-backend 保持同源格式）。
@@ -251,6 +257,39 @@ export function selectHostThemeByName(
   }
   sel.value = rawVal;
 
+  const finalThemeName = rawVal.trim() || target;
+
+  // 若目标主题是本会话批量导入/新建但尚未注册进宿主 power-user.js 私有 themes[] 的主题：
+  // 直接同步应用全部 SmartTheme 变量与 custom_css，并异步完成 applyPowerUserSettings + 内存注册，避免切了没反应
+  const pendingSessionTheme = !isSessionThemeRegisteredInHost(finalThemeName)
+    ? getSessionImportedTheme(finalThemeName)
+    : null;
+  if (pendingSessionTheme) {
+    lazyThemeSettleSeq += 1;
+    if (ctx?.powerUserSettings && typeof ctx.powerUserSettings === 'object') {
+      const { name: _ignoredName, ...restFields } = pendingSessionTheme;
+      Object.assign(ctx.powerUserSettings, restFields, { theme: finalThemeName });
+    }
+    applySmartThemeVarsImmediate(doc, pendingSessionTheme);
+    void applySessionThemeObjectToHost(pendingSessionTheme, finalThemeName, {
+      getContext,
+      doc,
+      registerInHostMemory: true,
+    }).then(() => {
+      if (flush) {
+        void flushHostSettingsNow({ getContext, doc });
+      }
+      onAsyncApplied?.();
+    });
+    return {
+      ok: true,
+      skipped: false,
+      asyncPending: false,
+      directSessionApplied: true,
+      themeName: finalThemeName,
+    };
+  }
+
   const isNativeBrowserSelect =
     typeof globalThis.HTMLSelectElement === 'function' && sel instanceof globalThis.HTMLSelectElement;
   const jq = globalThis.jQuery || globalThis.$ || null;
@@ -302,8 +341,6 @@ export function selectHostThemeByName(
       // ignore synthetic event error
     }
   }
-
-  const finalThemeName = rawVal.trim() || target;
 
   if (interceptedAsync) {
     scheduleLazyThemeSettlement({

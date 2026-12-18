@@ -12,6 +12,7 @@ export const UI_THEME_MODES = Object.freeze(['follow', 'dark', 'light', 'custom'
 export const UI_SCALE_MODES = Object.freeze(['xs', 'sm', 'md', 'lg']);
 export const FLOAT_CAPSULE_SIDES = Object.freeze(['left', 'right']);
 export const FLOAT_CAPSULE_JUMP_MODES = Object.freeze(['step', 'latest_floor']);
+export const FLOAT_CAPSULE_VISUAL_STYLES = Object.freeze(['orb', 'pill', 'dot']);
 export const FLOAT_POPOVER_SCALES = Object.freeze(['follow', 'lg', 'xl']);
 export const DESKTOP_DOCK_IDS = Object.freeze(['api', 'preset', 'charWorld', 'reader']);
 export const DESKTOP_DOCK_MODES = Object.freeze(['center', 'left', 'right', 'float']);
@@ -184,6 +185,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   floatCapsuleTopPct: 62,
   floatCapsuleStepFloors: 5, // 单次点击悬浮球上下翻楼步幅（1 ~ 20 楼，默认 5 楼）
   floatCapsuleJumpMode: 'step', // 悬浮球单点翻楼模式：step（按步幅翻楼）| latest_floor（回最新楼顶 / 最新楼底）
+  floatCapsuleVisualStyle: 'orb', // 悬浮栏外观样式：orb（冰透圆球，默认）| pill（磨砂胶囊）| dot（贴边微点）
   floatPopoverScale: 'follow', // 收纳仓大小：follow（跟随面板字号）| lg（偏大，适合平板）| xl（大号）
   presetOrderLocked: false, // 锁定预设条目排序（隐藏拖拽把手与上下移按钮，防手机误触打乱顺序）
   floatTuckedSelectors: Object.freeze({}), // 全局记忆被玩家拖入/点选收纳的野生悬浮挂件标识（跨角色卡生效）
@@ -1479,6 +1481,11 @@ export function normalizeSettings(raw = {}) {
       src.floatCapsuleJumpMode,
       FLOAT_CAPSULE_JUMP_MODES,
       DEFAULT_SETTINGS.floatCapsuleJumpMode,
+    ),
+    floatCapsuleVisualStyle: pickEnum(
+      src.floatCapsuleVisualStyle,
+      FLOAT_CAPSULE_VISUAL_STYLES,
+      DEFAULT_SETTINGS.floatCapsuleVisualStyle,
     ),
     floatPopoverScale: pickEnum(
       src.floatPopoverScale,

@@ -12,7 +12,11 @@
  *    - 酒馆助手脚本 (TavernHelper 全局脚本 JSON)
  */
 
-import { applySmartThemeVarsImmediate } from '../core/companion-kit.js?v=1.0.8';
+import {
+  applySessionThemeObjectToHost,
+  ensureNativeThemeSelectSessionBridge,
+  registerSessionImportedTheme,
+} from '../core/companion-kit.js?v=1.0.58';
 import { hasActiveChatSelection } from '../core/env.js?v=1.0.8';
 import {
   cleanWorldBookName,
@@ -23,7 +27,7 @@ import {
   sanitizeHostWorldBookName,
 } from './char-world-backend.js?v=1.0.10';
 import { importPresetItems } from './preset-backend.js?v=1.0.8';
-import { flushHostSettingsNow } from './theme-binding.js?v=1.0.15';
+import { flushHostSettingsNow } from './theme-binding.js?v=1.0.58';
 import { toastMessage } from '../shell/host-actions.js?v=1.0.8';
 
 const PNG_SIGNATURE = [137, 80, 78, 71, 13, 10, 26, 10];
@@ -442,11 +446,9 @@ export async function importThemeObjectToHost(
   }
 
   const themeSelect = doc?.getElementById?.('themes');
-  let existedInSelect = false;
   if (themeSelect) {
     const opts = themeSelect.options ? [...themeSelect.options] : [...(themeSelect.children || [])];
     let opt = opts.find(o => o.value === cleanName);
-    existedInSelect = Boolean(opt);
     if (!opt && typeof doc?.createElement === 'function') {
       opt = doc.createElement('option');
       opt.value = cleanName;
@@ -457,51 +459,23 @@ export async function importThemeObjectToHost(
       if (opt) opt.selected = true;
       themeSelect.value = cleanName;
     }
+    ensureNativeThemeSelectSessionBridge(themeSelect, { getContext, doc });
   }
 
-  if (activate) {
-    if (ctx?.powerUserSettings && typeof ctx.powerUserSettings === 'object') {
-      const { name, ...restFields } = payload;
-      Object.assign(ctx.powerUserSettings, restFields, { theme: name });
-    }
-    let puMod = null;
-    try {
-      const base = doc?.baseURI || globalThis.location?.href || '';
-      puMod =
-        powerUserModule ||
-        (base && /^(?:https?|tauri|capacitor|app):\/\//i.test(base)
-          ? await import(new URL('scripts/power-user.js', base).href)
-          : null);
-      if (puMod?.power_user && typeof puMod.power_user === 'object') {
-        const { name, ...restFields } = payload;
-        Object.assign(puMod.power_user, restFields, { theme: name });
-      }
-      if (typeof puMod?.applyPowerUserSettings === 'function') {
-        puMod.applyPowerUserSettings();
-      }
-    } catch {
-      // ignore offline/unit-test import
-    }
-    // 兼容新导入主题在不刷新页面时即时写进宿主 power-user.js 内存 themes[]，防止切走再切回无反应
-    if (!existedInSelect && puMod?.power_user?.theme === cleanName) {
-      const updateBtn = doc?.getElementById?.('ui-preset-update-button');
-      if (updateBtn && typeof updateBtn.click === 'function') {
-        try {
-          updateBtn.click();
-        } catch {
-          // ignore
-        }
-      }
-    }
-    applySmartThemeVarsImmediate(doc, payload);
-    if (typeof globalThis.CustomEvent === 'function') {
-      globalThis.dispatchEvent?.(new globalThis.CustomEvent('resize'));
-    }
-  }
+  // 无论 activate 为 true 或 false，都将本会话刚导入的主题对象登记进共享会话注册表：
+  // 若玩家批量导入后直接去美化管理 / Aa 抽屉 / 角色卡绑定 / 酒馆原生 #themes 切换，均能免刷新秒生效
+  registerSessionImportedTheme(payload, cleanName, { registeredInHost: false });
 
-  ctx?.saveSettingsDebounced?.();
   if (activate) {
+    await applySessionThemeObjectToHost(payload, cleanName, {
+      getContext,
+      doc,
+      powerUserModule,
+      registerInHostMemory: true,
+    });
     await flushHostSettingsNow({ getContext, doc });
+  } else {
+    ctx?.saveSettingsDebounced?.();
   }
   return { ok: true, name: cleanName, activated: Boolean(activate) };
 }

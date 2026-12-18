@@ -12,12 +12,15 @@ import {
   MOON_NOTE_THEME_META,
   MOON_NOTE_THEME_MODES,
   applyMoonNoteTheme,
+  applySessionThemeObjectToHost,
+  getSessionImportedTheme,
+  isSessionThemeRegisteredInHost,
   listSavedMoonNoteThemes,
   removeSavedMoonNoteThemes,
-} from '../core/companion-kit.js?v=1.0.8';
+} from '../core/companion-kit.js?v=1.0.58';
 import { hasActiveChatSelection } from '../core/env.js?v=1.0.8';
 import { createIconNode, svgMarkup } from '../core/icons.js?v=1.0.8';
-import { normalizeAppearanceStudio } from '../core/schema.js?v=1.0.8';
+import { normalizeAppearanceStudio } from '../core/schema.js?v=1.0.58';
 import { toastMessage } from '../shell/host-actions.js?v=1.0.8';
 import { readSecretsMap } from './api-backend.js?v=1.0.8';
 import {
@@ -29,6 +32,7 @@ import {
   createThemeGroup,
   deleteThemeGroup,
   fetchHostBackgroundLibrary,
+  flushHostSettingsNow,
   formatCompanionSyncToastNote,
   getAppearanceBindingForEntity,
   getHostThemeState,
@@ -48,7 +52,7 @@ import {
   toggleThemeCompanionRegex,
   toggleThemeCompanionScript,
   toggleThemeInGroup,
-} from './theme-binding.js?v=1.0.15';
+} from './theme-binding.js?v=1.0.58';
 import {
   CHARACTER_THEME_QUICK_PROMPTS,
   DEFAULT_THEME_LAYOUT_ID,
@@ -77,7 +81,7 @@ import {
   saveThemeToHost,
   scanThemeConflicts,
   unbindThemeFromEntityKey,
-} from './theme-studio-backend.js?v=1.0.55';
+} from './theme-studio-backend.js?v=1.0.58';
 
 function formatByteLabel(bytes = 0) {
   const n = Number(bytes) || 0;
@@ -413,8 +417,15 @@ export function createThemeStudioModal({
       const res = await fetchHostThemeCatalog({ getContext, fetchImpl });
       if (seq !== catalogLoadSeq) return;
       activeThemeName = res.activeTheme;
-      themeNames = res.themeNames;
+      themeNames = [...res.themeNames];
       themesByName = res.themesByName;
+      // 为当前主题列表中已存在、但服务端响应尚未返回完整 JSON 的本会话导入主题补全对象数据
+      for (const tName of themeNames) {
+        if (!themesByName.has(tName)) {
+          const cachedSession = getSessionImportedTheme(tName);
+          if (cachedSession) themesByName.set(tName, cachedSession);
+        }
+      }
     } catch {
       if (seq !== catalogLoadSeq) return;
       const host = getHostThemeState({ getContext });
@@ -448,6 +459,7 @@ export function createThemeStudioModal({
   }
 
   async function handleSwitchTheme(targetName) {
+    const doc = globalThis.document;
     const target = String(targetName || '').trim();
     if (!target) return;
     if (previewBaselineSnapshot || activePreviewTheme) {
@@ -458,17 +470,22 @@ export function createThemeStudioModal({
     renderLibraryListOnly();
     try {
       const cachedObj = themesByName.get(target);
+      const sessionObj = getSessionImportedTheme(target) || (sessionImportedThemes.has(target) ? cachedObj : null);
       let ok = false;
-      if (sessionImportedThemes.has(target) && cachedObj) {
-        const saveRes = await saveThemeToHost(cachedObj, {
+      if (sessionObj && !isSessionThemeRegisteredInHost(target)) {
+        const directRes = await applySessionThemeObjectToHost(sessionObj, target, {
           getContext,
-          fetchImpl,
-          activate: true,
+          doc,
+          registerInHostMemory: true,
         });
-        ok = Boolean(saveRes?.ok);
+        if (directRes?.ok) {
+          await flushHostSettingsNow({ getContext, doc });
+          ok = true;
+        }
       } else {
         const res = selectHostThemeByName(target, {
           getContext,
+          doc,
           force: true,
           onAsyncApplied: () => {
             onAppearanceChanged?.();
@@ -481,6 +498,7 @@ export function createThemeStudioModal({
           const saveRes = await saveThemeToHost(cachedObj, {
             getContext,
             fetchImpl,
+            doc,
             activate: true,
           });
           ok = Boolean(saveRes?.ok);

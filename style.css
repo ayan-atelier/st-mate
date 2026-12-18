@@ -4976,6 +4976,74 @@ body.stm-turbo-mobile .stm-float-slot {
   box-shadow: 0 0 0 4px color-mix(in srgb, var(--stm-accent) 34%, transparent), 0 6px 18px rgba(0, 0, 0, 0.32);
 }
 
+/* 悬浮栏外观样式 2：磨砂胶囊（一体竖排磨砂玻璃胶囊条） */
+.stm-float-capsule.is-style-pill .stm-float-track {
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--stm-ink, #ffffff) 14%, transparent);
+  background: color-mix(in srgb, var(--stm-surface, #18181b) 66%, transparent);
+  backdrop-filter: blur(14px) saturate(1.18);
+  -webkit-backdrop-filter: blur(14px) saturate(1.18);
+  box-shadow:
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.16),
+    0 4px 14px rgba(0, 0, 0, 0.2);
+  opacity: 0.56;
+}
+
+body.stm-turbo-mobile .stm-float-capsule.is-style-pill .stm-float-track {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  background: color-mix(in srgb, var(--stm-surface, #18181b) 74%, transparent);
+}
+
+.stm-float-capsule.is-style-pill .stm-float-slot {
+  width: 26px;
+  height: 26px;
+  border: 0 !important;
+  background: transparent !important;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
+}
+
+.stm-float-capsule.is-style-pill .stm-float-slot:hover,
+.stm-float-capsule.is-style-pill .stm-float-slot:active,
+.stm-float-capsule.is-style-pill .stm-float-slot.is-active {
+  background: color-mix(in srgb, var(--stm-ink, #ffffff) 13%, transparent) !important;
+}
+
+.stm-float-capsule.is-style-pill.is-drop-ready .stm-float-bag {
+  background: color-mix(in srgb, var(--stm-accent) 20%, transparent) !important;
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--stm-accent) 46%, transparent);
+}
+
+.stm-float-capsule.is-style-pill.is-drop-hover .stm-float-bag {
+  background: color-mix(in srgb, var(--stm-accent) 36%, transparent) !important;
+  box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--stm-accent) 52%, transparent);
+}
+
+/* 悬浮栏外观样式 3：贴边微点（更小巧轻柔的圆角微点，平时极低存在感不挡字） */
+.stm-float-capsule.is-style-dot .stm-float-track {
+  gap: 5px;
+  padding: 1px;
+  opacity: 0.34;
+}
+
+.stm-float-capsule.is-style-dot .stm-float-slot {
+  width: 22px;
+  height: 22px;
+  border-radius: 7px !important;
+  border: 1px solid color-mix(in srgb, var(--stm-ink, #ffffff) 10%, transparent) !important;
+  background: color-mix(in srgb, var(--stm-surface, #18181b) 44%, transparent) !important;
+  box-shadow: 0 1px 5px rgba(0, 0, 0, 0.14);
+}
+
+.stm-float-capsule.is-style-dot .stm-float-slot svg {
+  width: 12px;
+  height: 12px;
+}
+
 /* 连戳两下浮出的「到顶 / 到底」防误飞快捷小胶囊 */
 .stm-float-quick-jump {
   position: absolute;
@@ -11488,11 +11556,161 @@ body.stm-shell-active.stm-pure-reading .stm-char-world-dock {
   background: color-mix(in srgb, var(--stm-accent) 28%, transparent);
 }
 
+.stm-cw-book-jump-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+}
+
 .stm-cw-book-jump-select {
+  flex: 1 1 auto;
   width: 100%;
   min-width: 0;
   max-width: 100%;
   margin-left: 0;
+}
+
+.stm-cw-book-jump-search-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 9px;
+  white-space: nowrap;
+}
+
+.stm-cw-book-jump-search-btn.is-active {
+  border-color: color-mix(in srgb, var(--stm-accent) 55%, transparent);
+  background: color-mix(in srgb, var(--stm-accent) 16%, var(--stm-sub-bg));
+  color: var(--stm-ink);
+}
+
+.stm-cw-book-jump-search-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  padding: 8px;
+  border-radius: 10px;
+  border: 1px solid var(--stm-border);
+  background: color-mix(in srgb, var(--stm-surface) 92%, var(--stm-sub-bg));
+  box-sizing: border-box;
+}
+
+.stm-cw-book-jump-search-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.stm-cw-book-jump-search-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 30px;
+  padding: 0 9px;
+  font-size: 12px;
+}
+
+.stm-cw-book-jump-search-clear {
+  flex: 0 0 auto;
+  height: 28px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+
+.stm-cw-book-jump-search-count {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: var(--stm-muted);
+  white-space: nowrap;
+}
+
+.stm-cw-book-jump-search-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 210px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.stm-cw-book-jump-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--stm-ink);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.stm-cw-book-jump-item:hover {
+  background: color-mix(in srgb, var(--stm-accent) 11%, transparent);
+  border-color: color-mix(in srgb, var(--stm-accent) 26%, transparent);
+}
+
+.stm-cw-book-jump-item.is-selected {
+  background: color-mix(in srgb, var(--stm-accent) 16%, transparent);
+  border-color: color-mix(in srgb, var(--stm-accent) 44%, transparent);
+  font-weight: 600;
+}
+
+.stm-cw-book-jump-item-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.stm-cw-book-jump-item-name {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stm-cw-book-jump-item-tags {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.stm-cw-book-jump-tag {
+  font-size: 10.5px;
+  line-height: 1.2;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--stm-ink) 9%, transparent);
+  color: var(--stm-muted);
+  white-space: nowrap;
+}
+
+.stm-cw-book-jump-tag.is-current,
+.stm-cw-book-jump-tag.is-active {
+  background: color-mix(in srgb, var(--stm-accent) 20%, transparent);
+  color: var(--stm-ink);
+}
+
+.stm-cw-book-jump-tag.is-fav {
+  color: var(--stm-accent);
+}
+
+.stm-cw-book-jump-empty {
+  padding: 12px 8px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--stm-muted);
 }
 
 .stm-cw-aux-bind-row {
@@ -14361,6 +14579,7 @@ html[data-stm-ui-tone="light"] .stm-wi-switch-input:checked + .stm-wi-switch-tra
 
 .stm-float-step-pill,
 .stm-float-scale-pill,
+.stm-float-style-pill,
 .stm-float-mode-pill {
   appearance: none;
   display: inline-flex;
@@ -14382,6 +14601,7 @@ html[data-stm-ui-tone="light"] .stm-wi-switch-input:checked + .stm-wi-switch-tra
 
 .stm-float-step-pill:hover,
 .stm-float-scale-pill:hover,
+.stm-float-style-pill:hover,
 .stm-float-mode-pill:hover {
   border-color: var(--stm-accent);
   color: var(--stm-ink);
@@ -14389,6 +14609,7 @@ html[data-stm-ui-tone="light"] .stm-wi-switch-input:checked + .stm-wi-switch-tra
 
 .stm-float-step-pill.is-active,
 .stm-float-scale-pill.is-active,
+.stm-float-style-pill.is-active,
 .stm-float-mode-pill.is-active {
   border-color: var(--stm-accent);
   background: color-mix(in srgb, var(--stm-accent) 20%, var(--stm-card-bg));

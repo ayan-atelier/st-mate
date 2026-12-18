@@ -8,7 +8,7 @@
  * 5. 全套 1.5px 纯色细线 SVG 图标（零彩色 Emoji），100% 跟随当前酒馆 SmartTheme 主题配色。
  */
 
-import { getActiveHostThemeName } from '../core/companion-kit.js?v=1.0.8';
+import { getActiveHostThemeName } from '../core/companion-kit.js?v=1.0.58';
 import {
   applyCompanionConfigBackup,
   buildCompanionConfigBackup,
@@ -30,7 +30,7 @@ import {
   NATIVE_TOPBAR_DRAWER_ITEMS,
   RP_TOPBAR_ICON_ITEMS,
   parseHexColorInput,
-} from '../core/schema.js?v=1.0.57';
+} from '../core/schema.js?v=1.0.58';
 import {
   batchCheckExtensionUpdates,
   batchDeleteExtensions,
@@ -2626,7 +2626,39 @@ export function createSettingsDialog({
       }
       scaleRow.append(scaleHead, scalePills);
 
-      stepFold.append(stepHead, stepCtrl, absorbRow, dragTuckRow, scaleRow);
+      const currentVisualStyle =
+        current.floatCapsuleVisualStyle === 'pill' || current.floatCapsuleVisualStyle === 'dot'
+          ? current.floatCapsuleVisualStyle
+          : 'orb';
+      const styleRow = el('div', 'stm-float-scale-row stm-float-visual-style-row');
+      const styleHead = el('div', 'stm-float-step-head');
+      styleHead.append(
+        el('span', 'stm-float-step-label', '悬浮栏外观样式'),
+        el('span', 'stm-float-step-hint', '按喜好切换侧边悬浮球与收纳栏形态（冰透圆球 / 磨砂胶囊 / 贴边微点）'),
+      );
+      const stylePills = el('div', 'stm-float-step-pills stm-float-style-pills');
+      for (const opt of [
+        { id: 'orb', label: '冰透圆球' },
+        { id: 'pill', label: '磨砂胶囊' },
+        { id: 'dot', label: '贴边微点' },
+      ]) {
+        const pill = el(
+          'button',
+          `stm-float-style-pill${currentVisualStyle === opt.id ? ' is-active' : ''}`,
+          opt.label,
+        );
+        pill.type = 'button';
+        pill.dataset.visualStyle = opt.id;
+        pill.setAttribute('aria-pressed', String(currentVisualStyle === opt.id));
+        pill.addEventListener('click', () => {
+          if (currentVisualStyle === opt.id) return;
+          updateStoreFromDialog({ floatCapsuleVisualStyle: opt.id });
+        });
+        stylePills.append(pill);
+      }
+      styleRow.append(styleHead, stylePills);
+
+      stepFold.append(stepHead, stepCtrl, absorbRow, dragTuckRow, styleRow, scaleRow);
       floatCapsuleRow.append(stepFold);
     }
 
