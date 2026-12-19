@@ -39004,3 +39004,212 @@ test('v1.0.69: 切预设改走轻量 rAF 合并刷新 + 防连点并发锁 + 预
     globalThis.window = prevWin;
   }
 });
+
+test('v1.0.70 float-capsule: 合成轻点不误触发野生球拖拽收纳回弹，确保在 pointerup 校验几何尺寸的悬浮球（如拉刻西斯 V1.93）收纳后可正常唤出', async () => {
+  const { createFloatCapsule } = await import('../src/shell/float-capsule.js');
+  const harness = createMiniDomHarness();
+  const { doc } = harness;
+  doc.body.classList.add('stm-shell-active');
+
+  const sheld = doc.createElement('div');
+  sheld.id = 'sheld';
+  const chat = doc.createElement('div');
+  chat.id = 'chat';
+  const formSheld = doc.createElement('div');
+  formSheld.id = 'form_sheld';
+  const sendForm = doc.createElement('form');
+  sendForm.id = 'send_form';
+  formSheld.append(sendForm);
+  sheld.append(chat, formSheld);
+  doc.body.append(sheld);
+
+  // 还原拉刻西斯 V1.93 宿主结构：0x0 穿透外壳 + 内部 fixed 64x64 .lx-ball
+  const lxHost = doc.createElement('div');
+  lxHost.id = 'lachesis-ball-host';
+  lxHost.style.position = 'fixed';
+  lxHost.style.pointerEvents = 'none';
+  lxHost.offsetWidth = 0;
+  lxHost.offsetHeight = 0;
+  lxHost.getBoundingClientRect = () => ({ left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0 });
+  const lxRoot = doc.createElement('div');
+  lxRoot.className = 'lx-root';
+  const lxBall = doc.createElement('div');
+  lxBall.className = 'lx-ball';
+  lxBall.setAttribute('role', 'button');
+  lxBall.setAttribute('aria-label', '打开拉刻西斯');
+  lxBall.style.position = 'fixed';
+  lxBall.style.pointerEvents = 'auto';
+  lxBall.offsetWidth = 64;
+  lxBall.offsetHeight = 64;
+  lxBall.getBoundingClientRect = () => {
+    if (lxBall.style.getPropertyValue('display') === 'none') {
+      return { left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0 };
+    }
+    const left = parseFloat(lxBall.style.left) || 16;
+    const top = parseFloat(lxBall.style.top) || 680;
+    return { left, top, width: 64, height: 64, right: left + 64, bottom: top + 64 };
+  };
+  lxRoot.append(lxBall);
+  lxHost.append(lxRoot);
+  doc.body.append(lxHost);
+
+  // 支持 MiniDOM 的捕获阶段事件传播，完整复现拉刻西斯在 document capture 监听 pointerdown -> 动态挂 pointerup 的链路
+  const capListeners = new Map();
+  const origDocAdd = doc.addEventListener.bind(doc);
+  const origDocRemove = doc.removeEventListener.bind(doc);
+  doc.addEventListener = (type, fn, opt) => {
+    const isCap = opt === true || Boolean(opt && opt.capture);
+    if (isCap) {
+      if (!capListeners.has(type)) capListeners.set(type, []);
+      capListeners.get(type).push(fn);
+    }
+    return origDocAdd(type, fn, opt);
+  };
+  doc.removeEventListener = (type, fn, opt) => {
+    const isCap = opt === true || Boolean(opt && opt.capture);
+    if (isCap && capListeners.has(type)) {
+      capListeners.set(
+        type,
+        capListeners.get(type).filter(f => f !== fn),
+      );
+    }
+    return origDocRemove(type, fn, opt);
+  };
+  const origBallDispatch = lxBall.dispatchEvent.bind(lxBall);
+  lxBall.dispatchEvent = evt => {
+    if (!evt.target) {
+      try {
+        Object.defineProperty(evt, 'target', { value: lxBall, configurable: true });
+      } catch {
+        // ignore
+      }
+    }
+    const list = Array.from(capListeners.get(evt.type) || []);
+    for (const fn of list) {
+      fn(evt);
+    }
+    return origBallDispatch(evt);
+  };
+
+  class FakePointerEvent {
+    constructor(type, init = {}) {
+      this.type = type;
+      this.bubbles = Boolean(init.bubbles);
+      this.cancelable = Boolean(init.cancelable);
+      this.composed = Boolean(init.composed);
+      this.button = init.button ?? 0;
+      this.buttons = init.buttons ?? 0;
+      this.pointerId = init.pointerId ?? 1;
+      this.pointerType = init.pointerType ?? 'mouse';
+      this.clientX = init.clientX ?? 0;
+      this.clientY = init.clientY ?? 0;
+    }
+    stopPropagation() {}
+    preventDefault() {}
+  }
+
+  let panelOpened = false;
+  let pointerUpRectWidth = -1;
+  let armed = false;
+  const onLxPointerUp = ev => {
+    if (!armed) return;
+    armed = false;
+    doc.removeEventListener('pointerup', onLxPointerUp, true);
+    const rect = lxBall.getBoundingClientRect();
+    pointerUpRectWidth = rect.width;
+    const inside =
+      rect.width >= 2 &&
+      rect.height >= 2 &&
+      ev.clientX >= rect.left &&
+      ev.clientX <= rect.right &&
+      ev.clientY >= rect.top &&
+      ev.clientY <= rect.bottom;
+    if (inside) {
+      panelOpened = true;
+    }
+  };
+  const onLxPointerDown = ev => {
+    if (ev.target !== lxBall) return;
+    armed = true;
+    doc.addEventListener('pointerup', onLxPointerUp, true);
+  };
+
+  const mockCtx = {
+    characterId: 0,
+    chatId: 'chat-lx',
+    characters: [{ name: '测试卡', avatar: 'test.png' }],
+    chat: [{ mes: 'hello', is_user: false }],
+    extensionSettings: {
+      st_mate: {
+        shellEnabled: true,
+        floatCapsuleEnabled: true,
+        floatCapsuleDragTuck: true,
+      },
+    },
+    saveSettingsDebounced() {},
+  };
+  const store = createSettingsStore({ getContext: () => mockCtx });
+  store.hydrate();
+
+  const fakeRoot = {
+    ...harness.win,
+    document: doc,
+    PointerEvent: FakePointerEvent,
+    MouseEvent: FakePointerEvent,
+    getComputedStyle: node => ({
+      display: node?.style?.getPropertyValue?.('display') || 'grid',
+      visibility: node?.style?.getPropertyValue?.('visibility') || 'visible',
+      opacity: '1',
+      position: node?.style?.position || 'static',
+      pointerEvents: node?.style?.pointerEvents || 'auto',
+    }),
+    requestAnimationFrame: fn => setTimeout(fn, 16),
+    cancelAnimationFrame: id => clearTimeout(id),
+  };
+
+  const capsule = createFloatCapsule({
+    root: fakeRoot,
+    getContext: () => mockCtx,
+    store,
+  });
+
+  try {
+    // 伴侣先挂好 document capture 监听，再模拟拉刻西斯脚本晚一步注册监听（正是实机中触发竞态的真实顺序）
+    capsule.refresh();
+    doc.addEventListener('pointerdown', onLxPointerDown, true);
+
+    // 1. 打开收纳仓并收纳「打开拉刻西斯」
+    const bagBtn = doc.querySelector('.stm-float-bag');
+    assert.ok(bagBtn, '应挂载收纳球按钮');
+    bagBtn.click();
+    const absorbBtn = doc
+      .querySelectorAll('.stm-float-absorb-btn')
+      .find(b => /打开拉刻西斯/.test(b.title || ''));
+    assert.ok(absorbBtn, '未收纳列表中应发现「打开拉刻西斯」');
+    absorbBtn.click();
+
+    assert.equal(lxBall.style.getPropertyValue('display'), 'none', '收纳后应隐藏原悬浮球');
+
+    // 2. 在收纳仓中点击已收纳的「打开拉刻西斯」
+    const tuckedBtn = doc
+      .querySelectorAll('.stm-float-pop-item')
+      .find(b => /打开拉刻西斯/.test(b.title || ''));
+    assert.ok(tuckedBtn, '已收纳列表中应出现「打开拉刻西斯」');
+    tuckedBtn.click();
+
+    assert.equal(
+      pointerUpRectWidth,
+      64,
+      '合成 pointerup 到达目标悬浮球监听器时，不得被伴侣自身的拖拽收尾逻辑提前重隐成 0px',
+    );
+    assert.equal(panelOpened, true, '收纳状态下点击「打开拉刻西斯」必须稳定唤出面板');
+
+    // 3. 下一帧收尾后，原悬浮球自动恢复收纳隐藏
+    await new Promise(r => setTimeout(r, 35));
+    assert.equal(lxBall.style.getPropertyValue('display'), 'none', '唤出完成后悬浮球本身应恢复收纳隐藏');
+  } finally {
+    doc.removeEventListener('pointerdown', onLxPointerDown, true);
+    doc.removeEventListener('pointerup', onLxPointerUp, true);
+    capsule.destroy();
+  }
+});

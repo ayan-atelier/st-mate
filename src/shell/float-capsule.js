@@ -1871,6 +1871,7 @@ export function createFloatCapsule({
 
   let dragState = null;
   let wildDragState = null;
+  let dispatchingSyntheticTap = false;
   let suppressNextClick = false;
   const tapTracker = createDoubleTapTracker();
   const cleanups = [];
@@ -2676,6 +2677,7 @@ export function createFloatCapsule({
       };
 
       const onInnerPointerDown = evt => {
+        if (dispatchingSyntheticTap) return;
         if (!isActiveInChat()) return;
         if (pickModeActive) {
           evt.preventDefault?.();
@@ -2726,12 +2728,14 @@ export function createFloatCapsule({
       };
 
       const onInnerPointerMove = evt => {
+        if (dispatchingSyntheticTap) return;
         if (!wildDragState || wildDragState.node !== iframe) return;
         const pt = mapIframePointToHost(iframe, evt);
         handleWildDragMove(pt.x, pt.y, evt.pointerId);
       };
 
       const onInnerPointerEnd = evt => {
+        if (dispatchingSyntheticTap) return;
         if (!wildDragState || wildDragState.node !== iframe) return;
         const pt = mapIframePointToHost(iframe, evt);
         completeWildDrag(pt.x, pt.y);
@@ -2897,7 +2901,7 @@ export function createFloatCapsule({
 
     if (!bypassClutterHide) {
       for (const hNode of allHostNodes) {
-        if (tempOpenHostNodes.has(hNode)) continue;
+        if (tempOpenHostNodes.has(hNode) || hNode.dataset?.stmClicking === '1') continue;
         if (isFloatingIframeTag(hNode)) {
           ensureIframePanelObserver(hNode, tuckedIframeKeyMap.get(hNode) || '');
           if (isIframeExpandedAsPanel(hNode, root)) {
@@ -3221,6 +3225,8 @@ export function createFloatCapsule({
       // ignore non-writable
     }
 
+    const prevDispatching = dispatchingSyntheticTap;
+    dispatchingSyntheticTap = true;
     try {
       if (typeof target.dispatchEvent === 'function') {
         const targetWin = target?.ownerDocument?.defaultView || root;
@@ -3306,6 +3312,7 @@ export function createFloatCapsule({
         target.click();
       }
     } finally {
+      dispatchingSyntheticTap = prevDispatching;
       try {
         if (hasOwnSetCap) target.setPointerCapture = prevSetCap;
         else delete target.setPointerCapture;
@@ -4654,6 +4661,10 @@ export function createFloatCapsule({
       bindCapsuleDrag(capsuleEl);
 
       const onDocPointerDown = evt => {
+        // 忽略伴侣自己通过 dispatchRealisticTap 合成的轻点事件，避免误判为「用户拖动外部悬浮球」，
+        // 进而在紧随其后的合成 pointerup 阶段触发 completeWildDrag -> syncClutterNow 把悬浮球瞬间重隐，
+        // 令在 pointerup 中校验 getBoundingClientRect() 的悬浮球（如拉刻西斯 V1.93）误判松手出界而打不开面板
+        if (dispatchingSyntheticTap) return;
         const composedPath = typeof evt.composedPath === 'function' ? evt.composedPath() : null;
         const target = (Array.isArray(composedPath) && composedPath[0]) || evt.target;
         const elTarget =
@@ -4732,7 +4743,7 @@ export function createFloatCapsule({
         // 检测用户是否按住了某个野生悬浮球（含 Shadow DOM 内部与套壳普通球）准备拖动
         if (isWildDragTuckEnabled() && isActiveInChat() && (evt.button === undefined || evt.button === 0)) {
           const wildCand = findWildWidgetFromEventTarget(elTarget, doc, composedPath);
-          if (wildCand) {
+          if (wildCand && wildCand.node?.dataset?.stmClicking !== '1') {
             wildDragState = {
               pointerId: evt.pointerId,
               node: wildCand.node,
@@ -4755,12 +4766,12 @@ export function createFloatCapsule({
       };
 
       const onDocPointerMove = evt => {
-        if (!wildDragState) return;
+        if (dispatchingSyntheticTap || !wildDragState) return;
         handleWildDragMove(evt.clientX, evt.clientY, evt.pointerId);
       };
 
       const finishWildDrag = evt => {
-        if (!wildDragState) return;
+        if (dispatchingSyntheticTap || !wildDragState) return;
         completeWildDrag(evt?.clientX, evt?.clientY);
       };
 

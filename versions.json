@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.0.69",
+  "latest": "1.0.70",
   "releases": [
     {
-      "version": "1.0.69",
+      "version": "1.0.70",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "修复最新版拉刻西斯（V1.93）等采用捕获阶段 `pointerdown -> pointerup` 几何校验的第三方悬浮球收纳进伴侣悬浮球后无法点击唤出面板的问题：在 `dispatchRealisticTap` 合成轻点期间通过内部状态锁 `dispatchingSyntheticTap` 屏蔽伴侣自身的拖拽收纳监听（`onDocPointerDown` / `finishWildDrag` / iframe 拖拽监听），并令 `syncClutterNow()` 跳过正处于 `stmClicking` 轻点态的挂件，彻底杜绝合成 `pointerup` 尚未送达目标悬浮球前被伴侣误判为拖拽松手并瞬间重隐成 `0x0` 导致无法唤出的竞态。"
+    },
+    {
+      "version": "1.0.69",
+      "branch": "release-1.0.69",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "大幅减轻切换重型预设（含预设内嵌正则与酒馆助手预设脚本）时的反复卡顿：（1）`OAI_PRESET_CHANGED_AFTER` 改走轻量合并 `scheduleRefreshAll({ skipExtensionReorder: true, lightweight: true })`，切换预设时不再同步重排全部扩展/正则 DOM、不再全量扫描聊天气泡与全页野生悬浮挂件，并与紧随其后的 `PRESET_CHANGED` / `SETTINGS_UPDATED` 自动合并为单帧刷新；（2）预设馆切换预设新增 `presetSwitchInFlight` 防连点并发锁，切换进行中自动跳过中间态 `presetDock.refresh()`，消除同一次切预设内连环 2~3 次整页重建预设条目表；（3）未展开「生成设置」时不再因预设脚本修改原生推理设置而触发整表重绘。"
