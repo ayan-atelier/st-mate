@@ -252,6 +252,7 @@ export function createPresetDock({
   let pointerInsideDown = false;
   let pendingRefreshAfterPointerUp = false;
   let internalBusy = false;
+  let presetSwitchInFlight = false;
 
   // 局部刷新 DOM 引用（杜绝打字或拖滑杆时销毁重建焦点节点）
   let liveRefs = {
@@ -1018,11 +1019,11 @@ export function createPresetDock({
   }
 
   async function handleSelectPreset(targetName) {
-    if (!targetName) return;
-    await flushPendingPersistIfAny();
-
+    if (!targetName || presetSwitchInFlight) return;
+    presetSwitchInFlight = true;
     internalBusy = true;
     try {
+      await flushPendingPersistIfAny();
       const res = await selectHostPresetByName(targetName, { getContext, store });
       if (!res.ok) {
         toastMessage(`切换预设「${targetName}」失败`, 'warning');
@@ -1043,6 +1044,7 @@ export function createPresetDock({
       onPresetChanged?.();
       if (isOpen) renderBody();
     } finally {
+      presetSwitchInFlight = false;
       setTimeout(() => {
         internalBusy = false;
       }, 80);
@@ -1084,7 +1086,9 @@ export function createPresetDock({
       ? `${pgStateForSig.groups.map(g => `${g.id}:${g.name}`).join(',')}|${Object.entries(pgStateForSig.prompts).map(([pid, m]) => `${pid}=${m?.groupId || ''}`).join(',')}`
       : '';
     const activeReasoningBind = getPresetReasoningBinding(ps, hostState.activePreset);
-    const hostReasoningSig = getHostReasoningState({ getContext, doc });
+    const hostReasoningSig = paramsExpanded
+      ? getHostReasoningState({ getContext, doc })
+      : null;
     return [
       hostState.activePreset || '',
       inspectingPresetName || '',
@@ -1097,7 +1101,7 @@ export function createPresetDock({
       bindingsSig,
       ttpgSig,
       pgSig,
-      `${activeReasoningBind.autoParse}:${activeReasoningBind.templateName}|${hostReasoningSig.autoParse ? 1 : 0}:${hostReasoningSig.activeTemplate}`,
+      `${activeReasoningBind.autoParse}:${activeReasoningBind.templateName}|${hostReasoningSig ? `${hostReasoningSig.autoParse ? 1 : 0}:${hostReasoningSig.activeTemplate}` : '-'}`,
       `${gp.maxContext}:${gp.maxTokens}:${gp.temperature}:${gp.topP}:${gp.topK}:${gp.minP}:${gp.frequencyPenalty}:${gp.presencePenalty}:${gp.streaming ? 1 : 0}:${gp.functionCalling ? 1 : 0}:${gp.continuePrefill ? 1 : 0}:${gp.enableWebSearch ? 1 : 0}:${gp.showThoughts ? 1 : 0}:${gp.mediaInlining ? 1 : 0}:${gp.squashSystemMessages ? 1 : 0}:${gp.reasoningEffort || 'auto'}`,
       `${stats.enabledCount}/${stats.totalCount}:${stats.signature}`,
       assistantOpen ? '1' : '0',
@@ -6672,6 +6676,10 @@ export function createPresetDock({
       (activeEl.tagName === 'INPUT' ||
         activeEl.tagName === 'TEXTAREA' ||
         activeEl.tagName === 'SELECT');
+
+    if (presetSwitchInFlight) {
+      return;
+    }
 
     if (
       (internalBusy ||

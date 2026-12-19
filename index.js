@@ -82,7 +82,7 @@ import {
   syncAppearanceForActiveChat,
   syncThemeCompanionsForActiveTheme,
 } from './src/modules/theme-binding.js?v=1.0.62';
-import { createPresetDock } from './src/modules/preset-dock.js?v=1.0.66';
+import { createPresetDock } from './src/modules/preset-dock.js?v=1.0.69';
 import {
   primeHostWorldInfoModule,
   refreshHostWorldInfoList,
@@ -97,8 +97,8 @@ import { syncActiveCompanionThemeOnBoot } from './src/core/companion-kit.js?v=1.
 import { createSettingsDialog } from './src/shell/settings-dialog.js?v=1.0.62';
 import { createWelcomeGuide } from './src/shell/welcome-guide.js?v=1.0.8';
 
-const STM_VERSION = '1.0.68';
-const STM_ASSET_REV = '1.0.68';
+const STM_VERSION = '1.0.69';
+const STM_ASSET_REV = '1.0.69';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，
@@ -845,7 +845,9 @@ function createStMateRuntime() {
       clearPresetPromptGroupGuard();
       syncReasoningBindingForHostPreset();
       presetDock?.markTokensStale?.();
-      refreshAll();
+      // 切预设时宿主正集中重建原生条目与预设正则/酒馆助手脚本：统一合并到轻量 rAF 补刷，
+      // 绝不同步重排全部扩展/正则 DOM 或全页扫描悬浮挂件，避免手机端切预设叠加反复卡顿
+      scheduleRefreshAll({ skipExtensionReorder: true, lightweight: true });
     });
 
     subscribe(types.GENERATION_STARTED || 'generation_started', (type, _opts, dryRun) => {

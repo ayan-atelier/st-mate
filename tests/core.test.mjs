@@ -38881,3 +38881,126 @@ test('v1.0.68: 精准放行 Rainday 独立美化底栏控件 (.rw-composer-tools
     'Rainday 的 .rw-chrome 与 .rw-music-panel 不得被误判为野生悬浮球',
   );
 });
+
+test('v1.0.69: 切预设改走轻量 rAF 合并刷新 + 防连点并发锁 + 预设脚本改原生推理零整表重绘', async () => {
+  const { createSettingsStore } = await import('../src/core/schema.js');
+  const { createPresetDock } = await import('../src/modules/preset-dock.js');
+
+  // 1) index.js 的 OAI_PRESET_CHANGED_AFTER 必须走轻量合并 scheduleRefreshAll，严禁同步全量 refreshAll()
+  const idxText = fs.readFileSync(new URL('../index.js', import.meta.url), 'utf8');
+  const oaiBlock = idxText.slice(
+    idxText.indexOf("types.OAI_PRESET_CHANGED_AFTER || 'oai_preset_changed_after'"),
+    idxText.indexOf("types.GENERATION_STARTED || 'generation_started'"),
+  );
+  assert.ok(oaiBlock.length > 0);
+  assert.equal(/\brefreshAll\(\)/.test(oaiBlock), false, 'OAI_PRESET_CHANGED_AFTER 不得同步调用全量 refreshAll()');
+  assert.match(
+    oaiBlock,
+    /scheduleRefreshAll\(\{\s*skipExtensionReorder:\s*true,\s*lightweight:\s*true\s*\}\)/,
+  );
+
+  // 2) 预设馆切预设防并发连点 + 切预设期间跳过中间态 refresh + 预设脚本改原生推理零重建
+  const harness = createMiniDomHarness();
+  const doc = harness.doc;
+  const oaiSelect = doc.createElement('select');
+  oaiSelect.id = 'settings_preset_openai';
+  for (const name of ['YU_New1.2_4', 'YU_New1.2_4 (1)']) {
+    const opt = doc.createElement('option');
+    opt.value = name;
+    opt.textContent = name;
+    oaiSelect.append(opt);
+  }
+  oaiSelect.value = 'YU_New1.2_4';
+  doc.body.append(oaiSelect);
+
+  let selectCallCount = 0;
+  let releaseFirstSelect = null;
+  const ctx = {
+    characterId: 0,
+    chatId: 'chat-eliza',
+    characters: [{ name: 'Homecoming', avatar: 'h.png' }],
+    chat: [{ mes: 'hi', is_user: false }],
+    mainApi: 'openai',
+    chatCompletionSettings: {
+      preset_settings_openai: 'YU_New1.2_4',
+      openai_max_context: 65536,
+      openai_max_tokens: 4096,
+      temp_openai: 1,
+      stream_openai: true,
+      prompts: [{ identifier: 'main', name: 'Main', role: 'system', content: 'hello' }],
+      prompt_order: [{ character_id: 100001, order: [{ identifier: 'main', enabled: true }] }],
+    },
+    powerUserSettings: {
+      reasoning: { name: 'Default', prefix: '<think>', suffix: '</think>', auto_parse: false },
+    },
+    extensionSettings: {
+      st_mate: { shellEnabled: true, modules: { presets: true } },
+    },
+    getPresetManager: () => ({
+      apiId: 'openai',
+      findPreset: n => (['YU_New1.2_4', 'YU_New1.2_4 (1)'].includes(n) ? n : null),
+      selectPreset: val => {
+        selectCallCount += 1;
+        return new Promise(resolve => {
+          releaseFirstSelect = () => {
+            oaiSelect.value = String(val);
+            ctx.chatCompletionSettings.preset_settings_openai = String(val);
+            resolve();
+          };
+        });
+      },
+      getPresetList: () => ({
+        presets: [{}, {}],
+        preset_names: { 'YU_New1.2_4': 0, 'YU_New1.2_4 (1)': 1 },
+      }),
+    }),
+    saveSettingsDebounced() {},
+  };
+
+  const store = createSettingsStore({ getContext: () => ctx });
+  store.hydrate();
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  globalThis.document = doc;
+  globalThis.window = harness.win;
+  const dock = createPresetDock({ getContext: () => ctx, store });
+  try {
+    dock.open();
+    const rows = doc.querySelectorAll('.stm-preset-pick-btn');
+    const targetRow = rows.find(
+      b => b.querySelector('.stm-preset-item-name')?.textContent === 'YU_New1.2_4 (1)',
+    );
+    assert.ok(targetRow, '应渲染目标预设切换按钮');
+
+    // 连续双击两次目标预设：仅允许放行第 1 次切换，绝不叠发第 2 次并发切换
+    targetRow.click();
+    targetRow.click();
+    await new Promise(r => setTimeout(r, 15));
+    assert.equal(selectCallCount, 1, '切预设进行中连续点击必须被并发锁拦截，只触发 1 次 selectPreset');
+
+    // 切预设中途若宿主事件触发 refresh()，不提前重建 DOM
+    const markerBefore = doc.querySelector('.stm-preset-pick-btn');
+    dock.refresh();
+    assert.equal(doc.querySelector('.stm-preset-pick-btn'), markerBefore, '切预设中途应跳过中间态整表重建');
+
+    releaseFirstSelect?.();
+    await new Promise(r => setTimeout(r, 100));
+    assert.equal(ctx.chatCompletionSettings.preset_settings_openai, 'YU_New1.2_4 (1)');
+
+    // 模拟酒馆助手预设脚本（如 Yu-自动解析）切换原生推理格式并触发 refresh()：未展开参数区时零 DOM 重建
+    const pickAfterSwitch = doc.querySelector('.stm-preset-pick-btn');
+    ctx.powerUserSettings.reasoning.name = 'Yu';
+    ctx.powerUserSettings.reasoning.auto_parse = true;
+    dock.refresh();
+    assert.equal(
+      doc.querySelector('.stm-preset-pick-btn'),
+      pickAfterSwitch,
+      '未展开生成设置时，外部脚本修改原生推理状态不得触发预设馆整表重绘',
+    );
+  } finally {
+    dock.destroy();
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});

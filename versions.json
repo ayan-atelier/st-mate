@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.0.68",
+  "latest": "1.0.69",
   "releases": [
     {
-      "version": "1.0.68",
+      "version": "1.0.69",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "大幅减轻切换重型预设（含预设内嵌正则与酒馆助手预设脚本）时的反复卡顿：（1）`OAI_PRESET_CHANGED_AFTER` 改走轻量合并 `scheduleRefreshAll({ skipExtensionReorder: true, lightweight: true })`，切换预设时不再同步重排全部扩展/正则 DOM、不再全量扫描聊天气泡与全页野生悬浮挂件，并与紧随其后的 `PRESET_CHANGED` / `SETTINGS_UPDATED` 自动合并为单帧刷新；（2）预设馆切换预设新增 `presetSwitchInFlight` 防连点并发锁，切换进行中自动跳过中间态 `presetDock.refresh()`，消除同一次切预设内连环 2~3 次整页重建预设条目表；（3）未展开「生成设置」时不再因预设脚本修改原生推理设置而触发整表重绘。"
+    },
+    {
+      "version": "1.0.68",
+      "branch": "release-1.0.68",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "精准兼容 Rainday 独立美化（雨窗/雨幕）底栏与悬浮组件：将 Rainday 注入 `#send_form` 内的 `.rw-composer-tools`（日夜/雨窗设置/展开收起输入栏）与 `.rw-inscription`（底部花体艺术字展开入口）加入底栏原位保护白名单，避免被悬浮球收纳导致 Rainday「闲置收起输入栏」塌缩成 0px 跳闪；同步将 `.rw-chrome` / `.rw-music-panel` / `.rw-studio-inline` / `.rw-dialog` / `.rw-floor-*` 纳入野生悬浮挂件排除清单，零改动公共布局 CSS，不影响其他美化。"
