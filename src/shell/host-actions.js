@@ -62,6 +62,8 @@ const EXTERNAL_OVERLAY_FAST_SELECTOR = [
   '[class*="dropdown-popup"]',
   '[id*="dropdown"]',
   '[id*="select-menu"]',
+  '#quickPersona',
+  '#quickPersonaMenu',
 ].join(', ');
 
 const MAIN_HOST_SURFACE_IDS = new Set([

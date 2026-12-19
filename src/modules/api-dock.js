@@ -16,7 +16,7 @@ import {
   isExternalFloatingOverlayTarget,
   openNativeDrawer,
   toastMessage,
-} from '../shell/host-actions.js?v=1.0.8';
+} from '../shell/host-actions.js?v=1.0.64';
 import {
   API_SOURCES,
   CUSTOM_API_FORMAT_SPECS,

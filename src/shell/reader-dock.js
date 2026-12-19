@@ -30,7 +30,7 @@ import {
   setSwipeGesturesEnabled,
   toastMessage,
   uploadBackgroundAsset,
-} from './host-actions.js?v=1.0.8';
+} from './host-actions.js?v=1.0.64';
 import { openImageCropDialog } from './image-cropper.js?v=1.0.8';
 import {
   bindCurrentAppearanceToEntity,

@@ -38329,3 +38329,66 @@ test('v1.0.63: 美化批量移入自动清选与批量移出分组 + 悬浮 #sen
     globalThis.window = prevWin;
   }
 });
+
+test('v1.0.64: 完整放行 Quick Persona 扩展 (#quickPersona/#quickPersonaMenu) 且移除 stm-native-topbar-10 transform 层叠陷阱', async () => {
+  const { discoverInputClutterItems } = await import('../src/shell/float-capsule.js');
+  const { INTERACTIVE_ANCESTOR_SELECTOR } = await import('../src/core/tap-guard.js');
+  const { isExternalFloatingOverlayTarget } = await import('../src/shell/host-actions.js');
+
+  const harness = createMiniDomHarness();
+  const doc = harness.doc;
+  const formSheld = doc.createElement('div');
+  formSheld.id = 'form_sheld';
+  const sendForm = doc.createElement('div');
+  sendForm.id = 'send_form';
+  const nonQr = doc.createElement('div');
+  nonQr.id = 'nonQRFormItems';
+  const leftSend = doc.createElement('div');
+  leftSend.id = 'leftSendForm';
+
+  const qpBtn = doc.createElement('div');
+  qpBtn.id = 'quickPersona';
+  qpBtn.className = 'interactable';
+  qpBtn.textContent = 'QP';
+  const extraBtn = doc.createElement('div');
+  extraBtn.id = 'some_other_tool';
+  extraBtn.className = 'interactable';
+  extraBtn.textContent = '其他外挂';
+  leftSend.append(qpBtn, extraBtn);
+  nonQr.append(leftSend);
+  sendForm.append(nonQr);
+  formSheld.append(sendForm);
+  doc.body.append(formSheld);
+
+  const scanned = discoverInputClutterItems(doc);
+  const collectedIds = scanned.items.map(it => it.targetEl?.id || it.node?.id || it.id);
+  assert.equal(
+    collectedIds.includes('quickPersona'),
+    false,
+    'Quick Persona 的 #quickPersona 必须留在输入框左侧，不得被底栏收纳隐藏破坏 Popper 锚点',
+  );
+  assert.equal(collectedIds.includes('some_other_tool'), true, '其他普通底栏外挂按钮仍正常可收纳');
+
+  // 轻触全屏防误触与外部浮层白名单均覆盖 Quick Persona
+  assert.ok(INTERACTIVE_ANCESTOR_SELECTOR.includes('#quickPersona'));
+  assert.ok(INTERACTIVE_ANCESTOR_SELECTOR.includes('#quickPersonaMenu'));
+  const qpMenu = doc.createElement('div');
+  qpMenu.id = 'quickPersonaMenu';
+  const qpItem = doc.createElement('li');
+  qpMenu.append(qpItem);
+  doc.body.append(qpMenu);
+  assert.equal(isExternalFloatingOverlayTarget(qpItem), true);
+
+  // style.css 的 stm-native-topbar-10 规则严禁再对 .drawer-toggle 施加 transform: scale(...)
+  const cssText = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  const topbar10Block = cssText.slice(
+    cssText.indexOf('stm-native-topbar-10 #top-settings-holder > .drawer'),
+    cssText.indexOf('展开的原生抽屉'),
+  );
+  assert.ok(topbar10Block.length > 0);
+  assert.equal(
+    /transform\s*:\s*scale/i.test(topbar10Block),
+    false,
+    'stm-native-topbar-10 不得对 .drawer-toggle 加 transform: scale，避免建新层叠上下文或覆盖蕾丝主题 translateY',
+  );
+});

@@ -18,7 +18,7 @@ import {
   isExternalFloatingOverlayTarget,
   openNativeDrawer,
   toastMessage,
-} from '../shell/host-actions.js?v=1.0.8';
+} from '../shell/host-actions.js?v=1.0.64';
 import { createPresetAssistantPanel } from './preset-assistant.js?v=1.0.55';
 import {
   CONTEXT_QUICK_TIERS,

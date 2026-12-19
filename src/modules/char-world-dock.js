@@ -20,7 +20,7 @@ import {
   resolveAssetHref,
   returnToHomeScreen,
   toastMessage,
-} from '../shell/host-actions.js?v=1.0.63';
+} from '../shell/host-actions.js?v=1.0.64';
 import {
   formatSubtleImportTime,
   getBoundPresetForEntity,

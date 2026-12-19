@@ -82,6 +82,8 @@ export const INTERACTIVE_ANCESTOR_SELECTOR = [
   '#form_sheld',
   '#options',
   '#extensionsMenu',
+  '#quickPersona',
+  '#quickPersonaMenu',
 ].join(', ');
 
 export const MAX_TAP_MOVE_PX = 8;

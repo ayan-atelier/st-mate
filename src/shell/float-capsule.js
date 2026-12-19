@@ -50,6 +50,7 @@ const CORE_LEFT_SEND_IDS = new Set([
   'options_button',
   'extensionsMenuButton',
   'quick-reply-rocket-button',
+  'quickPersona',
 ]);
 
 const CORE_RIGHT_SEND_IDS = new Set([
@@ -95,6 +96,8 @@ const CORE_BODY_EXCLUDED_IDS = new Set([
   'hp-scrim',
   'hp-lightbox',
   'hp-backup-nudge',
+  'quickPersona',
+  'quickPersonaMenu',
 ]);
 
 const IGNORED_TAG_NAMES = new Set([

@@ -243,7 +243,7 @@ html body.stm-shell-active.stm-native-topbar #top-settings-holder > #stm-native-
   cursor: pointer;
 }
 
-/* 10 个顶栏图标同时开启时，窄屏适度收紧间距并等比微缩 10%（不触碰 .drawer-icon font-size，100% 兼容观月札记等 mask 主题） */
+/* 10 个顶栏图标同时开启时，窄屏适度收紧间距均衡排版（严禁对 .drawer-toggle 施加 transform，避免新建低层级叠放上下文或覆盖蕾丝/波浪顶栏主题自带的 translateY 位移导致按钮被裁成半截） */
 html body.stm-shell-active.stm-native-topbar.stm-native-topbar-10 #top-settings-holder > .drawer {
   min-width: 0 !important;
   flex: 1 1 0 !important;
@@ -259,8 +259,6 @@ html body.stm-shell-active.stm-native-topbar.stm-native-topbar-10 #top-settings-
   html body.stm-shell-active.stm-native-topbar.stm-native-topbar-10 #top-settings-holder > .drawer > .drawer-toggle {
     padding-left: 1px !important;
     padding-right: 1px !important;
-    transform: scale(0.9);
-    transform-origin: center;
   }
 }
 
