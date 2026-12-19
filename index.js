@@ -42,7 +42,7 @@ import { createChatVision } from './src/shell/chat-vision.js?v=1.0.8';
 import { createComposerExpand } from './src/shell/composer-expand.js?v=1.0.8';
 import { createMobileKeyboardGuard } from './src/shell/mobile-keyboard-guard.js?v=1.0.42';
 import { createFloorActions } from './src/shell/floor-actions.js?v=1.0.21';
-import { createFloatCapsule, scrollToLatestReplyTop } from './src/shell/float-capsule.js?v=1.0.64';
+import { createFloatCapsule, scrollToLatestReplyTop } from './src/shell/float-capsule.js?v=1.0.65';
 import { createGamesFloat } from './src/shell/games-float.js?v=1.0.53';
 import { createMusicEngine } from './src/core/music-engine.js?v=1.0.8';
 import { createMusicFloat } from './src/shell/music-float.js?v=1.0.8';
@@ -95,8 +95,8 @@ import { syncActiveCompanionThemeOnBoot } from './src/core/companion-kit.js?v=1.
 import { createSettingsDialog } from './src/shell/settings-dialog.js?v=1.0.62';
 import { createWelcomeGuide } from './src/shell/welcome-guide.js?v=1.0.8';
 
-const STM_VERSION = '1.0.64';
-const STM_ASSET_REV = '1.0.64';
+const STM_VERSION = '1.0.65';
+const STM_ASSET_REV = '1.0.65';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，

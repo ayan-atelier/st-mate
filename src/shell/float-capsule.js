@@ -346,10 +346,22 @@ function isIntrinsicallyHidden(node) {
   ) {
     return true;
   }
-  const inlineDisplay = String(node.style?.display || '').trim().toLowerCase();
-  if (inlineDisplay === 'none') return true;
-  const inlineVis = String(node.style?.visibility || '').trim().toLowerCase();
-  if (inlineVis === 'hidden') return true;
+  const inlineDisplay = readInlineStyleProp(node, 'display').value.trim().toLowerCase();
+  if (inlineDisplay === 'none') {
+    // 伴侣收纳球自己为压过内联 display:!important 或野生挂件施加的内联隐藏，绝不可在二次扫描时误判为宿主原生隐藏，
+    // 否则会与 formObserver 形成「收纳→误判隐藏→放出恢复→再收纳」220ms 无限鬼畜闪烁循环
+    if (node.dataset?.stmClutterHidden === '1' && node.dataset?.stmInlineHidden === '1') {
+      return false;
+    }
+    return true;
+  }
+  const inlineVis = readInlineStyleProp(node, 'visibility').value.trim().toLowerCase();
+  if (inlineVis === 'hidden') {
+    if (node.dataset?.stmClicking === '1') {
+      return false;
+    }
+    return true;
+  }
   return false;
 }
 
@@ -931,7 +943,8 @@ export function inspectWildFloatingCandidate(
     return null;
   }
 
-  const alreadyMarkedByUs = node.dataset?.stmClutterHidden === '1';
+  const alreadyMarkedByUs =
+    node.dataset?.stmClutterHidden === '1' || node.dataset?.stmClicking === '1';
   if (!alreadyMarkedByUs && isIntrinsicallyHidden(node)) return null;
 
   const cs = readComputedStyleSafe(node, root);
@@ -2289,12 +2302,25 @@ export function createFloatCapsule({
       node.dataset.stmClutterHidden = '1';
     }
     const existingDisplay = readInlineStyleProp(node, 'display');
+    const alreadyInlineHiddenByUs = node.dataset?.stmInlineHidden === '1';
+    const hasInlineImportantDisplay = Boolean(
+      existingDisplay.value.trim() && existingDisplay.priority === 'important',
+    );
+    // 普通内联 display:flex/block（无 !important）已可由样式表 [data-stm-clutter-hidden="1"] { display:none!important } 100% 稳定压制，
+    // 无需改写底栏节点内联 style，既免触发 formObserver 二次扫盘，又彻底根除底栏外挂（如双马尾、雨幕、展开输入栏）220ms 闪烁回弹；
+    // 仅对野生悬浮挂件 (forceInline)、Shadow DOM 节点或自带 inline !important 的节点走内联强隐并标记 stmInlineHidden="1"
     const shouldInline = Boolean(
-      forceInline || needsInlineHideNode(node, doc) || existingDisplay.value.trim(),
+      forceInline ||
+        needsInlineHideNode(node, doc) ||
+        hasInlineImportantDisplay ||
+        alreadyInlineHiddenByUs,
     );
     if (shouldInline) {
       if (!shadowOrigDisplayMap.has(node)) {
         shadowOrigDisplayMap.set(node, existingDisplay);
+      }
+      if (node.dataset) {
+        node.dataset.stmInlineHidden = '1';
       }
       if (
         existingDisplay.value.trim().toLowerCase() !== 'none' ||
@@ -2314,6 +2340,7 @@ export function createFloatCapsule({
     disconnectWildHiddenStyleObserver(node);
     if (node.dataset) {
       delete node.dataset.stmClutterHidden;
+      delete node.dataset.stmInlineHidden;
     }
     if (shadowOrigDisplayMap.has(node)) {
       restoreInlineStyleProp(node, 'display', shadowOrigDisplayMap.get(node));
@@ -2990,8 +3017,17 @@ export function createFloatCapsule({
             if (m.type === 'attributes') {
               if (
                 m.attributeName === 'data-stm-clutter-hidden' ||
+                m.attributeName === 'data-stm-inline-hidden' ||
                 m.attributeName === 'data-stm-clicking' ||
                 m.attributeName === 'data-stm-host-popup-live'
+              ) {
+                continue;
+              }
+              if (
+                m.attributeName === 'style' &&
+                m.target?.dataset?.stmInlineHidden === '1' &&
+                readInlineStyleProp(m.target, 'display').value.trim().toLowerCase() === 'none' &&
+                readInlineStyleProp(m.target, 'display').priority === 'important'
               ) {
                 continue;
               }
@@ -3277,7 +3313,10 @@ export function createFloatCapsule({
     const inShadow = isNodeInShadowDom(hostNode, doc);
     const isShadowHost = Boolean(hostNode?.shadowRoot);
     const isIframeWidget = isFloatingIframeTag(hostNode);
-    const needsInlineVis = needsInlineHideNode(hostNode, doc) || item.zone === 'wild';
+    const needsInlineVis =
+      needsInlineHideNode(hostNode, doc) ||
+      item.zone === 'wild' ||
+      hostNode?.dataset?.stmInlineHidden === '1';
     let restoreInlineStyle = null;
     let restoreShadowClickVis = null;
     const capRect =
@@ -3356,7 +3395,7 @@ export function createFloatCapsule({
           if (isIframeExpandedAsPanel(hostNode, root)) {
             unhideClutterNode(hostNode);
           } else if (isActiveInChat() && !bypassClutterHide) {
-            hideClutterNode(hostNode, doc);
+            hideClutterNode(hostNode, doc, { forceInline: true, watchStyle: false });
           }
           return;
         }

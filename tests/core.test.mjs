@@ -38392,3 +38392,140 @@ test('v1.0.64: 完整放行 Quick Persona 扩展 (#quickPersona/#quickPersonaMen
     'stm-native-topbar-10 不得对 .drawer-toggle 加 transform: scale，避免建新层叠上下文或覆盖蕾丝主题 translateY',
   );
 });
+
+test('v1.0.65: 底栏自带内联 display:flex / display:flex!important 的外挂条收纳零闪烁死循环且无损恢复', async () => {
+  const { createFloatCapsule, discoverInputClutterItems } = await import(
+    '../src/shell/float-capsule.js'
+  );
+  const { createSettingsStore } = await import('../src/core/schema.js');
+
+  const harness = createMiniDomHarness();
+  const doc = harness.doc;
+  const formSheld = doc.createElement('div');
+  formSheld.id = 'form_sheld';
+  const sendForm = doc.createElement('div');
+  sendForm.id = 'send_form';
+  const nonQr = doc.createElement('div');
+  nonQr.id = 'nonQRFormItems';
+
+  // 场景 A：常见底栏外挂横条（如双马尾 5.5.18 / 打开手机），自带普通内联 style="display: flex"
+  const flexBar = doc.createElement('div');
+  flexBar.id = 'twintails_quick_bar';
+  flexBar.style.setProperty('display', 'flex');
+  const twBtn = doc.createElement('button');
+  twBtn.id = 'tw_btn';
+  twBtn.textContent = '双马尾 5.5.18';
+  const phoneBtn = doc.createElement('button');
+  phoneBtn.id = 'phone_btn';
+  phoneBtn.textContent = '打开手机';
+  flexBar.append(twBtn, phoneBtn);
+
+  // 场景 B：强硬底栏外挂按钮，自带内联 style="display: flex !important"
+  const impBar = doc.createElement('div');
+  impBar.id = 'hard_inline_bar';
+  impBar.style.setProperty('display', 'flex', 'important');
+  const impBtn = doc.createElement('button');
+  impBtn.id = 'imp_btn';
+  impBtn.textContent = '强内联外挂';
+  impBar.append(impBtn);
+
+  sendForm.append(flexBar, impBar, nonQr);
+  formSheld.append(sendForm);
+  doc.body.append(formSheld);
+
+  const mockCtx = {
+    characterId: 0,
+    chatId: 'chat-berrybell',
+    characters: [{ name: '测试卡', avatar: 'test.png' }],
+    chat: [{ mes: 'hello', is_user: false }],
+    extensionSettings: {
+      st_mate: {
+        shellEnabled: true,
+        floatCapsuleEnabled: true,
+        floatCapsuleAbsorbBottom: true,
+      },
+    },
+    saveSettingsDebounced() {},
+  };
+  const store = createSettingsStore({ getContext: () => mockCtx });
+  store.hydrate();
+
+  let formObserverCb = null;
+  class FakeMutationObserver {
+    constructor(cb) {
+      this.cb = cb;
+    }
+    observe(target) {
+      if (target === formSheld || target === sendForm) {
+        formObserverCb = this.cb;
+      }
+    }
+    disconnect() {}
+  }
+
+  const fakeRoot = {
+    ...harness.win,
+    document: doc,
+    MutationObserver: FakeMutationObserver,
+    requestAnimationFrame: fn => setTimeout(fn, 0),
+    cancelAnimationFrame: id => clearTimeout(id),
+  };
+
+  const capsule = createFloatCapsule({
+    root: fakeRoot,
+    getContext: () => mockCtx,
+    store,
+  });
+
+  try {
+    capsule.refresh();
+
+    // 1) 普通 inline display:flex 仅打 data-stm-clutter-hidden="1"，绝不覆写 style.display，也不触发内联隐藏标记
+    assert.equal(flexBar.dataset.stmClutterHidden, '1');
+    assert.equal(flexBar.dataset.stmInlineHidden, undefined);
+    assert.equal(flexBar.style.getPropertyValue('display'), 'flex');
+
+    // 2) 带 !important 的 inline display 才走内联强隐并打 data-stm-inline-hidden="1"
+    assert.equal(impBar.dataset.stmClutterHidden, '1');
+    assert.equal(impBar.dataset.stmInlineHidden, '1');
+    assert.equal(impBar.style.getPropertyValue('display'), 'none');
+    assert.equal(impBar.style.getPropertyPriority('display'), 'important');
+
+    // 3) 二次扫描与重复 refresh 绝不能把被我们内联隐藏的 impBar 误判为宿主隐藏而吐出闪烁！
+    const rescan1 = discoverInputClutterItems(doc);
+    const ids1 = rescan1.items.map(it => it.targetEl?.id);
+    assert.equal(ids1.includes('tw_btn'), true);
+    assert.equal(ids1.includes('phone_btn'), true);
+    assert.equal(ids1.includes('imp_btn'), true, '带 stmInlineHidden 的 !important 底栏外挂二次扫描仍须稳态保留');
+
+    // 模拟 formObserver 收到自身写 style 的回调，验证零误触发反复释放/重收
+    if (typeof formObserverCb === 'function') {
+      formObserverCb([
+        { type: 'attributes', attributeName: 'style', target: impBar },
+        { type: 'attributes', attributeName: 'data-stm-inline-hidden', target: impBar },
+      ]);
+    }
+    capsule.refresh();
+    assert.equal(flexBar.dataset.stmClutterHidden, '1');
+    assert.equal(impBar.dataset.stmClutterHidden, '1');
+    assert.equal(impBar.style.getPropertyValue('display'), 'none');
+
+    // 4) 若宿主真的通过非伴侣内联 display:none 主动隐藏普通底栏条，依然能被准确识别跳过
+    flexBar.style.setProperty('display', 'none');
+    const rescanAfterHostHide = discoverInputClutterItems(doc);
+    assert.equal(
+      rescanAfterHostHide.items.some(it => it.targetEl?.id === 'tw_btn'),
+      false,
+      '非伴侣内联隐藏的节点被宿主主动设 display:none 时仍应正常判定为已隐藏',
+    );
+    flexBar.style.setProperty('display', 'flex');
+  } finally {
+    capsule.destroy();
+  }
+
+  // 5) 销毁 / 放回后，原 !important 内联样式完整无损还原
+  assert.equal(impBar.dataset.stmClutterHidden, undefined);
+  assert.equal(impBar.dataset.stmInlineHidden, undefined);
+  assert.equal(impBar.style.getPropertyValue('display'), 'flex');
+  assert.equal(impBar.style.getPropertyPriority('display'), 'important');
+});
