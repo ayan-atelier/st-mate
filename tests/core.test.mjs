@@ -38788,3 +38788,22 @@ test('v1.0.66: 预设绑定推理自动解析（跟随原生/开启/关闭）与
     globalThis.window = prevWin;
   }
 });
+
+test('v1.0.67: 移动端 html/body 不再强锁 overflow:hidden 与 overscroll-behavior:none，恢复安卓浏览器上滑全屏地址栏联动', () => {
+  const cssText = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  const rootSection = cssText.slice(
+    cssText.indexOf('html:has(> body.stm-shell-active:not(.movingUI):not(.stm-native-home))'),
+    cssText.indexOf('html body.stm-shell-active {'),
+  );
+  assert.ok(rootSection.length > 0);
+  // 公共根级规则仅裁切横向溢出，绝不直接锁死纵向 overflow 或 overscroll-behavior:none
+  const baseBlock = rootSection.slice(0, rootSection.indexOf('@media'));
+  assert.ok(baseBlock.includes('overflow-x: clip !important;'));
+  assert.equal(/overscroll-behavior\s*:\s*none/i.test(baseBlock), false);
+  assert.equal(/\boverflow\s*:\s*hidden/i.test(baseBlock), false);
+  // 桌面宽屏精细指针端仍完整保留防外层滚动条守护
+  assert.match(
+    rootSection,
+    /@media\s+screen\s+and\s+\(min-width:\s*1001px\)\s+and\s+\(hover:\s*hover\)\s+and\s+\(pointer:\s*fine\)\s*\{[\s\S]*overflow:\s*hidden\s*!important;[\s\S]*overscroll-behavior:\s*none;/,
+  );
+});

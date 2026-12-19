@@ -27,11 +27,21 @@
    1. 原生顶栏保活折叠 & 零重排全视口接管（严禁对 #top-settings-holder 设 display:none!）
    ========================================================================== */
 
+/* 仅在桌面宽屏鼠标端锁定根级 overflow:hidden 与 overscroll-behavior:none 防止外层滚动条；
+   移动端/触控浏览器仅裁切横向溢出 (overflow-x:clip)，严禁锁死 html/body 纵向滚动与 overscroll 链，
+   完整保留安卓浏览器（Via / Edge / Chrome / 夸克等）上滑自动隐藏地址栏全屏体验 */
 html:has(> body.stm-shell-active:not(.movingUI):not(.stm-native-home)),
 html body.stm-shell-active:not(.movingUI):not(.stm-native-home) {
-  overflow: hidden !important;
+  overflow-x: clip !important;
   max-width: 100vw !important;
-  overscroll-behavior: none;
+}
+
+@media screen and (min-width: 1001px) and (hover: hover) and (pointer: fine) {
+  html:has(> body.stm-shell-active:not(.movingUI):not(.stm-native-home)),
+  html body.stm-shell-active:not(.movingUI):not(.stm-native-home) {
+    overflow: hidden !important;
+    overscroll-behavior: none;
+  }
 }
 
 /* 防止对话内正则/状态栏/开场白未隔离的 `<style>body{display:flex;align-items:center}</style>` 污染宿主 <body>，
