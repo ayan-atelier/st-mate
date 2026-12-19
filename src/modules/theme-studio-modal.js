@@ -807,9 +807,29 @@ export function createThemeStudioModal({
     });
     actions.append(selectAllBtn);
 
+    if (selectedCount > 0 && !allVisibleSelected) {
+      const clearSelBtn = el('button', 'stm-ts-chip-btn stm-ts-batch-clear-btn', '清空');
+      clearSelBtn.type = 'button';
+      clearSelBtn.disabled = batchDeleting;
+      clearSelBtn.title = '清空当前全部勾选';
+      clearSelBtn.addEventListener('click', () => {
+        batchConfirmDelete = false;
+        batchSelectedThemes.clear();
+        renderBatchManageBar();
+        renderLibraryListOnly();
+      });
+      actions.append(clearSelBtn);
+    }
+
     if (studio.themeGroups.length > 0) {
       const grpSelect = el('select', 'stm-ts-inline-select stm-ts-batch-group-select');
-      grpSelect.setAttribute('aria-label', '选择批量移入的目标分组');
+      grpSelect.setAttribute('aria-label', '选择批量归入或移出的目标分组');
+      if (
+        studio.themeGroups.some(g => g.id === activeFilter) &&
+        (!batchMoveGroupId || !studio.themeGroups.some(g => g.id === batchMoveGroupId))
+      ) {
+        batchMoveGroupId = activeFilter;
+      }
       if (!batchMoveGroupId || !studio.themeGroups.some(g => g.id === batchMoveGroupId)) {
         batchMoveGroupId = studio.themeGroups[0].id;
       }
@@ -841,6 +861,8 @@ export function createThemeStudioModal({
             }
           }
         }
+        batchConfirmDelete = false;
+        batchSelectedThemes.clear();
         updateAppearanceStudio(nextStudio);
         renderLibraryFilterPills();
         renderBatchManageBar();
@@ -852,7 +874,40 @@ export function createThemeStudioModal({
           'success',
         );
       });
-      actions.append(grpSelect, moveGrpBtn);
+
+      const removeGrpBtn = el('button', 'stm-ts-chip-btn stm-ts-batch-remove-btn', '移出分组');
+      removeGrpBtn.type = 'button';
+      removeGrpBtn.disabled = batchDeleting || selectedCount === 0;
+      removeGrpBtn.title = '仅将所选美化从左侧选中的分组移出，不会删除美化主题本身';
+      removeGrpBtn.addEventListener('click', () => {
+        const targetGroup = studio.themeGroups.find(g => g.id === batchMoveGroupId);
+        if (!targetGroup || batchSelectedThemes.size === 0) return;
+        let nextStudio = normalizeAppearanceStudio(store.get().appearanceStudio);
+        let removedCount = 0;
+        for (const name of batchSelectedThemes) {
+          const curGrp = nextStudio.themeGroups.find(g => g.id === targetGroup.id);
+          if (curGrp && curGrp.themes.includes(name)) {
+            const res = toggleThemeInGroup(nextStudio, targetGroup.id, name);
+            if (res.ok) {
+              nextStudio = res.appearanceStudio;
+              removedCount += 1;
+            }
+          }
+        }
+        batchConfirmDelete = false;
+        batchSelectedThemes.clear();
+        updateAppearanceStudio(nextStudio);
+        renderLibraryFilterPills();
+        renderBatchManageBar();
+        renderLibraryListOnly();
+        toastMessage(
+          removedCount > 0
+            ? `已将 ${removedCount} 套美化移出分组「${targetGroup.name}」（主题本身保留）`
+            : `所选美化原本就不在分组「${targetGroup.name}」中`,
+          removedCount > 0 ? 'info' : 'warning',
+        );
+      });
+      actions.append(grpSelect, moveGrpBtn, removeGrpBtn);
     }
 
     const delBtn = el(
@@ -1380,6 +1435,9 @@ export function createThemeStudioModal({
 
     const selectFilter = nextId => {
       activeFilter = nextId;
+      if (studio.themeGroups.some(g => g.id === nextId)) {
+        batchMoveGroupId = nextId;
+      }
       renderLibraryFilterPills();
       if (batchMode) renderBatchManageBar();
       renderLibraryListOnly();

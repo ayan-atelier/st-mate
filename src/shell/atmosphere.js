@@ -17,7 +17,7 @@ import {
   sanitizeHexColor,
   sanitizeSystemFontName,
 } from '../core/schema.js?v=1.0.8';
-import { getCurrentEntityMeta, resolveAssetHref } from './host-actions.js?v=1.0.8';
+import { getCurrentEntityMeta, resolveAssetHref } from './host-actions.js?v=1.0.63';
 
 export const LOW_FREQ_OPTION_IDS = Object.freeze([
   'option_toggle_AN',
@@ -133,9 +133,9 @@ export const OPTIONS_MENU_PRIMARY_ORDER = Object.freeze([
   { id: 'option_start_new_chat', label: '开启新对话', group: 'chat' },
   { id: 'option_new_bookmark', label: '保存', group: 'chat' },
   { id: 'option_select_chat', label: '存档管理', group: 'chat' },
-  { id: 'option_delete_mes', label: '批量删除', group: 'chat' },
   { id: 'option_back_to_main', label: '返回主分支', group: 'chat' },
   { id: 'option_close_chat', label: '退出', group: 'chat' },
+  { id: 'option_delete_mes', label: '批量删除', group: 'gen' },
   { id: 'option_continue', label: '续写', group: 'gen' },
   { id: 'option_regenerate', label: '重新生成', group: 'gen' },
 ]);

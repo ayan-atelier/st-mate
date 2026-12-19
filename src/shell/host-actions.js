@@ -372,10 +372,18 @@ export function getCurrentEntityMeta(ctx) {
     return { active: true, kind: 'char', avatarKey: `char:${name}`, name, thumbUrl: fallback, portraitUrl: '' };
   }
 
-  const thumbUrl = typeof ctx.getThumbnailUrl === 'function'
+  const rawThumbUrl = typeof ctx.getThumbnailUrl === 'function'
     ? ctx.getThumbnailUrl('avatar', avatarFile)
     : resolveAppAsset(`characters/${encodeURIComponent(avatarFile)}`);
-  const portraitUrl = resolveAppAsset(`characters/${encodeURIComponent(avatarFile)}`);
+  const rawPortraitUrl = resolveAppAsset(`characters/${encodeURIComponent(avatarFile)}`);
+  const avatarStamp = Number(ctx?.extensionSettings?.yantai_bookshelf?.avatarStamps?.[`char:${avatarFile}`]) || 0;
+  const appendStamp = url => {
+    if (!url || !avatarStamp) return url;
+    const sep = url.includes('?') ? '&' : '?';
+    return `${url}${sep}v=${avatarStamp}`;
+  };
+  const thumbUrl = appendStamp(rawThumbUrl);
+  const portraitUrl = appendStamp(rawPortraitUrl);
 
   return {
     active: true,

@@ -29,7 +29,7 @@ import {
   openNativeDrawer,
   returnToHomeScreen,
   toastMessage,
-} from './host-actions.js?v=1.0.45';
+} from './host-actions.js?v=1.0.63';
 
 const PRESET_WATCH_IDS = new Set([
   'main_api',

@@ -20,7 +20,7 @@ import {
   resolveAssetHref,
   returnToHomeScreen,
   toastMessage,
-} from '../shell/host-actions.js?v=1.0.45';
+} from '../shell/host-actions.js?v=1.0.63';
 import {
   formatSubtleImportTime,
   getBoundPresetForEntity,
@@ -175,7 +175,7 @@ import {
   updateWorldInfoBookEntry,
   uploadCharacterGalleryFiles,
   writeCharacterCoverGallery,
-} from './char-world-backend.js?v=1.0.55';
+} from './char-world-backend.js?v=1.0.63';
 
 function appendGroupedBindOptions(doc, select, names, groupsState, { formatLabel, isSelected }) {
   const list = Array.isArray(names) ? names : [];

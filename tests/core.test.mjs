@@ -7285,14 +7285,14 @@ test('v0.8.1 suite polish: ☰ 三横菜单人话重排 + 角色档案多封面�
         '开启新对话',
         '保存',
         '存档管理',
-        '批量删除',
         '退出',
         'stm-options-more',
         '---',
+        '批量删除',
         '续写',
         '重新生成',
       ],
-      '三横菜单严格按「会话主项 -> 更多原生工具 -> 分割线 -> 续写 -> 重新生成（置底贴近 ☰ 按钮）」排列',
+      '三横菜单严格按「会话主项 -> 更多原生工具 -> 分割线 -> 批量删除/续写/重新生成（远离退出防误触）」排列',
     );
 
     // 关闭 optimizeOptionsMenu 开关后，100% 恢复原有机翻文案与节点顺序
@@ -35806,7 +35806,8 @@ test('v1.0.50 美化管理批量导入 (.json 多选) 与批量多选删除 / �
     assert.ok(grpThemes.includes('薄荷轻昼') && grpThemes.includes('落日余晖') && grpThemes.includes('旧美化A'));
     assert.equal(grpThemes.includes('当前主力美化'), false);
 
-    // 4) 批量删除：走二次内联确认，删除所选 3 套并保住当前主力美化
+    // 4) 移入分组后自动清空勾选；重新全选再批量删除：走二次内联确认，删除所选 3 套并保住当前主力美化
+    doc.querySelector('.stm-ts-batch-select-all')?.click();
     const batchDelBtn = doc.querySelector('.stm-ts-batch-del-btn');
     batchDelBtn.click();
     const confirmDelBtn = doc.querySelector('.stm-ts-batch-del-confirm');
@@ -38155,5 +38156,176 @@ test('v1.0.62: 角色档案「快速回复 (QR)」栏目支持导入防覆写、
     globalThis.document = prevDoc;
     globalThis.window = prevWin;
     globalThis.quickReplyApi = prevQrApi;
+  }
+});
+
+test('v1.0.63: 美化批量移入自动清选与批量移出分组 + 悬浮 #send_form 底距防挡开场白 + 换原卡底图实时破缓存', async () => {
+  const { createThemeStudioModal } = await import('../src/modules/theme-studio-modal.js');
+  const { createTapImmersive } = await import('../src/shell/tap-immersive.js');
+  const { getCurrentEntityMeta } = await import('../src/shell/host-actions.js');
+  const { bustLiveCharacterAvatarDom } = await import('../src/modules/char-world-backend.js');
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const harness = createMiniDomHarness();
+  const doc = harness.doc;
+
+  const themesSel = doc.createElement('select');
+  themesSel.id = 'themes';
+  for (const name of ['当前主题', '古风A', '古风B']) {
+    const opt = doc.createElement('option');
+    opt.value = name;
+    opt.textContent = name;
+    themesSel.append(opt);
+  }
+  themesSel.value = '当前主题';
+  doc.body.append(themesSel);
+
+  const sheld = doc.createElement('div');
+  sheld.id = 'sheld';
+  sheld.getBoundingClientRect = () => ({ left: 0, width: 390, top: 0, bottom: 800, right: 390, height: 800 });
+  const chat = doc.createElement('div');
+  chat.id = 'chat';
+  chat.getBoundingClientRect = () => ({ left: 0, width: 390, top: 0, bottom: 800, right: 390, height: 800 });
+  const formSheld = doc.createElement('div');
+  formSheld.id = 'form_sheld';
+  formSheld.offsetHeight = 0;
+  formSheld.getBoundingClientRect = () => ({ left: 0, width: 390, top: 800, bottom: 800, right: 390, height: 0 });
+  const sendForm = doc.createElement('div');
+  sendForm.id = 'send_form';
+  sendForm.offsetHeight = 56;
+  sendForm.getBoundingClientRect = () => ({ left: 12, width: 366, top: 726, bottom: 782, right: 378, height: 56 });
+  formSheld.append(sendForm);
+  sheld.append(chat, formSheld);
+  doc.body.append(sheld);
+
+  // 构造聊天气泡头像与顶栏头像 DOM，验证换原卡底图破缓存
+  const mes = doc.createElement('div');
+  mes.className = 'mes';
+  const avWrap = doc.createElement('div');
+  avWrap.className = 'avatar';
+  const chatImg = doc.createElement('img');
+  chatImg.setAttribute('src', '/thumbnail?type=avatar&file=alice.png');
+  avWrap.append(chatImg);
+  mes.append(avWrap);
+  chat.append(mes);
+  const topbar = doc.createElement('div');
+  topbar.id = 'stm-topbar';
+  const topImg = doc.createElement('img');
+  topImg.className = 'stm-topbar-avatar';
+  topImg.setAttribute('src', '/characters/alice.png?v=100');
+  topbar.append(topImg);
+  doc.body.append(topbar);
+
+  let sendFormPos = 'fixed';
+  globalThis.document = doc;
+  globalThis.window = {
+    ...(harness.win || {}),
+    document: doc,
+    innerWidth: 390,
+    innerHeight: 800,
+    getComputedStyle: el => {
+      if (el === formSheld) return { position: 'relative' };
+      if (el === sendForm) return { position: sendFormPos };
+      return { position: 'static', getPropertyValue: () => '' };
+    },
+  };
+  const prevGcs = globalThis.getComputedStyle;
+  globalThis.getComputedStyle = globalThis.window.getComputedStyle;
+
+  try {
+    const ctx = {
+      extensionSettings: {
+        yantai_bookshelf: { avatarStamps: { 'char:alice.png': 1797659999 } },
+      },
+      saveSettingsDebounced() {},
+      powerUserSettings: { theme: '当前主题' },
+      characters: [{ name: 'Alice', avatar: 'alice.png' }],
+      characterId: 0,
+      groupId: null,
+    };
+    const store = createSettingsStore(() => ctx);
+    store.update({
+      shellEnabled: true,
+      appearanceStudio: {
+        themeGroups: [{ id: 'grp_gu', name: '古风', themes: [] }],
+      },
+    });
+
+    // 1. 美化管理批量移入自动清空选择 + 批量移出分组（不删主题）
+    const modal = createThemeStudioModal({
+      getContext: () => ctx,
+      store,
+      fetchImpl: async () => ({
+        ok: true,
+        async json() {
+          return {
+            themes: [
+              { name: '当前主题', main_text_color: '#222' },
+              { name: '古风A', main_text_color: '#333' },
+              { name: '古风B', main_text_color: '#444' },
+            ],
+          };
+        },
+      }),
+    });
+    await modal.open('library');
+    await new Promise(r => setTimeout(r, 25));
+    const dlg = doc.getElementById('stm-theme-studio-dialog');
+    dlg.querySelector('.stm-ts-batch-btn').click();
+    dlg.querySelector('.stm-ts-batch-select-all').click();
+    assert.ok((dlg.querySelector('.stm-ts-batch-count')?.textContent || '').includes('已选 2 套'));
+
+    dlg.querySelector('.stm-ts-batch-move-btn').click();
+    assert.deepEqual(store.get().appearanceStudio.themeGroups[0].themes, ['古风A', '古风B']);
+    assert.ok(
+      (dlg.querySelector('.stm-ts-batch-count')?.textContent || '').includes('已选 0 套'),
+      '批量移入分组后应自动清空勾选状态',
+    );
+
+    // 再全选并点「移出分组」
+    dlg.querySelector('.stm-ts-batch-select-all').click();
+    const removeBtn = dlg.querySelector('.stm-ts-batch-remove-btn');
+    assert.ok(removeBtn, '批量栏应提供「移出分组」按钮');
+    removeBtn.click();
+    assert.deepEqual(store.get().appearanceStudio.themeGroups[0].themes, []);
+    assert.ok(
+      (dlg.querySelector('.stm-ts-batch-count')?.textContent || '').includes('已选 0 套'),
+      '批量移出分组后应自动清空勾选状态',
+    );
+    modal.close();
+    modal.destroy?.();
+
+    // 2. 悬浮 #send_form 测算：即使 #form_sheld 是 relative，里层 #send_form 悬浮仍应垫足 --stm-composer-space
+    const tap = createTapImmersive({
+      store,
+      isOnHomeView: () => false,
+    });
+    tap.refresh();
+    assert.equal(
+      sheld.style.getPropertyValue('--stm-composer-space'),
+      '74px',
+      '里层 #send_form 为 fixed 时应按 sheld.bottom - sendForm.top 垫足底部留白防挡开场白',
+    );
+
+    // 若主题改为纯文档流且无视觉重叠，应归零不垫多余空白
+    sendFormPos = 'relative';
+    sendForm.getBoundingClientRect = () => ({ left: 0, width: 390, top: 800, bottom: 856, right: 390, height: 56 });
+    tap.refresh();
+    assert.equal(sheld.style.getPropertyValue('--stm-composer-space'), '0px');
+    tap.destroy();
+
+    // 3. getCurrentEntityMeta 带 avatarStamps 戳记 + bustLiveCharacterAvatarDom 刷新聊天和顶栏头像
+    const meta = getCurrentEntityMeta(ctx);
+    assert.ok(meta.thumbUrl.includes('v=1797659999'));
+    assert.ok(meta.portraitUrl.includes('v=1797659999'));
+    const updatedCount = bustLiveCharacterAvatarDom('alice.png', 1797660000, doc);
+    assert.equal(updatedCount, 2);
+    assert.equal(chatImg.getAttribute('src'), '/thumbnail?type=avatar&file=alice.png&v=1797660000');
+    assert.equal(topImg.getAttribute('src'), '/characters/alice.png?v=1797660000');
+  } finally {
+    globalThis.getComputedStyle = prevGcs;
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
   }
 });

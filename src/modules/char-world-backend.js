@@ -7686,7 +7686,60 @@ export async function replacePrimaryCharacterAvatarFile(
   }
 
   writeCharacterCoverGallery(ctx, targetAvatar, {}, { bumpAvatars: true });
-  return { ok: true, avatar: targetAvatar };
+  const freshStamp =
+    Number(ctx?.extensionSettings?.[BOOKSHELF_SETTINGS_NS]?.avatarStamps?.[`char:${targetAvatar}`]) ||
+    Date.now();
+  bustLiveCharacterAvatarDom(targetAvatar, freshStamp, globalThis.document);
+  if (typeof ctx?.getCharacters === 'function') {
+    try {
+      void Promise.resolve(ctx.getCharacters()).catch(() => {});
+    } catch {
+      // 忽略旧宿主刷新列表异常
+    }
+  }
+  return { ok: true, avatar: targetAvatar, stamp: freshStamp };
+}
+
+export function bustLiveCharacterAvatarDom(avatarFile, stamp, doc = globalThis.document) {
+  const cleanAvatar = String(avatarFile || '').trim();
+  const cleanStamp = Number(stamp) || 0;
+  if (!cleanAvatar || !cleanStamp || !doc || typeof doc.querySelectorAll !== 'function') {
+    return 0;
+  }
+  const encoded = encodeURIComponent(cleanAvatar);
+  const lowerEncoded = encoded.toLowerCase();
+  const lowerRaw = cleanAvatar.toLowerCase();
+  let updated = 0;
+
+  const imgs = doc.querySelectorAll('img');
+  for (const img of imgs) {
+    const rawSrc = String(img?.getAttribute?.('src') || img?.src || '').trim();
+    if (!rawSrc || rawSrc.startsWith('data:') || rawSrc.startsWith('blob:')) continue;
+    const low = rawSrc.toLowerCase();
+    const matchesDirect =
+      low.includes(`characters/${lowerEncoded}`) || low.includes(`characters/${lowerRaw}`);
+    const matchesThumb =
+      low.includes('type=avatar') &&
+      (low.includes(`file=${lowerEncoded}`) || low.includes(`file=${lowerRaw}`));
+    if (!matchesDirect && !matchesThumb) continue;
+
+    const cleanedSrc = rawSrc.replace(/([?&])(v|t)=\d+(&?)/gi, (_m, sep, _k, trail) => {
+      if (sep === '?' && trail) return '?';
+      if (sep === '&' && trail) return '&';
+      return '';
+    });
+    const joiner = cleanedSrc.includes('?') ? '&' : '?';
+    const nextSrc = `${cleanedSrc}${joiner}v=${cleanStamp}`;
+    if (nextSrc !== rawSrc) {
+      if (typeof img.setAttribute === 'function') {
+        img.setAttribute('src', nextSrc);
+      } else {
+        img.src = nextSrc;
+      }
+      updated += 1;
+    }
+  }
+  return updated;
 }
 
 /**

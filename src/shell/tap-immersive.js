@@ -14,6 +14,7 @@ export function createTapImmersive({ getContext, store, isHomeCloaked, shouldSup
   let pointerState = null;
   let composerObserver = null;
   let observedComposer = null;
+  let observedSendForm = null;
   let lastComposerHeight = 0;
   const cleanups = [];
 
@@ -45,32 +46,77 @@ export function createTapImmersive({ getContext, store, isHomeCloaked, shouldSup
       return;
     }
 
-    const pos =
-      typeof globalThis.getComputedStyle === 'function'
-        ? String(globalThis.getComputedStyle(formSheld)?.position || '').toLowerCase()
+    const getPos = el =>
+      el && typeof globalThis.getComputedStyle === 'function'
+        ? String(globalThis.getComputedStyle(el)?.position || '').toLowerCase()
         : '';
-    // 兼容高权重美化主题（如《天气预报·雪》7-ID 强锁 #form_sheld 为 position:relative 留在文档流占位）：
-    // 此时底栏自身已在 #chat 下方占位，#chat 底部绝不再重复垫一整条输入栏高度的空白！
-    const isInFlowComposer = pos === 'relative' || pos === 'static';
-    if (isInFlowComposer) {
-      if (lastComposerHeight !== -1) {
+    const sendForm = doc.getElementById('send_form');
+    const chatEl = doc.getElementById('chat');
+    const pos = getPos(formSheld);
+    const sendPos = getPos(sendForm);
+    const isFormInFlow = pos === 'relative' || pos === 'static';
+    const isSendFloating = sendPos === 'fixed' || sendPos === 'absolute';
+
+    const sheldRect =
+      typeof sheld.getBoundingClientRect === 'function' ? sheld.getBoundingClientRect() : null;
+    const formRect =
+      typeof formSheld.getBoundingClientRect === 'function' ? formSheld.getBoundingClientRect() : null;
+    const sendRect =
+      sendForm && typeof sendForm.getBoundingClientRect === 'function'
+        ? sendForm.getBoundingClientRect()
+        : null;
+    const chatRect =
+      chatEl && typeof chatEl.getBoundingClientRect === 'function'
+        ? chatEl.getBoundingClientRect()
+        : null;
+
+    // 兼容高权重美化主题（如《天气预报·雪》强锁 #form_sheld 为 position:relative 留在文档流占位）：
+    // 若外层 #form_sheld 与里层 #send_form 均在文档流中且未侵入 #chat 底部，则底栏已自行占位，绝不重复垫空白；
+    // 若主题把 #send_form 悬浮为 fixed/absolute 或通过负 margin/transform 上浮压住了 #chat 底边（遮挡开场白 < > 切换箭头），
+    // 则精确测算被遮挡高度并垫足 --stm-composer-space！
+    if (isFormInFlow && !isSendFloating) {
+      let overlap = 0;
+      if (chatRect?.height > 0) {
+        const composerTop =
+          sendRect?.height > 0 && formRect?.height > 0
+            ? Math.min(formRect.top, sendRect.top)
+            : sendRect?.height > 0
+              ? sendRect.top
+              : formRect?.height > 0
+                ? formRect.top
+                : Infinity;
+        if (Number.isFinite(composerTop)) {
+          const rawOverlap = Math.round(chatRect.bottom - composerTop);
+          if (rawOverlap >= 4 && rawOverlap < 260) {
+            overlap = rawOverlap;
+          }
+        }
+      }
+      if (overlap > 0) {
+        if (Math.abs(overlap - lastComposerHeight) >= 2) {
+          lastComposerHeight = overlap;
+          sheld.style.setProperty('--stm-composer-space', `${overlap}px`);
+        }
+      } else if (lastComposerHeight !== -1) {
         lastComposerHeight = -1;
         sheld.style.setProperty('--stm-composer-space', '0px');
       }
       return;
     }
 
-    let h = Math.round(formSheld.offsetHeight || 0);
-    if (
-      typeof sheld.getBoundingClientRect === 'function' &&
-      typeof formSheld.getBoundingClientRect === 'function'
-    ) {
-      const sheldRect = sheld.getBoundingClientRect();
-      const formRect = formSheld.getBoundingClientRect();
-      if (sheldRect?.height > 0 && formRect?.height > 0) {
-        const bottomGap = Math.max(0, Math.round(sheldRect.bottom - formRect.bottom));
-        if (bottomGap > 0 && bottomGap < 240) {
-          h = Math.max(h, Math.round(formRect.height + bottomGap));
+    const activeRect = isSendFloating && sendRect?.height > 0 ? sendRect : formRect;
+    let h = Math.round(
+      (isSendFloating && sendForm?.offsetHeight) || formSheld.offsetHeight || activeRect?.height || 0,
+    );
+    if (sheldRect?.height > 0 && activeRect?.height > 0) {
+      const bottomGap = Math.max(0, Math.round(sheldRect.bottom - activeRect.bottom));
+      if (bottomGap > 0 && bottomGap < 240) {
+        h = Math.max(h, Math.round(activeRect.height + bottomGap));
+      }
+      if (sendRect?.height > 0) {
+        const sendCover = Math.round(sheldRect.bottom - sendRect.top);
+        if (sendCover > h && sendCover < 260) {
+          h = sendCover;
         }
       }
     }
@@ -83,18 +129,23 @@ export function createTapImmersive({ getContext, store, isHomeCloaked, shouldSup
   function observeComposer() {
     const doc = globalThis.document;
     const formSheld = doc?.getElementById('form_sheld');
+    const sendForm = doc?.getElementById('send_form');
     if (!formSheld || typeof globalThis.ResizeObserver !== 'function') {
       syncComposerClearance();
       return;
     }
 
-    if (observedComposer !== formSheld) {
+    if (observedComposer !== formSheld || observedSendForm !== sendForm) {
       composerObserver?.disconnect();
       composerObserver = new globalThis.ResizeObserver(() => {
         syncComposerClearance();
       });
       composerObserver.observe(formSheld);
+      if (sendForm && sendForm !== formSheld) {
+        composerObserver.observe(sendForm);
+      }
       observedComposer = formSheld;
+      observedSendForm = sendForm;
     }
     syncComposerClearance();
   }
