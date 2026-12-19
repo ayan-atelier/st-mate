@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.0.67",
+  "latest": "1.0.68",
   "releases": [
     {
-      "version": "1.0.67",
+      "version": "1.0.68",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "精准兼容 Rainday 独立美化（雨窗/雨幕）底栏与悬浮组件：将 Rainday 注入 `#send_form` 内的 `.rw-composer-tools`（日夜/雨窗设置/展开收起输入栏）与 `.rw-inscription`（底部花体艺术字展开入口）加入底栏原位保护白名单，避免被悬浮球收纳导致 Rainday「闲置收起输入栏」塌缩成 0px 跳闪；同步将 `.rw-chrome` / `.rw-music-panel` / `.rw-studio-inline` / `.rw-dialog` / `.rw-floor-*` 纳入野生悬浮挂件排除清单，零改动公共布局 CSS，不影响其他美化。"
+    },
+    {
+      "version": "1.0.67",
+      "branch": "release-1.0.67",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "修复移动端/安卓浏览器开启 SillyTavern 伴侣后无法上滑隐藏浏览器地址栏进入全屏的问题：将 `html / body` 根级 `overflow: hidden !important` 与 `overscroll-behavior: none` 收敛至桌面宽屏鼠标端 (`min-width: 1001px` 且 `pointer: fine`)，移动端仅做横向裁切 (`overflow-x: clip`) 与 `max-width: 100vw`，不再阻断浏览器顶栏滚动联动与上滑全屏手势。"

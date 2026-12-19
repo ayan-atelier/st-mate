@@ -38807,3 +38807,77 @@ test('v1.0.67: 移动端 html/body 不再强锁 overflow:hidden 与 overscroll-b
     /@media\s+screen\s+and\s+\(min-width:\s*1001px\)\s+and\s+\(hover:\s*hover\)\s+and\s+\(pointer:\s*fine\)\s*\{[\s\S]*overflow:\s*hidden\s*!important;[\s\S]*overscroll-behavior:\s*none;/,
   );
 });
+
+test('v1.0.68: 精准放行 Rainday 独立美化底栏控件 (.rw-composer-tools / .rw-inscription) 与顶栏/音乐/设置浮层', async () => {
+  const { discoverInputClutterItems, discoverWildFloatingWidgets } = await import(
+    '../src/shell/float-capsule.js'
+  );
+
+  const harness = createMiniDomHarness();
+  const doc = harness.doc;
+  const formSheld = doc.createElement('div');
+  formSheld.id = 'form_sheld';
+  const sendForm = doc.createElement('div');
+  sendForm.id = 'send_form';
+  const nonQr = doc.createElement('div');
+  nonQr.id = 'nonQRFormItems';
+
+  const rwTools = doc.createElement('div');
+  rwTools.className = 'rw-composer-tools';
+  const rwFoldBtn = doc.createElement('button');
+  rwFoldBtn.textContent = '展开输入栏';
+  rwTools.append(rwFoldBtn);
+
+  const rwInsc = doc.createElement('button');
+  rwInsc.className = 'rw-inscription';
+  rwInsc.setAttribute('aria-label', '展开输入栏，写下你的话');
+
+  const thirdPartyBar = doc.createElement('div');
+  thirdPartyBar.id = 'some_extra_qr_bar';
+  const extraBtn = doc.createElement('button');
+  extraBtn.id = 'extra_qr_btn';
+  extraBtn.textContent = '普通外挂';
+  thirdPartyBar.append(extraBtn);
+
+  sendForm.append(rwTools, rwInsc, thirdPartyBar, nonQr);
+  formSheld.append(sendForm);
+
+  // Rainday 顶部胶囊栏与音乐面板不得被识别为野生悬浮球
+  const rwChrome = doc.createElement('div');
+  rwChrome.className = 'rw-chrome';
+  rwChrome.style.position = 'fixed';
+  rwChrome.offsetWidth = 300;
+  rwChrome.offsetHeight = 40;
+  rwChrome.textContent = 'Rainday';
+
+  const rwMusic = doc.createElement('div');
+  rwMusic.className = 'rw-music-panel';
+  rwMusic.style.position = 'fixed';
+  rwMusic.offsetWidth = 260;
+  rwMusic.offsetHeight = 60;
+
+  doc.body.append(formSheld, rwChrome, rwMusic);
+
+  const scanned = discoverInputClutterItems(doc);
+  assert.equal(
+    scanned.hostNodes.includes(rwTools) || scanned.hostNodes.includes(rwInsc),
+    false,
+    'Rainday 的 .rw-composer-tools 与 .rw-inscription 必须保留在输入栏原位，不可被底栏收纳隐藏',
+  );
+  assert.equal(
+    scanned.items.some(it => it.targetEl === rwFoldBtn || it.targetEl === rwInsc),
+    false,
+  );
+  assert.equal(
+    scanned.items.some(it => it.targetEl === extraBtn),
+    true,
+    '同级普通第三方外挂按钮仍正常收纳',
+  );
+
+  const wilds = discoverWildFloatingWidgets(doc, harness.win);
+  assert.equal(
+    wilds.some(w => w.node === rwChrome || w.node === rwMusic),
+    false,
+    'Rainday 的 .rw-chrome 与 .rw-music-panel 不得被误判为野生悬浮球',
+  );
+});

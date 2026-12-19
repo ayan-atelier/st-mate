@@ -229,6 +229,15 @@ function isExcludedOverlaySubtree(node) {
     cls?.contains?.('sttts-context-menu') ||
     cls?.contains?.('st-esg-help-tour') ||
     cls?.contains?.('modal-mask') ||
+    cls?.contains?.('rw-chrome') ||
+    cls?.contains?.('rw-music-panel') ||
+    cls?.contains?.('rw-studio-inline') ||
+    cls?.contains?.('rw-dialog') ||
+    cls?.contains?.('rw-backdrop') ||
+    cls?.contains?.('rw-floor-weather-layer') ||
+    cls?.contains?.('rw-floor-frost') ||
+    cls?.contains?.('rw-wall-lens') ||
+    cls?.contains?.('rw-floor-lens') ||
     node.hasAttribute?.('data-rm-tool-menu')
   ) {
     return true;
@@ -297,7 +306,12 @@ function isProtectedInputToolbarNode(node) {
     return true;
   }
   const cls = node.classList;
-  if (cls?.contains?.('st-input-helper') || cls?.contains?.('input-helper-toolbar')) {
+  if (
+    cls?.contains?.('st-input-helper') ||
+    cls?.contains?.('input-helper-toolbar') ||
+    cls?.contains?.('rw-composer-tools') ||
+    cls?.contains?.('rw-inscription')
+  ) {
     return true;
   }
   return false;
