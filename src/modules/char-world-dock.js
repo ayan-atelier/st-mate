@@ -35,7 +35,7 @@ import {
   selectHostPresetByName,
   setBoundPresetForEntity,
   syncHostPromptManagerAndSettings,
-} from './preset-backend.js?v=1.0.60';
+} from './preset-backend.js?v=1.0.66';
 import {
   formatCompanionSyncToastNote,
   getAppearanceBindingForEntity,
@@ -1334,7 +1334,7 @@ export function createCharWorldDock({
 
       const toActivate = targetPreset || nextStudio.defaultPreset || '';
       if (toActivate) {
-        const res = await selectHostPresetByName(toActivate, { getContext });
+        const res = await selectHostPresetByName(toActivate, { getContext, store });
         onPresetChanged?.();
         if (res?.ok) {
           toastMessage(
@@ -1784,7 +1784,7 @@ export function createCharWorldDock({
 
       const toActivate = targetPreset || nextStudio.defaultPreset || '';
       if (toActivate) {
-        const res = await selectHostPresetByName(toActivate, { getContext });
+        const res = await selectHostPresetByName(toActivate, { getContext, store });
         onPresetChanged?.();
         if (res?.ok) {
           toastMessage(

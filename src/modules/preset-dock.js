@@ -23,11 +23,13 @@ import { createPresetAssistantPanel } from './preset-assistant.js?v=1.0.55';
 import {
   CONTEXT_QUICK_TIERS,
   MAX_TOKENS_QUICK_TIERS,
+  PRESET_REASONING_AUTOPARSE_OPTIONS,
   PROMPT_ROLE_OPTIONS,
   REASONING_EFFORT_OPTIONS,
   UNLOCKED_MAX_CONTEXT,
   applyGenerationParams,
   applyPresetSnapshotToHost,
+  applyReasoningBindingForPreset,
   assignPromptToGroup,
   captureCurrentPresetSnapshot,
   cleanupEmptyStitchGroup,
@@ -49,6 +51,8 @@ import {
   getChatBindingKey,
   getEntityBindingKey,
   getHostPresetState,
+  getHostReasoningState,
+  getPresetReasoningBinding,
   importPresetItems,
   listBindableEntities,
   movePresetPromptGroupOrder,
@@ -75,12 +79,13 @@ import {
   setDefaultPresetName,
   setPresetPromptGroupCollapsed,
   setPresetPromptGroupEnabled,
+  setPresetReasoningBinding,
   syncHostPromptManagerAndSettings,
   toggleArchivePreset,
   togglePromptEntryEnabled,
   toggleTtPresetGroupFavorite,
   updatePromptEntryFields,
-} from './preset-backend.js?v=1.0.60';
+} from './preset-backend.js?v=1.0.66';
 import {
   applyDiffItemToCurrent,
   computeLineDiff,
@@ -391,7 +396,22 @@ export function createPresetDock({
     return String(n);
   }
 
-  function formatGenParamsSummary(gp) {
+  function formatReasoningBindingShort(binding) {
+    if (!binding || (binding.autoParse === 'inherit' && !binding.templateName)) return '';
+    const bits = [];
+    if (binding.autoParse === 'on') bits.push('解析开');
+    else if (binding.autoParse === 'off') bits.push('解析关');
+    if (binding.templateName) {
+      const shortTpl =
+        binding.templateName.length > 14
+          ? `${binding.templateName.slice(0, 13)}…`
+          : binding.templateName;
+      bits.push(`模板 ${shortTpl}`);
+    }
+    return bits.length > 0 ? ` · ${bits.join('/')}` : '';
+  }
+
+  function formatGenParamsSummary(gp, reasoningBinding = null) {
     const tempStr = Number(gp.temperature || 0)
       .toFixed(2)
       .replace(/\.00$/, '.0');
@@ -400,7 +420,8 @@ export function createPresetDock({
     const effortStr =
       effortOpt && effortOpt.id !== 'auto' ? ` · 推理 ${effortOpt.label}` : '';
     const webStr = gp.enableWebSearch ? ' · 联网开' : '';
-    return `上下文 ${formatContextShort(gp.maxContext)} · 回复 ${gp.maxTokens} · 温度 ${tempStr} · ${streamStr}${effortStr}${webStr}`;
+    const reasoningStr = formatReasoningBindingShort(reasoningBinding);
+    return `上下文 ${formatContextShort(gp.maxContext)} · 回复 ${gp.maxTokens} · 温度 ${tempStr} · ${streamStr}${effortStr}${webStr}${reasoningStr}`;
   }
 
   function formatAdvancedParamsSummary(gp) {
@@ -1002,7 +1023,7 @@ export function createPresetDock({
 
     internalBusy = true;
     try {
-      const res = await selectHostPresetByName(targetName, { getContext });
+      const res = await selectHostPresetByName(targetName, { getContext, store });
       if (!res.ok) {
         toastMessage(`切换预设「${targetName}」失败`, 'warning');
         return;
@@ -1062,6 +1083,8 @@ export function createPresetDock({
     const pgSig = pgStateForSig.groups.length
       ? `${pgStateForSig.groups.map(g => `${g.id}:${g.name}`).join(',')}|${Object.entries(pgStateForSig.prompts).map(([pid, m]) => `${pid}=${m?.groupId || ''}`).join(',')}`
       : '';
+    const activeReasoningBind = getPresetReasoningBinding(ps, hostState.activePreset);
+    const hostReasoningSig = getHostReasoningState({ getContext, doc });
     return [
       hostState.activePreset || '',
       inspectingPresetName || '',
@@ -1074,6 +1097,7 @@ export function createPresetDock({
       bindingsSig,
       ttpgSig,
       pgSig,
+      `${activeReasoningBind.autoParse}:${activeReasoningBind.templateName}|${hostReasoningSig.autoParse ? 1 : 0}:${hostReasoningSig.activeTemplate}`,
       `${gp.maxContext}:${gp.maxTokens}:${gp.temperature}:${gp.topP}:${gp.topK}:${gp.minP}:${gp.frequencyPenalty}:${gp.presencePenalty}:${gp.streaming ? 1 : 0}:${gp.functionCalling ? 1 : 0}:${gp.continuePrefill ? 1 : 0}:${gp.enableWebSearch ? 1 : 0}:${gp.showThoughts ? 1 : 0}:${gp.mediaInlining ? 1 : 0}:${gp.squashSystemMessages ? 1 : 0}:${gp.reasoningEffort || 'auto'}`,
       `${stats.enabledCount}/${stats.totalCount}:${stats.signature}`,
       assistantOpen ? '1' : '0',
@@ -5450,7 +5474,11 @@ export function createPresetDock({
       );
       paramToggleBar.type = 'button';
       paramToggleBar.setAttribute('aria-expanded', String(paramsExpanded));
-      paramToggleBar.title = `${formatGenParamsSummary(genParams)}（点击${paramsExpanded ? '收起' : '展开'}调节）`;
+      const currentReasoningBinding = getPresetReasoningBinding(
+        store.get().presetStudio,
+        hostState.activePreset,
+      );
+      paramToggleBar.title = `${formatGenParamsSummary(genParams, currentReasoningBinding)}（点击${paramsExpanded ? '收起' : '展开'}调节）`;
       paramToggleBar.append(
         createIconNode(doc, 'sliders', 'stm-inline-svg'),
         el('span', '', paramsExpanded ? '收起设置 ▴' : '生成设置 ▾'),
@@ -5532,7 +5560,11 @@ export function createPresetDock({
     secPrompts.append(metricsBar);
 
     const syncParamSummaryDisplay = updated => {
-      const text = formatGenParamsSummary(updated);
+      const latestBinding = getPresetReasoningBinding(
+        store.get().presetStudio,
+        hostState.activePreset,
+      );
+      const text = formatGenParamsSummary(updated, latestBinding);
       if (paramToggleBar) {
         paramToggleBar.title = `${text}（点击${paramsExpanded ? '收起' : '展开'}调节）`;
       }
@@ -5543,7 +5575,14 @@ export function createPresetDock({
 
     if (!isInspectingOther && paramsExpanded) {
       const paramCard = el('div', 'stm-preset-param-card');
-      const cardSummary = el('div', 'stm-param-card-summary', formatGenParamsSummary(genParams));
+      const cardSummary = el(
+        'div',
+        'stm-param-card-summary',
+        formatGenParamsSummary(
+          genParams,
+          getPresetReasoningBinding(store.get().presetStudio, hostState.activePreset),
+        ),
+      );
       liveRefs.paramSummaryEl = cardSummary;
       paramCard.append(cardSummary);
 
@@ -5809,6 +5848,112 @@ export function createPresetDock({
       syncEffortHighlights(genParams.reasoningEffort);
       effortBlock.append(effortHead, effortPills);
       paramCard.append(effortBlock);
+
+      // 3.4.5 随本预设联动「推理自动解析 & 推理格式化模板」（切预设 / 切卡自动切预设时同步酒馆原生 A 面板推理设置）
+      const activePresetKey = !hostState.isGuiPreset ? hostState.activePreset : '';
+      const reasoningBindBlock = el('div', 'stm-param-row-block stm-param-reasoning-bind');
+      const reasoningBindHead = el('div', 'stm-param-head-line');
+      const reasoningHostStatus = el('small', 'stm-param-toggle-hint stm-param-reasoning-status');
+      const formatHostReasoningHint = () => {
+        if (!activePresetKey) {
+          return '请先另存为命名预设再绑定';
+        }
+        const hr = getHostReasoningState({ getContext, doc });
+        const stateText = hr.autoParse ? '自动解析开' : '自动解析关';
+        return hr.activeTemplate ? `当前原生：${stateText} · ${hr.activeTemplate}` : `当前原生：${stateText}`;
+      };
+      reasoningHostStatus.textContent = formatHostReasoningHint();
+      reasoningBindHead.append(
+        el('span', 'stm-cell-label', '绑定自动解析'),
+        reasoningHostStatus,
+      );
+
+      const reasoningPills = el('div', 'stm-tier-pills stm-effort-pills');
+      const reasoningBindBtns = [];
+      let liveReasoningBinding = getPresetReasoningBinding(
+        store.get().presetStudio,
+        activePresetKey,
+      );
+
+      const syncReasoningBindHighlights = curBind => {
+        for (const { btn, id } of reasoningBindBtns) {
+          const active = curBind.autoParse === id;
+          btn.classList.toggle('is-active', active);
+          btn.setAttribute('aria-pressed', String(active));
+        }
+      };
+
+      const commitReasoningBindingPatch = patch => {
+        if (!activePresetKey) return;
+        const nextStudio = setPresetReasoningBinding(
+          store.get().presetStudio,
+          activePresetKey,
+          patch,
+        );
+        updatePresetStudioInStore(nextStudio, { silent: true });
+        liveReasoningBinding = getPresetReasoningBinding(nextStudio, activePresetKey);
+        syncReasoningBindHighlights(liveReasoningBinding);
+        const applied = applyReasoningBindingForPreset(activePresetKey, {
+          store,
+          getContext,
+          doc,
+          bindingOverride: liveReasoningBinding,
+        });
+        reasoningHostStatus.textContent = formatHostReasoningHint();
+        syncParamSummaryDisplay(readGenerationParams(getContext));
+        if (applied?.templateMissing) {
+          toastMessage(`推理模板「${applied.templateName}」未在酒馆找到，请重新选择`, 'warning');
+        }
+      };
+
+      for (const opt of PRESET_REASONING_AUTOPARSE_OPTIONS) {
+        const btn = el('button', 'stm-tier-pill', opt.label);
+        btn.type = 'button';
+        btn.dataset.reasoningAutoParse = opt.id;
+        btn.disabled = !activePresetKey;
+        btn.addEventListener('click', () => {
+          commitReasoningBindingPatch({ autoParse: opt.id });
+        });
+        reasoningBindBtns.push({ btn, id: opt.id });
+        reasoningPills.append(btn);
+      }
+      syncReasoningBindHighlights(liveReasoningBinding);
+
+      const tplRow = el('div', 'stm-param-reasoning-tpl-row');
+      const tplLabel = el('span', 'stm-param-reasoning-tpl-label', '对应推理模板');
+      const tplSelect = el('select', 'stm-param-reasoning-select');
+      tplSelect.setAttribute('aria-label', '本预设绑定的推理格式化模板');
+      tplSelect.disabled = !activePresetKey;
+
+      const hostReasoningNow = getHostReasoningState({ getContext, doc });
+      const inheritOpt = el('option', '', '不干预（沿用当前模板）');
+      inheritOpt.value = '';
+      tplSelect.append(inheritOpt);
+      for (const tplName of hostReasoningNow.templateNames) {
+        const optEl = el('option', '', tplName);
+        optEl.value = tplName;
+        tplSelect.append(optEl);
+      }
+      if (
+        liveReasoningBinding.templateName &&
+        !hostReasoningNow.templateNames.includes(liveReasoningBinding.templateName)
+      ) {
+        const missingOpt = el(
+          'option',
+          '',
+          `${liveReasoningBinding.templateName}（酒馆中未找到）`,
+        );
+        missingOpt.value = liveReasoningBinding.templateName;
+        tplSelect.append(missingOpt);
+      }
+      tplSelect.value = liveReasoningBinding.templateName || '';
+      tplSelect.addEventListener('change', () => {
+        commitReasoningBindingPatch({ templateName: tplSelect.value });
+      });
+
+      tplRow.append(tplLabel, tplSelect);
+      reasoningBindBlock.append(reasoningBindHead, reasoningPills, tplRow);
+      paramCard.append(reasoningBindBlock);
 
       // 3.5 默认折叠的「更多采样与功能」（Top P / Top K / Min P / 频率与存在惩罚 / 联网搜索 / 推理显示 / 内联媒体 / 合并系统消息）
       const advBlock = el('div', 'stm-param-adv-block');

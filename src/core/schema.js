@@ -303,6 +303,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
     chatBindings: Object.freeze({}),
     archivedPresets: Object.freeze([]),
     importedAt: Object.freeze({}),
+    reasoningBindings: Object.freeze({}),
   }),
   appearanceStudio: Object.freeze({
     defaultTheme: '',
@@ -674,12 +675,39 @@ export function normalizePresetStudio(raw = {}) {
     }
   }
 
+  const reasoningBindings = {};
+  if (
+    src.reasoningBindings &&
+    typeof src.reasoningBindings === 'object' &&
+    !Array.isArray(src.reasoningBindings)
+  ) {
+    let rbCount = 0;
+    for (const [rawName, rawEntry] of Object.entries(src.reasoningBindings)) {
+      if (rbCount >= 500) break;
+      const cleaned = sanitizeStoredPresetName(rawName);
+      if (!cleaned || !rawEntry || typeof rawEntry !== 'object' || Array.isArray(rawEntry)) {
+        continue;
+      }
+      const rawAutoParse = String(rawEntry.autoParse || '').trim().toLowerCase();
+      const autoParse =
+        rawAutoParse === 'on' || rawAutoParse === 'off' ? rawAutoParse : 'inherit';
+      const templateName =
+        typeof rawEntry.templateName === 'string'
+          ? rawEntry.templateName.trim().slice(0, 160)
+          : '';
+      if (autoParse === 'inherit' && !templateName) continue;
+      reasoningBindings[cleaned] = { autoParse, templateName };
+      rbCount += 1;
+    }
+  }
+
   return {
     defaultPreset,
     charBindings,
     chatBindings,
     archivedPresets,
     importedAt,
+    reasoningBindings,
   };
 }
 

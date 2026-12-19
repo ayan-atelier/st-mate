@@ -21,7 +21,7 @@ import {
   isExportFallbackDialogOpen,
 } from './src/core/file-saver.js?v=1.0.8';
 import { shouldKeepOtherDockOpen } from './src/core/desktop-dock-layout.js?v=1.0.35';
-import { STM_SCHEMA_VERSION, createSettingsStore } from './src/core/schema.js?v=1.0.62';
+import { STM_SCHEMA_VERSION, createSettingsStore } from './src/core/schema.js?v=1.0.66';
 import { CONTROL_REGISTRY_KEY, STM_RUNTIME_KEY, createModuleBridge, ensureControlRegistry } from './src/core/registry.js?v=1.0.8';
 import {
   createRuntimeErrorRecorder,
@@ -61,17 +61,19 @@ import {
 } from './src/modules/assistant-core.js?v=1.0.59';
 import { createApiDock } from './src/modules/api-dock.js?v=1.0.64';
 import {
+  applyReasoningBindingForPreset,
   clearPresetPromptGroupGuard,
   createActiveChatPresetSyncScheduler,
   evaluateChatChangedPresetSync,
   flushDeferredNativePromptRender,
   getChatBindingKey,
   getEntityBindingKey,
+  getHostPresetState,
   isBaiBaiPromptGroupRuntimeActive,
   primeHostOpenAiModule,
   reconcileGuardedPresetPromptGroups,
   syncPresetForActiveChat,
-} from './src/modules/preset-backend.js?v=1.0.60';
+} from './src/modules/preset-backend.js?v=1.0.66';
 import {
   createActiveChatAppearanceSyncScheduler,
   createAppearanceBaselineTracker,
@@ -80,13 +82,13 @@ import {
   syncAppearanceForActiveChat,
   syncThemeCompanionsForActiveTheme,
 } from './src/modules/theme-binding.js?v=1.0.62';
-import { createPresetDock } from './src/modules/preset-dock.js?v=1.0.64';
+import { createPresetDock } from './src/modules/preset-dock.js?v=1.0.66';
 import {
   primeHostWorldInfoModule,
   refreshHostWorldInfoList,
   syncChatWorldBooksForActiveChat,
 } from './src/modules/char-world-backend.js?v=1.0.63';
-import { createCharWorldDock } from './src/modules/char-world-dock.js?v=1.0.64';
+import { createCharWorldDock } from './src/modules/char-world-dock.js?v=1.0.66';
 import { createCharLibraryModal } from './src/modules/char-library-modal.js?v=1.0.48';
 import { createChatArchiveModal } from './src/modules/chat-archive-modal.js?v=1.0.24';
 import { createThemeStudioModal } from './src/modules/theme-studio-modal.js?v=1.0.63';
@@ -95,8 +97,8 @@ import { syncActiveCompanionThemeOnBoot } from './src/core/companion-kit.js?v=1.
 import { createSettingsDialog } from './src/shell/settings-dialog.js?v=1.0.62';
 import { createWelcomeGuide } from './src/shell/welcome-guide.js?v=1.0.8';
 
-const STM_VERSION = '1.0.65';
-const STM_ASSET_REV = '1.0.65';
+const STM_VERSION = '1.0.66';
+const STM_ASSET_REV = '1.0.66';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，
@@ -824,9 +826,24 @@ function createStMateRuntime() {
       presetDock?.handlePromptTokensReady?.();
     });
 
+    const syncReasoningBindingForHostPreset = (explicitPresetName = '') => {
+      const settingsNow = store.get();
+      if (!settingsNow?.shellEnabled || !settingsNow?.modules?.presets) return;
+      const targetName =
+        String(explicitPresetName || '').trim() ||
+        getHostPresetState({ getContext, doc: globalThis.document }).activePreset;
+      if (!targetName) return;
+      applyReasoningBindingForPreset(targetName, {
+        store,
+        getContext,
+        doc: globalThis.document,
+      });
+    };
+
     subscribe(types.OAI_PRESET_CHANGED_AFTER || 'oai_preset_changed_after', () => {
       cancelPendingBaibaiGroupGuard();
       clearPresetPromptGroupGuard();
+      syncReasoningBindingForHostPreset();
       presetDock?.markTokensStale?.();
       refreshAll();
     });
@@ -921,9 +938,12 @@ function createStMateRuntime() {
       });
     }
 
-    subscribe(types.PRESET_CHANGED, () => {
+    subscribe(types.PRESET_CHANGED, payload => {
       cancelPendingBaibaiGroupGuard();
       clearPresetPromptGroupGuard();
+      if (!payload?.apiId || payload.apiId === 'openai') {
+        syncReasoningBindingForHostPreset(payload?.name || '');
+      }
       presetDock?.markTokensStale?.();
       scheduleRefreshAll({ skipExtensionReorder: true, lightweight: true });
     });

@@ -284,6 +284,7 @@ test('schema: 默认设置严格符合产品约定，新用户轻触全屏默认
     chatBindings: {},
     archivedPresets: [],
     importedAt: {},
+    reasoningBindings: {},
   });
 });
 
@@ -38528,4 +38529,262 @@ test('v1.0.65: 底栏自带内联 display:flex / display:flex!important 的外�
   assert.equal(impBar.dataset.stmInlineHidden, undefined);
   assert.equal(impBar.style.getPropertyValue('display'), 'flex');
   assert.equal(impBar.style.getPropertyPriority('display'), 'important');
+});
+
+test('v1.0.66: 预设绑定推理自动解析（跟随原生/开启/关闭）与推理格式化模板全链路联动、改名删除迁移与幂等防误触', async () => {
+  const { normalizePresetStudio, createSettingsStore } = await import('../src/core/schema.js');
+  const {
+    applyReasoningBindingForPreset,
+    cleanupDeletedPresetReferences,
+    getHostReasoningState,
+    getPresetReasoningBinding,
+    renamePresetReferences,
+    selectHostPresetByName,
+    setPresetReasoningBinding,
+    syncPresetForActiveChat,
+  } = await import('../src/modules/preset-backend.js');
+  const { createPresetDock } = await import('../src/modules/preset-dock.js');
+
+  // 1) Schema 归一化：保留合法绑定，剔除纯默认不干预项
+  const norm = normalizePresetStudio({
+    reasoningBindings: {
+      '预设A.json': { autoParse: 'on', templateName: 'DeepSeek' },
+      预设B: { autoParse: 'off', templateName: '' },
+      无干预预设: { autoParse: 'inherit', templateName: '' },
+      非法项: { autoParse: 'bogus', templateName: '  Claude  ' },
+    },
+  });
+  assert.deepEqual(norm.reasoningBindings, {
+    预设A: { autoParse: 'on', templateName: 'DeepSeek' },
+    预设B: { autoParse: 'off', templateName: '' },
+    非法项: { autoParse: 'inherit', templateName: 'Claude' },
+  });
+
+  // 2) 重命名与删除自动迁移 / 清理 reasoningBindings
+  const renamed = renamePresetReferences(norm, '预设A', '预设A改名');
+  assert.equal(renamed.reasoningBindings['预设A'], undefined);
+  assert.deepEqual(renamed.reasoningBindings['预设A改名'], {
+    autoParse: 'on',
+    templateName: 'DeepSeek',
+  });
+  const cleaned = cleanupDeletedPresetReferences(renamed, '预设A改名');
+  assert.equal(cleaned.reasoningBindings['预设A改名'], undefined);
+  assert.deepEqual(cleaned.reasoningBindings['预设B'], { autoParse: 'off', templateName: '' });
+
+  // 3) 构造带 reasoning_select / reasoning_auto_parse / presetManager 的模拟宿主
+  const harness = createMiniDomHarness();
+  const doc = harness.doc;
+  const reasoningSelect = doc.createElement('select');
+  reasoningSelect.id = 'reasoning_select';
+  const templates = [
+    { name: 'Default', prefix: '<think>\n', suffix: '\n</think>', separator: '\n\n' },
+    { name: 'DeepSeek', prefix: '<think>', suffix: '</think>', separator: '\n' },
+    { name: 'Claude', prefix: '<thinking>', suffix: '</thinking>', separator: '\n\n' },
+  ];
+  for (const t of templates) {
+    const opt = doc.createElement('option');
+    opt.value = t.name;
+    opt.textContent = t.name;
+    reasoningSelect.append(opt);
+  }
+  reasoningSelect.value = 'Default';
+  const autoParseCheck = doc.createElement('input');
+  autoParseCheck.id = 'reasoning_auto_parse';
+  autoParseCheck.type = 'checkbox';
+  autoParseCheck.checked = false;
+  const prefixEl = doc.createElement('input');
+  prefixEl.id = 'reasoning_prefix';
+  const suffixEl = doc.createElement('input');
+  suffixEl.id = 'reasoning_suffix';
+  const sepEl = doc.createElement('input');
+  sepEl.id = 'reasoning_separator';
+
+  const oaiSelect = doc.createElement('select');
+  oaiSelect.id = 'settings_preset_openai';
+  for (const name of ['预设A', '预设B', '预设C']) {
+    const opt = doc.createElement('option');
+    opt.value = name;
+    opt.textContent = name;
+    oaiSelect.append(opt);
+  }
+  oaiSelect.value = '预设C';
+  doc.body.append(reasoningSelect, autoParseCheck, prefixEl, suffixEl, sepEl, oaiSelect);
+
+  let saveCount = 0;
+  let autoParseChangeCount = 0;
+  let tplChangeCount = 0;
+  autoParseCheck.addEventListener('change', () => {
+    autoParseChangeCount += 1;
+  });
+  reasoningSelect.addEventListener('change', () => {
+    tplChangeCount += 1;
+  });
+
+  const ctx = {
+    characterId: 0,
+    chatId: 'chat-a',
+    characters: [
+      { name: '角色甲', avatar: 'a.png' },
+      { name: '角色乙', avatar: 'b.png' },
+    ],
+    chat: [{ mes: 'hi', is_user: false }],
+    mainApi: 'openai',
+    chatCompletionSettings: {
+      preset_settings_openai: '预设C',
+      openai_max_context: 65536,
+      openai_max_tokens: 4096,
+      temp_openai: 1,
+      stream_openai: true,
+      prompts: [],
+      prompt_order: [],
+    },
+    powerUserSettings: {
+      reasoning: {
+        name: 'Default',
+        prefix: '<think>\n',
+        suffix: '\n</think>',
+        separator: '\n\n',
+        auto_parse: false,
+      },
+    },
+    extensionSettings: {
+      st_mate: {
+        shellEnabled: true,
+        modules: { presets: true },
+        presetStudio: {
+          charBindings: {
+            'char:a.png': '预设A',
+            'char:b.png': '预设B',
+          },
+          reasoningBindings: {
+            预设A: { autoParse: 'on', templateName: 'DeepSeek' },
+            预设B: { autoParse: 'off', templateName: '' },
+          },
+        },
+      },
+    },
+    getPresetManager(apiId) {
+      if (apiId === 'reasoning') {
+        return {
+          getPresetList: () => ({
+            presets: templates,
+            preset_names: templates.map(t => t.name),
+            settings: ctx.powerUserSettings.reasoning,
+          }),
+        };
+      }
+      return {
+        apiId: 'openai',
+        findPreset: n => (['预设A', '预设B', '预设C'].includes(n) ? n : null),
+        selectPreset: async val => {
+          oaiSelect.value = String(val);
+          ctx.chatCompletionSettings.preset_settings_openai = String(val);
+        },
+        getPresetList: () => ({
+          presets: [{}, {}, {}],
+          preset_names: { 预设A: 0, 预设B: 1, 预设C: 2 },
+        }),
+      };
+    },
+    saveSettingsDebounced() {
+      saveCount += 1;
+    },
+  };
+
+  const store = createSettingsStore({ getContext: () => ctx });
+  store.hydrate();
+
+  // 验证读取宿主模板列表完整
+  const hostR = getHostReasoningState({ getContext: () => ctx, doc });
+  assert.deepEqual(hostR.templateNames, ['Default', 'DeepSeek', 'Claude']);
+  assert.equal(hostR.autoParse, false);
+
+  // 4) 切卡进入角色甲 -> 自动切到「预设A」并同步开启自动解析 + 切到 DeepSeek 模板
+  const syncA = await syncPresetForActiveChat({ getContext: () => ctx, store, doc });
+  assert.equal(syncA.switched, true);
+  assert.equal(syncA.presetName, '预设A');
+  assert.equal(ctx.powerUserSettings.reasoning.auto_parse, true);
+  assert.equal(autoParseCheck.checked, true);
+  assert.equal(ctx.powerUserSettings.reasoning.name, 'DeepSeek');
+  assert.equal(ctx.powerUserSettings.reasoning.prefix, '<think>');
+  assert.equal(ctx.powerUserSettings.reasoning.suffix, '</think>');
+  assert.equal(reasoningSelect.value, 'DeepSeek');
+  assert.equal(prefixEl.value, '<think>');
+  assert.equal(suffixEl.value, '</think>');
+  const savesAfterA = saveCount;
+  const apChangesAfterA = autoParseChangeCount;
+  const tplChangesAfterA = tplChangeCount;
+
+  // 幂等性：再次对「预设A」执行联动，状态已一致，零多余事件与落盘
+  const idempotent = applyReasoningBindingForPreset('预设A', { store, getContext: () => ctx, doc });
+  assert.equal(idempotent.applied, false);
+  assert.equal(saveCount, savesAfterA);
+  assert.equal(autoParseChangeCount, apChangesAfterA);
+  assert.equal(tplChangeCount, tplChangesAfterA);
+
+  // 5) 切卡进入角色乙 -> 自动切到「预设B」，关闭自动解析但保留原模板 DeepSeek（因模板项为不干预）
+  ctx.characterId = 1;
+  ctx.chatId = 'chat-b';
+  const syncB = await syncPresetForActiveChat({ getContext: () => ctx, store, doc });
+  assert.equal(syncB.switched, true);
+  assert.equal(syncB.presetName, '预设B');
+  assert.equal(ctx.powerUserSettings.reasoning.auto_parse, false);
+  assert.equal(autoParseCheck.checked, false);
+  assert.equal(ctx.powerUserSettings.reasoning.name, 'DeepSeek');
+
+  // 6) 切到未绑定规则的「预设C」-> 完全不干预原生设置
+  const swC = await selectHostPresetByName('预设C', { getContext: () => ctx, store, doc });
+  assert.equal(swC.ok, true);
+  assert.equal(swC.reasoningSync?.applied, false);
+  assert.equal(swC.reasoningSync?.reason, 'inherit');
+  assert.equal(ctx.powerUserSettings.reasoning.auto_parse, false);
+  assert.equal(ctx.powerUserSettings.reasoning.name, 'DeepSeek');
+
+  // 7) 在预设馆「生成设置」里点选「自动开启」并选择「Claude」模板 -> 写入当前预设绑定并即时生效
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  globalThis.document = doc;
+  globalThis.window = harness.win;
+  const dock = createPresetDock({ getContext: () => ctx, store });
+  try {
+    dock.open();
+    const paramBtn = doc.querySelector('.stm-param-head-btn');
+    assert.ok(paramBtn, '预设馆应渲染生成设置展开按钮');
+    paramBtn.click();
+
+    const bindBlock = doc.querySelector('.stm-param-reasoning-bind');
+    assert.ok(bindBlock, '应渲染「绑定自动解析」配置区');
+    const onPill = bindBlock
+      .querySelectorAll('.stm-tier-pill')
+      .find(b => b.dataset?.reasoningAutoParse === 'on');
+    const tplSelect = bindBlock.querySelector('.stm-param-reasoning-select');
+    assert.ok(onPill, '应渲染「自动开启」联动胶囊按钮');
+    assert.ok(tplSelect, '应渲染「对应推理模板」下拉框');
+
+    onPill.click();
+    assert.equal(getPresetReasoningBinding(store.get().presetStudio, '预设C').autoParse, 'on');
+    assert.equal(ctx.powerUserSettings.reasoning.auto_parse, true);
+    assert.equal(autoParseCheck.checked, true);
+
+    tplSelect.value = 'Claude';
+    tplSelect.dispatchEvent({ type: 'change', target: tplSelect });
+    assert.equal(
+      getPresetReasoningBinding(store.get().presetStudio, '预设C').templateName,
+      'Claude',
+    );
+    assert.equal(ctx.powerUserSettings.reasoning.name, 'Claude');
+    assert.equal(ctx.powerUserSettings.reasoning.prefix, '<thinking>');
+    assert.equal(ctx.powerUserSettings.reasoning.suffix, '</thinking>');
+
+    // 切回「跟随原生」且清空模板后自动清理冗余绑定键
+    const cleanedStudio = setPresetReasoningBinding(store.get().presetStudio, '预设C', {
+      autoParse: 'inherit',
+      templateName: '',
+    });
+    assert.equal(cleanedStudio.reasoningBindings['预设C'], undefined);
+  } finally {
+    dock.destroy();
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
 });

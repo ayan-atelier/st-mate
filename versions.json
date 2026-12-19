@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.0.65",
+  "latest": "1.0.66",
   "releases": [
     {
-      "version": "1.0.65",
+      "version": "1.0.66",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "预设馆支持按预设绑定「推理自动解析（跟随原生 / 自动开启 / 自动关闭）」与「对应推理格式化模板」：在预设馆「生成设置」的推理强度下方即可为当前命名预设独立设定自动解析开关与对应的推理模板（直读酒馆原生 A 面板推理模板列表），此后无论是在预设馆、角色档案、酒馆原生下拉框手动切换预设，还是切角色卡 / 切存档自动切换绑定预设，都会自动无感联动同步酒馆原生 `#reasoning_auto_parse` 与 `#reasoning_select`（含前缀/后缀/分隔符）；预设重命名与删除时同步迁移/清理绑定引用，未绑定预设完全不干预原生设置。"
+    },
+    {
+      "version": "1.0.65",
+      "branch": "release-1.0.65",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "紧急修复 v1.0.58 起部分底栏外挂按钮（如双马尾、打开手机、雨幕/展开输入栏等自带内联 `style=\"display: flex\"` 的输入栏扩展条）在悬浮球收纳中每 220ms 无限闪烁跳动、连带干扰页面复制操作的问题：普通内联 `display` 改回纯由样式表 `[data-stm-clutter-hidden=\"1\"]` 稳定压制而不改写节点内联 `style`；同时为确需内联强隐的 `!important` / 野生挂件打上 `data-stm-inline-hidden=\"1\"` 标记并让 `isIntrinsicallyHidden` 与 `formObserver` 准确识别，彻底斩断「收纳→误判宿主隐藏→放出恢复→再收纳」死循环。"

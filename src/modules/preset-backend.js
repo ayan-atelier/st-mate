@@ -8,7 +8,7 @@
  */
 
 import { hasActiveChatSelection } from '../core/env.js?v=1.0.8';
-import { STM_NAMESPACE, normalizePresetStudio } from '../core/schema.js?v=1.0.25';
+import { STM_NAMESPACE, normalizePresetStudio } from '../core/schema.js?v=1.0.66';
 
 export const UNLOCKED_MAX_CONTEXT = 2000000;
 
@@ -845,7 +845,7 @@ function stampHostPresetImportedAt(ctx, presetNames, ts = Date.now()) {
 }
 
 /**
- * 当预设重命名时，同步迁移 `defaultPreset`、`charBindings`、`archivedPresets` 与 `importedAt` 中的预设名引用，绝不断链。
+ * 当预设重命名时，同步迁移 `defaultPreset`、`charBindings`、`chatBindings`、`archivedPresets`、`importedAt` 与 `reasoningBindings` 中的预设名引用，绝不断链。
  */
 export function renamePresetReferences(presetStudio, oldName, newName) {
   const base = normalizePresetStudio(presetStudio);
@@ -867,6 +867,10 @@ export function renamePresetReferences(presetStudio, oldName, newName) {
   for (const [name, ts] of Object.entries(base.importedAt || {})) {
     nextImportedAt[name === from ? to : name] = ts;
   }
+  const nextReasoningBindings = {};
+  for (const [name, entry] of Object.entries(base.reasoningBindings || {})) {
+    nextReasoningBindings[name === from ? to : name] = entry;
+  }
 
   return normalizePresetStudio({
     defaultPreset: nextDefault,
@@ -874,11 +878,12 @@ export function renamePresetReferences(presetStudio, oldName, newName) {
     chatBindings: nextChatBindings,
     archivedPresets: nextArchived,
     importedAt: nextImportedAt,
+    reasoningBindings: nextReasoningBindings,
   });
 }
 
 /**
- * 当预设被物理删除时，自动清理残留在 `defaultPreset`、`charBindings`、`chatBindings`、`archivedPresets` 与 `importedAt` 中的死链。
+ * 当预设被物理删除时，自动清理残留在 `defaultPreset`、`charBindings`、`chatBindings`、`archivedPresets`、`importedAt` 与 `reasoningBindings` 中的死链。
  */
 export function cleanupDeletedPresetReferences(presetStudio, deletedName) {
   const base = normalizePresetStudio(presetStudio);
@@ -901,6 +906,8 @@ export function cleanupDeletedPresetReferences(presetStudio, deletedName) {
   const nextArchived = base.archivedPresets.filter(name => name !== target);
   const nextImportedAt = { ...(base.importedAt || {}) };
   delete nextImportedAt[target];
+  const nextReasoningBindings = { ...(base.reasoningBindings || {}) };
+  delete nextReasoningBindings[target];
 
   return normalizePresetStudio({
     defaultPreset: nextDefault,
@@ -908,7 +915,272 @@ export function cleanupDeletedPresetReferences(presetStudio, deletedName) {
     chatBindings: nextChatBindings,
     archivedPresets: nextArchived,
     importedAt: nextImportedAt,
+    reasoningBindings: nextReasoningBindings,
   });
+}
+
+export const PRESET_REASONING_AUTOPARSE_OPTIONS = Object.freeze([
+  { id: 'inherit', label: '跟随原生' },
+  { id: 'on', label: '自动开启' },
+  { id: 'off', label: '自动关闭' },
+]);
+
+/**
+ * 读取指定预设绑定的「推理自动解析 & 推理格式化模板」联动规则。
+ */
+export function getPresetReasoningBinding(presetStudio, presetName) {
+  const clean = cleanPresetName(presetName);
+  if (!clean) {
+    return { autoParse: 'inherit', templateName: '' };
+  }
+  const raw = presetStudio?.reasoningBindings?.[clean];
+  if (!raw || typeof raw !== 'object') {
+    return { autoParse: 'inherit', templateName: '' };
+  }
+  const rawMode = String(raw.autoParse || '').trim().toLowerCase();
+  const autoParse = rawMode === 'on' || rawMode === 'off' ? rawMode : 'inherit';
+  const templateName = typeof raw.templateName === 'string' ? raw.templateName.trim().slice(0, 160) : '';
+  return { autoParse, templateName };
+}
+
+/**
+ * 为指定预设写入或清空「推理自动解析 & 推理格式化模板」联动规则（纯函数，返回归一化后的新 `presetStudio`）。
+ */
+export function setPresetReasoningBinding(presetStudio, presetName, patch = {}) {
+  const base = normalizePresetStudio(presetStudio);
+  const clean = cleanPresetName(presetName);
+  if (!clean) return base;
+
+  const prev = getPresetReasoningBinding(base, clean);
+  const nextAutoRaw =
+    patch.autoParse !== undefined ? String(patch.autoParse || '').trim().toLowerCase() : prev.autoParse;
+  const nextAutoParse = nextAutoRaw === 'on' || nextAutoRaw === 'off' ? nextAutoRaw : 'inherit';
+  const nextTemplateName =
+    patch.templateName !== undefined
+      ? String(patch.templateName || '').trim().slice(0, 160)
+      : prev.templateName;
+
+  const nextReasoningBindings = { ...(base.reasoningBindings || {}) };
+  if (nextAutoParse === 'inherit' && !nextTemplateName) {
+    delete nextReasoningBindings[clean];
+  } else {
+    nextReasoningBindings[clean] = {
+      autoParse: nextAutoParse,
+      templateName: nextTemplateName,
+    };
+  }
+
+  return normalizePresetStudio({
+    ...base,
+    reasoningBindings: nextReasoningBindings,
+  });
+}
+
+/**
+ * 读取酒馆当前「A（AI 回复格式化）-> 推理」状态与可用推理模板列表：
+ * - 优先同时读取 `ctx.getPresetManager('reasoning')` 与原生 DOM `#reasoning_select` / `#reasoning_auto_parse`，
+ *   兼容标准酒馆与 TauriTavern 懒挂载抽屉。
+ */
+export function getHostReasoningState({ getContext, doc = globalThis.document } = {}) {
+  const ctx = getContext?.();
+  const reasoningObj =
+    ctx?.powerUserSettings?.reasoning && typeof ctx.powerUserSettings.reasoning === 'object'
+      ? ctx.powerUserSettings.reasoning
+      : null;
+
+  const selectEl = doc?.getElementById?.('reasoning_select') || null;
+  const autoParseEl = doc?.getElementById?.('reasoning_auto_parse') || null;
+
+  let reasoningPm = null;
+  if (typeof ctx?.getPresetManager === 'function') {
+    try {
+      reasoningPm = ctx.getPresetManager('reasoning') || null;
+    } catch {
+      reasoningPm = null;
+    }
+  }
+
+  const templateMap = new Map();
+  const templateNames = [];
+  const pushTemplate = (name, obj = null) => {
+    const clean = String(name || '').trim();
+    if (!clean) return;
+    if (!templateMap.has(clean)) {
+      templateNames.push(clean);
+      templateMap.set(clean, obj || null);
+    } else if (obj && !templateMap.get(clean)) {
+      templateMap.set(clean, obj);
+    }
+  };
+
+  if (typeof reasoningPm?.getPresetList === 'function') {
+    try {
+      const list = reasoningPm.getPresetList();
+      const presetsArr = Array.isArray(list?.presets) ? list.presets : [];
+      for (const tpl of presetsArr) {
+        if (tpl && typeof tpl === 'object' && typeof tpl.name === 'string') {
+          pushTemplate(tpl.name, tpl);
+        }
+      }
+      if (Array.isArray(list?.preset_names)) {
+        for (const n of list.preset_names) {
+          pushTemplate(n);
+        }
+      } else if (list?.preset_names && typeof list.preset_names === 'object') {
+        for (const n of Object.keys(list.preset_names)) {
+          pushTemplate(n);
+        }
+      }
+    } catch {
+      // ignore host preset manager error
+    }
+  }
+
+  if (selectEl?.options?.length) {
+    for (const opt of Array.from(selectEl.options)) {
+      const val = String(opt?.value ?? '').trim();
+      const text = String(opt?.textContent ?? '').trim();
+      pushTemplate(val || text);
+    }
+  }
+
+  const activeTemplate = String(reasoningObj?.name || selectEl?.value || '').trim();
+  if (activeTemplate) {
+    pushTemplate(activeTemplate);
+  }
+
+  const autoParse =
+    typeof reasoningObj?.auto_parse === 'boolean'
+      ? reasoningObj.auto_parse
+      : Boolean(autoParseEl?.checked);
+
+  return {
+    autoParse,
+    activeTemplate,
+    prefix: typeof reasoningObj?.prefix === 'string' ? reasoningObj.prefix : '',
+    suffix: typeof reasoningObj?.suffix === 'string' ? reasoningObj.suffix : '',
+    separator: typeof reasoningObj?.separator === 'string' ? reasoningObj.separator : '',
+    templateNames,
+    templateMap,
+    selectEl,
+    autoParseEl,
+    reasoningObj,
+    reasoningPm,
+  };
+}
+
+/**
+ * 切换预设或调整预设绑定时，将当前预设绑定的「自动解析开关 + 推理格式化模板」幂等同步至酒馆宿主：
+ * - 未设置绑定的预设（`autoParse === 'inherit'` 且 `templateName === ''`）完全零干预；
+ * - 若宿主当前状态已与绑定目标一致，幂等跳过且绝不派发冗余事件；
+ * - 同时同步 `power_user.reasoning`（含 `prefix/suffix/separator`）与原生 `#reasoning_select` / `#reasoning_auto_parse` DOM。
+ */
+export function applyReasoningBindingForPreset(
+  presetName,
+  { store = null, getContext, doc = globalThis.document, bindingOverride = null } = {},
+) {
+  const cleanName = cleanPresetName(presetName);
+  const binding =
+    bindingOverride || getPresetReasoningBinding(store?.get?.()?.presetStudio, cleanName);
+  if (binding.autoParse === 'inherit' && !binding.templateName) {
+    return { applied: false, reason: 'inherit', presetName: cleanName };
+  }
+
+  const ctx = getContext?.();
+  const host = getHostReasoningState({ getContext, doc });
+  const EventCtor = globalThis.Event || class MockEvent { constructor(type) { this.type = type; } };
+
+  let changedTemplate = false;
+  let templateMissing = false;
+  let appliedTemplateName = '';
+
+  if (binding.templateName) {
+    const targetLower = binding.templateName.toLowerCase();
+    const matchedName =
+      host.templateNames.find(n => n === binding.templateName) ||
+      host.templateNames.find(n => n.toLowerCase() === targetLower) ||
+      '';
+
+    if (!matchedName) {
+      templateMissing = true;
+    } else {
+      appliedTemplateName = matchedName;
+      const tplObj = host.templateMap.get(matchedName) || null;
+      const needSwitchTemplate =
+        host.activeTemplate !== matchedName ||
+        Boolean(host.selectEl && String(host.selectEl.value || '').trim() !== matchedName);
+
+      if (needSwitchTemplate) {
+        if (host.selectEl) {
+          let optMatched = false;
+          if (host.selectEl.options?.length) {
+            for (const opt of Array.from(host.selectEl.options)) {
+              const hit = String(opt?.value ?? '').trim() === matchedName;
+              opt.selected = hit;
+              if (hit) optMatched = true;
+            }
+          }
+          if (optMatched || !host.selectEl.options?.length) {
+            host.selectEl.value = matchedName;
+            host.selectEl.dispatchEvent?.(new EventCtor('change', { bubbles: true }));
+          }
+        }
+
+        if (host.reasoningObj) {
+          host.reasoningObj.name = matchedName;
+          if (tplObj) {
+            if (typeof tplObj.prefix === 'string') host.reasoningObj.prefix = tplObj.prefix;
+            if (typeof tplObj.suffix === 'string') host.reasoningObj.suffix = tplObj.suffix;
+            if (typeof tplObj.separator === 'string') host.reasoningObj.separator = tplObj.separator;
+          }
+        }
+
+        if (tplObj) {
+          const prefixEl = doc?.getElementById?.('reasoning_prefix');
+          const suffixEl = doc?.getElementById?.('reasoning_suffix');
+          const sepEl = doc?.getElementById?.('reasoning_separator');
+          if (prefixEl && typeof tplObj.prefix === 'string') prefixEl.value = tplObj.prefix;
+          if (suffixEl && typeof tplObj.suffix === 'string') suffixEl.value = tplObj.suffix;
+          if (sepEl && typeof tplObj.separator === 'string') sepEl.value = tplObj.separator;
+        }
+        changedTemplate = true;
+      }
+    }
+  }
+
+  let changedAutoParse = false;
+  if (binding.autoParse === 'on' || binding.autoParse === 'off') {
+    const want = binding.autoParse === 'on';
+    const currentObjVal =
+      typeof host.reasoningObj?.auto_parse === 'boolean' ? host.reasoningObj.auto_parse : null;
+    const currentDomVal =
+      host.autoParseEl && 'checked' in host.autoParseEl ? Boolean(host.autoParseEl.checked) : null;
+
+    if (currentObjVal !== want || (currentDomVal !== null && currentDomVal !== want)) {
+      if (host.reasoningObj) {
+        host.reasoningObj.auto_parse = want;
+      }
+      if (host.autoParseEl && 'checked' in host.autoParseEl) {
+        host.autoParseEl.checked = want;
+        host.autoParseEl.dispatchEvent?.(new EventCtor('change', { bubbles: true }));
+      }
+      changedAutoParse = true;
+    }
+  }
+
+  if (changedTemplate || changedAutoParse) {
+    ctx?.saveSettingsDebounced?.();
+  }
+
+  return {
+    applied: changedTemplate || changedAutoParse,
+    changedTemplate,
+    changedAutoParse,
+    templateMissing,
+    templateName: appliedTemplateName || binding.templateName,
+    autoParse: binding.autoParse,
+    presetName: cleanName,
+  };
 }
 
 // ============================================================================
@@ -1149,7 +1421,10 @@ export function getHostPresetState({
  * 切换酒馆当前生效预设，并强制开启 API 连接保护（`bind_preset_to_connection = false`），
  * 100% 防止切换预设冲掉玩家在第 1 单「API 与模型工作台」配好的中转站地址、密钥与模型！
  */
-export async function selectHostPresetByName(presetName, { getContext, doc = globalThis.document } = {}) {
+export async function selectHostPresetByName(
+  presetName,
+  { getContext, store = null, doc = globalThis.document } = {},
+) {
   const target = cleanPresetName(presetName);
   if (!target) {
     return { ok: false, reason: 'empty_name' };
@@ -1207,7 +1482,11 @@ export async function selectHostPresetByName(presetName, { getContext, doc = glo
   }
 
   clearPresetPromptGroupGuard();
-  return { ok: true, skipped: false, presetName: target };
+  let reasoningSync = null;
+  if (store) {
+    reasoningSync = applyReasoningBindingForPreset(target, { store, getContext, doc });
+  }
+  return { ok: true, skipped: false, presetName: target, reasoningSync };
 }
 
 /**
@@ -1316,15 +1595,20 @@ export async function syncPresetForActiveChat({
     return { switched: false, superseded: true, reason: 'superseded' };
   }
 
-  const res = await selectHostPresetByName(resolved.targetPreset, { getContext, doc });
+  const res = await selectHostPresetByName(resolved.targetPreset, { getContext, store, doc });
   if (res.ok && !res.skipped) {
     if (typeof shouldAbort !== 'function' || !shouldAbort()) {
-      onSwitched?.({ presetName: resolved.targetPreset, source: resolved.source });
+      onSwitched?.({
+        presetName: resolved.targetPreset,
+        source: resolved.source,
+        reasoningSync: res.reasoningSync || null,
+      });
     }
     return {
       switched: true,
       presetName: resolved.targetPreset,
       source: resolved.source,
+      reasoningSync: res.reasoningSync || null,
     };
   }
 
