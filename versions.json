@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.0.74",
+  "latest": "1.0.75",
   "releases": [
     {
-      "version": "1.0.74",
+      "version": "1.0.75",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "修复桌面浏览器开启流畅渲染引擎后向上滚轮翻看旧消息出现闪白/补刷的现象，并加固双端离屏休眠生命周期：（1）电脑端浏览器在默认窗口（<= 60 楼）内不再对旧楼层注入 `content-visibility: auto`（`.stm-mes-hibernate`），彻底杜绝鼠标滚轮高速上滚跑赢异步解冻导致的闪一下补绘，同时保留离屏前端卡 iframe 与 CSS 动画暂停；仅在手动展开超过 60 楼超长历史时按需启用休眠（尾部常亮放宽至 24 楼、预热区扩大至 `2400px`）；（2）桌面与移动端统一追踪当前视口预热区内已唤醒的楼层（`awakeIntersectingNodes`），当第三方统计/状态插件触发 `SETTINGS_UPDATED` 等后台刷新时绝不将正在阅读的旧楼层重新打回休眠，同时修复 `IntersectionObserver` 断开重连或跳楼唤醒时的状态同步边界。"
+    },
+    {
+      "version": "1.0.74",
+      "branch": "release-1.0.74",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "优化「配套组件 → 记忆插件」点击「设置」按钮时的入口兜底与状态提示：若记忆插件尚未注册控制句柄，优先尝试触发酒馆内已挂载的 `#yt-memory-menu` / `#yt-memory-settings` 原生入口；若仍未载入，则按真实开关与组件状态精准区分提示（未开开关 vs 已开开关待刷新/旧版需更新 vs 原生挂起），不再在右侧开关已开启的情况下误报「请先打开右侧开关」。"

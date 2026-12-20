@@ -17,7 +17,68 @@ const IFRAME_HIBERNATE_STYLE_ID = 'stm-iframe-hibernate-style';
 export const MIN_KEEP_FLOORS = 3;
 export const AUTO_KEEP_FLOORS_MOBILE = 24;
 export const AUTO_KEEP_FLOORS_DESKTOP = 60;
+export const DESKTOP_HIBERNATE_MIN_TOTAL = AUTO_KEEP_FLOORS_DESKTOP;
+export const DESKTOP_AWAKE_TAIL_COUNT = 24;
 export const MOBILE_STREAMING_FPS_CAP = 15;
+
+/**
+ * 判断当前是否为桌面鼠标滚轮滚动环境：
+ * 即使桌面浏览器拉窄至 <= 768px 分屏，只要具备精细指针（鼠标/触控板）且非 iOS/Android，仍视为桌面滚动环境。
+ */
+export function isDesktopScrollEnvironment(root = globalThis) {
+  const platform = detectPlatform(root);
+  if (platform.isIOS || platform.isAndroid) return false;
+  try {
+    const mm = typeof root?.matchMedia === 'function' ? root.matchMedia.bind(root) : null;
+    if (mm) {
+      if (mm('(pointer: fine)')?.matches) return true;
+      if (mm('(pointer: coarse)')?.matches) return false;
+    }
+  } catch {
+    // ignore matchMedia errors in mock test runtimes
+  }
+  return !platform.isNarrowViewport;
+}
+
+/**
+ * 计算离屏观察与 content-visibility 休眠策略：
+ * - 桌面端浏览器默认窗口（<= 60 楼）完全关闭 content-visibility:auto 休眠，杜绝鼠标滚轮高速上滚闪白，
+ *   仅保留轻量级 IntersectionObserver 暂停离屏前端卡 iframe/CSS 空转动画；
+ * - 桌面端展开超 60 楼长聊时才按需启用休眠（尾部常亮 24 楼 + 2400px 预热缓冲）；
+ * - 移动端浏览器继续保留 8 楼常亮 + 1200px 预热缓冲以保护内存。
+ */
+export function resolveHibernationPlan(messages, { isDesktop = false } = {}) {
+  const list = Array.from(messages || []);
+  if (isDesktop) {
+    if (list.length <= DESKTOP_HIBERNATE_MIN_TOTAL) {
+      const offscreenSplit = partitionChatMessages(list, AWAKE_TAIL_COUNT);
+      return {
+        allowContentVisibility: false,
+        hibernate: [],
+        observe: offscreenSplit.hibernate,
+        awake: offscreenSplit.awake,
+        rootMargin: '2400px 0px 2400px 0px',
+      };
+    }
+    const split = partitionChatMessages(list, DESKTOP_AWAKE_TAIL_COUNT);
+    return {
+      allowContentVisibility: true,
+      hibernate: split.hibernate,
+      observe: split.hibernate,
+      awake: split.awake,
+      rootMargin: '2400px 0px 2400px 0px',
+    };
+  }
+
+  const split = partitionChatMessages(list, AWAKE_TAIL_COUNT);
+  return {
+    allowContentVisibility: true,
+    hibernate: split.hibernate,
+    observe: split.hibernate,
+    awake: split.awake,
+    rootMargin: '1200px 0px 1200px 0px',
+  };
+}
 
 export function resolveEffectiveKeepFloors(rawKeepFloors, isMobile = false) {
   const num = Math.round(Number(rawKeepFloors));
@@ -219,6 +280,8 @@ export function createPerfEngine({
   let chatChildObserver = null;
   let observedChatEl = null;
   let intersectionObserver = null;
+  let intersectionObserverMode = '';
+  let contentVisibilityHibernationEnabled = false;
   let syncRaf = 0;
   let scrollSettleTimer = 0;
   let stableViewportHeight = 0;
@@ -233,7 +296,8 @@ export function createPerfEngine({
   let hostScriptBridgePromise = null;
   let cachedShowMoreFn = typeof loadMoreFloors === 'function' ? loadMoreFloors : null;
 
-  const trackedOffscreenNodes = new WeakSet();
+  let trackedOffscreenNodes = new WeakSet();
+  let awakeIntersectingNodes = new WeakSet();
   const decodedImgDoneNodes = new WeakSet();
   const cleanups = [];
   let chatBoundCleanup = null;
@@ -512,7 +576,9 @@ export function createPerfEngine({
         }
         if (intersectionObserver && trackedOffscreenNodes.has(node)) {
           intersectionObserver.unobserve(node);
+          trackedOffscreenNodes.delete(node);
         }
+        awakeIntersectingNodes.delete(node);
         node?.remove?.();
       }
     } finally {
@@ -615,18 +681,32 @@ export function createPerfEngine({
     }
   }
 
-  function ensureIntersectionObserver(chatEl) {
-    if (typeof root?.IntersectionObserver !== 'function' || !chatEl) return null;
-    if (intersectionObserver) return intersectionObserver;
+  function resetIntersectionObserver() {
+    intersectionObserver?.disconnect();
+    intersectionObserver = null;
+    intersectionObserverMode = '';
+    trackedOffscreenNodes = new WeakSet();
+    awakeIntersectingNodes = new WeakSet();
+  }
 
+  function ensureIntersectionObserver(chatEl, { isDesktop = false, rootMargin = '1200px 0px 1200px 0px' } = {}) {
+    if (typeof root?.IntersectionObserver !== 'function' || !chatEl) return null;
+    const nextMode = isDesktop ? 'desktop' : 'mobile';
+    if (intersectionObserver && intersectionObserverMode === nextMode) return intersectionObserver;
+    if (intersectionObserver) {
+      resetIntersectionObserver();
+    }
+
+    intersectionObserverMode = nextMode;
     intersectionObserver = new root.IntersectionObserver(
       entries => {
         for (const entry of entries) {
           const node = entry.target;
           if (!node?.dataset) continue;
           if (entry.isIntersecting) {
+            awakeIntersectingNodes.add(node);
             delete node.dataset.stmOffscreen;
-            // 进入 1200px 预热缓冲区即提前唤醒楼层，杜绝向上翻看旧消息时进入视口瞬间因 content-visibility 解冻闪白
+            // 进入预热缓冲区即提前唤醒楼层，杜绝向上翻看旧消息时进入视口瞬间因 content-visibility 解冻闪白
             node.classList?.remove?.('stm-mes-hibernate');
             setMesIframesPaused(node, false);
             const rectH = Math.round(Number(entry.boundingClientRect?.height) || 0);
@@ -634,13 +714,18 @@ export function createPerfEngine({
               cacheMesIntrinsicHeight(node, rectH);
             }
           } else {
+            awakeIntersectingNodes.delete(node);
             node.dataset.stmOffscreen = '1';
             setMesIframesPaused(node, true);
             const rectH = Math.round(Number(entry.boundingClientRect?.height) || 0);
             if (rectH >= 40) {
               cacheMesIntrinsicHeight(node, rectH);
             }
-            if (!node.classList?.contains?.('last_mes') && !node.classList?.contains?.('selected')) {
+            if (
+              contentVisibilityHibernationEnabled &&
+              !node.classList?.contains?.('last_mes') &&
+              !node.classList?.contains?.('selected')
+            ) {
               node.classList?.add?.('stm-mes-hibernate');
             }
           }
@@ -648,7 +733,7 @@ export function createPerfEngine({
       },
       {
         root: chatEl,
-        rootMargin: '1200px 0px 1200px 0px',
+        rootMargin,
         threshold: 0,
       },
     );
@@ -665,6 +750,7 @@ export function createPerfEngine({
     if (yieldedToHost) {
       // 宿主（如 TauriTavern ChatSurface）接管聊天 DOM 虚拟化时，不注入 content-visibility / --stm-floor-h，
       // 仅保留零侵入的第 0 楼 <style> 守护与离屏图片异步解码，彻底杜绝 DOM projection 冲突
+      contentVisibilityHibernationEnabled = false;
       syncFloorZeroStyleAnchor(chatEl);
       for (const mes of getDirectMesNodes(chatEl)) {
         optimizeOffscreenImages(mes);
@@ -675,14 +761,32 @@ export function createPerfEngine({
     pruneOverflowFloorsNow();
 
     const allMes = getDirectMesNodes(chatEl);
-    const { hibernate, awake } = partitionChatMessages(allMes, AWAKE_TAIL_COUNT);
-    const io = hibernate.length > 0 ? ensureIntersectionObserver(chatEl) : null;
+    const isDesktop = isDesktopScrollEnvironment(root);
+    const { allowContentVisibility, hibernate, observe, awake, rootMargin } = resolveHibernationPlan(
+      allMes,
+      { isDesktop },
+    );
+    contentVisibilityHibernationEnabled = allowContentVisibility;
+
+    const io = observe.length > 0 ? ensureIntersectionObserver(chatEl, { isDesktop, rootMargin }) : null;
+
+    if (!allowContentVisibility) {
+      for (const mes of allMes) {
+        if (mes.classList.contains('stm-mes-hibernate')) {
+          mes.classList.remove('stm-mes-hibernate');
+        }
+      }
+    }
 
     // 批量预读待休眠楼层的真实渲染高度，杜绝移动端长楼层切入 content-visibility:auto 时
-    // 瞬间塌缩为默认 280px 导致 scrollHeight 骤缩、滚动位置被顶穿到底部最新楼层
+    // 瞬间塌缩为默认 280px 导致 scrollHeight 骤缩、滚动位置被顶穿到底部最新楼层；
+    // 若楼层已被 IntersectionObserver / 跳楼器唤醒在当前视口预热区内，SETTINGS_UPDATED 等后台刷新绝不重新压回休眠！
     const newlyHibernating = [];
-    for (const mes of hibernate) {
-      if (!mes.classList.contains('stm-mes-hibernate')) {
+    if (allowContentVisibility) {
+      for (const mes of hibernate) {
+        if (mes.classList.contains('stm-mes-hibernate')) continue;
+        if (awakeIntersectingNodes.has(mes)) continue;
+        if (io && trackedOffscreenNodes.has(mes) && mes.dataset?.stmOffscreen !== '1') continue;
         newlyHibernating.push([mes, measureMesRenderedHeight(mes)]);
       }
     }
@@ -699,7 +803,7 @@ export function createPerfEngine({
       mes.classList.add('stm-mes-hibernate');
     }
 
-    for (const mes of hibernate) {
+    for (const mes of observe) {
       optimizeOffscreenImages(mes);
       if (io && !trackedOffscreenNodes.has(mes)) {
         trackedOffscreenNodes.add(mes);
@@ -715,8 +819,10 @@ export function createPerfEngine({
         delete mes.dataset.stmOffscreen;
       }
       setMesIframesPaused(mes, false);
+      awakeIntersectingNodes.delete(mes);
       if (intersectionObserver && trackedOffscreenNodes.has(mes)) {
         intersectionObserver.unobserve(mes);
+        trackedOffscreenNodes.delete(mes);
       }
     }
 
@@ -809,14 +915,13 @@ export function createPerfEngine({
     const chatEl = doc?.getElementById?.('chat');
     if (!chatEl) return;
 
-    if (observedChatEl === chatEl && chatChildObserver) {
+    if (observedChatEl === chatEl && (chatChildObserver || typeof root?.MutationObserver !== 'function')) {
       scheduleChatHibernation();
       return;
     }
 
     chatChildObserver?.disconnect();
-    intersectionObserver?.disconnect();
-    intersectionObserver = null;
+    resetIntersectionObserver();
     observedChatEl = chatEl;
 
     bindChatListeners(chatEl);
@@ -871,6 +976,10 @@ export function createPerfEngine({
       syncHostPerfSettings();
       syncMobileTurboClass();
       syncStableViewportHeight();
+      const nextMode = isDesktopScrollEnvironment(root) ? 'desktop' : 'mobile';
+      if (intersectionObserverMode && intersectionObserverMode !== nextMode) {
+        scheduleChatHibernation();
+      }
     };
     root?.addEventListener?.('resize', onResize, { passive: true });
     cleanups.push(() => root?.removeEventListener?.('resize', onResize));
@@ -911,8 +1020,8 @@ export function createPerfEngine({
     chatChildObserver = null;
     observedChatEl = null;
 
-    intersectionObserver?.disconnect();
-    intersectionObserver = null;
+    resetIntersectionObserver();
+    contentVisibilityHibernationEnabled = false;
 
     while (cleanups.length) {
       const off = cleanups.pop();
@@ -992,13 +1101,23 @@ export function createPerfEngine({
       const nodes = getDirectMesNodes(chatEl);
       const pos = nodes.indexOf(targetNode);
       if (pos < 0) {
+        awakeIntersectingNodes.add(targetNode);
+        if (targetNode.dataset?.stmOffscreen) {
+          delete targetNode.dataset.stmOffscreen;
+        }
         targetNode.classList?.remove?.('stm-mes-hibernate');
         return;
       }
       const start = Math.max(0, pos - 3);
       const end = Math.min(nodes.length - 1, pos + 2);
       for (let i = start; i <= end; i += 1) {
-        nodes[i]?.classList?.remove?.('stm-mes-hibernate');
+        const node = nodes[i];
+        if (!node) continue;
+        awakeIntersectingNodes.add(node);
+        if (node.dataset?.stmOffscreen) {
+          delete node.dataset.stmOffscreen;
+        }
+        node.classList?.remove?.('stm-mes-hibernate');
       }
     };
 

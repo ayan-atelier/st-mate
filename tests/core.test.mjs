@@ -40080,3 +40080,230 @@ test('v1.0.74 记忆插件设置按钮：支持 #yt-memory-menu 原生入口兜�
     globalThis.toastr = prevToastr;
   }
 });
+
+test('v1.0.75 perf-engine: 桌面端 <=60 楼禁用 content-visibility 防滚轮闪白 + 双端重扫绝不将视口已唤醒楼层打回休眠', async () => {
+  const {
+    createPerfEngine,
+    isDesktopScrollEnvironment,
+    resolveHibernationPlan,
+    DESKTOP_HIBERNATE_MIN_TOTAL,
+    DESKTOP_AWAKE_TAIL_COUNT,
+  } = await import('../src/shell/perf-engine.js?v=1.0.75');
+  const { createSettingsStore } = await import('../src/core/schema.js');
+
+  // 1. 桌面滚轮环境探测：宽屏 / 782px 桌面窗口 / 窄分屏但带鼠标指针均为桌面，手机或粗指针返回 false
+  assert.equal(
+    isDesktopScrollEnvironment({ innerWidth: 782, navigator: { userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' } }),
+    true,
+  );
+  assert.equal(
+    isDesktopScrollEnvironment({
+      innerWidth: 680,
+      navigator: { userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
+      matchMedia: q => ({ matches: q === '(pointer: fine)' }),
+    }),
+    true,
+    '桌面浏览器拉窄分屏但带精细鼠标指针时仍应按桌面滚轮策略处理',
+  );
+  assert.equal(
+    isDesktopScrollEnvironment({
+      innerWidth: 980,
+      navigator: { userAgent: 'Mozilla/5.0 (X11; Linux x86_64)' },
+      matchMedia: q => ({ matches: q === '(pointer: coarse)' }),
+    }),
+    false,
+    '移动设备切桌面版 UA 但仅具备粗触控指针时保持移动端策略',
+  );
+  assert.equal(
+    isDesktopScrollEnvironment({ innerWidth: 393, navigator: { userAgent: 'Mozilla/5.0 (Linux; Android 14)' } }),
+    false,
+  );
+
+  // 2. 策略分流断言
+  const planDesktop40 = resolveHibernationPlan(Array.from({ length: 40 }, (_, i) => i), { isDesktop: true });
+  assert.equal(planDesktop40.allowContentVisibility, false);
+  assert.equal(planDesktop40.hibernate.length, 0);
+  assert.equal(planDesktop40.observe.length, 32);
+  assert.equal(planDesktop40.rootMargin, '2400px 0px 2400px 0px');
+
+  const planDesktop80 = resolveHibernationPlan(Array.from({ length: 80 }, (_, i) => i), { isDesktop: true });
+  assert.equal(planDesktop80.allowContentVisibility, true);
+  assert.equal(planDesktop80.hibernate.length, 80 - DESKTOP_AWAKE_TAIL_COUNT);
+  assert.equal(planDesktop80.awake.length, DESKTOP_AWAKE_TAIL_COUNT);
+  assert.equal(planDesktop80.rootMargin, '2400px 0px 2400px 0px');
+
+  const planMobile20 = resolveHibernationPlan(Array.from({ length: 20 }, (_, i) => i), { isDesktop: false });
+  assert.equal(planMobile20.allowContentVisibility, true);
+  assert.equal(planMobile20.hibernate.length, 12);
+  assert.equal(planMobile20.awake.length, 8);
+  assert.equal(planMobile20.rootMargin, '1200px 0px 1200px 0px');
+
+  // 3. 桌面 782x837 实测：40 楼全程零 .stm-mes-hibernate（哪怕 IO 报告滚出屏外也只设 stmOffscreen）
+  const { doc: dDoc } = createMiniDomHarness();
+  const dChat = dDoc.createElement('div');
+  dChat.id = 'chat';
+  dChat.clientHeight = 800;
+  dDoc.body.append(dChat);
+  const dFloors = [];
+  for (let i = 0; i < 40; i += 1) {
+    const m = dDoc.createElement('div');
+    m.className = 'mes';
+    m.setAttribute('mesid', String(i));
+    m.offsetHeight = 320;
+    dChat.append(m);
+    dFloors.push(m);
+  }
+
+  let lastIoCb = null;
+  let lastIoOpts = null;
+  let observedSet = new Set();
+  class TrackingIO {
+    constructor(cb, opts) {
+      lastIoCb = cb;
+      lastIoOpts = opts;
+      observedSet = new Set();
+    }
+    observe(node) {
+      observedSet.add(node);
+    }
+    unobserve(node) {
+      observedSet.delete(node);
+    }
+    disconnect() {
+      observedSet.clear();
+    }
+  }
+
+  const dCtx = {
+    extensionSettings: {
+      st_mate: {
+        shellEnabled: true,
+        modules: { turbo: true },
+        turboConfig: { floorWindowEnabled: false },
+      },
+    },
+    saveSettingsDebounced() {},
+    powerUserSettings: { chat_truncation: 100, streaming_fps: 30 },
+    chat: dFloors.map((_, i) => ({ mes: `d${i}` })),
+    chatId: 'desktop-scroll',
+    characterId: '1',
+  };
+  const dStore = createSettingsStore({ getContext: () => dCtx });
+  dStore.hydrate();
+  const dRoot = {
+    document: dDoc,
+    innerWidth: 782,
+    innerHeight: 837,
+    navigator: { userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', maxTouchPoints: 0 },
+    IntersectionObserver: TrackingIO,
+    requestAnimationFrame: fn => {
+      fn();
+      return 0;
+    },
+    cancelAnimationFrame() {},
+    addEventListener() {},
+    removeEventListener() {},
+  };
+
+  const dPerf = createPerfEngine({ store: dStore, getContext: () => dCtx, root: dRoot });
+  dPerf.refresh();
+  assert.equal(lastIoOpts?.rootMargin, '2400px 0px 2400px 0px');
+  assert.equal(
+    dFloors.some(m => m.classList.contains('stm-mes-hibernate')),
+    false,
+    '桌面浏览器 <= 60 楼绝不添加 stm-mes-hibernate（content-visibility: auto）',
+  );
+  // 滚出屏外仅设 data-stm-offscreen="1" 暂停动画，依然不挂 stm-mes-hibernate
+  lastIoCb([{ target: dFloors[0], isIntersecting: false, boundingClientRect: { height: 320 } }]);
+  assert.equal(dFloors[0].dataset.stmOffscreen, '1');
+  assert.equal(dFloors[0].classList.contains('stm-mes-hibernate'), false);
+
+  // 4. 桌面展开超过 60 楼（72 楼）时启用休眠（仅休眠前 48 楼）；唤醒第 10 楼后重复 refresh() 绝不重新打回休眠
+  for (let i = 40; i < DESKTOP_HIBERNATE_MIN_TOTAL + 12; i += 1) {
+    const m = dDoc.createElement('div');
+    m.className = 'mes';
+    m.setAttribute('mesid', String(i));
+    m.offsetHeight = 320;
+    dChat.append(m);
+    dFloors.push(m);
+    dCtx.chat.push({ mes: `d${i}` });
+  }
+  dPerf.refresh();
+  assert.equal(dFloors[0].classList.contains('stm-mes-hibernate'), true);
+  assert.equal(dFloors[47].classList.contains('stm-mes-hibernate'), true);
+  assert.equal(dFloors[48].classList.contains('stm-mes-hibernate'), false, '桌面超 60 楼时尾部 24 楼保持常亮');
+
+  // 模拟用户上滑到第 10 楼：IO 唤醒之；随后第三方插件（如 chat-companion-stats）触发 SETTINGS_UPDATED -> perf.refresh()
+  lastIoCb([{ target: dFloors[10], isIntersecting: true, boundingClientRect: { height: 320 } }]);
+  assert.equal(dFloors[10].classList.contains('stm-mes-hibernate'), false);
+  dPerf.refresh();
+  dPerf.refresh();
+  assert.equal(
+    dFloors[10].classList.contains('stm-mes-hibernate'),
+    false,
+    '视口预热区内已唤醒的旧楼层，在 SETTINGS_UPDATED / perf.refresh() 重扫后绝不可重新打回休眠',
+  );
+
+  // 5. 移动端（Android 20 楼）：唤醒楼层同样免疫 refresh() 重扫，且开关引擎重启后重新 observe
+  const { doc: mDoc } = createMiniDomHarness();
+  const mChat = mDoc.createElement('div');
+  mChat.id = 'chat';
+  mChat.clientHeight = 760;
+  mDoc.body.append(mChat);
+  const mFloors = [];
+  for (let i = 0; i < 20; i += 1) {
+    const m = mDoc.createElement('div');
+    m.className = 'mes';
+    m.setAttribute('mesid', String(i));
+    m.offsetHeight = 360;
+    mChat.append(m);
+    mFloors.push(m);
+  }
+  const mCtx = {
+    extensionSettings: { st_mate: { shellEnabled: true, modules: { turbo: true } } },
+    saveSettingsDebounced() {},
+    powerUserSettings: { chat_truncation: 100, streaming_fps: 30 },
+    chat: mFloors.map((_, i) => ({ mes: `m${i}` })),
+    chatId: 'mobile-scroll',
+    characterId: '2',
+  };
+  const mStore = createSettingsStore({ getContext: () => mCtx });
+  mStore.hydrate();
+  const mRoot = {
+    document: mDoc,
+    innerWidth: 390,
+    innerHeight: 800,
+    navigator: { userAgent: 'Mozilla/5.0 (Linux; Android 14)', maxTouchPoints: 5 },
+    IntersectionObserver: TrackingIO,
+    requestAnimationFrame: fn => {
+      fn();
+      return 0;
+    },
+    cancelAnimationFrame() {},
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const mPerf = createPerfEngine({ store: mStore, getContext: () => mCtx, root: mRoot });
+  mPerf.refresh();
+  assert.equal(lastIoOpts?.rootMargin, '1200px 0px 1200px 0px');
+  assert.equal(mFloors[2].classList.contains('stm-mes-hibernate'), true);
+  assert.equal(observedSet.has(mFloors[2]), true);
+
+  // IO 唤醒第 2 楼后，多次 refresh() 不得重新休眠；真正滚离屏外后才重新休眠
+  lastIoCb([{ target: mFloors[2], isIntersecting: true, boundingClientRect: { height: 360 } }]);
+  assert.equal(mFloors[2].classList.contains('stm-mes-hibernate'), false);
+  mPerf.refresh();
+  assert.equal(mFloors[2].classList.contains('stm-mes-hibernate'), false, '移动端可见楼层在 refresh() 后保持唤醒');
+  lastIoCb([{ target: mFloors[2], isIntersecting: false, boundingClientRect: { height: 360 } }]);
+  assert.equal(mFloors[2].classList.contains('stm-mes-hibernate'), true, '滚离预热区后由 IO 正常重新休眠');
+
+  // 关引擎再开引擎，新 IntersectionObserver 必须重新 observe 全部离屏楼层（防止旧 WeakSet 漏绑）
+  mStore.update({ modules: { turbo: false } });
+  mPerf.refresh();
+  mStore.update({ modules: { turbo: true } });
+  mPerf.refresh();
+  assert.equal(observedSet.has(mFloors[2]), true, '重启流畅渲染引擎后必须重新对离屏楼层挂载 IntersectionObserver');
+
+  dPerf.destroy();
+  mPerf.destroy();
+});
