@@ -1091,6 +1091,61 @@ export function openDiagnosticCopyFallback(
   return true;
 }
 
+/**
+ * 判断当前是否处于「已配齐且版本/周期均平稳」的常态开机状态：
+ * - 所有非可选配套组件均已记录在 suiteProvisioned 中（无需首次补装）；
+ * - 伴侣版本号未变动且距离上次远端更新检查未满 24 小时；
+ * - 未检测到需清理的旧版独立《界面整理》运行态（DOM / 设置）；
+ * - 当前无已知版本偏旧（outdated）的组件待更新。
+ * 满足时常态开机可零网络请求直接跳过 /api/extensions/discover，避免 Termux 后端反复打印扩展清单并加快进酒馆速度。
+ */
+export function canSkipSteadyBootProvision({
+  store,
+  stmVersion = '',
+  root = globalThis,
+  getContext = null,
+  lastAudit = null,
+  now = Date.now(),
+} = {}) {
+  const s = store?.get?.();
+  if (!s) return false;
+
+  const provisionedSet = new Set(Array.isArray(s.suiteProvisioned) ? s.suiteProvisioned : []);
+  const requiredFolders = COMPANION_PLUGINS.filter(c => !c.optional).map(c => c.folderName);
+  if (!requiredFolders.every(folder => provisionedSet.has(folder))) {
+    return false;
+  }
+
+  const syncMeta = s.suiteSync || { lastCheckedVersion: '', lastCheckedAt: 0 };
+  if (String(syncMeta.lastCheckedVersion || '') !== String(stmVersion || '')) {
+    return false;
+  }
+  const lastCheckedAt = Number(syncMeta.lastCheckedAt || 0);
+  if (!(lastCheckedAt > 0) || now - lastCheckedAt >= 24 * 60 * 60 * 1000) {
+    return false;
+  }
+
+  const hasKnownOutdated = Array.isArray(lastAudit?.companions)
+    ? lastAudit.companions.some(c => c.status === 'outdated' && ['local', 'global'].includes(c.scope))
+    : false;
+  if (hasKnownOutdated) return false;
+
+  const ctx = typeof getContext === 'function' ? getContext() : null;
+  const extSettings = ctx?.extensionSettings;
+  if (extSettings?.yantaiInterface && extSettings.yantaiInterface.enabled !== false) {
+    return false;
+  }
+  const doc = root?.document;
+  if (
+    doc?.getElementById?.('yt-interface-active-style') ||
+    doc?.getElementById?.('yantai-dialog')
+  ) {
+    return false;
+  }
+
+  return true;
+}
+
 export function createSuiteCoordinator({
   root = globalThis,
   getContext,
@@ -1107,6 +1162,7 @@ export function createSuiteCoordinator({
   let busy = false;
   let busyLabel = '';
   let retiredNoticeShown = false;
+  let auditInFlightPromise = null;
   let lastAudit = {
     checkedAt: 0,
     companions: COMPANION_PLUGINS.map(c => ({
@@ -1192,7 +1248,7 @@ export function createSuiteCoordinator({
     }
   }
 
-  async function audit({ forceManifestCheck = false } = {}) {
+  async function runAuditNow({ forceManifestCheck = false } = {}) {
     const ctx = getContext?.();
     const doc = root?.document;
     const discovered = await fetchDiscoveredExtensions();
@@ -1324,6 +1380,19 @@ export function createSuiteCoordinator({
     };
     emitChange();
     return lastAudit;
+  }
+
+  async function audit({ forceManifestCheck = false } = {}) {
+    if (!forceManifestCheck && auditInFlightPromise) {
+      return auditInFlightPromise;
+    }
+    const pending = runAuditNow({ forceManifestCheck }).finally(() => {
+      if (auditInFlightPromise === pending) {
+        auditInFlightPromise = null;
+      }
+    });
+    auditInFlightPromise = pending;
+    return pending;
   }
 
   async function installSingleCompanion(comp) {
@@ -1531,10 +1600,19 @@ export function createSuiteCoordinator({
     return { updated };
   }
 
-  async function autoProvisionIfNeeded() {
+  async function autoProvisionIfNeeded({ skipDiscoverIfSteady = false } = {}) {
     if (isSafeModeRequested(root) || !store.get().shellEnabled) {
+      if (skipDiscoverIfSteady) {
+        return { installed: [], reEnabled: [], failed: [], updated: [], skipped: true };
+      }
       await audit();
       return { installed: [], reEnabled: [], failed: [], updated: [] };
+    }
+    if (
+      skipDiscoverIfSteady &&
+      canSkipSteadyBootProvision({ store, stmVersion, root, getContext, lastAudit })
+    ) {
+      return { installed: [], reEnabled: [], failed: [], updated: [], skipped: true };
     }
     const provisionRes = await installCompanions({ moduleKeys: null, forceReinstall: false });
     const upgradeRes = await syncCompanionsToLatestIfNeeded({

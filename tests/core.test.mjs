@@ -40307,3 +40307,136 @@ test('v1.0.75 perf-engine: 桌面端 <=60 楼禁用 content-visibility 防滚轮
   dPerf.destroy();
   mPerf.destroy();
 });
+
+test('v1.0.76 suite-guard: 平稳常态开机零 /api/extensions/discover 请求 + 并发 audit 合并 + 升级/满24h/点设置按需恢复巡检', async () => {
+  const {
+    canSkipSteadyBootProvision,
+    createSuiteCoordinator,
+  } = await import('../src/core/suite-guard.js?v=1.0.76');
+  const { createSettingsStore } = await import('../src/core/schema.js');
+
+  const { doc } = createMiniDomHarness();
+  const now = Date.now();
+  const ctx = {
+    extensionSettings: {
+      disabledExtensions: [],
+      st_mate: {
+        shellEnabled: true,
+        suiteProvisioned: [
+          'yantai-bookshelf',
+          'yantai-persona-studio',
+          'yantai-echoes',
+          'yantai-memory',
+        ],
+        suiteSync: { lastCheckedVersion: '1.0.76', lastCheckedAt: now - 30 * 60 * 1000 },
+      },
+    },
+    saveSettingsDebounced() {},
+  };
+  const store = createSettingsStore({ getContext: () => ctx });
+  store.hydrate();
+
+  const mockRoot = { document: doc, location: { href: 'http://127.0.0.1:8000/' } };
+  let discoverCalls = 0;
+  let resolveDiscover = null;
+  const mockFetcher = async url => {
+    const s = String(url);
+    if (s.includes('api/extensions/discover')) {
+      discoverCalls += 1;
+      if (resolveDiscover) {
+        const wait = new Promise(r => {
+          const prev = resolveDiscover;
+          resolveDiscover = () => {
+            prev?.();
+            r();
+          };
+        });
+        await wait;
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => [
+          { type: 'local', name: 'third-party/yantai-bookshelf' },
+          { type: 'local', name: 'third-party/yantai-persona-studio' },
+        ],
+      };
+    }
+    return { ok: true, status: 200, json: async () => ({ version: '1.5.22', isUpToDate: true }) };
+  };
+
+  // 1. 常态平稳开机：canSkipSteadyBootProvision 为 true，autoProvisionIfNeeded({ skipDiscoverIfSteady: true }) 零网络请求！
+  assert.equal(
+    canSkipSteadyBootProvision({ store, stmVersion: '1.0.76', root: mockRoot, getContext: () => ctx, now }),
+    true,
+  );
+  const coord = createSuiteCoordinator({
+    root: mockRoot,
+    getContext: () => ctx,
+    store,
+    stmVersion: '1.0.76',
+    fetcher: mockFetcher,
+  });
+  const steadyRes = await coord.autoProvisionIfNeeded({ skipDiscoverIfSteady: true });
+  assert.equal(steadyRes.skipped, true);
+  assert.equal(discoverCalls, 0, '平稳常态开机绝不可发 /api/extensions/discover 惊动 Termux 刷屏');
+
+  // 2. 并发 audit() 自动合并为同一次 /api/extensions/discover
+  let releasePending = null;
+  resolveDiscover = () => {};
+  const slowCoord = createSuiteCoordinator({
+    root: mockRoot,
+    getContext: () => ctx,
+    store,
+    stmVersion: '1.0.76',
+    fetcher: async url => {
+      if (String(url).includes('api/extensions/discover')) {
+        discoverCalls += 1;
+        await new Promise(r => {
+          releasePending = r;
+        });
+        return { ok: true, status: 200, json: async () => [] };
+      }
+      return { ok: false, status: 404 };
+    },
+  });
+  const p1 = slowCoord.audit();
+  const p2 = slowCoord.audit();
+  releasePending?.();
+  await Promise.all([p1, p2]);
+  assert.equal(discoverCalls, 1, '并发 audit() 必须共享单次 /api/extensions/discover 请求');
+
+  // 3. 伴侣升级至新版本（1.0.76 -> 1.0.77）或超过 24 小时，均不可跳过，自动恢复巡检
+  assert.equal(
+    canSkipSteadyBootProvision({ store, stmVersion: '1.0.77', root: mockRoot, getContext: () => ctx, now }),
+    false,
+    '伴侣升级新版本后首次开机应执行巡检',
+  );
+  assert.equal(
+    canSkipSteadyBootProvision({
+      store,
+      stmVersion: '1.0.76',
+      root: mockRoot,
+      getContext: () => ctx,
+      now: now + 25 * 60 * 60 * 1000,
+    }),
+    false,
+    '超过 24 小时周期应恢复例行巡检',
+  );
+
+  // 4. 检测到旧版 yantai-interface 仍开启时，绝不跳过
+  ctx.extensionSettings.yantaiInterface = { enabled: true };
+  assert.equal(
+    canSkipSteadyBootProvision({ store, stmVersion: '1.0.76', root: mockRoot, getContext: () => ctx, now }),
+    false,
+    '存在启用中的旧版界面整理时必须执行退休清理',
+  );
+  delete ctx.extensionSettings.yantaiInterface;
+
+  // 5. 复制体检单在未预热时会自动按需补跑一次 audit()
+  resolveDiscover = null;
+  discoverCalls = 0;
+  const reportRes = await coord.copyDiagnosticReport();
+  assert.equal(discoverCalls, 1, '开机跳过巡检后，点击复制体检单仍会自动补查一次实时环境');
+  assert.ok(reportRes.report.includes('v1.0.76'));
+});

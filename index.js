@@ -27,7 +27,7 @@ import {
   createRuntimeErrorRecorder,
   createSuiteCoordinator,
   isSafeModeRequested,
-} from './src/core/suite-guard.js?v=1.0.23';
+} from './src/core/suite-guard.js?v=1.0.76';
 import {
   closeAllNativeDrawers,
   formatStartupToastText,
@@ -95,11 +95,11 @@ import { createChatArchiveModal } from './src/modules/chat-archive-modal.js?v=1.
 import { createThemeStudioModal } from './src/modules/theme-studio-modal.js?v=1.0.63';
 import { createSmartImporterController } from './src/modules/smart-importer.js?v=1.0.58';
 import { syncActiveCompanionThemeOnBoot } from './src/core/companion-kit.js?v=1.0.58';
-import { createSettingsDialog } from './src/shell/settings-dialog.js?v=1.0.74';
+import { createSettingsDialog } from './src/shell/settings-dialog.js?v=1.0.76';
 import { createWelcomeGuide } from './src/shell/welcome-guide.js?v=1.0.8';
 
-const STM_VERSION = '1.0.75';
-const STM_ASSET_REV = '1.0.75';
+const STM_VERSION = '1.0.76';
+const STM_ASSET_REV = '1.0.76';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，
@@ -125,6 +125,7 @@ function createStMateRuntime() {
   let cancelBoot = null;
   let bootPollTimer = 0;
   let autoProvisionTimer = 0;
+  let bootAutoProvisionTriggered = false;
   const lateGuardTimers = [];
   let safeModeNotified = false;
   let startupNotified = false;
@@ -397,14 +398,19 @@ function createStMateRuntime() {
     }, delayMs);
   }
 
-  function scheduleSuiteAutoProvision(delayMs = 1800) {
+  function scheduleSuiteAutoProvision(delayMs = 1800, { force = false } = {}) {
+    if (!force && bootAutoProvisionTriggered) return;
     if (autoProvisionTimer) {
       globalThis.clearTimeout(autoProvisionTimer);
     }
     autoProvisionTimer = globalThis.setTimeout(() => {
       autoProvisionTimer = 0;
       if (!enabled || !suiteCoordinator) return;
-      void suiteCoordinator.autoProvisionIfNeeded();
+      if (!force) {
+        if (bootAutoProvisionTriggered) return;
+        bootAutoProvisionTriggered = true;
+      }
+      void suiteCoordinator.autoProvisionIfNeeded({ skipDiscoverIfSteady: !force });
     }, delayMs);
   }
 
@@ -414,7 +420,7 @@ function createStMateRuntime() {
       store.update({ shellEnabled: true });
       await moduleBridge.applyAllFromStore();
       scheduleActiveChatWorldBookSync(40);
-      scheduleSuiteAutoProvision(600);
+      scheduleSuiteAutoProvision(600, { force: true });
     } else {
       apiDock?.flushPendingSave?.();
       await Promise.allSettled([
@@ -1879,7 +1885,7 @@ function createStMateRuntime() {
         worldBookRetryUsed = false;
         scheduleActiveChatWorldBookSync(65);
         scheduleActiveChatAppearanceSync(60);
-        scheduleSuiteAutoProvision(1800);
+        scheduleSuiteAutoProvision(4500);
         welcomeGuide?.maybeOpenOnFirstBoot(1100);
         return bound;
       };
@@ -1911,6 +1917,7 @@ function createStMateRuntime() {
       globalThis.clearTimeout(autoProvisionTimer);
       autoProvisionTimer = 0;
     }
+    bootAutoProvisionTriggered = false;
     while (lateGuardTimers.length) {
       globalThis.clearTimeout(lateGuardTimers.pop());
     }

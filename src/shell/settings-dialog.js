@@ -6106,7 +6106,15 @@ export function createSettingsDialog({
     const dlg = ensureDialog();
     if (!dlg) return;
     render();
-    void suiteCoordinator?.audit?.();
+    const auditCheckedAt = Number(suiteCoordinator?.getAuditState?.()?.checkedAt || 0);
+    const shouldAuditOnOpen =
+      !(auditCheckedAt > 0) ||
+      activeTab === 'components' ||
+      activeTab === 'settings' ||
+      Date.now() - auditCheckedAt > 60000;
+    if (shouldAuditOnOpen) {
+      void suiteCoordinator?.audit?.();
+    }
     if (!isDialogOpen()) {
       try {
         dlg.showModal();
