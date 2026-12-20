@@ -40586,3 +40586,86 @@ test('v1.0.77 char-world: iOS 同步原生 label 原地替换角色卡（绕开�
     if (prevNavDesc) Object.defineProperty(globalThis, 'navigator', prevNavDesc);
   }
 });
+
+test('v1.0.78 char-world: 伴侣顶栏世界书按钮点外关闭豁免防闪回 + 条目排序支持 UID 升降序持久化', async () => {
+  const { WORLD_ENTRY_SORT_OPTIONS, sortWorldInfoEntries } = await import(
+    '../src/modules/char-world-backend.js?v=1.0.78'
+  );
+  const { createCharWorldDock } = await import('../src/modules/char-world-dock.js?v=1.0.78');
+  const { createSettingsStore, WORLD_ENTRY_SORT_MODES } = await import('../src/core/schema.js?v=1.0.78');
+
+  // 1. schema 与 WORLD_ENTRY_SORT_OPTIONS 均完整注册 uid_asc / uid_desc
+  assert.ok(WORLD_ENTRY_SORT_MODES.includes('uid_asc'));
+  assert.ok(WORLD_ENTRY_SORT_MODES.includes('uid_desc'));
+  assert.ok(WORLD_ENTRY_SORT_OPTIONS.some(o => o.id === 'uid_asc' && o.label.includes('UID')));
+  assert.ok(WORLD_ENTRY_SORT_OPTIONS.some(o => o.id === 'uid_desc' && o.label.includes('UID')));
+
+  const entries = [
+    { uid: 12, displayTitle: '条目12', order: 100 },
+    { uid: 2, displayTitle: '条目2', order: 100 },
+    { uid: 105, displayTitle: '条目105', order: 100 },
+    { uid: 0, displayTitle: '条目0', order: 100 },
+  ];
+  assert.deepEqual(
+    sortWorldInfoEntries(entries, 'uid_asc').map(e => e.uid),
+    [0, 2, 12, 105],
+    'UID ↑ 必须按数值升序排列（2 在 12 前）',
+  );
+  assert.deepEqual(
+    sortWorldInfoEntries(entries, 'uid_desc').map(e => e.uid),
+    [105, 12, 2, 0],
+    'UID ↓ 必须按数值降序排列',
+  );
+
+  // 2. store 持久化不会将 uid_asc / uid_desc 洗回 default
+  const ctx = {
+    characterId: 0,
+    groupId: null,
+    characters: [{ name: '测试角色', avatar: 't.png', data: { extensions: {} } }],
+    extensionSettings: { st_mate: { shellEnabled: true } },
+    saveSettingsDebounced() {},
+  };
+  const store = createSettingsStore({ getContext: () => ctx });
+  store.hydrate();
+  store.update({ worldStudio: { ...store.get().worldStudio, entrySortMode: 'uid_asc' } });
+  assert.equal(store.get().worldStudio.entrySortMode, 'uid_asc');
+  store.update({ worldStudio: { ...store.get().worldStudio, entrySortMode: 'uid_desc' } });
+  assert.equal(store.get().worldStudio.entrySortMode, 'uid_desc');
+
+  // 3. 点击伴侣顶栏 .stm-topbar-right-world-btn / .stm-topbar-world-btn 时，pointerdown 绝不提前关面板引发 click 闪回
+  const { doc } = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  globalThis.document = doc;
+
+  const rightWorldBtn = doc.createElement('button');
+  rightWorldBtn.className = 'stm-topbar-btn stm-topbar-right-world-btn';
+  const lobbyWorldBtn = doc.createElement('button');
+  lobbyWorldBtn.className = 'stm-topbar-btn stm-topbar-world-btn';
+  const outsideArea = doc.createElement('div');
+  outsideArea.id = 'chat';
+  doc.body.append(rightWorldBtn, lobbyWorldBtn, outsideArea);
+
+  const dock = createCharWorldDock({ getContext: () => ctx, store });
+  try {
+    dock.open('world');
+    assert.equal(dock.isOpen(), true);
+    // 等待超过 120ms 防抖窗口，模拟用户正常浏览后再点顶栏世界书按钮退出
+    await new Promise(r => setTimeout(r, 140));
+
+    doc.dispatchEvent({ type: 'pointerdown', target: rightWorldBtn });
+    assert.equal(
+      dock.isOpen(),
+      true,
+      '按下 .stm-topbar-right-world-btn 时点外关闭监听必须放行，交由后续 click 干净 toggle 关闭而不闪回',
+    );
+    doc.dispatchEvent({ type: 'pointerdown', target: lobbyWorldBtn });
+    assert.equal(dock.isOpen(), true, '按下大厅 .stm-topbar-world-btn 同样必须放行');
+
+    // 点击真正外部空白区仍正常关闭
+    doc.dispatchEvent({ type: 'pointerdown', target: outsideArea });
+    assert.equal(dock.isOpen(), false, '点击真正外部区域时依然正常关闭世界书面板');
+  } finally {
+    dock.destroy();
+    globalThis.document = prevDoc;
+  }
+});

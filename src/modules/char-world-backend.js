@@ -4706,6 +4706,8 @@ export function readWorldInfoEntries(bookData) {
 
 export const WORLD_ENTRY_SORT_OPTIONS = Object.freeze([
   { id: 'default', label: '排序：自定义' },
+  { id: 'uid_asc', label: 'UID ↑' },
+  { id: 'uid_desc', label: 'UID ↓' },
   { id: 'order_asc', label: '顺序 ↑' },
   { id: 'order_desc', label: '顺序 ↓' },
   { id: 'title_asc', label: '名称 A-Z' },
@@ -4780,6 +4782,8 @@ const WI_TITLE_COLLATOR =
 /**
  * 稳定排列世界书条目（绝不改动原数组或写入磁盘，仅控制面板阅读顺序）：
  * - `'default'`：默认顺序（displayIndex / uid）；
+ * - `'uid_asc'`：条目原始 UID 升序（UID ↑）；
+ * - `'uid_desc'`：条目原始 UID 降序（UID ↓）；
  * - `'order_asc'`：插入顺序权重升序（顺序 ↑）；
  * - `'order_desc'`：插入顺序权重降序（顺序 ↓）；
  * - `'title_asc'`：按标题/备注自然顺序（00/01/A-Z/中文）；
@@ -4798,11 +4802,30 @@ export function sortWorldInfoEntries(entries = [], sortMode = 'default') {
       ? WI_TITLE_COLLATOR.compare(ta, tb)
       : ta.localeCompare(tb, undefined, { numeric: true, sensitivity: 'base' });
   };
+  const parseUidNum = item => {
+    const raw = item?.uid ?? item?.dictKey;
+    const n = Number(raw);
+    return Number.isFinite(n) ? n : Number.POSITIVE_INFINITY;
+  };
+  const cmpUidAsc = (a, b) => {
+    const na = parseUidNum(a.item);
+    const nb = parseUidNum(b.item);
+    if (na !== nb) return na - nb;
+    return String(a.item?.uid ?? a.item?.dictKey ?? '').localeCompare(
+      String(b.item?.uid ?? b.item?.dictKey ?? ''),
+      undefined,
+      { numeric: true },
+    );
+  };
   const cmpOrderAsc = (a, b) => (Number(a.item?.order ?? 100) || 0) - (Number(b.item?.order ?? 100) || 0);
 
   indexed.sort((a, b) => {
     let cmp = 0;
-    if (sortMode === 'order_asc') {
+    if (sortMode === 'uid_asc') {
+      cmp = cmpUidAsc(a, b);
+    } else if (sortMode === 'uid_desc') {
+      cmp = cmpUidAsc(b, a);
+    } else if (sortMode === 'order_asc') {
       cmp = cmpOrderAsc(a, b);
     } else if (sortMode === 'order_desc') {
       cmp = cmpOrderAsc(b, a);

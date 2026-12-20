@@ -176,7 +176,7 @@ import {
   updateWorldInfoBookEntry,
   uploadCharacterGalleryFiles,
   writeCharacterCoverGallery,
-} from './char-world-backend.js?v=1.0.77';
+} from './char-world-backend.js?v=1.0.78';
 
 function appendGroupedBindOptions(doc, select, names, groupsState, { formatLabel, isSelected }) {
   const list = Array.isArray(names) ? names : [];
@@ -10566,7 +10566,7 @@ export function createCharWorldDock({
         if (!elTarget || typeof elTarget.closest !== 'function') return;
         if (
           elTarget.closest(
-            '.stm-topbar-identity, #rightNavHolder > .drawer-toggle, #WI-SP-button > .drawer-toggle',
+            '.stm-topbar-identity, .stm-topbar-world-btn, .stm-topbar-right-world-btn, #rightNavHolder > .drawer-toggle, #WI-SP-button > .drawer-toggle',
           ) ||
           elTarget.closest('.stm-portrait-lightbox, .stm-fs-editor-overlay') ||
           isExternalFloatingOverlayTarget(elTarget, dockEl) ||

@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.0.77",
+  "latest": "1.0.78",
   "releases": [
     {
-      "version": "1.0.77",
+      "version": "1.0.78",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "两项世界书体验修复与增强：（1）修复伴侣顶栏（聊内右侧及首页大厅）点击世界书地球图标关闭面板时因点外关闭监听未豁免 `.stm-topbar-world-btn` / `.stm-topbar-right-world-btn`，导致按下先关、抬手又重新打开的「闪回」问题；（2）世界书条目排序下拉菜单新增与酒馆原版一致的 `UID ↑`（`uid_asc`）与 `UID ↓`（`uid_desc`）排序模式并持久化保存，修世界书对照条目 UID 更顺手。"
+    },
+    {
+      "version": "1.0.77",
+      "branch": "release-1.0.77",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "修复 iOS 浏览器在角色档案页点击「替换/更新卡 → 从文件替换」无反应的问题：不再依赖酒馆原生弹窗在异步 `await Popup.show.confirm()` 结束后去点击隐藏抽屉里的 `<input type=\"file\" hidden>`（会被 iOS Safari 因用户手势令牌失效直接拦截），改为在伴侣角色页就地展开轻量「原地替换 / 更新当前角色卡」面板，以原生 `<label>` 同步直唤系统文件选择器（iOS 端不限制 `accept` 防止 `.charx`/`.json` 在文件 App 中置灰），选文件后直接通过酒馆标准 `/api/characters/import`（携带 `preserved_name`）原地覆盖角色设定与立绘、完整保留全部聊天存档与群聊关系，并自动刷新封面缓存与重载当前聊天；同时保留「从 URL 替换」原版入口。"
