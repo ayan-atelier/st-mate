@@ -531,6 +531,7 @@ export function clearSurfaceOpacityGuard(root = globalThis) {
  * TauriTavern / 安卓 WebView 刘海屏双层安全区去重护栏：
  * 普通桌面浏览器零开销直接跳过；在 TauriTavern、安卓或 iOS 全屏壳下，若实测顶部安全区 > 0 且满足以下任一实证，
  * 则覆写 `--stm-safe-top: 0px` 消除伴侣顶栏在系统黑底状态栏下方多垫一层空白的问题：
+ * 0. 新版 TauriTavern 官方布局契约 `window.__TAURITAVERN__.api.layout.snapshot().safeInsets` 已明确声明宿主扣除安全区 (`top === 0` / `bottom === 0`)；
  * 1. 外层容器已下移视口顶边（screenTop / visualViewport.offsetTop / documentElement.top > 16px）；
  * 2. TauriTavern 窗口壁纸 `#bg1.tt-window-background` 已设负 top（< -12px）说明 WebView 顶边本身已在状态栏之下；
  * 3. TauriTavern `--tt-window-height` 高于当前视口 `innerHeight` 至少一个安全区高度（且非软键盘弹起）；
@@ -545,13 +546,27 @@ export function syncTauriSafeAreaGuard(root = globalThis) {
     return { applied: false, safeTop: 0, hostOffsetTop: 0 };
   }
 
+  let ttLayoutSafeInsets = null;
+  try {
+    const ttLayoutApi = root?.__TAURITAVERN__?.api?.layout;
+    if (ttLayoutApi && typeof ttLayoutApi.snapshot === 'function') {
+      const snap = ttLayoutApi.snapshot();
+      if (snap && typeof snap.safeInsets === 'object' && snap.safeInsets !== null) {
+        ttLayoutSafeInsets = snap.safeInsets;
+      }
+    }
+  } catch {
+    ttLayoutSafeInsets = null;
+  }
+
   const rootStyle = root?.getComputedStyle?.(docEl);
   const rawTtInsetTop = String(rootStyle?.getPropertyValue?.('--tt-inset-top') || '').trim();
   const rawTtInsetBottom = String(rootStyle?.getPropertyValue?.('--tt-inset-bottom') || '').trim();
   const bg1El = doc.getElementById?.('bg1');
   const hasTtWindowBg = Boolean(bg1El?.classList?.contains?.('tt-window-background'));
   const hasTtShellHints = Boolean(
-    hasTtWindowBg ||
+    ttLayoutSafeInsets ||
+      hasTtWindowBg ||
       (rawTtInsetTop && Number.parseFloat(rawTtInsetTop) > 0) ||
       (rawTtInsetBottom && Number.parseFloat(rawTtInsetBottom) > 0),
   );
@@ -598,9 +613,22 @@ export function syncTauriSafeAreaGuard(root = globalThis) {
         : rawScreenH
       : 0;
 
+  const ttApiTopZero =
+    ttLayoutSafeInsets !== null &&
+    Number.isFinite(Number(ttLayoutSafeInsets.top)) &&
+    Number(ttLayoutSafeInsets.top) === 0;
+  const ttApiBottomZero =
+    ttLayoutSafeInsets !== null &&
+    Number.isFinite(Number(ttLayoutSafeInsets.bottom)) &&
+    Number(ttLayoutSafeInsets.bottom) === 0;
+
   let topReason = '';
   if (safeTop > 0) {
-    if (hostOffsetTop > 16) {
+    if (ttApiTopZero) {
+      topReason = 'tt-layout-api-zero-inset';
+    }
+
+    if (!topReason && hostOffsetTop > 16) {
       topReason = 'host-offset';
     }
 
@@ -639,7 +667,10 @@ export function syncTauriSafeAreaGuard(root = globalThis) {
   // 消除 #form_sheld 重复叠加的 padding-bottom（避免输入框悬空露出底下楼层）；
   // 严格豁免 iPhone 全面屏小白条与真正 edge-to-edge 沉浸式安卓视口（deficit === 0）。
   let bottomReason = '';
-  if (safeBottom > 0 && !platform.isIOS && (platform.isAndroid || platform.isTauri || hasTtShellHints)) {
+  if (safeBottom > 0 && ttApiBottomZero) {
+    bottomReason = 'tt-layout-api-zero-inset';
+  }
+  if (!bottomReason && safeBottom > 0 && !platform.isIOS && (platform.isAndroid || platform.isTauri || hasTtShellHints)) {
     const requiredDeficit =
       safeTop > 0 && topReason ? safeTop + safeBottom - 8 : safeBottom - 4;
 

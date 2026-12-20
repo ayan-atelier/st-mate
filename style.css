@@ -374,10 +374,12 @@ html body.stm-shell-active:not(.movingUI):not(.waifuMode):not(.stm-home-cloak):n
   touch-action: manipulation;
 }
 
-/* 兼容《失物招领》等在 #sheld::before 绘制流式顶栏装饰头的美化主题：
-   非纯享态下由 #sheld 自身退让顶栏高度并免除 #chat 重复顶距，防止 #sheld::before / ::after 上移撞进顶部栏 */
+/* 兼容《失物招领》等在 #sheld::before 绘制流式顶栏装饰头的美化主题，以及把可见原版 #top-bar 整体下移脱离视口顶边 (.stm-native-topbar-detached) 的 TT 适配主题：
+   非纯享态下由 #sheld 自身退让顶栏高度并免除 #chat 重复顶距，防止 #sheld::before / ::after 撞进顶栏，或滚动正文从离顶顶栏上方空隙漏出 */
 html body.stm-shell-active.stm-sheld-top-header:not(.movingUI):not(.waifuMode):not(.stm-home-cloak):not(.stm-native-home):not(.stm-sheld-framed):not(.stm-pure-reading) #sheld,
-html body.stm-shell-active.stm-sheld-top-header:not(.movingUI):not(.waifuMode):not(.stm-home-cloak):not(.stm-native-home):not(.stm-sheld-framed):not(.stm-pure-reading) #sheld#sheld {
+html body.stm-shell-active.stm-sheld-top-header:not(.movingUI):not(.waifuMode):not(.stm-home-cloak):not(.stm-native-home):not(.stm-sheld-framed):not(.stm-pure-reading) #sheld#sheld,
+html body.stm-shell-active.stm-native-topbar.stm-native-topbar-detached:not(.movingUI):not(.waifuMode):not(.stm-home-cloak):not(.stm-native-home):not(.stm-sheld-framed):not(.stm-pure-reading) #sheld,
+html body.stm-shell-active.stm-native-topbar.stm-native-topbar-detached:not(.movingUI):not(.waifuMode):not(.stm-home-cloak):not(.stm-native-home):not(.stm-sheld-framed):not(.stm-pure-reading) #sheld#sheld {
   top: var(--stm-active-top-offset) !important;
   height: calc(100vh - var(--stm-active-top-offset)) !important;
   height: calc(100dvh - var(--stm-active-top-offset)) !important;
@@ -385,7 +387,9 @@ html body.stm-shell-active.stm-sheld-top-header:not(.movingUI):not(.waifuMode):n
 }
 
 html body.stm-shell-active.stm-sheld-top-header:not(.movingUI):not(.waifuMode):not(.stm-home-cloak):not(.stm-native-home):not(.stm-sheld-framed):not(.stm-pure-reading) #chat,
-html body.stm-shell-active.stm-sheld-top-header:not(.movingUI):not(.waifuMode):not(.stm-home-cloak):not(.stm-native-home):not(.stm-sheld-framed):not(.stm-pure-reading) #chat#chat:not(.jd-bookshelf-home) {
+html body.stm-shell-active.stm-sheld-top-header:not(.movingUI):not(.waifuMode):not(.stm-home-cloak):not(.stm-native-home):not(.stm-sheld-framed):not(.stm-pure-reading) #chat#chat:not(.jd-bookshelf-home),
+html body.stm-shell-active.stm-native-topbar.stm-native-topbar-detached:not(.movingUI):not(.waifuMode):not(.stm-home-cloak):not(.stm-native-home):not(.stm-sheld-framed):not(.stm-pure-reading) #chat,
+html body.stm-shell-active.stm-native-topbar.stm-native-topbar-detached:not(.movingUI):not(.waifuMode):not(.stm-home-cloak):not(.stm-native-home):not(.stm-sheld-framed):not(.stm-pure-reading) #chat#chat:not(.jd-bookshelf-home) {
   padding-top: 0 !important;
   height: auto !important;
   flex: 1 1 0% !important;
@@ -454,14 +458,16 @@ html body.stm-shell-active.stm-tap-pure-enabled:not(.movingUI):not(.waifuMode):n
     margin-bottom: 0 !important;
   }
 
-  html body.stm-shell-active.stm-sheld-top-header:not(.waifuMode):not(.stm-home-cloak):not(.stm-native-home):not(.stm-sheld-framed):not(.stm-pure-reading) #sheld#sheld {
+  html body.stm-shell-active.stm-sheld-top-header:not(.waifuMode):not(.stm-home-cloak):not(.stm-native-home):not(.stm-sheld-framed):not(.stm-pure-reading) #sheld#sheld,
+  html body.stm-shell-active.stm-native-topbar.stm-native-topbar-detached:not(.waifuMode):not(.stm-home-cloak):not(.stm-native-home):not(.stm-sheld-framed):not(.stm-pure-reading) #sheld#sheld {
     top: var(--stm-active-top-offset) !important;
     height: calc(100vh - var(--stm-active-top-offset)) !important;
     height: calc(100dvh - var(--stm-active-top-offset)) !important;
     max-height: calc(100dvh - var(--stm-active-top-offset)) !important;
   }
 
-  html body.stm-shell-active.stm-sheld-top-header:not(.waifuMode):not(.stm-home-cloak):not(.stm-native-home):not(.stm-sheld-framed):not(.stm-pure-reading) #chat#chat:not(.jd-bookshelf-home) {
+  html body.stm-shell-active.stm-sheld-top-header:not(.waifuMode):not(.stm-home-cloak):not(.stm-native-home):not(.stm-sheld-framed):not(.stm-pure-reading) #chat#chat:not(.jd-bookshelf-home),
+  html body.stm-shell-active.stm-native-topbar.stm-native-topbar-detached:not(.waifuMode):not(.stm-home-cloak):not(.stm-native-home):not(.stm-sheld-framed):not(.stm-pure-reading) #chat#chat:not(.jd-bookshelf-home) {
     padding-top: 0 !important;
     height: auto !important;
     flex: 1 1 0% !important;
@@ -506,9 +512,9 @@ html body.stm-shell-active.stm-native-topbar.stm-home-cloak #chat#chat:not(.jd-b
   padding-top: var(--stm-active-top-offset) !important;
 }
 
-/* 修正酒馆 mobile-styles.css 在 iOS Safari / WKWebView 下硬编码的 36px 偏移暗坑（保留 stm-sheld-top-header 对 Top Info Bar 与流式装饰头的顶栏退让） */
+/* 修正酒馆 mobile-styles.css 在 iOS Safari / WKWebView 下硬编码的 36px 偏移暗坑（保留 stm-sheld-top-header 与离顶原版顶栏 stm-native-topbar-detached 的顶栏退让） */
 @supports (-webkit-touch-callout: none) {
-  body.stm-shell-active:not(.movingUI):not(.waifuMode):not(.stm-home-cloak):not(.stm-sheld-top-header):not(.stm-native-home) #sheld {
+  body.stm-shell-active:not(.movingUI):not(.waifuMode):not(.stm-home-cloak):not(.stm-sheld-top-header):not(.stm-native-topbar-detached):not(.stm-native-home) #sheld {
     top: 0 !important;
     height: 100dvh !important;
     max-height: 100dvh !important;

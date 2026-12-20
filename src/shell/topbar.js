@@ -1180,6 +1180,7 @@ export function createTopbar({
     // 侧边栏美化或主题已将顶栏移至屏外/隐藏：不再硬撑 #top-bar 高度或抬升压正文，全部安全归零放行
     if (isSidebarLayout) {
       setBodyClassIfChanged(doc, 'stm-native-topbar-sidebar', true);
+      setBodyClassIfChanged(doc, 'stm-native-topbar-detached', false);
       setRootVarIfChanged(doc, '--stm-native-bar-height', '0px');
       setRootVarIfChanged(doc, '--stm-native-bar-offset', '0px');
       setRootVarIfChanged(doc, '--stm-native-drawer-top', '0px');
@@ -1188,6 +1189,7 @@ export function createTopbar({
 
     const holderBottom = holderBox ? holderBox.bottom : 0;
     const holderHeight = holderBox ? holderBox.height : 0;
+    const holderTop = holderBox ? holderBox.top : 0;
     const barTop = barBox ? barBox.top : 0;
     const barBottom = barBox ? barBox.bottom : 0;
     const barHeight = barBox ? barBox.height : 0;
@@ -1195,6 +1197,7 @@ export function createTopbar({
     // 主题主动隐藏了 #top-bar 且顶部视口内完全没有可见顶栏图标时，同样判定为无顶栏/侧栏模式
     if (topBarHidden && toggleBottom === 0 && holderHeight < 16) {
       setBodyClassIfChanged(doc, 'stm-native-topbar-sidebar', true);
+      setBodyClassIfChanged(doc, 'stm-native-topbar-detached', false);
       setRootVarIfChanged(doc, '--stm-native-bar-height', '0px');
       setRootVarIfChanged(doc, '--stm-native-bar-offset', '0px');
       setRootVarIfChanged(doc, '--stm-native-drawer-top', '0px');
@@ -1202,6 +1205,29 @@ export function createTopbar({
     }
 
     setBodyClassIfChanged(doc, 'stm-native-topbar-sidebar', false);
+
+    const topBarPaints = isBarElementPaintingBox(win, topBar);
+    const holderPaints = isBarElementPaintingBox(win, holder);
+    // 识别「离顶原版顶栏」美化（如部分 TT 适配主题对 #top-bar 写 top: env(safe-area-inset-top) / var(--tt-inset-top)，
+    // 使可见顶栏从 y >= 12px 起绘而在顶部留出未涂色空带）：让 #sheld 退回从顶栏下沿起算（与酒馆原生一致），
+    // 彻底避免伴侣将 #sheld 拉到 top:0 后导致滚动聊天正文从顶栏上方的空隙漏出；
+    // 观月札记等 #top-bar { top:0; background:transparent } + 居中窄胶囊悬浮顶栏绝不会误命中。
+    const isDetachedTopBar = Boolean(
+      !topBarHidden && topBarPaints && barHeight >= 16 && barTop >= 12 && barTop <= 160,
+    );
+    const isDetachedFullWidthHolder = Boolean(
+      (topBarHidden || !topBarPaints) &&
+        holderPaints &&
+        holderHeight >= 16 &&
+        holderTop >= 18 &&
+        holderTop <= 160 &&
+        (vw <= 0 || (holderBox?.width || 0) >= vw - 4),
+    );
+    setBodyClassIfChanged(
+      doc,
+      'stm-native-topbar-detached',
+      isDetachedTopBar || isDetachedFullWidthHolder,
+    );
 
     const effectiveHolderBottom = Math.max(holderBottom, toggleBottom);
 
@@ -1217,7 +1243,6 @@ export function createTopbar({
       setRootVarIfChanged(doc, '--stm-native-bar-height', `${barOwnHeightPx}px`);
     }
 
-    const topBarPaints = isBarElementPaintingBox(win, topBar);
     const topBarPseudoBottom = topBarHidden
       ? 0
       : measureDecoratedPseudoBottom(win, topBar, barBox);
@@ -1258,6 +1283,7 @@ export function createTopbar({
 
   function clearNativeBarOffset(doc) {
     setBodyClassIfChanged(doc, 'stm-native-topbar-sidebar', false);
+    setBodyClassIfChanged(doc, 'stm-native-topbar-detached', false);
     doc?.documentElement?.style?.removeProperty?.('--stm-native-bar-height');
     doc?.documentElement?.style?.removeProperty?.('--stm-native-bar-offset');
     doc?.documentElement?.style?.removeProperty?.('--stm-native-drawer-top');

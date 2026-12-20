@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.0.72",
+  "latest": "1.0.73",
   "releases": [
     {
-      "version": "1.0.72",
+      "version": "1.0.73",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "两项 TauriTavern (TT) 与移动端顶栏安全区通用加固：（1）对接新版 TauriTavern 官方布局契约 `window.__TAURITAVERN__.api.layout.snapshot().safeInsets`：当宿主已扣除顶部/底部系统安全区（`safeInsets.top === 0` / `bottom === 0`）时，自动将伴侣 `--stm-safe-top` / `--stm-safe-bottom` 归零，杜绝新版 iOS/安卓 TT 在伴侣顶栏上方重复多垫一层刘海空白；（2）原版顶栏离顶退让护栏（`stm-native-topbar-detached`）：当第三方 TT 适配美化主题把可见 `#top-bar` 整体下移脱离视口顶边（`top >= 12px`）而在最上方留出未涂色空带时，自动令 `#sheld` 退回从顶栏下沿起算（与酒馆原生一致）并豁免 iOS `@supports` 强拉规则，彻底避免滚动正文从顶栏上方空隙漏出，同时完整保留《观月札记》等 `top: 0` 悬浮胶囊与常规主题的原有观感。"
+    },
+    {
+      "version": "1.0.72",
+      "branch": "release-1.0.72",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "两项实用修复与一项轻保活新能力：（1）故事神谕参谋模式（`#so-plan-float`）及同类「普通 DOM 就地展开型」野生悬浮球收纳唤出修复：增强点击目标识别以精准命中非语义图标按钮（如 `div.so-iconbtn` / 折叠展开钮），并在检测到挂件就地展开为面板时自动保持可见，待用户再次点击折叠收起回药丸态后再无缝藏回伴侣悬浮球；（2）修复删除角色卡并勾选「同时删除专属世界书」时，因酒馆原生隐藏表单 `#character_world` 残留引用触发延迟 `saveCharacterDebounced()` 回调 `/api/characters/edit`，导致已删角色被套用默认紫色问号头像重新写回硬盘、需删除第二遍的边界 Bug；（3）在「体验优化 → 更多聊天与阅读细节」新增纯前端「生成中后台防断连」开关（默认关闭）：仅在 AI 正在生成期间启动轻量内存静音音频保活与屏幕防息屏，降低手机浏览器切出去回消息或等长回复时断流概率，生成结束立刻自动释放且自动避让伴侣背景音乐。"

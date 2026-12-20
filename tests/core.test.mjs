@@ -28975,7 +28975,7 @@ test('v1.0.5 Top Info Bar (#extensionTopBar) 兼容: 自动识别流式前置信
   const cssText = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
   assert.match(
     cssText,
-    /body\.stm-shell-active:not\(\.movingUI\):not\(\.waifuMode\):not\(\.stm-home-cloak\):not\(\.stm-sheld-top-header\):not\(\.stm-native-home\)\s+#sheld/,
+    /body\.stm-shell-active:not\(\.movingUI\):not\(\.waifuMode\):not\(\.stm-home-cloak\):not\(\.stm-sheld-top-header\)(?::not\(\.stm-native-topbar-detached\))?:not\(\.stm-native-home\)\s+#sheld/,
     'iOS Safari 偏移修正规则应保留 stm-sheld-top-header 与 stm-native-home 退让',
   );
   assert.match(
@@ -39808,4 +39808,164 @@ test('v1.0.72 生成中后台防断连：默认关闭零开销、生成期静音
     dlg.destroy();
     globalThis.document = prevDoc;
   }
+});
+
+test('v1.0.73 TauriTavern ABI v2 安全区去重与离顶原版顶栏退让护栏 (stm-native-topbar-detached)', async () => {
+  const { syncTauriSafeAreaGuard } = await import('../src/core/env.js');
+  const { createTopbar } = await import('../src/shell/topbar.js');
+  const { createSettingsStore } = await import('../src/core/schema.js');
+
+  // 1) 新版 iOS TauriTavern ABI v2：宿主已通过 api.layout.snapshot().safeInsets 声明 top/bottom 为 0，
+  //    即使 env(safe-area-inset-top) / --tt-inset-top 仍返回 59px 且 innerHeight===screen.height，也必须精准归零 --stm-safe-top/bottom
+  const h1 = createMiniDomHarness();
+  const rootTtV2 = {
+    navigator: { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15' },
+    __TAURI_RUNNING__: true,
+    __TAURITAVERN__: {
+      abiVersion: 2,
+      api: {
+        layout: {
+          snapshot: () => ({
+            safeInsets: { top: 0, right: 0, bottom: 0, left: 0 },
+          }),
+        },
+      },
+    },
+    innerHeight: 852,
+    screen: { height: 852 },
+    devicePixelRatio: 3,
+    document: h1.doc,
+    getComputedStyle: el => {
+      if (el === h1.doc.documentElement) {
+        return { getPropertyValue: k => (k === '--tt-inset-top' ? '59px' : k === '--tt-inset-bottom' ? '34px' : '') };
+      }
+      if (el?.className === 'stm-safe-area-probe') {
+        return { paddingTop: '59px', paddingBottom: '34px', height: '0px' };
+      }
+      return { top: '0px', getPropertyValue: () => '' };
+    },
+  };
+  const guardRes = syncTauriSafeAreaGuard(rootTtV2);
+  assert.equal(guardRes.applied, true);
+  assert.equal(guardRes.bottomApplied, true);
+  assert.equal(h1.doc.documentElement.style.getPropertyValue('--stm-safe-top'), '0px');
+  assert.equal(h1.doc.documentElement.style.getPropertyValue('--stm-safe-bottom'), '0px');
+
+  // 2) 原版顶栏离顶检测：TT 适配美化把可见 #top-bar 设在 top:59px / height:42px 时启用 stm-native-topbar-detached；
+  //    观月札记等 top:0 透明 #top-bar + 窄居中悬浮胶囊绝不误触；切到伴侣顶栏时自动清理
+  const h2 = createMiniDomHarness();
+  const doc = h2.doc;
+  const topBar = doc.createElement('div');
+  topBar.id = 'top-bar';
+  const holder = doc.createElement('div');
+  holder.id = 'top-settings-holder';
+  const drawer = doc.createElement('div');
+  drawer.className = 'drawer';
+  const toggle = doc.createElement('div');
+  toggle.className = 'drawer-toggle';
+  drawer.appendChild(toggle);
+  holder.appendChild(drawer);
+  doc.body.appendChild(topBar);
+  doc.body.appendChild(holder);
+
+  let modeCase = 'detached_tt';
+  topBar.getBoundingClientRect = () =>
+    modeCase === 'detached_tt'
+      ? { left: 0, top: 59, width: 393, height: 42, right: 393, bottom: 101 }
+      : { left: 0, top: 0, width: 393, height: 101, right: 393, bottom: 101 };
+  holder.getBoundingClientRect = () =>
+    modeCase === 'detached_tt'
+      ? { left: 0, top: 59, width: 393, height: 42, right: 393, bottom: 101 }
+      : { left: 16, top: 59, width: 361, height: 42, right: 377, bottom: 101 };
+  toggle.getBoundingClientRect = () => ({ left: 20, top: 64, width: 32, height: 32, right: 52, bottom: 96 });
+
+  const prevWin = globalThis.window;
+  const prevDoc = globalThis.document;
+  globalThis.document = doc;
+  globalThis.window = {
+    innerWidth: 393,
+    innerHeight: 852,
+    getComputedStyle: (el, pseudo) => {
+      if (pseudo) return { content: 'none', display: 'none' };
+      if (el === topBar) {
+        return {
+          display: 'block',
+          visibility: 'visible',
+          opacity: '1',
+          backgroundColor: modeCase === 'detached_tt' ? 'rgb(244, 244, 246)' : 'rgba(0, 0, 0, 0)',
+          backgroundImage: 'none',
+          borderBottomWidth: '0px',
+          boxShadow: 'none',
+        };
+      }
+      if (el === holder) {
+        return {
+          display: 'flex',
+          visibility: 'visible',
+          opacity: '1',
+          backgroundColor: modeCase === 'detached_tt' ? 'rgba(0, 0, 0, 0)' : 'rgba(255, 255, 255, 0.9)',
+          backgroundImage: 'none',
+          borderBottomWidth: '0px',
+          boxShadow: 'none',
+        };
+      }
+      return { display: 'block', visibility: 'visible', opacity: '1' };
+    },
+    requestAnimationFrame: fn => {
+      fn();
+      return 0;
+    },
+    cancelAnimationFrame() {},
+  };
+
+  const mockCtx = {
+    characterId: 0,
+    characters: [{ name: '测试卡', avatar: 'a.png' }],
+    extensionSettings: { st_mate: { shellEnabled: true, topbarMode: 'native' } },
+    saveSettingsDebounced() {},
+  };
+  const store = createSettingsStore({ getContext: () => mockCtx });
+  store.hydrate();
+  const tb = createTopbar({ store, getContext: () => mockCtx });
+
+  try {
+    tb.refresh();
+    assert.equal(
+      doc.body.classList.contains('stm-native-topbar-detached'),
+      true,
+      '可见 #top-bar 离顶 (top=59px) 时必须挂上 stm-native-topbar-detached 防止正文从顶栏上方漏出',
+    );
+
+    modeCase = 'floating_capsule';
+    tb.syncNativeBarOffset();
+    assert.equal(
+      doc.body.classList.contains('stm-native-topbar-detached'),
+      false,
+      '观月札记等 top:0 透明 #top-bar + 窄胶囊悬浮顶栏绝不应误触 stm-native-topbar-detached',
+    );
+
+    modeCase = 'detached_tt';
+    tb.syncNativeBarOffset();
+    assert.equal(doc.body.classList.contains('stm-native-topbar-detached'), true);
+
+    store.update({ topbarMode: 'rp' });
+    tb.refresh();
+    assert.equal(
+      doc.body.classList.contains('stm-native-topbar-detached'),
+      false,
+      '切回伴侣顶栏时应自动移除 stm-native-topbar-detached',
+    );
+  } finally {
+    tb.destroy();
+    globalThis.window = prevWin;
+    globalThis.document = prevDoc;
+  }
+
+  // 3) 校验 style.css 在常规、窄屏与 iOS @supports 下均正确护航 stm-native-topbar-detached
+  const cssText = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  assert.ok(cssText.includes('stm-native-topbar-detached'), 'style.css 应包含离顶原版顶栏退让规则');
+  assert.ok(
+    cssText.includes(':not(.stm-native-topbar-detached):not(.stm-native-home) #sheld'),
+    'iOS @supports 规则必须豁免 stm-native-topbar-detached 避免反手拉回 top:0',
+  );
 });
