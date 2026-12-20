@@ -16021,25 +16021,53 @@ body.stm-shell-active #user-settings-block:not([data-stm-us-searching="1"]) [dat
 .stm-wi-batch-bar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 7px 10px;
+  flex-wrap: nowrap;
+  gap: 6px;
+  padding: 5px 8px;
   margin-bottom: 6px;
   border-radius: 9px;
   border: 1px dashed color-mix(in srgb, var(--stm-accent) 42%, var(--stm-border));
   background: color-mix(in srgb, var(--stm-accent) 7%, var(--stm-sub-bg));
+  overflow: hidden;
 }
 
 .stm-wi-batch-group {
   display: inline-flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
+  flex-wrap: nowrap;
+  gap: 5px;
+  min-width: 0;
+}
+
+.stm-wi-batch-lead {
+  flex: 0 0 auto;
+  padding-right: 6px;
+  border-right: 1px solid color-mix(in srgb, var(--stm-border) 72%, transparent);
+}
+
+.stm-wi-batch-actions {
+  flex: 1 1 auto;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  padding: 1px 2px 1px 0;
+}
+
+.stm-wi-batch-actions::-webkit-scrollbar {
+  display: none;
+}
+
+.stm-wi-batch-bar .stm-cw-mini-btn,
+.stm-wi-batch-bar .stm-wi-batch-group-select,
+.stm-wi-batch-bar .stm-wi-batch-count,
+.stm-wi-batch-bar .stm-wi-batch-clear {
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 
 .stm-wi-batch-count {
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--stm-ink);
 }
@@ -16051,8 +16079,8 @@ body.stm-shell-active #user-settings-block:not([data-stm-us-searching="1"]) [dat
 
 .stm-cw-mini-select.stm-wi-batch-group-select {
   height: 26px;
-  max-width: 158px;
-  padding: 0 22px 0 8px;
+  max-width: 112px;
+  padding: 0 20px 0 7px;
   border-radius: 7px;
   border: 1px solid var(--stm-border);
   background: var(--stm-card-bg);
@@ -16062,8 +16090,12 @@ body.stm-shell-active #user-settings-block:not([data-stm-us-searching="1"]) [dat
 }
 
 .stm-cw-mini-select.stm-wi-batch-group-select:disabled {
-  opacity: 0.45;
+  opacity: 0.48;
   cursor: not-allowed;
+}
+
+.stm-wi-batch-del-btn:disabled {
+  opacity: 0.58;
 }
 
 .stm-wi-batch-create-group {

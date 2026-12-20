@@ -1924,10 +1924,15 @@ export function buildPresetPayloadFromHost(
   { openAiMod = cachedHostOpenAiMod, shallow = false } = {},
 ) {
   const oai = ctx?.chatCompletionSettings || {};
+  const pm = openAiMod?.promptManager ?? cachedHostOpenAiMod?.promptManager ?? null;
   reconcileGuardedPresetPromptGroups(oai, {
     fallbackPreset: basePreset,
-    promptManager: openAiMod?.promptManager ?? cachedHostOpenAiMod?.promptManager ?? null,
+    promptManager: pm,
   });
+  const baseExtensions =
+    basePreset?.extensions && typeof basePreset.extensions === 'object' && !Array.isArray(basePreset.extensions)
+      ? basePreset.extensions
+      : null;
   const cloneVal = val => (shallow ? val : structuredClone(val));
   const payload =
     basePreset && typeof basePreset === 'object' && !Array.isArray(basePreset)
@@ -1950,6 +1955,49 @@ export function buildPresetPayloadFromHost(
   for (const [presetKey, oaiKey] of OAI_PRESET_KEY_PAIRS) {
     if (oai[oaiKey] !== undefined) {
       payload[presetKey] = cloneVal(oai[oaiKey]);
+    }
+  }
+
+  // 防柏宝箱/非分组保存冲掉预设扩展分组：若 oai.extensions 为空或退化为 0 成员空壳（且并非用户主动清空分组），
+  // 自动无损保留 basePreset.extensions 中仍有效的 baibaiToolkit.presetPromptGroups 与 entryGrouping，杜绝条目库塞入等操作写坏磁盘分组。
+  if (baseExtensions) {
+    const livePresetName = resolveLiveGuardPresetName(oai);
+    const guard = livePresetName ? getPresetGroupRollbackGuardMap().get(livePresetName) : null;
+    const explicitlyCleared = Boolean(guard?.latestCleared);
+    if (!explicitlyCleared) {
+      const orderedIds = readOrderedPromptEntries(payload, { promptManager: pm }).entries.map(
+        e => e.identifier,
+      );
+      const validSet = new Set(orderedIds);
+      const hasPopulatedBaiBai = raw => {
+        if (!raw || typeof raw !== 'object') return false;
+        const norm = normalizePresetPromptGroupStateInternal(raw, validSet, null);
+        return norm.groups.length > 0 && Object.keys(norm.prompts).length > 0;
+      };
+      const payloadBb = payload.extensions?.baibaiToolkit?.presetPromptGroups ?? null;
+      const baseBb = baseExtensions?.baibaiToolkit?.presetPromptGroups ?? null;
+      if (!hasPopulatedBaiBai(payloadBb) && hasPopulatedBaiBai(baseBb)) {
+        if (!payload.extensions || typeof payload.extensions !== 'object' || Array.isArray(payload.extensions)) {
+          payload.extensions = {};
+        }
+        if (
+          !payload.extensions.baibaiToolkit ||
+          typeof payload.extensions.baibaiToolkit !== 'object' ||
+          Array.isArray(payload.extensions.baibaiToolkit)
+        ) {
+          payload.extensions.baibaiToolkit = {};
+        }
+        payload.extensions.baibaiToolkit.presetPromptGroups = cloneVal(baseBb);
+      }
+      if (!payload.extensions?.entryGrouping && baseExtensions.entryGrouping) {
+        const convertedBaseEg = parseCompatEntryGroupingToBaiBaiState(baseExtensions.entryGrouping, orderedIds);
+        if (convertedBaseEg && convertedBaseEg.groups.length > 0 && Object.keys(convertedBaseEg.prompts).length > 0) {
+          if (!payload.extensions || typeof payload.extensions !== 'object' || Array.isArray(payload.extensions)) {
+            payload.extensions = {};
+          }
+          payload.extensions.entryGrouping = cloneVal(baseExtensions.entryGrouping);
+        }
+      }
     }
   }
 
@@ -4231,6 +4279,18 @@ export function reconcileGuardedPresetPromptGroups(
     }
   }
 
+  if (!isStaleRollback && !guard.latestCleared && guard.latestRaw && liveRaw && typeof liveRaw === 'object') {
+    const latestNorm = normalizePresetPromptGroupStateInternal(guard.latestRaw, validPromptIds, null);
+    const liveNorm = normalizePresetPromptGroupStateInternal(liveRaw, validPromptIds, null);
+    if (
+      Object.keys(latestNorm.prompts).length > 0 &&
+      liveNorm.groups.length > 0 &&
+      Object.keys(liveNorm.prompts).length === 0
+    ) {
+      isStaleRollback = true;
+    }
+  }
+
   if (!isStaleRollback) {
     map.delete(presetName);
     return { restored: false, reason: 'external_edit_accepted', presetName };
@@ -4278,25 +4338,55 @@ export function readPresetPromptGroups(
   const orderedIds = ordered.entries.map(e => e.identifier);
   const validSet = new Set(orderedIds);
 
-  const directRaw =
-    oaiSettings?.extensions?.baibaiToolkit?.presetPromptGroups ??
-    fallbackPreset?.extensions?.baibaiToolkit?.presetPromptGroups ??
-    null;
+  const normalizeCandidate = raw => {
+    if (!raw || typeof raw !== 'object') return null;
+    const norm = normalizePresetPromptGroupStateInternal(raw, validSet, orderedIds);
+    return norm.groups.length > 0 ? norm : null;
+  };
+  const hasMembers = norm => Boolean(norm && norm.groups.length > 0 && Object.keys(norm.prompts).length > 0);
 
-  if (directRaw && typeof directRaw === 'object') {
-    const normalized = normalizePresetPromptGroupStateInternal(directRaw, validSet, orderedIds);
-    if (normalized.groups.length > 0) {
-      return { ...normalized, source: 'baibai' };
-    }
+  const isLiveHostTarget = Boolean(resolveLiveGuardPresetName(oaiSettings));
+  const oaiRaw = oaiSettings?.extensions?.baibaiToolkit?.presetPromptGroups ?? null;
+  const serviceRaw =
+    isLiveHostTarget && promptManager?.serviceSettings && promptManager.serviceSettings !== oaiSettings
+      ? (promptManager.serviceSettings?.extensions?.baibaiToolkit?.presetPromptGroups ?? null)
+      : null;
+  const fbRaw = fallbackPreset?.extensions?.baibaiToolkit?.presetPromptGroups ?? null;
+
+  const oaiNorm = normalizeCandidate(oaiRaw);
+  if (hasMembers(oaiNorm)) {
+    return { ...oaiNorm, source: 'baibai' };
+  }
+
+  // 对齐柏宝箱 hasPresetPromptGroupStateData：当 oai_settings 中的分组退化为「有分组外壳但 0 成员」空壳时，
+  // 优先回退读取分裂的 serviceSettings、预设库副本 fallbackPreset 与兼容 entryGrouping，避免把正常分组显示成 0/0。
+  const serviceNorm = normalizeCandidate(serviceRaw);
+  if (hasMembers(serviceNorm)) {
+    return { ...serviceNorm, source: 'baibai' };
+  }
+
+  const fbNorm = normalizeCandidate(fbRaw);
+  if (hasMembers(fbNorm)) {
+    return { ...fbNorm, source: 'baibai' };
   }
 
   const compatRaw =
     oaiSettings?.extensions?.entryGrouping ?? fallbackPreset?.extensions?.entryGrouping ?? null;
   if (compatRaw) {
     const converted = parseCompatEntryGroupingToBaiBaiState(compatRaw, orderedIds);
-    if (converted && converted.groups.length > 0) {
+    if (hasMembers(converted)) {
       return { ...converted, source: 'entryGrouping' };
     }
+  }
+
+  if (oaiNorm) {
+    return { ...oaiNorm, source: 'baibai' };
+  }
+  if (serviceNorm) {
+    return { ...serviceNorm, source: 'baibai' };
+  }
+  if (fbNorm) {
+    return { ...fbNorm, source: 'baibai' };
   }
 
   return { groups: [], prompts: {}, source: 'none' };

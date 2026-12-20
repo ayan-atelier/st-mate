@@ -39213,3 +39213,201 @@ test('v1.0.70 float-capsule: 合成轻点不误触发野生球拖拽收纳回弹
     capsule.destroy();
   }
 });
+
+test('v1.0.71: 柏宝箱分组空壳自动回退与非分组保存护盾、世界书多选紧凑单行横滑与楼底操作条动态贴底', async () => {
+  const {
+    buildPresetPayloadFromHost,
+    clearPresetPromptGroupGuard,
+    createCustomPromptEntry,
+    createPresetPromptGroup,
+    readPresetPromptGroups,
+    reconcileGuardedPresetPromptGroups,
+    writePresetPromptGroups,
+  } = await import('../src/modules/preset-backend.js');
+  const { createFloorActions } = await import('../src/shell/floor-actions.js');
+
+  clearPresetPromptGroupGuard();
+
+  // 1a) readPresetPromptGroups: 当 oai.extensions 退化为「有分组外壳但 prompts 为空(0 成员)」时，自动回退至 fallbackPreset 或 entryGrouping
+  const baseOrder = [
+    {
+      character_id: 100001,
+      order: [
+        { identifier: 'p1', enabled: true },
+        { identifier: 'p2', enabled: true },
+      ],
+    },
+  ];
+  const basePrompts = [
+    { identifier: 'p1', name: '顶部', role: 'system', content: 'A', system_prompt: false, marker: false },
+    { identifier: 'p2', name: '文风', role: 'system', content: 'B', system_prompt: false, marker: false },
+  ];
+  const validGroups = {
+    version: 1,
+    groups: [
+      { id: 'g1', name: '核心', order: 0, collapsed: false, enabled: true },
+      { id: 'g2', name: '文风', order: 1, collapsed: false, enabled: true },
+    ],
+    prompts: { p1: { groupId: 'g1' }, p2: { groupId: 'g2' } },
+  };
+  const oaiEmptyShell = {
+    preset_settings_openai: '柏宝箱测试预设',
+    prompts: structuredClone(basePrompts),
+    prompt_order: structuredClone(baseOrder),
+    extensions: {
+      baibaiToolkit: {
+        presetPromptGroups: {
+          version: 1,
+          groups: structuredClone(validGroups.groups),
+          prompts: {},
+        },
+      },
+    },
+  };
+  const fallbackWithMembers = {
+    prompts: structuredClone(basePrompts),
+    prompt_order: structuredClone(baseOrder),
+    extensions: {
+      baibaiToolkit: { presetPromptGroups: structuredClone(validGroups) },
+    },
+  };
+  const recoveredFromFb = readPresetPromptGroups(oaiEmptyShell, { fallbackPreset: fallbackWithMembers });
+  assert.equal(recoveredFromFb.source, 'baibai');
+  assert.equal(recoveredFromFb.prompts.p1?.groupId, 'g1', 'oai 出现 0 成员空壳时应自动回退读取 fallbackPreset 的完整成员归属');
+  assert.equal(recoveredFromFb.prompts.p2?.groupId, 'g2');
+
+  // 1b) 无 fallbackPreset 但同对象带有兼容 entryGrouping 时，0 成员空壳也应回退读取 entryGrouping（离线查看其他预设同样受保护）
+  const inspectDraftWithEmptyShell = {
+    prompts: structuredClone(basePrompts),
+    prompt_order: structuredClone(baseOrder),
+    extensions: {
+      baibaiToolkit: {
+        presetPromptGroups: {
+          version: 1,
+          groups: structuredClone(validGroups.groups),
+          prompts: {},
+        },
+      },
+      entryGrouping: [
+        { id: 'eg1', name: '核心', memberIdentifiers: ['p1'] },
+        { id: 'eg2', name: '文风', memberIdentifiers: ['p2'] },
+      ],
+    },
+  };
+  const recoveredFromEg = readPresetPromptGroups(inspectDraftWithEmptyShell, { fallbackPreset: null });
+  assert.equal(recoveredFromEg.source, 'entryGrouping');
+  assert.equal(recoveredFromEg.prompts.p1?.groupId, 'eg1', '离线查看预设遇 0 成员柏宝箱空壳时应回退至 entryGrouping');
+  assert.equal(recoveredFromEg.prompts.p2?.groupId, 'eg2');
+
+  // 1c) 用户主动新建的真·空分组（所有来源均无成员）依然照常展示，不被吞掉
+  const freshOai = {
+    prompts: structuredClone(basePrompts),
+    prompt_order: structuredClone(baseOrder),
+    extensions: {},
+  };
+  const newEmptyRes = createPresetPromptGroup(freshOai, '新建空组');
+  assert.equal(newEmptyRes.ok, true);
+  const readFreshEmpty = readPresetPromptGroups(freshOai);
+  assert.equal(readFreshEmpty.groups.length, 1);
+  assert.equal(readFreshEmpty.groups[0].name, '新建空组');
+
+  // 1d) buildPresetPayloadFromHost: 条目库塞进预设等非分组保存时，oai.extensions 为 {} 不得把 basePreset 里的柏宝箱分组写空
+  const unhydratedOai = {
+    preset_settings_openai: '条目库保存测试',
+    prompts: structuredClone(basePrompts),
+    prompt_order: structuredClone(baseOrder),
+    extensions: {},
+  };
+  createCustomPromptEntry(unhydratedOai, { name: '来自条目库', content: 'lib item' });
+  const savedPayload = buildPresetPayloadFromHost(
+    { chatCompletionSettings: unhydratedOai },
+    fallbackWithMembers,
+    { openAiMod: null },
+  );
+  assert.equal(
+    savedPayload.extensions?.baibaiToolkit?.presetPromptGroups?.prompts?.p1?.groupId,
+    'g1',
+    'oai.extensions 尚未水合时执行条目库塞入保存，不得冲掉 basePreset 中的柏宝箱分组',
+  );
+
+  // 1e) 柏宝箱护盾遇到「分组壳还在但 prompts 被洗空为 {}」时应拦截并自愈
+  const patchedRender = async () => {};
+  patchedRender.__baiBaiToolkitPresetVueListPatched = true;
+  const bbPm = { activeCharacter: { id: 100001 }, renderPromptManagerListItems: patchedRender };
+  const guardedOai = {
+    preset_settings_openai: '护盾防洗空测试',
+    prompts: structuredClone(basePrompts),
+    prompt_order: structuredClone(baseOrder),
+    extensions: { baibaiToolkit: { presetPromptGroups: structuredClone(validGroups) } },
+  };
+  writePresetPromptGroups(guardedOai, validGroups, { promptManager: bbPm });
+  // 模拟柏宝箱把 prompts 洗空
+  guardedOai.extensions.baibaiToolkit.presetPromptGroups.prompts = {};
+  const healWipe = reconcileGuardedPresetPromptGroups(guardedOai, { promptManager: bbPm });
+  assert.equal(healWipe.restored, true, '柏宝箱洗空 prompts 成 0 成员空壳时护盾必须自愈还原');
+  assert.equal(guardedOai.extensions.baibaiToolkit.presetPromptGroups.prompts.p1?.groupId, 'g1');
+
+  // 2) 世界书多选栏 CSS 紧凑单行横滑契约校验
+  const cssText = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  const wiBatchStart = cssText.indexOf('.stm-wi-batch-bar {');
+  const wiBatchEnd = cssText.indexOf('.stm-wi-batch-check {', wiBatchStart);
+  const wiBatchCss = cssText.slice(wiBatchStart, wiBatchEnd);
+  assert.ok(wiBatchCss.includes('flex-wrap: nowrap'), '世界书多选栏必须采用单行不折行布局');
+  assert.ok(wiBatchCss.includes('.stm-wi-batch-actions') && wiBatchCss.includes('overflow-x: auto'), '世界书多选操作区应支持单行横向平滑滚动');
+
+  // 3) 楼底操作条动态贴底：第三方生图/语音节点追加到 .mes_block 末尾后，.stm-floor-bar 应自动挪回最底端
+  const harness = createMiniDomHarness();
+  const doc = harness.doc;
+  const chat = doc.createElement('div');
+  chat.id = 'chat';
+  doc.body.appendChild(chat);
+  const mes = doc.createElement('div');
+  mes.className = 'mes';
+  mes.setAttribute('mesid', '1');
+  const mesBlock = doc.createElement('div');
+  mesBlock.className = 'mes_block';
+  const mesText = doc.createElement('div');
+  mesText.className = 'mes_text';
+  mesText.textContent = '初始正文';
+  mesBlock.appendChild(mesText);
+  mes.appendChild(mesBlock);
+  chat.appendChild(mes);
+
+  const fCtx = {
+    extensionSettings: { st_mate: { shellEnabled: true, floorActionsBottom: true } },
+    saveSettingsDebounced() {},
+  };
+  const fStore = createSettingsStore({ getContext: () => fCtx });
+  fStore.hydrate();
+  const floorCtrl = createFloorActions({
+    store: fStore,
+    getContext: () => fCtx,
+    root: {
+      ...harness.win,
+      document: doc,
+      requestAnimationFrame: fn => {
+        fn();
+        return 0;
+      },
+      cancelAnimationFrame() {},
+    },
+  });
+  try {
+    floorCtrl.refresh();
+    const bar = mesBlock.querySelector('.stm-floor-bar');
+    assert.ok(bar, '应挂载楼底操作条');
+    assert.equal(mesBlock.lastElementChild, bar, '初始楼底条应在 .mes_block 最底部');
+
+    // 模拟第三方生图/语音插件异步往 .mes_block 末尾追加媒体块
+    const mediaBox = doc.createElement('div');
+    mediaBox.className = 'mes_media_wrapper';
+    mesBlock.appendChild(mediaBox);
+    assert.equal(mesBlock.lastElementChild, mediaBox);
+
+    // 同步一次后，楼底条必须自动贴回媒体块下方（最底端）
+    floorCtrl.refresh();
+    assert.equal(mesBlock.lastElementChild, bar, '异步插入生图/语音块后，楼底条必须自动回到 .mes_block 最底端');
+  } finally {
+    floorCtrl.destroy();
+  }
+});

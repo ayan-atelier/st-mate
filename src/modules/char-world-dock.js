@@ -35,7 +35,7 @@ import {
   selectHostPresetByName,
   setBoundPresetForEntity,
   syncHostPromptManagerAndSettings,
-} from './preset-backend.js?v=1.0.66';
+} from './preset-backend.js?v=1.0.71';
 import {
   formatCompanionSyncToastNote,
   getAppearanceBindingForEntity,
@@ -5682,15 +5682,15 @@ export function createCharWorldDock({
       const selCount = wiSelectedEntryUids.size;
 
       const batchBar = el('div', 'stm-wi-batch-bar');
-      const batchLeft = el('div', 'stm-wi-batch-group');
+      const batchLeft = el('div', 'stm-wi-batch-group stm-wi-batch-lead');
 
       if (visibleUidKeys.length > 0) {
         const selectAllBtn = el(
           'button',
           'stm-cw-mini-btn stm-wi-batch-select-all',
           allVisibleSelected
-            ? `取消全选当前 (${visibleUidKeys.length})`
-            : `全选当前 (${visibleUidKeys.length})`,
+            ? `取消全选 (${visibleUidKeys.length})`
+            : `全选 (${visibleUidKeys.length})`,
         );
         selectAllBtn.type = 'button';
         selectAllBtn.addEventListener('click', () => {
@@ -5717,17 +5717,14 @@ export function createCharWorldDock({
           renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
         });
         batchLeft.append(clearBtn);
-      } else {
-        batchLeft.append(
-          el('span', 'stm-wi-batch-hint', '点击条目勾选，可配合搜索或筛选批量操作'),
-        );
       }
 
-      const batchRight = el('div', 'stm-wi-batch-group');
+      const batchRight = el('div', 'stm-wi-batch-group stm-wi-batch-actions');
 
-      const enableBtn = el('button', 'stm-cw-mini-btn stm-wi-batch-enable-btn', '批量启用');
+      const enableBtn = el('button', 'stm-cw-mini-btn stm-wi-batch-enable-btn', '启用');
       enableBtn.type = 'button';
       enableBtn.disabled = selCount === 0;
+      enableBtn.title = '批量启用已选世界书条目';
       enableBtn.addEventListener('click', () => {
         if (wiSelectedEntryUids.size === 0) return;
         confirmBatchDeleteWiEntries = false;
@@ -5741,9 +5738,10 @@ export function createCharWorldDock({
         }
       });
 
-      const disableBtn = el('button', 'stm-cw-mini-btn stm-wi-batch-disable-btn', '批量禁用');
+      const disableBtn = el('button', 'stm-cw-mini-btn stm-wi-batch-disable-btn', '禁用');
       disableBtn.type = 'button';
       disableBtn.disabled = selCount === 0;
+      disableBtn.title = '批量禁用已选世界书条目';
       disableBtn.addEventListener('click', () => {
         if (wiSelectedEntryUids.size === 0) return;
         confirmBatchDeleteWiEntries = false;
@@ -5761,7 +5759,7 @@ export function createCharWorldDock({
       toKeywordBtn.type = 'button';
       toKeywordBtn.disabled = selCount === 0;
       toKeywordBtn.title = '将已选条目批量设为「提到词触发（绿灯）」';
-      toKeywordBtn.append(el('span', 'stm-wi-dot is-keyword'), el('span', '', '批量绿灯'));
+      toKeywordBtn.append(el('span', 'stm-wi-dot is-keyword'), el('span', '', '绿灯'));
       toKeywordBtn.addEventListener('click', () => {
         if (wiSelectedEntryUids.size === 0) return;
         confirmBatchDeleteWiEntries = false;
@@ -5786,7 +5784,7 @@ export function createCharWorldDock({
       toConstantBtn.type = 'button';
       toConstantBtn.disabled = selCount === 0;
       toConstantBtn.title = '将已选条目批量设为「一直生效（蓝灯）」';
-      toConstantBtn.append(el('span', 'stm-wi-dot is-constant'), el('span', '', '批量蓝灯'));
+      toConstantBtn.append(el('span', 'stm-wi-dot is-constant'), el('span', '', '蓝灯'));
       toConstantBtn.addEventListener('click', () => {
         if (wiSelectedEntryUids.size === 0) return;
         confirmBatchDeleteWiEntries = false;
@@ -5891,7 +5889,7 @@ export function createCharWorldDock({
         batchGroupSelect.title = '将已选条目一键移入指定分组、新建分组或移出分组';
         batchGroupSelect.setAttribute('aria-label', '批量分组');
 
-        const phOpt = el('option', '', '批量分组…');
+        const phOpt = el('option', '', '分组…');
         phOpt.value = '__placeholder__';
         phOpt.selected = true;
         batchGroupSelect.append(phOpt);
@@ -6026,9 +6024,10 @@ export function createCharWorldDock({
         });
         batchRight.append(confirmDelBtn, cancelDelBtn);
       } else {
-        const delBtn = el('button', 'stm-cw-mini-btn is-danger stm-wi-batch-del-btn', '批量删除');
+        const delBtn = el('button', 'stm-cw-mini-btn is-danger stm-wi-batch-del-btn', '删除');
         delBtn.type = 'button';
         delBtn.disabled = selCount === 0;
+        delBtn.title = '批量删除已选世界书条目';
         delBtn.addEventListener('click', () => {
           if (wiSelectedEntryUids.size === 0) return;
           confirmBatchDoubleRecAction = '';

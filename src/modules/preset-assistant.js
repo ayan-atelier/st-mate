@@ -34,7 +34,7 @@ import {
   syncHostPromptManagerAndSettings,
   togglePromptEntryEnabled,
   updatePromptEntryFields,
-} from './preset-backend.js?v=1.0.60';
+} from './preset-backend.js?v=1.0.71';
 
 export const MAX_UNDO_STEPS = 10;
 export const MAX_PERSISTED_UNDO_STEPS = 5;

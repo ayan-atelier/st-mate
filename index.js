@@ -41,7 +41,7 @@ import { createRegexOrganizer } from './src/shell/regex-organizer.js?v=1.0.15';
 import { createChatVision } from './src/shell/chat-vision.js?v=1.0.8';
 import { createComposerExpand } from './src/shell/composer-expand.js?v=1.0.8';
 import { createMobileKeyboardGuard } from './src/shell/mobile-keyboard-guard.js?v=1.0.42';
-import { createFloorActions } from './src/shell/floor-actions.js?v=1.0.21';
+import { createFloorActions } from './src/shell/floor-actions.js?v=1.0.71';
 import { createFloatCapsule, scrollToLatestReplyTop } from './src/shell/float-capsule.js?v=1.0.70';
 import { createGamesFloat } from './src/shell/games-float.js?v=1.0.53';
 import { createMusicEngine } from './src/core/music-engine.js?v=1.0.8';
@@ -73,7 +73,7 @@ import {
   primeHostOpenAiModule,
   reconcileGuardedPresetPromptGroups,
   syncPresetForActiveChat,
-} from './src/modules/preset-backend.js?v=1.0.66';
+} from './src/modules/preset-backend.js?v=1.0.71';
 import {
   createActiveChatAppearanceSyncScheduler,
   createAppearanceBaselineTracker,
@@ -82,13 +82,13 @@ import {
   syncAppearanceForActiveChat,
   syncThemeCompanionsForActiveTheme,
 } from './src/modules/theme-binding.js?v=1.0.62';
-import { createPresetDock } from './src/modules/preset-dock.js?v=1.0.69';
+import { createPresetDock } from './src/modules/preset-dock.js?v=1.0.71';
 import {
   primeHostWorldInfoModule,
   refreshHostWorldInfoList,
   syncChatWorldBooksForActiveChat,
 } from './src/modules/char-world-backend.js?v=1.0.63';
-import { createCharWorldDock } from './src/modules/char-world-dock.js?v=1.0.66';
+import { createCharWorldDock } from './src/modules/char-world-dock.js?v=1.0.71';
 import { createCharLibraryModal } from './src/modules/char-library-modal.js?v=1.0.48';
 import { createChatArchiveModal } from './src/modules/chat-archive-modal.js?v=1.0.24';
 import { createThemeStudioModal } from './src/modules/theme-studio-modal.js?v=1.0.63';
@@ -97,8 +97,8 @@ import { syncActiveCompanionThemeOnBoot } from './src/core/companion-kit.js?v=1.
 import { createSettingsDialog } from './src/shell/settings-dialog.js?v=1.0.62';
 import { createWelcomeGuide } from './src/shell/welcome-guide.js?v=1.0.8';
 
-const STM_VERSION = '1.0.70';
-const STM_ASSET_REV = '1.0.70';
+const STM_VERSION = '1.0.71';
+const STM_ASSET_REV = '1.0.71';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，

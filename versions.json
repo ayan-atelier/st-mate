@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.0.70",
+  "latest": "1.0.71",
   "releases": [
     {
-      "version": "1.0.70",
+      "version": "1.0.71",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "三项体验优化与兼容加固：（1）柏宝箱预设分组防空壳与防覆盖保护：`readPresetPromptGroups` 对齐柏宝箱空壳判定，当 `oai_settings.extensions.baibaiToolkit.presetPromptGroups` 退化为 0 成员空壳时自动回退读取 `serviceSettings` / 预设库副本或兼容 `entryGrouping`，同时在 `buildPresetPayloadFromHost` 存盘与防回滚护盾中拦截非分组写入覆盖空扩展对象与 0 成员洗空，避免伴侣预设馆内出现分组显示 0/0；（2）世界书条目多选栏（`.stm-wi-batch-bar`）改版为紧凑单行横向滑动胶囊条，左侧固定「全选与已选计数」、右侧一字排开全部批量操作按钮并提升禁用态删除钮对比度，手机竖屏大幅释放下方条目列表视野；（3）楼层底部操作条（`.stm-floor-bar`）动态贴底加固，当第三方生图/语音插件异步往 `.mes_block` 末尾插入媒体元素时自动保持操作条贴合最底端，避免停留在正文中间。"
+    },
+    {
+      "version": "1.0.70",
+      "branch": "release-1.0.70",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "修复最新版拉刻西斯（V1.93）等采用捕获阶段 `pointerdown -> pointerup` 几何校验的第三方悬浮球收纳进伴侣悬浮球后无法点击唤出面板的问题：在 `dispatchRealisticTap` 合成轻点期间通过内部状态锁 `dispatchingSyntheticTap` 屏蔽伴侣自身的拖拽收纳监听（`onDocPointerDown` / `finishWildDrag` / iframe 拖拽监听），并令 `syncClutterNow()` 跳过正处于 `stmClicking` 轻点态的挂件，彻底杜绝合成 `pointerup` 尚未送达目标悬浮球前被伴侣误判为拖拽松手并瞬间重隐成 `0x0` 导致无法唤出的竞态。"

@@ -910,6 +910,22 @@ export function createFloorActions({
 
     bar.hidden = editing;
 
+    if (!editing) {
+      // 若第三方生图/语音/媒体插件异步往 .mes_block 末尾追加了新节点，确保 .stm-floor-bar 始终贴在正文与媒体最底部
+      // （仅在顺序确实落后于正文/媒体节点时才移动，绝不触发多余 MutationObserver 重排）
+      const lastEl = mesBlock.lastElementChild;
+      const trailingEditBar =
+        lastEl && lastEl.classList?.contains?.('stm-floor-edit-bar') ? lastEl : null;
+      const expectedPrev = trailingEditBar ? trailingEditBar.previousElementSibling : lastEl;
+      if (expectedPrev !== bar) {
+        if (trailingEditBar) {
+          mesBlock.insertBefore(bar, trailingEditBar);
+        } else {
+          mesBlock.append(bar);
+        }
+      }
+    }
+
     // 2. 编辑态底部顺手操作栏（删除 ··· | 取消 [✓ 保存]），彻底免去长段滚回楼顶点勾勾的麻烦
     let editBar = findDirectChildByClass(mesBlock, 'stm-floor-edit-bar');
     if (editing) {
@@ -1192,6 +1208,23 @@ export function createFloorActions({
               collectAddedFloors(m.addedNodes);
             }
             continue;
+          }
+
+          if (m.type === 'childList' && target.classList?.contains?.('mes_block')) {
+            const touchedNodes = [
+              ...Array.from(m.addedNodes || []),
+              ...Array.from(m.removedNodes || []),
+            ];
+            if (
+              touchedNodes.length > 0 &&
+              touchedNodes.every(
+                n =>
+                  n?.classList?.contains?.('stm-floor-bar') ||
+                  n?.classList?.contains?.('stm-floor-edit-bar'),
+              )
+            ) {
+              continue;
+            }
           }
 
           if (m.type === 'attributes') {
