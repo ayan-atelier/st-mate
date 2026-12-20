@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.0.71",
+  "latest": "1.0.72",
   "releases": [
     {
-      "version": "1.0.71",
+      "version": "1.0.72",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "两项实用修复与一项轻保活新能力：（1）故事神谕参谋模式（`#so-plan-float`）及同类「普通 DOM 就地展开型」野生悬浮球收纳唤出修复：增强点击目标识别以精准命中非语义图标按钮（如 `div.so-iconbtn` / 折叠展开钮），并在检测到挂件就地展开为面板时自动保持可见，待用户再次点击折叠收起回药丸态后再无缝藏回伴侣悬浮球；（2）修复删除角色卡并勾选「同时删除专属世界书」时，因酒馆原生隐藏表单 `#character_world` 残留引用触发延迟 `saveCharacterDebounced()` 回调 `/api/characters/edit`，导致已删角色被套用默认紫色问号头像重新写回硬盘、需删除第二遍的边界 Bug；（3）在「体验优化 → 更多聊天与阅读细节」新增纯前端「生成中后台防断连」开关（默认关闭）：仅在 AI 正在生成期间启动轻量内存静音音频保活与屏幕防息屏，降低手机浏览器切出去回消息或等长回复时断流概率，生成结束立刻自动释放且自动避让伴侣背景音乐。"
+    },
+    {
+      "version": "1.0.71",
+      "branch": "release-1.0.71",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "三项体验优化与兼容加固：（1）柏宝箱预设分组防空壳与防覆盖保护：`readPresetPromptGroups` 对齐柏宝箱空壳判定，当 `oai_settings.extensions.baibaiToolkit.presetPromptGroups` 退化为 0 成员空壳时自动回退读取 `serviceSettings` / 预设库副本或兼容 `entryGrouping`，同时在 `buildPresetPayloadFromHost` 存盘与防回滚护盾中拦截非分组写入覆盖空扩展对象与 0 成员洗空，避免伴侣预设馆内出现分组显示 0/0；（2）世界书条目多选栏（`.stm-wi-batch-bar`）改版为紧凑单行横向滑动胶囊条，左侧固定「全选与已选计数」、右侧一字排开全部批量操作按钮并提升禁用态删除钮对比度，手机竖屏大幅释放下方条目列表视野；（3）楼层底部操作条（`.stm-floor-bar`）动态贴底加固，当第三方生图/语音插件异步往 `.mes_block` 末尾插入媒体元素时自动保持操作条贴合最底端，避免停留在正文中间。"

@@ -62,7 +62,7 @@ import { importWorldBookFileToHost } from './smart-importer.js?v=1.0.58';
 import {
   deleteLibraryCharacterCard,
   inspectExclusiveCharacterWorldBooks,
-} from './char-library-backend.js?v=1.0.24';
+} from './char-library-backend.js?v=1.0.72';
 import { stitchWorldbookEntriesIntoCurrent } from './preset-stitch.js?v=1.0.8';
 import {
   ENTRY_LIBRARY_CHANGED_EVENT,

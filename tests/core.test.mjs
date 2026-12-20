@@ -31416,7 +31416,13 @@ test('v1.0.24 角色卡库删卡安全清理专属主世界书（单删+批删�
   assert.deepEqual(diagProtected.exclusiveBooks, [], '被保留卡主书/附加书或全局引用的世界书绝不可判为可删');
   assert.deepEqual(diagProtected.sharedBooks, ['共用主书', '全局常驻书', '附加引用书']);
 
-  const fetchImpl = async () => ({ ok: true, status: 200 });
+  const fetchImpl = async (url, init) => {
+    if (String(url).includes('api/worldinfo/delete') && init?.body) {
+      const parsed = JSON.parse(init.body);
+      if (parsed?.name) deletedWorldsLog.push(parsed.name);
+    }
+    return { ok: true, status: 200 };
+  };
   const singleRes = await deleteLibraryCharacterCard(
     ctx,
     { kind: 'char', key: 'char:cardA.png', avatar: 'cardA.png', name: '卡A', chid: 0 },
@@ -39409,5 +39415,397 @@ test('v1.0.71: 柏宝箱分组空壳自动回退与非分组保存护盾、世�
     assert.equal(mesBlock.lastElementChild, bar, '异步插入生图/语音块后，楼底条必须自动回到 .mes_block 最底端');
   } finally {
     floorCtrl.destroy();
+  }
+});
+
+test('v1.0.72 故事神谕参谋模式(#so-plan-float)就地展开浮球：精准点击 div.so-iconbtn、展开态保持可见、再次折叠自动藏回胶囊', async () => {
+  const { createFloatCapsule, isSelfExpandedLightPanel } = await import('../src/shell/float-capsule.js');
+  const { createSettingsStore } = await import('../src/core/schema.js');
+
+  const harness = createMiniDomHarness();
+  const doc = harness.doc;
+  const chat = doc.createElement('div');
+  chat.id = 'chat';
+  doc.body.appendChild(chat);
+
+  // 真实复刻 story-oracle 参谋模式 #so-plan-float 结构
+  const planFloat = doc.createElement('div');
+  planFloat.id = 'so-plan-float';
+  planFloat.className = 'so-collapsed';
+  planFloat.style.position = 'fixed';
+  planFloat.style.left = '20px';
+  planFloat.style.top = '180px';
+  planFloat.getBoundingClientRect = () => {
+    if (planFloat.style.getPropertyValue('display') === 'none') {
+      return { left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0 };
+    }
+    const expanded = !planFloat.classList.contains('so-collapsed');
+    return expanded
+      ? { left: 20, top: 180, width: 300, height: 160, right: 320, bottom: 340 }
+      : { left: 20, top: 180, width: 42, height: 42, right: 62, bottom: 222 };
+  };
+
+  const head = doc.createElement('div');
+  head.id = 'so-plan-float-head';
+  const title = doc.createElement('span');
+  title.className = 'so-plan-float-title';
+  title.textContent = '引导中';
+  const collapseBtn = doc.createElement('div');
+  collapseBtn.className = 'so-iconbtn';
+  collapseBtn.id = 'so-plan-float-collapse';
+  collapseBtn.title = '展开故事神谕参谋';
+  const openBtn = doc.createElement('div');
+  openBtn.className = 'so-iconbtn';
+  openBtn.id = 'so-plan-float-open';
+  openBtn.title = '打开主窗口';
+  head.appendChild(title);
+  head.appendChild(collapseBtn);
+  head.appendChild(openBtn);
+  const slot = doc.createElement('div');
+  slot.id = 'so-plan-float-slot';
+  planFloat.appendChild(head);
+  planFloat.appendChild(slot);
+  doc.body.appendChild(planFloat);
+
+  let collapseClicks = 0;
+  let openClicks = 0;
+  let selfObsCb = null;
+
+  collapseBtn.addEventListener('click', () => {
+    collapseClicks += 1;
+    planFloat.classList.toggle('so-collapsed');
+    if (typeof selfObsCb === 'function') {
+      selfObsCb([{ type: 'attributes', attributeName: 'class', target: planFloat }]);
+    }
+  });
+  openBtn.addEventListener('click', () => {
+    openClicks += 1;
+  });
+
+  class FakeMutationObserver {
+    constructor(cb) {
+      this._cb = cb;
+    }
+    observe(target, opts) {
+      if (target === planFloat && opts?.attributeFilter?.includes('class')) {
+        selfObsCb = this._cb;
+      }
+    }
+    disconnect() {
+      if (selfObsCb === this._cb) selfObsCb = null;
+    }
+  }
+
+  const mockCtx = {
+    characterId: 0,
+    chatId: 'chat-so',
+    characters: [{ name: '测试卡', avatar: 'test.png' }],
+    chat: [{ mes: 'hello', is_user: false }],
+    extensionSettings: {
+      st_mate: {
+        shellEnabled: true,
+        floatCapsuleEnabled: true,
+        floatCapsuleDragTuck: true,
+      },
+    },
+    saveSettingsDebounced() {},
+  };
+  const store = createSettingsStore({ getContext: () => mockCtx });
+  store.hydrate();
+
+  const fakeRoot = {
+    ...harness.win,
+    document: doc,
+    MutationObserver: FakeMutationObserver,
+    getComputedStyle: node => ({
+      display:
+        node === openBtn && planFloat.classList.contains('so-collapsed')
+          ? 'none'
+          : node?.style?.getPropertyValue?.('display') || 'block',
+      visibility: node?.style?.getPropertyValue?.('visibility') || 'visible',
+      opacity: '1',
+      position: node?.style?.position || 'static',
+      pointerEvents: node?.style?.pointerEvents || 'auto',
+      cursor: node === collapseBtn || node === openBtn ? 'pointer' : 'default',
+    }),
+    requestAnimationFrame: fn => {
+      fn();
+      return 0;
+    },
+    cancelAnimationFrame() {},
+  };
+
+  const capsule = createFloatCapsule({
+    root: fakeRoot,
+    getContext: () => mockCtx,
+    store,
+  });
+
+  try {
+    capsule.refresh();
+    const bagBtn = doc.querySelector('.stm-float-bag');
+    assert.ok(bagBtn, '应挂载收纳球按钮');
+    bagBtn.click();
+
+    const absorbBtn = doc
+      .querySelectorAll('.stm-float-absorb-btn')
+      .find(b => /引导中|参谋|故事神谕|so-plan-float/.test(b.title || b.textContent || ''));
+    assert.ok(absorbBtn, '未收纳列表应识别出故事神谕参谋模式悬浮球');
+    absorbBtn.click();
+    assert.equal(planFloat.style.getPropertyValue('display'), 'none', '收纳后应隐藏折叠药丸');
+
+    const tuckedBtn = doc
+      .querySelectorAll('.stm-float-pop-item')
+      .find(b => /引导中|参谋|故事神谕|so-plan-float/.test(b.title || b.textContent || ''));
+    assert.ok(tuckedBtn, '已收纳列表应出现故事神谕参谋模式浮球');
+    tuckedBtn.click();
+
+    assert.equal(collapseClicks, 1, '应精准命中 #so-plan-float-collapse 而不是外壳或 #so-plan-float-open');
+    assert.equal(openClicks, 0, '不应误点 #so-plan-float-open');
+    assert.equal(planFloat.classList.contains('so-collapsed'), false, '点击后 #so-plan-float 应去掉 .so-collapsed 就地展开');
+    assert.equal(
+      isSelfExpandedLightPanel(planFloat, { hadCollapsedClass: true, width: 42, height: 42 }, fakeRoot),
+      true,
+    );
+    assert.equal(planFloat.dataset.stmSelfExpanded, '1', '展开态应标记 stmSelfExpanded=1 防止被立刻重藏');
+    assert.notEqual(planFloat.style.getPropertyValue('display'), 'none', '展开后必须保持可见');
+
+    // 再次刷新扫盘也不应把展开态面板强藏回去
+    capsule.refresh();
+    assert.notEqual(planFloat.style.getPropertyValue('display'), 'none', '刷新扫盘时展开态参谋面板应持续可见');
+
+    // 用户点击面板自身的折叠按钮收起回药丸态 -> 自动无缝藏回胶囊
+    collapseBtn.click();
+    assert.equal(planFloat.classList.contains('so-collapsed'), true, '再次点击应恢复 .so-collapsed');
+    assert.equal(planFloat.dataset.stmSelfExpanded, undefined, '折叠后应清除 stmSelfExpanded 标记');
+    assert.equal(planFloat.style.getPropertyValue('display'), 'none', '折叠回药丸态后应自动藏回伴侣悬浮球');
+  } finally {
+    capsule.destroy();
+  }
+});
+
+test('v1.0.72 删卡并删除专属世界书防紫色问号复活：先清残留 #character_world 且优先直调 API 避开 saveCharacterDebounced', async () => {
+  const { deleteLibraryCharacterCard } = await import('../src/modules/char-library-backend.js');
+  const harness = createMiniDomHarness();
+  const doc = harness.doc;
+
+  const avatarPole = doc.createElement('input');
+  avatarPole.id = 'avatar_url_pole';
+  avatarPole.value = 'song.png';
+  const charWorldInput = doc.createElement('input');
+  charWorldInput.id = 'character_world';
+  charWorldInput.value = 'SongExclusiveWorld';
+  doc.body.appendChild(avatarPole);
+  doc.body.appendChild(charWorldInput);
+
+  let hostDeleteWorldInfoCalls = 0;
+  let worldValueWhenCharDeletedEmitted = 'UNSET';
+  const fetchCalls = [];
+  const wiMod = {
+    world_names: ['SongExclusiveWorld', 'OtherWorld'],
+    selected_world_info: [],
+    async deleteWorldInfo() {
+      hostDeleteWorldInfoCalls += 1;
+      return true;
+    },
+    async updateWorldInfoList() {
+      this.world_names = this.world_names.filter(n => n !== 'SongExclusiveWorld');
+    },
+  };
+
+  const mockCtx = {
+    characterId: undefined,
+    characters: [
+      { name: '宋仲庭', avatar: 'song.png', data: { extensions: { world: 'SongExclusiveWorld' } } },
+      { name: '谢珉安', avatar: 'xie.png', data: { extensions: { world: 'OtherWorld' } } },
+    ],
+    getRequestHeaders: () => ({ 'Content-Type': 'application/json' }),
+    eventTypes: { CHARACTER_DELETED: 'character_deleted' },
+    eventSource: {
+      async emit(evtName) {
+        if (evtName === 'character_deleted') {
+          worldValueWhenCharDeletedEmitted = charWorldInput.value;
+        }
+      },
+    },
+    async getCharacters() {
+      this.characters = this.characters.filter(c => c.avatar !== 'song.png');
+    },
+    saveSettingsDebounced() {},
+  };
+
+  const res = await deleteLibraryCharacterCard(
+    mockCtx,
+    { kind: 'char', key: 'char:song.png', avatar: 'song.png', name: '宋仲庭', chid: 0 },
+    {
+      deleteChats: true,
+      deleteWorld: true,
+      worldInfoModule: wiMod,
+      doc,
+      fetchImpl: async (url, init) => {
+        fetchCalls.push({ url: String(url), body: init?.body ? JSON.parse(init.body) : null });
+        return { ok: true, status: 200 };
+      },
+    },
+  );
+
+  assert.equal(res.ok, true);
+  assert.deepEqual(res.deletedWorlds, ['SongExclusiveWorld']);
+  assert.equal(
+    worldValueWhenCharDeletedEmitted,
+    '',
+    '触发 CHARACTER_DELETED 之前就必须清空残留的 #character_world，防止第三方监听删世界书时引爆 saveCharacterDebounced',
+  );
+  assert.equal(avatarPole.value, '', '已删角色对应的残留 #avatar_url_pole 应同步清空');
+  assert.equal(
+    hostDeleteWorldInfoCalls,
+    0,
+    '删卡连删专属世界书应优先直调 /api/worldinfo/delete，严禁走酒馆原生 deleteWorldInfo 触发 saveCharacterDebounced 复活紫色问号卡',
+  );
+  assert.ok(
+    fetchCalls.some(c => c.url.includes('api/worldinfo/delete') && c.body?.name === 'SongExclusiveWorld'),
+    '应通过直调接口删除专属世界书',
+  );
+});
+
+test('v1.0.72 生成中后台防断连：默认关闭零开销、生成期静音保活与 WakeLock 自动起停、避让背景音乐且设置页可切', async () => {
+  const { buildSilentWavDataUri, createGenerationKeepAlive } = await import('../src/core/keep-alive.js');
+  const { DEFAULT_SETTINGS, normalizeSettings, createSettingsStore } = await import('../src/core/schema.js');
+  const { createSettingsDialog } = await import('../src/shell/settings-dialog.js');
+
+  assert.equal(DEFAULT_SETTINGS.keepAliveDuringGeneration, false, '后台防断连默认应关闭');
+  assert.equal(normalizeSettings({}).keepAliveDuringGeneration, false);
+  assert.equal(normalizeSettings({ keepAliveDuringGeneration: true }).keepAliveDuringGeneration, true);
+
+  const wavUri = buildSilentWavDataUri(0.25, 8000);
+  assert.ok(wavUri.startsWith('data:audio/wav;base64,'), '静音保活应生成有效内存 WAV Data URI');
+  const wavBuf = Buffer.from(wavUri.slice('data:audio/wav;base64,'.length), 'base64');
+  assert.equal(wavBuf.subarray(0, 4).toString('ascii'), 'RIFF');
+  assert.equal(wavBuf.subarray(8, 12).toString('ascii'), 'WAVE');
+  assert.equal(wavBuf[44], 0x80, 'PCM 样本应为 0x80 零振幅完全静音');
+
+  const harness = createMiniDomHarness();
+  let createdAudios = 0;
+  let wakeLockRequests = 0;
+  let wakeLockReleases = 0;
+  class FakeAudio {
+    constructor() {
+      createdAudios += 1;
+      this.paused = true;
+      this.loop = false;
+      this.muted = false;
+      this.volume = 1;
+      this.src = '';
+    }
+    play() {
+      this.paused = false;
+      return Promise.resolve();
+    }
+    pause() {
+      this.paused = true;
+    }
+    setAttribute() {}
+  }
+
+  let enabled = false;
+  let bgmPlaying = false;
+  const fakeRoot = {
+    document: harness.doc,
+    Audio: FakeAudio,
+    navigator: {
+      wakeLock: {
+        async request() {
+          wakeLockRequests += 1;
+          return {
+            async release() {
+              wakeLockReleases += 1;
+            },
+            addEventListener() {},
+          };
+        },
+      },
+    },
+  };
+
+  const ka = createGenerationKeepAlive({
+    root: fakeRoot,
+    isEnabled: () => enabled,
+    isExternalAudioPlaying: () => bgmPlaying,
+    safetyTimeoutMs: 0,
+  });
+
+  try {
+    // 1. 默认关闭时，即使生成中也不创建 Audio、不申请 WakeLock
+    ka.setGenerating(true);
+    await Promise.resolve();
+    assert.equal(createdAudios, 0, '关闭状态不得创建 Audio 实例');
+    assert.equal(wakeLockRequests, 0, '关闭状态不得申请 WakeLock');
+
+    // 2. 开启开关且处于生成中 -> 立刻起保活 + WakeLock
+    enabled = true;
+    ka.syncEnabled();
+    await Promise.resolve();
+    assert.equal(createdAudios, 1);
+    assert.equal(ka.getState().audioPlaying, true, '生成中应播放静音 WAV 保活');
+    assert.equal(ka.getState().wakeLockActive, true, '生成中应持有 WakeLock');
+
+    // 3. 伴侣背景音乐开始播放 -> 自动让位停掉静音轨，但保留 WakeLock
+    bgmPlaying = true;
+    ka.handleExternalAudioChanged();
+    assert.equal(ka.getState().audioPlaying, false, '伴侣 BGM 播放时应自动让位不叠播静音轨');
+    assert.equal(ka.getState().wakeLockActive, true);
+
+    // 4. BGM 暂停且仍在生成 -> 无缝恢复静音保活
+    bgmPlaying = false;
+    ka.handleExternalAudioChanged();
+    await Promise.resolve();
+    assert.equal(ka.getState().audioPlaying, true);
+
+    // 5. 生成结束 -> 立即停止静音轨并释放 WakeLock
+    ka.setGenerating(false);
+    await Promise.resolve();
+    assert.equal(ka.getState().audioPlaying, false, '生成结束应立刻停播静音轨');
+    assert.equal(ka.getState().wakeLockActive, false, '生成结束应立刻释放 WakeLock');
+    assert.equal(wakeLockReleases, 1);
+  } finally {
+    ka.destroy();
+  }
+
+  // 6. 设置弹窗二级页「更多聊天与阅读细节」正确展示并切换「生成中后台防断连」
+  const dCtx = {
+    extensionSettings: { st_mate: { shellEnabled: true, keepAliveDuringGeneration: false } },
+    saveSettingsDebounced() {},
+  };
+  const dStore = createSettingsStore({ getContext: () => dCtx });
+  dStore.hydrate();
+  const prevDoc = globalThis.document;
+  globalThis.document = harness.doc;
+  const dlg = createSettingsDialog({
+    getContext: () => dCtx,
+    store: dStore,
+    stmVersion: '1.0.72',
+  });
+  try {
+    dlg.open('experience');
+    const moreBar = harness.doc.querySelector('.stm-exp-more-bar');
+    assert.ok(moreBar, '体验优化页应存在「更多聊天与阅读细节」入口');
+    assert.equal(moreBar.querySelector('.stm-badge')?.textContent, '6 项细调');
+    assert.ok(
+      (moreBar.querySelector('.stm-exp-more-sub')?.textContent || '').includes('生成防断连'),
+      '入口文案应体现新增的生成防断连项',
+    );
+    moreBar.click();
+    const keepAliveRow = harness.doc
+      .querySelectorAll('.stm-switch-card')
+      .find(r => (r.querySelector('.stm-switch-title')?.textContent || '').includes('生成中后台防断连'));
+    assert.ok(keepAliveRow, '二级细节页应渲染「生成中后台防断连」开关');
+    const checkbox = keepAliveRow.querySelector('.stm-switch-input');
+    assert.equal(checkbox.checked, false);
+    checkbox.checked = true;
+    checkbox.dispatchEvent({ type: 'change' });
+    assert.equal(dStore.get().keepAliveDuringGeneration, true, '拨动开关应写入 keepAliveDuringGeneration=true');
+  } finally {
+    dlg.destroy();
+    globalThis.document = prevDoc;
   }
 });

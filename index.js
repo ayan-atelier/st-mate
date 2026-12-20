@@ -21,7 +21,7 @@ import {
   isExportFallbackDialogOpen,
 } from './src/core/file-saver.js?v=1.0.8';
 import { shouldKeepOtherDockOpen } from './src/core/desktop-dock-layout.js?v=1.0.35';
-import { STM_SCHEMA_VERSION, createSettingsStore } from './src/core/schema.js?v=1.0.66';
+import { STM_SCHEMA_VERSION, createSettingsStore } from './src/core/schema.js?v=1.0.72';
 import { CONTROL_REGISTRY_KEY, STM_RUNTIME_KEY, createModuleBridge, ensureControlRegistry } from './src/core/registry.js?v=1.0.8';
 import {
   createRuntimeErrorRecorder,
@@ -42,9 +42,10 @@ import { createChatVision } from './src/shell/chat-vision.js?v=1.0.8';
 import { createComposerExpand } from './src/shell/composer-expand.js?v=1.0.8';
 import { createMobileKeyboardGuard } from './src/shell/mobile-keyboard-guard.js?v=1.0.42';
 import { createFloorActions } from './src/shell/floor-actions.js?v=1.0.71';
-import { createFloatCapsule, scrollToLatestReplyTop } from './src/shell/float-capsule.js?v=1.0.70';
+import { createFloatCapsule, scrollToLatestReplyTop } from './src/shell/float-capsule.js?v=1.0.72';
 import { createGamesFloat } from './src/shell/games-float.js?v=1.0.53';
 import { createMusicEngine } from './src/core/music-engine.js?v=1.0.8';
+import { createGenerationKeepAlive } from './src/core/keep-alive.js?v=1.0.72';
 import { createMusicFloat } from './src/shell/music-float.js?v=1.0.8';
 import { createTopbar } from './src/shell/topbar.js?v=1.0.63';
 import { createHomeCloak } from './src/shell/home-cloak.js?v=1.0.32';
@@ -88,17 +89,17 @@ import {
   refreshHostWorldInfoList,
   syncChatWorldBooksForActiveChat,
 } from './src/modules/char-world-backend.js?v=1.0.63';
-import { createCharWorldDock } from './src/modules/char-world-dock.js?v=1.0.71';
-import { createCharLibraryModal } from './src/modules/char-library-modal.js?v=1.0.48';
-import { createChatArchiveModal } from './src/modules/chat-archive-modal.js?v=1.0.24';
+import { createCharWorldDock } from './src/modules/char-world-dock.js?v=1.0.72';
+import { createCharLibraryModal } from './src/modules/char-library-modal.js?v=1.0.72';
+import { createChatArchiveModal } from './src/modules/chat-archive-modal.js?v=1.0.72';
 import { createThemeStudioModal } from './src/modules/theme-studio-modal.js?v=1.0.63';
 import { createSmartImporterController } from './src/modules/smart-importer.js?v=1.0.58';
 import { syncActiveCompanionThemeOnBoot } from './src/core/companion-kit.js?v=1.0.58';
-import { createSettingsDialog } from './src/shell/settings-dialog.js?v=1.0.62';
+import { createSettingsDialog } from './src/shell/settings-dialog.js?v=1.0.72';
 import { createWelcomeGuide } from './src/shell/welcome-guide.js?v=1.0.8';
 
-const STM_VERSION = '1.0.71';
-const STM_ASSET_REV = '1.0.71';
+const STM_VERSION = '1.0.72';
+const STM_ASSET_REV = '1.0.72';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，
@@ -152,6 +153,7 @@ function createStMateRuntime() {
   let floatCapsule = null;
   let gamesFloat = null;
   let musicEngine = null;
+  let generationKeepAlive = null;
   let musicFloat = null;
   let unsubscribeMusic = null;
   let topbar = null;
@@ -475,6 +477,7 @@ function createStMateRuntime() {
     regexOrganizer?.sync();
     composerExpand?.refresh();
     mobileKeyboardGuard?.refresh();
+    generationKeepAlive?.syncEnabled?.();
     chatVision?.refresh();
     floorActions?.refresh({ lightweight });
     floatCapsule?.refresh({ lightweight });
@@ -802,6 +805,7 @@ function createStMateRuntime() {
       }
       cancelPendingAutoReplyTop();
       normalReplyGenPending = false;
+      generationKeepAlive?.setGenerating?.(false);
       readingTools?.handleChatChanged?.();
       contextFloorLimit?.handleChatChanged?.();
       floorActions?.closeMenu();
@@ -856,6 +860,7 @@ function createStMateRuntime() {
       normalReplyGenPending = type !== 'impersonate';
       composerExpand?.setGenerating?.(true);
       mobileKeyboardGuard?.handleGenerationStarted?.();
+      generationKeepAlive?.setGenerating?.(true);
       chatVision?.setGenerating?.(true);
       gamesFloat?.setGenerating?.(true);
       scheduleBaibaiGroupGuardCheck(120, { allowPersist: false });
@@ -864,6 +869,7 @@ function createStMateRuntime() {
     subscribe(types.GENERATION_STOPPED || 'generation_stopped', () => {
       cancelPendingAutoReplyTop();
       normalReplyGenPending = false;
+      generationKeepAlive?.setGenerating?.(false);
       chatVision?.setGenerating?.(false);
       gamesFloat?.setGenerating?.(false);
     });
@@ -871,6 +877,7 @@ function createStMateRuntime() {
     subscribe(types.GENERATION_ENDED, () => {
       const wasNormalReply = normalReplyGenPending;
       normalReplyGenPending = false;
+      generationKeepAlive?.setGenerating?.(false);
       chatVision?.setGenerating?.(false);
       gamesFloat?.setGenerating?.(false);
       perfEngine?.handleGenerationEnded?.();
@@ -1354,6 +1361,15 @@ function createStMateRuntime() {
       getContext,
     });
 
+    generationKeepAlive = createGenerationKeepAlive({
+      root: globalThis,
+      isEnabled: () => {
+        const s = store.get();
+        return Boolean(s?.shellEnabled && s?.keepAliveDuringGeneration);
+      },
+      isExternalAudioPlaying: () => Boolean(musicEngine?.getState?.()?.playing),
+    });
+
     musicFloat = createMusicFloat({
       root: globalThis,
       store,
@@ -1369,6 +1385,7 @@ function createStMateRuntime() {
     });
 
     unsubscribeMusic = musicEngine.subscribe(() => {
+      generationKeepAlive?.handleExternalAudioChanged?.();
       floatCapsule?.refresh?.({ lightweight: true });
     });
 
@@ -1973,6 +1990,7 @@ function createStMateRuntime() {
     floatCapsule?.destroy();
     gamesFloat?.destroy();
     musicFloat?.destroy();
+    generationKeepAlive?.destroy();
     musicEngine?.destroy();
     composerExpand?.destroy();
     mobileKeyboardGuard?.destroy();
@@ -2003,6 +2021,7 @@ function createStMateRuntime() {
     floatCapsule = null;
     gamesFloat = null;
     musicFloat = null;
+    generationKeepAlive = null;
     musicEngine = null;
     composerExpand = null;
     mobileKeyboardGuard = null;

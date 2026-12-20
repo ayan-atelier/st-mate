@@ -30,7 +30,7 @@ import {
   NATIVE_TOPBAR_DRAWER_ITEMS,
   RP_TOPBAR_ICON_ITEMS,
   parseHexColorInput,
-} from '../core/schema.js?v=1.0.58';
+} from '../core/schema.js?v=1.0.72';
 import {
   batchCheckExtensionUpdates,
   batchDeleteExtensions,
@@ -2684,7 +2684,15 @@ export function createSettingsDialog({
     moreBar.setAttribute('tabindex', '0');
     const moreCopy = el('div', 'stm-exp-more-copy');
     const moreHead = el('div', 'stm-switch-head');
-    const moreBadgeText = current.autoScrollReplyTop ? '输出回楼顶已开' : '5 项细调';
+    const moreActiveTags = [];
+    if (current.autoScrollReplyTop) moreActiveTags.push('输出回楼顶');
+    if (current.keepAliveDuringGeneration) moreActiveTags.push('生成防断连');
+    const moreBadgeText =
+      moreActiveTags.length === 1
+        ? `${moreActiveTags[0]}已开`
+        : moreActiveTags.length > 1
+          ? `${moreActiveTags.length} 项进阶已开`
+          : '6 项细调';
     moreHead.append(
       createIconNode(doc, 'sliders', 'stm-row-icon'),
       el('strong', 'stm-switch-title', '更多聊天与阅读细节'),
@@ -2693,7 +2701,7 @@ export function createSettingsDialog({
     );
     moreCopy.append(
       moreHead,
-      el('span', 'stm-exp-more-sub', '输出回楼顶 · 楼层底部菜单 · 快捷发图 · 首页底栏 · 防键盘乱弹'),
+      el('span', 'stm-exp-more-sub', '输出回楼顶 · 生成防断连 · 楼层底部菜单 · 快捷发图 · 首页底栏 · 防键盘乱弹'),
     );
     moreBar.append(moreCopy, el('span', 'stm-shortcut-arrow', '›'));
     const openMoreDetails = evt => {
@@ -2718,7 +2726,7 @@ export function createSettingsDialog({
         el(
           'div',
           'stm-switch-help-pop',
-          '收纳 5 项进阶细节开关（输出完自动回楼顶、楼层底部操作与右上角铅笔、底栏快捷发图、首页隐藏底栏、移动端防键盘乱弹）；默认都已配成最顺手的状态，平时无需折腾，需要时点进来微调即可。',
+          '收纳 6 项进阶细节开关（输出完自动回楼顶、生成中后台防断连、楼层底部操作与右上角铅笔、底栏快捷发图、首页隐藏底栏、移动端防键盘乱弹）；默认都已配成最顺手的状态，平时无需折腾，需要时点进来微调即可。',
         ),
       );
     }
@@ -2771,7 +2779,7 @@ export function createSettingsDialog({
     navRow.append(backBtn, el('strong', 'stm-subview-title', '聊天与阅读细节'));
     container.append(navRow);
 
-    container.append(el('div', 'stm-settings-subhead is-first', '阅读与翻楼习惯'));
+    container.append(el('div', 'stm-settings-subhead is-first', '生成与阅读习惯'));
     const readGroup = el('div', 'stm-settings-group');
     readGroup.append(
       makeSwitchRow({
@@ -2782,6 +2790,16 @@ export function createSettingsDialog({
         checked: Boolean(current.autoScrollReplyTop),
         onChange: val => {
           updateStoreFromDialog({ autoScrollReplyTop: val });
+        },
+      }),
+      makeSwitchRow({
+        helpKey: 'keep_alive_during_generation',
+        icon: 'bolt',
+        title: '生成中后台防断连',
+        desc: '默认关闭；开启后仅在 AI 正在生成期间启动轻量静音音频保活与防息屏，降低手机浏览器切出去回消息或等待长回复时断流的概率，生成结束立即自动释放（零待机耗电、不与背景音乐冲突）。注：属于纯前端轻量保活，若手机系统直接强杀整个浏览器进程仍无法继续。',
+        checked: Boolean(current.keepAliveDuringGeneration),
+        onChange: val => {
+          updateStoreFromDialog({ keepAliveDuringGeneration: val });
         },
       }),
     );

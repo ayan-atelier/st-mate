@@ -1489,6 +1489,37 @@ export function inspectExclusiveCharacterWorldBooks(
   return { exclusiveBooks, sharedBooks };
 }
 
+/**
+ * 清理酒馆原生隐藏编辑表单中残留的已删除角色引用（#character_world / #avatar_url_pole）：
+ * 防止后续删除该角色专属世界书（或第三方 CHARACTER_DELETED 监听脚本调用原生 deleteWorldInfo）时，
+ * 触发酒馆原生 world-info.js 里的 saveCharacterDebounced() → POST /api/characters/edit，
+ * 因旧 PNG 已不存在而由服务端套用默认紫色问号图 (ai4.png) 把已删角色卡“复活”写回硬盘。
+ */
+function clearStaleHostCharacterFormAfterDelete(doc, avatars = [], worldNames = []) {
+  if (!doc || typeof doc.getElementById !== 'function') return;
+  const avatarSet = new Set(
+    (Array.isArray(avatars) ? avatars : [avatars]).map(v => String(v || '').trim()).filter(Boolean),
+  );
+  const worldSet = new Set(
+    (Array.isArray(worldNames) ? worldNames : [worldNames]).map(v => String(v || '').trim()).filter(Boolean),
+  );
+
+  const avatarEl = doc.getElementById('avatar_url_pole');
+  const worldEl = doc.getElementById('character_world');
+  const curAvatar = String(avatarEl?.value || '').trim();
+  const curWorld = String(worldEl?.value || '').trim();
+  const matchedAvatar = curAvatar && avatarSet.has(curAvatar);
+  const matchedWorld = curWorld && worldSet.has(curWorld);
+
+  if (worldEl && (matchedAvatar || matchedWorld)) {
+    // 静默清空 DOM 值，绝不触发 change 事件或 saveCharacterDebounced
+    worldEl.value = '';
+  }
+  if (avatarEl && matchedAvatar) {
+    avatarEl.value = '';
+  }
+}
+
 async function deleteExclusiveWorldBooksAfterCharDelete(
   ctx,
   bookNames = [],
@@ -1496,6 +1527,8 @@ async function deleteExclusiveWorldBooksAfterCharDelete(
 ) {
   const uniqueNames = [...new Set((Array.isArray(bookNames) ? bookNames : []).map(n => String(n || '').trim()).filter(Boolean))];
   if (uniqueNames.length === 0) return [];
+
+  clearStaleHostCharacterFormAfterDelete(doc, [], uniqueNames);
 
   const wiMod = worldInfoModule || (await primeHostWorldInfoModule({ doc }).catch(() => null));
   const remaining = Array.isArray(wiMod?.world_names)
@@ -1510,6 +1543,8 @@ async function deleteExclusiveWorldBooksAfterCharDelete(
         worldInfoModule: wiMod,
         fetchImpl,
         doc,
+        // 删卡连带清理专属世界书时优先直调 /api/worldinfo/delete，避开酒馆原生 deleteWorldInfo() 触发 saveCharacterDebounced() 招魂重写已删角色卡
+        preferDirectApi: true,
       });
       if (Array.isArray(res?.deleted)) {
         deletedNames = [...new Set([...deletedNames, ...res.deleted])];
@@ -1600,6 +1635,7 @@ export async function deleteLibraryCharacterCard(
         return { ok: false, cancelled: true, deletedKey: entity.key, deletedWorlds: [] };
       }
       deletedByNative = true;
+      clearStaleHostCharacterFormAfterDelete(doc, [avatar], preWorldDiag.exclusiveBooks);
     }
   }
 
@@ -1627,6 +1663,15 @@ export async function deleteLibraryCharacterCard(
     if (!resp?.ok) {
       throw new Error(`删除角色卡失败（HTTP ${resp?.status || '未知'}）`);
     }
+
+    clearStaleHostCharacterFormAfterDelete(
+      doc,
+      [avatar],
+      [
+        ...preWorldDiag.exclusiveBooks,
+        String(deletedCharSnapshot?.data?.extensions?.world || '').trim(),
+      ],
+    );
 
     if (ctx.tagMap && typeof ctx.tagMap === 'object' && avatar in ctx.tagMap) {
       delete ctx.tagMap[avatar];
@@ -1820,6 +1865,11 @@ export async function batchDeleteLibraryCharacterCards(
     if (!resp?.ok) {
       throw new Error(`HTTP ${resp?.status || '未知'}`);
     }
+    clearStaleHostCharacterFormAfterDelete(
+      doc,
+      [ent.avatar],
+      [String(matchedChar?.data?.extensions?.world || '').trim()],
+    );
     if (ctx.tagMap && typeof ctx.tagMap === 'object' && ent.avatar in ctx.tagMap) {
       delete ctx.tagMap[ent.avatar];
     }
@@ -1878,6 +1928,7 @@ export async function batchDeleteLibraryCharacterCards(
           });
         } else {
           deletedByNative = true;
+          clearStaleHostCharacterFormAfterDelete(doc, [activeTarget.avatar]);
         }
       }
       if (!deletedByNative && !failed.some(f => f.key === activeTarget.key)) {

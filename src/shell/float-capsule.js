@@ -634,6 +634,87 @@ function normalizeIframeDisplayLabel(raw) {
   return clean;
 }
 
+const SOFT_CLICKABLE_TOKEN_RE =
+  /(?:^|[\s_-])(?:iconbtn|icon-btn|btn|button|toggle|collapse|expand|trigger|fab|orb)(?:$|[\s_-])/i;
+const PRIMARY_TOGGLE_TOKEN_RE = /(?:collapse|expand|toggle|trigger)/i;
+const COLLAPSED_STATE_CLASS_RE =
+  /(?:^|[-_])(?:collapsed|minimized|folded|mini|compact)(?:$|[-_])/i;
+
+function isNodeDisplayNone(node, win = globalThis) {
+  if (!node) return true;
+  if (isIntrinsicallyHidden(node)) return true;
+  if (typeof win?.getComputedStyle === 'function') {
+    try {
+      const cs = win.getComputedStyle(node);
+      if (cs && String(cs.display || '').trim().toLowerCase() === 'none') {
+        return true;
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return false;
+}
+
+function isSoftClickableControl(node, win = globalThis) {
+  if (!node?.tagName) return false;
+  const tag = String(node.tagName).toUpperCase();
+  if (IGNORED_TAG_NAMES.has(tag)) return false;
+  if (isNodeDisplayNone(node, win)) return false;
+  const idStr = String(node.id || '');
+  const clsStr = typeof node.className === 'string' ? node.className : '';
+  if (SOFT_CLICKABLE_TOKEN_RE.test(clsStr) || SOFT_CLICKABLE_TOKEN_RE.test(idStr)) {
+    return true;
+  }
+  if (typeof win?.getComputedStyle === 'function') {
+    try {
+      const cs = win.getComputedStyle(node);
+      if (cs && String(cs.cursor || '').trim().toLowerCase() === 'pointer') {
+        const childCount = node.children ? node.children.length : 0;
+        if (childCount <= 3) return true;
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return false;
+}
+
+function hasCollapsedStateClass(node) {
+  if (!node?.classList) return false;
+  for (const cls of Array.from(node.classList)) {
+    if (COLLAPSED_STATE_CLASS_RE.test(String(cls || ''))) return true;
+  }
+  return false;
+}
+
+function readElementBoxSize(node) {
+  if (!node) return { width: 0, height: 0 };
+  const rect = typeof node.getBoundingClientRect === 'function' ? node.getBoundingClientRect() : null;
+  const width = Math.max(Number(rect?.width) || 0, Number(node.offsetWidth) || 0);
+  const height = Math.max(Number(rect?.height) || 0, Number(node.offsetHeight) || 0);
+  return { width, height };
+}
+
+export function isSelfExpandedLightPanel(node, preSnap = null, win = globalThis) {
+  if (!node || isFloatingIframeTag(node)) return false;
+  if (isNodeDisplayNone(node, win)) return false;
+  const collapsedNow = hasCollapsedStateClass(node);
+  if (preSnap?.hadCollapsedClass) {
+    return !collapsedNow;
+  }
+  if (collapsedNow) return false;
+  const post = readElementBoxSize(node);
+  const preW = Number(preSnap?.width) || 0;
+  const preH = Number(preSnap?.height) || 0;
+  if (preW > 0 || preH > 0) {
+    if (post.width >= Math.max(160, preW + 40) || post.height >= Math.max(120, preH + 40)) {
+      return true;
+    }
+  }
+  return post.width >= 180 && post.height >= 100;
+}
+
 function isClickableControl(node) {
   if (!node?.tagName) return false;
   const tag = String(node.tagName).toUpperCase();
@@ -1850,6 +1931,7 @@ export function createFloatCapsule({
   const wildHiddenStyleObservers = new Map();
   const pickedWildMap = new Map();
   const iframePanelObservers = new Map();
+  const selfExpandPanelObservers = new Map();
   const iframeInteractCleanups = new Map();
   const pendingIframeLoadSet = new WeakSet();
   let pickModeActive = false;
@@ -2269,7 +2351,8 @@ export function createFloatCapsule({
         bypassClutterHide ||
         tempOpenHostNodes.has(node) ||
         node.dataset?.stmClicking === '1' ||
-        node.dataset?.stmHostPopupLive === '1'
+        node.dataset?.stmHostPopupLive === '1' ||
+        node.dataset?.stmSelfExpanded === '1'
       ) {
         return;
       }
@@ -2287,7 +2370,8 @@ export function createFloatCapsule({
           bypassClutterHide ||
           tempOpenHostNodes.has(node) ||
           node.dataset?.stmClicking === '1' ||
-          node.dataset?.stmHostPopupLive === '1'
+          node.dataset?.stmHostPopupLive === '1' ||
+          node.dataset?.stmSelfExpanded === '1'
         ) {
           return;
         }
@@ -2451,8 +2535,101 @@ export function createFloatCapsule({
     }
   }
 
+  function disconnectSelfExpandPanelObserver(node) {
+    const entry = selfExpandPanelObservers.get(node);
+    if (entry) {
+      entry.disconnect?.();
+      selfExpandPanelObservers.delete(node);
+    }
+    if (node?.dataset) {
+      delete node.dataset.stmSelfExpanded;
+    }
+  }
+
+  function clearAllSelfExpandPanelObservers() {
+    for (const [node, entry] of Array.from(selfExpandPanelObservers.entries())) {
+      entry?.disconnect?.();
+      if (node?.dataset) {
+        delete node.dataset.stmSelfExpanded;
+      }
+    }
+    selfExpandPanelObservers.clear();
+  }
+
+  function pruneSelfExpandPanelObservers(activeHostSet) {
+    const tuckedKeys = getTuckedKeysSetForCurrentChat();
+    for (const [node, entry] of Array.from(selfExpandPanelObservers.entries())) {
+      const stillTucked = entry?.widgetKey ? tuckedKeys.has(entry.widgetKey) : activeHostSet.has(node);
+      if (!stillTucked || node.isConnected === false) {
+        disconnectSelfExpandPanelObserver(node);
+      }
+    }
+  }
+
+  function ensureSelfExpandPanelObserver(node, { widgetKey = '', preSnap = null } = {}) {
+    if (!node || isFloatingIframeTag(node)) return;
+    if (node.dataset) {
+      node.dataset.stmSelfExpanded = '1';
+    }
+    const existing = selfExpandPanelObservers.get(node);
+    if (existing) {
+      if (widgetKey) existing.widgetKey = widgetKey;
+      if (preSnap) existing.preSnap = preSnap;
+      return;
+    }
+
+    const doc = root?.document;
+    let pendingCheck = false;
+    const entry = {
+      widgetKey: widgetKey || buildFloatingWidgetKey(node),
+      preSnap,
+      disconnect: null,
+    };
+
+    const evaluateState = () => {
+      pendingCheck = false;
+      if (!selfExpandPanelObservers.has(node)) return;
+      if (node.isConnected === false) {
+        disconnectSelfExpandPanelObserver(node);
+        return;
+      }
+      if (!isActiveInChat() || bypassClutterHide || node.dataset?.stmClicking === '1') return;
+      const tuckedKeys = getTuckedKeysSetForCurrentChat();
+      if (entry.widgetKey && !tuckedKeys.has(entry.widgetKey)) {
+        disconnectSelfExpandPanelObserver(node);
+        return;
+      }
+      if (!isSelfExpandedLightPanel(node, entry.preSnap, root)) {
+        disconnectSelfExpandPanelObserver(node);
+        hideClutterNode(node, doc, { forceInline: true, watchStyle: true });
+      }
+    };
+
+    let obs = null;
+    if (typeof root?.MutationObserver === 'function') {
+      obs = new root.MutationObserver(() => {
+        if (pendingCheck) return;
+        pendingCheck = true;
+        const req = root?.requestAnimationFrame || (fn => setTimeout(fn, 16));
+        req(evaluateState);
+      });
+      try {
+        obs.observe(node, {
+          attributes: true,
+          attributeFilter: ['class', 'style'],
+          childList: true,
+        });
+      } catch {
+        obs = null;
+      }
+    }
+    entry.disconnect = () => obs?.disconnect?.();
+    selfExpandPanelObservers.set(node, entry);
+  }
+
   function clearAllClutterMarks() {
     clearAllIframeObservers();
+    clearAllSelfExpandPanelObservers();
     clearAllWildHiddenStyleObservers();
     for (const node of Array.from(markedHiddenNodes)) {
       unhideClutterNode(node);
@@ -2897,11 +3074,18 @@ export function createFloatCapsule({
     }
 
     pruneIframePanelObservers(new Set(tuckedIframeKeyMap.keys()));
+    pruneSelfExpandPanelObservers(currentHostSet);
     syncUntuckedIframeInteractions(untuckedIframeEntries);
 
     if (!bypassClutterHide) {
       for (const hNode of allHostNodes) {
-        if (tempOpenHostNodes.has(hNode) || hNode.dataset?.stmClicking === '1') continue;
+        if (
+          tempOpenHostNodes.has(hNode) ||
+          hNode.dataset?.stmClicking === '1' ||
+          hNode.dataset?.stmSelfExpanded === '1'
+        ) {
+          continue;
+        }
         if (isFloatingIframeTag(hNode)) {
           ensureIframePanelObserver(hNode, tuckedIframeKeyMap.get(hNode) || '');
           if (isIframeExpandedAsPanel(hNode, root)) {
@@ -3184,7 +3368,7 @@ export function createFloatCapsule({
     walkElements(
       target,
       sub => {
-        if (isIntrinsicallyHidden(sub)) return false;
+        if (isNodeDisplayNone(sub, root)) return false;
         if (isClickableControl(sub)) {
           innerButtons.push(sub);
           return false;
@@ -3193,7 +3377,37 @@ export function createFloatCapsule({
       },
       { includeShadow: true },
     );
-    return innerButtons.length === 1 ? innerButtons[0] : target;
+    if (innerButtons.length === 1) return innerButtons[0];
+    if (innerButtons.length > 1) {
+      const toggleBtns = innerButtons.filter(sub =>
+        PRIMARY_TOGGLE_TOKEN_RE.test(`${String(sub.id || '')} ${typeof sub.className === 'string' ? sub.className : ''}`),
+      );
+      if (toggleBtns.length === 1) return toggleBtns[0];
+      return target;
+    }
+
+    // 兜底识别普通 Light DOM 浮球内的非语义图标按钮（如故事神谕参谋模式 #so-plan-float 里的 <div class="so-iconbtn" id="so-plan-float-collapse">）
+    const softButtons = [];
+    walkElements(
+      target,
+      sub => {
+        if (isNodeDisplayNone(sub, root)) return false;
+        if (isSoftClickableControl(sub, root)) {
+          softButtons.push(sub);
+          return false;
+        }
+        return true;
+      },
+      { includeShadow: true },
+    );
+    if (softButtons.length === 1) return softButtons[0];
+    if (softButtons.length > 1) {
+      const toggleSoft = softButtons.filter(sub =>
+        PRIMARY_TOGGLE_TOKEN_RE.test(`${String(sub.id || '')} ${typeof sub.className === 'string' ? sub.className : ''}`),
+      );
+      if (toggleSoft.length === 1) return toggleSoft[0];
+    }
+    return target;
   }
 
   function dispatchRealisticTap(target, fallbackRect = null) {
@@ -3386,6 +3600,15 @@ export function createFloatCapsule({
       }
     }
 
+    const preClickBox = !isIframeWidget ? readElementBoxSize(hostNode) : { width: 0, height: 0 };
+    const preClickSnap = !isIframeWidget
+      ? {
+          hadCollapsedClass: hasCollapsedStateClass(hostNode),
+          width: preClickBox.width,
+          height: preClickBox.height,
+        }
+      : null;
+
     try {
       if (item.zone === 'wild') {
         const preferredTrigger =
@@ -3419,6 +3642,23 @@ export function createFloatCapsule({
             hideClutterNode(hostNode, doc, { forceInline: true, watchStyle: false });
           }
           return;
+        }
+
+        // 识别普通 Light DOM 就地展开型悬浮球（如故事神谕参谋模式 #so-plan-float：去掉 .so-collapsed 后原地展开为悬浮面板，
+        // 需保持可见直到用户再次点其折叠按钮收起回药丸态，再无缝自动藏回胶囊）
+        if (
+          item.zone === 'wild' &&
+          !inShadow &&
+          isSelfExpandedLightPanel(hostNode, preClickSnap, root)
+        ) {
+          ensureSelfExpandPanelObserver(hostNode, {
+            widgetKey: item.widgetKey || buildFloatingWidgetKey(hostNode),
+            preSnap: preClickSnap,
+          });
+          return;
+        }
+        if (selfExpandPanelObservers.has(hostNode)) {
+          disconnectSelfExpandPanelObserver(hostNode);
         }
 
         let hasExpandedInnerPopup = false;
@@ -4374,6 +4614,7 @@ export function createFloatCapsule({
     }
 
     let clickedTrigger = null;
+    let softClickedTrigger = null;
     let shadowHost = null;
     for (const item of chain) {
       if (item === doc?.body || item === doc?.documentElement || item === root) break;
@@ -4401,13 +4642,18 @@ export function createFloatCapsule({
       }
       if (!clickedTrigger && (isClickableControl(item) || typeof item.onclick === 'function')) {
         clickedTrigger = item;
+      } else if (!softClickedTrigger && isSoftClickableControl(item, root)) {
+        softClickedTrigger = item;
       }
     }
+    const resolvedClickedTrigger = clickedTrigger || softClickedTrigger;
 
     const strictHit = findWildWidgetFromEventTarget(rawTarget, doc, composedPath);
     if (strictHit) {
       const triggerEl =
-        clickedTrigger && clickedTrigger !== strictHit.node ? clickedTrigger : null;
+        resolvedClickedTrigger && resolvedClickedTrigger !== strictHit.node
+          ? resolvedClickedTrigger
+          : null;
       return { ...strictHit, triggerEl };
     }
 
@@ -4467,8 +4713,8 @@ export function createFloatCapsule({
     }
     const triggerEl = relaxedIsIframe
       ? findIframePrimaryControl(relaxedNode, { includeHidden: true })
-      : clickedTrigger && clickedTrigger !== relaxedNode
-        ? clickedTrigger
+      : resolvedClickedTrigger && resolvedClickedTrigger !== relaxedNode
+        ? resolvedClickedTrigger
         : null;
     return {
       node: relaxedNode,
@@ -4743,7 +4989,11 @@ export function createFloatCapsule({
         // 检测用户是否按住了某个野生悬浮球（含 Shadow DOM 内部与套壳普通球）准备拖动
         if (isWildDragTuckEnabled() && isActiveInChat() && (evt.button === undefined || evt.button === 0)) {
           const wildCand = findWildWidgetFromEventTarget(elTarget, doc, composedPath);
-          if (wildCand && wildCand.node?.dataset?.stmClicking !== '1') {
+          if (
+            wildCand &&
+            wildCand.node?.dataset?.stmClicking !== '1' &&
+            wildCand.node?.dataset?.stmSelfExpanded !== '1'
+          ) {
             wildDragState = {
               pointerId: evt.pointerId,
               node: wildCand.node,
