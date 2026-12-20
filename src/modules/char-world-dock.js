@@ -7,7 +7,7 @@
  * 4. Tab 2「清爽世界书」：四源生效聚合、未启用世界书强预警一键绑定、预设世界书槽位双关自检修复、人话蓝绿灯切换、绿灯空词预警、中英文逗号关键词解析与 300ms 防串书自动落盘。
  */
 
-import { computeDockContentBounds, hasActiveChatSelection } from '../core/env.js?v=1.0.8';
+import { computeDockContentBounds, detectPlatform, hasActiveChatSelection } from '../core/env.js?v=1.0.8';
 import { createDesktopDockController } from '../core/desktop-dock-layout.js?v=1.0.35';
 import { saveExportBlob } from '../core/file-saver.js?v=1.0.8';
 import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=1.0.8';
@@ -148,6 +148,7 @@ import {
   renameWorldBookGroup,
   renameWorldInfoEntryGroup,
   reorderWorldInfoBookEntry,
+  replaceCharacterCardFromFile,
   replacePrimaryCharacterAvatarFile,
   resolveGalleryImageHref,
   resolveWorldInfoActivationState,
@@ -175,7 +176,7 @@ import {
   updateWorldInfoBookEntry,
   uploadCharacterGalleryFiles,
   writeCharacterCoverGallery,
-} from './char-world-backend.js?v=1.0.63';
+} from './char-world-backend.js?v=1.0.77';
 
 function appendGroupedBindOptions(doc, select, names, groupsState, { formatLabel, isSelected }) {
   const list = Array.isArray(names) ? names : [];
@@ -330,6 +331,8 @@ export function createCharWorldDock({
   let importingEmbeddedPersona = false;
   let coverStudioOpen = false;
   let uploadingCoverBusy = false;
+  let replaceCardPanelOpen = false;
+  let replacingCardBusy = false;
   let scopedRegexSectionOpen = false;
   let scopedRegexBusy = false;
   let scopedRegexReloading = false;
@@ -2207,17 +2210,24 @@ export function createCharWorldDock({
       exportRow.append(choicesWrap);
     }
 
-    const replaceCardBtn = el('button', 'stm-cw-secondary-btn stm-cw-replace-btn');
+    const replaceCardBtn = el(
+      'button',
+      `stm-cw-secondary-btn stm-cw-replace-btn${replaceCardPanelOpen ? ' is-active' : ''}`,
+    );
     replaceCardBtn.type = 'button';
+    replaceCardBtn.setAttribute('aria-expanded', String(replaceCardPanelOpen));
     replaceCardBtn.title = '导入新版角色卡原地替换当前角色（保留全部聊天存档与群聊关系，更新后若含同名世界书可在世界书页点「重导卡内书」覆盖）';
     replaceCardBtn.append(
       createIconNode(doc, 'refresh', 'stm-row-icon'),
       el('span', '', '替换/更新卡'),
     );
-    replaceCardBtn.addEventListener('click', async () => {
-      await flushAllPendingSaves();
-      close();
-      triggerHostCharacterReplace(doc);
+    replaceCardBtn.addEventListener('click', () => {
+      replaceCardPanelOpen = !replaceCardPanelOpen;
+      if (replaceCardPanelOpen) {
+        coverStudioOpen = false;
+        exportMenuOpen = false;
+      }
+      renderBodyPreservingScroll();
     });
     exportRow.append(replaceCardBtn);
 
@@ -2612,7 +2622,94 @@ export function createCharWorldDock({
       }
     }
 
-    metaCol.append(heroTopBlock, exportRow);
+    let replaceCardPanel = null;
+    if (replaceCardPanelOpen && profile.avatar && profile.avatar !== 'none') {
+      replaceCardPanel = el('div', 'stm-cw-replace-panel');
+
+      const rpHead = el('div', 'stm-cw-cover-head');
+      rpHead.append(el('span', 'stm-cw-cover-title', '原地替换 / 更新当前角色卡'));
+      const closeRpBtn = el('button', 'stm-text-btn', '收起');
+      closeRpBtn.type = 'button';
+      closeRpBtn.disabled = replacingCardBusy;
+      closeRpBtn.addEventListener('click', () => {
+        replaceCardPanelOpen = false;
+        renderBodyPreservingScroll();
+      });
+      rpHead.append(closeRpBtn);
+      replaceCardPanel.append(rpHead);
+
+      replaceCardPanel.append(
+        el(
+          'p',
+          'stm-cw-replace-desc',
+          '所有聊天存档、资源与群聊关系都会保留，仅用新卡覆盖角色设定与立绘（本地未导出的修改会被覆盖）。支持 PNG / JSON / YAML / CharX / BYAF。',
+        ),
+      );
+
+      const rpActions = el('div', 'stm-cw-replace-actions');
+      // 使用原生 <label> 直接包裹视觉隐藏（非 display:none / 非 hidden）的 <input type="file">，
+      // 零 await 同步触发系统文件选择器，彻底解决 iOS Safari / 手机浏览器点「从文件替换」无反应的问题
+      const fileLabel = el(
+        'label',
+        `stm-cw-primary-btn stm-cw-replace-file-label${replacingCardBusy ? ' is-disabled' : ''}`,
+      );
+      const fileInput = el('input', 'stm-cw-visually-hidden-file');
+      fileInput.type = 'file';
+      fileInput.disabled = replacingCardBusy;
+      if (!detectPlatform(globalThis).isIOS) {
+        fileInput.accept =
+          '.png,.json,.yaml,.yml,.charx,.byaf,image/png,application/json,application/yaml,text/yaml';
+      }
+      fileInput.addEventListener('change', async () => {
+        const picked = fileInput.files?.[0];
+        fileInput.value = '';
+        if (!picked || replacingCardBusy) return;
+        replacingCardBusy = true;
+        renderBodyPreservingScroll();
+        try {
+          charAutoSaver.cancel();
+          await worldAutoSaver.flush();
+          await replaceCharacterCardFromFile(picked, {
+            getContext,
+            avatar: profile.avatar,
+            doc,
+          });
+          replaceCardPanelOpen = false;
+          onCharacterChanged?.();
+          toastMessage('已原地替换角色卡（聊天存档与群聊已完整保留）', 'success');
+        } catch (err) {
+          toastMessage(err?.message || '替换角色卡失败，请确认文件未损坏', 'error');
+        } finally {
+          replacingCardBusy = false;
+          if (isOpen) renderBodyPreservingScroll();
+        }
+      });
+      fileLabel.append(
+        createIconNode(doc, 'upload', 'stm-row-icon'),
+        el('span', '', replacingCardBusy ? '替换中…' : '从文件替换'),
+        fileInput,
+      );
+
+      const urlReplaceBtn = el('button', 'stm-cw-secondary-btn stm-cw-replace-url-btn', '从 URL 替换');
+      urlReplaceBtn.type = 'button';
+      urlReplaceBtn.disabled = replacingCardBusy;
+      urlReplaceBtn.title = '调用酒馆原版替换弹窗，通过在线链接替换角色卡';
+      urlReplaceBtn.addEventListener('click', async () => {
+        await flushAllPendingSaves();
+        replaceCardPanelOpen = false;
+        close();
+        triggerHostCharacterReplace(doc);
+      });
+
+      rpActions.append(fileLabel, urlReplaceBtn);
+      replaceCardPanel.append(rpActions);
+    }
+
+    if (replaceCardPanel) {
+      metaCol.append(heroTopBlock, exportRow, replaceCardPanel);
+    } else {
+      metaCol.append(heroTopBlock, exportRow);
+    }
 
     const embeddedPersona = detectEmbeddedCharacterPersona(ctx, { doc });
     if (embeddedPersona.hasEmbedded && !embeddedPersona.alreadyBound && embeddedPersona.persona) {
@@ -10754,6 +10851,7 @@ export function createCharWorldDock({
     exportMenuOpen = false;
     exportIncludePersona = false;
     coverStudioOpen = false;
+    replaceCardPanelOpen = false;
     resetScopedRegexUiState();
     confirmDeleteEntryUid = null;
     cancelWiEntryDrag();
@@ -10810,6 +10908,7 @@ export function createCharWorldDock({
     exportIncludePersona = false;
     importingEmbeddedPersona = false;
     coverStudioOpen = false;
+    replaceCardPanelOpen = false;
     resetScopedRegexUiState();
     confirmDeleteEntryUid = null;
 

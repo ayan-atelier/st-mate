@@ -16552,12 +16552,15 @@ test('v0.9.40 fixes: fullscreen modal keeps parent dock open & no auto-keyboard,
       '随机轮换开关应由 .stm-switch 正确包裹，杜绝裸露灰方框',
     );
 
-    // 4. 角色档案操作行「替换/更新卡」按钮：先关闭抽屉再安全触发酒馆原生 #replace_update
+    // 4. 角色档案操作行「替换/更新卡」按钮：先就地展开伴侣替换面板（供 iOS 原生 <label> 选文件），点「从 URL 替换」后收起抽屉触发酒馆原生 #replace_update
     const replaceBtn = dockNode.querySelector('.stm-cw-replace-btn');
     assert.ok(replaceBtn, '单人角色档案应提供「替换/更新卡」按钮');
-    await replaceBtn.click();
+    replaceBtn.click();
+    const urlReplaceBtn = dockNode.querySelector('.stm-cw-replace-url-btn');
+    assert.ok(urlReplaceBtn, '展开替换面板后应提供「从 URL 替换」原生入口');
+    await urlReplaceBtn.click();
     await new Promise(r => setTimeout(r, 10));
-    assert.equal(dock.isOpen(), false, '点击替换/更新卡后收起伴侣抽屉让位给酒馆官方确认框');
+    assert.equal(dock.isOpen(), false, '点击「从 URL 替换」后收起伴侣抽屉让位给酒馆官方确认框');
     assert.equal(replaceTriggered, true, '准确选中 #replace_update 并派发 change 触发官方替换流程');
 
     // 5. 世界书紧凑顶栏：第一行左「当前对话」+右「原生面板 ›」，第二行四钮紧凑精简名称
@@ -40439,4 +40442,147 @@ test('v1.0.76 suite-guard: 平稳常态开机零 /api/extensions/discover 请求
   const reportRes = await coord.copyDiagnosticReport();
   assert.equal(discoverCalls, 1, '开机跳过巡检后，点击复制体检单仍会自动补查一次实时环境');
   assert.ok(reportRes.report.includes('v1.0.76'));
+});
+
+test('v1.0.77 char-world: iOS 同步原生 label 原地替换角色卡（绕开酒馆异步弹窗手势拦截、保留存档并支持空 MIME .json/.charx）', async () => {
+  const {
+    resolveCharacterCardFileFormat,
+    replaceCharacterCardFromFile,
+  } = await import('../src/modules/char-world-backend.js?v=1.0.77');
+  const { createCharWorldDock } = await import('../src/modules/char-world-dock.js?v=1.0.77');
+  const { createSettingsStore } = await import('../src/core/schema.js');
+
+  // 1. 格式识别：兼容 iOS Safari 上 file.type 为空字符串的 .charx / .json / .yaml / .png，并拒绝非法后缀
+  assert.equal(resolveCharacterCardFileFormat({ name: 'card_v2.charx', type: '' }), 'charx');
+  assert.equal(resolveCharacterCardFileFormat({ name: 'card_v2.JSON', type: '' }), 'json');
+  assert.equal(resolveCharacterCardFileFormat({ name: 'card.yml', type: '' }), 'yml');
+  assert.equal(resolveCharacterCardFileFormat({ name: 'card.png', type: '' }), 'png');
+  assert.equal(resolveCharacterCardFileFormat({ name: 'untitled', type: 'image/png' }), 'png');
+  assert.equal(resolveCharacterCardFileFormat({ name: 'notes.txt', type: 'text/plain' }), '');
+
+  // 2. 后端替换全链路：携带 preserved_name 调 /api/characters/import -> 刷新角色列表 -> 重选角色 -> 重载原聊天
+  const { doc } = createMiniDomHarness();
+  const img = doc.createElement('img');
+  img.setAttribute('src', '/characters/hero.png');
+  doc.body.append(img);
+
+  const calls = [];
+  let savedFields = null;
+  let getCharsCount = 0;
+  let selectedCharArgs = null;
+  let reopenedChat = null;
+
+  const ctx = {
+    characterId: 0,
+    groupId: null,
+    chatId: 'hero - 2026-12-20',
+    name1: '阿砚',
+    characters: [
+      {
+        name: '旧角色',
+        avatar: 'hero.png',
+        chat: 'hero - 2026-12-20',
+        description: '旧设定',
+        first_mes: '旧开场',
+        data: { extensions: {} },
+      },
+    ],
+    extensionSettings: { st_mate: { shellEnabled: true } },
+    saveSettingsDebounced() {},
+    getRequestHeaders() {
+      return { 'X-CSRF-Token': 'tok', 'Content-Type': 'application/json' };
+    },
+    async getCharacters() {
+      getCharsCount += 1;
+      ctx.characters[0].name = '新版角色';
+    },
+    async selectCharacterById(id, opts) {
+      selectedCharArgs = { id, opts };
+    },
+    async openCharacterChat(chatFile) {
+      reopenedChat = chatFile;
+    },
+  };
+
+  const mockFetch = async (url, init) => {
+    const s = String(url);
+    calls.push({ url: s, method: init?.method || 'GET', headers: init?.headers });
+    if (s.includes('api/characters/import')) {
+      const fd = init?.body;
+      savedFields = {
+        fileType: fd?.get?.('file_type'),
+        userName: fd?.get?.('user_name'),
+        preservedName: fd?.get?.('preserved_name'),
+        hasAvatarFile: Boolean(fd?.get?.('avatar')),
+      };
+      return { ok: true, status: 200, json: async () => ({ file_name: 'hero' }) };
+    }
+    return { ok: true, status: 200, json: async () => ({}) };
+  };
+
+  const fakeCardBlob = new Blob(['{"name":"新版角色"}'], { type: '' });
+  fakeCardBlob.name = 'hero_v2.json';
+
+  const res = await replaceCharacterCardFromFile(fakeCardBlob, {
+    getContext: () => ctx,
+    fetchImpl: mockFetch,
+    doc,
+  });
+  assert.equal(res.ok, true);
+  assert.equal(res.avatar, 'hero.png');
+  assert.equal(res.restoredChat, 'hero - 2026-12-20');
+  assert.deepEqual(savedFields, {
+    fileType: 'json',
+    userName: '阿砚',
+    preservedName: 'hero.png',
+    hasAvatarFile: true,
+  });
+  assert.equal(calls[0].headers['Content-Type'], undefined, 'FormData 上传不得携带硬编码 Content-Type');
+  assert.equal(getCharsCount, 1);
+  assert.deepEqual(selectedCharArgs, { id: 0, opts: { switchMenu: false } });
+  assert.equal(reopenedChat, 'hero - 2026-12-20', '替换角色卡后必须原样重载当前聊天存档');
+  assert.ok(img.getAttribute('src').includes('v='), '替换角色卡后同步破缓存刷新活体头像 DOM');
+
+  // 3. UI 校验（模拟 iOS Safari）：点「替换/更新卡」就地展开原生 <label> + 非 hidden 文件框，且 iOS 不设 accept 防置灰
+  const prevDoc = globalThis.document;
+  const prevNavDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const prevFetch = globalThis.fetch;
+  globalThis.document = doc;
+  globalThis.fetch = mockFetch;
+  Object.defineProperty(globalThis, 'navigator', {
+    value: { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15' },
+    configurable: true,
+  });
+
+  const store = createSettingsStore({ getContext: () => ctx });
+  store.hydrate();
+  const dock = createCharWorldDock({
+    getContext: () => ctx,
+    store,
+    onCharacterChanged: () => {},
+  });
+
+  try {
+    dock.open('char');
+    const rootEl = doc.querySelector('.stm-char-world-dock');
+    const replaceBtn = rootEl?.querySelector('.stm-cw-replace-btn');
+    assert.ok(replaceBtn, '角色页应提供「替换/更新卡」按钮');
+    replaceBtn.click();
+
+    const panel = rootEl?.querySelector('.stm-cw-replace-panel');
+    assert.ok(panel, '点击「替换/更新卡」应就地展开替换面板而非依赖 iOS 会拦截的酒馆异步弹窗');
+    const fileLabel = panel.querySelector('.stm-cw-replace-file-label');
+    assert.ok(fileLabel && fileLabel.tagName === 'LABEL', '「从文件替换」必须使用原生 <label> 同步触发文件选择器');
+    const fileInput = fileLabel.querySelector('.stm-cw-visually-hidden-file');
+    assert.ok(fileInput && fileInput.tagName === 'INPUT', '原生 <label> 内必须包含真实 <input type="file">');
+    assert.equal(fileInput.type, 'file');
+    assert.notEqual(fileInput.hidden, true, '文件输入框绝不可加 hidden 属性以免 iOS Safari 拒绝唤起');
+    assert.equal(fileInput.accept || '', '', 'iOS Safari 下省略 accept 防止 .charx / .json 在文件 App 置灰');
+    assert.ok(panel.querySelector('.stm-cw-replace-url-btn'), '保留「从 URL 替换」原版入口');
+  } finally {
+    dock.destroy();
+    globalThis.document = prevDoc;
+    globalThis.fetch = prevFetch;
+    if (prevNavDesc) Object.defineProperty(globalThis, 'navigator', prevNavDesc);
+  }
 });

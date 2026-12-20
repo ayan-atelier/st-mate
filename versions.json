@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.0.76",
+  "latest": "1.0.77",
   "releases": [
     {
-      "version": "1.0.76",
+      "version": "1.0.77",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "修复 iOS 浏览器在角色档案页点击「替换/更新卡 → 从文件替换」无反应的问题：不再依赖酒馆原生弹窗在异步 `await Popup.show.confirm()` 结束后去点击隐藏抽屉里的 `<input type=\"file\" hidden>`（会被 iOS Safari 因用户手势令牌失效直接拦截），改为在伴侣角色页就地展开轻量「原地替换 / 更新当前角色卡」面板，以原生 `<label>` 同步直唤系统文件选择器（iOS 端不限制 `accept` 防止 `.charx`/`.json` 在文件 App 中置灰），选文件后直接通过酒馆标准 `/api/characters/import`（携带 `preserved_name`）原地覆盖角色设定与立绘、完整保留全部聊天存档与群聊关系，并自动刷新封面缓存与重载当前聊天；同时保留「从 URL 替换」原版入口。"
+    },
+    {
+      "version": "1.0.76",
+      "branch": "release-1.0.76",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "优化常态启动速度并减少 Termux / 后端控制台刷屏：（1）新增平稳开机零探测快路径（`canSkipSteadyBootProvision`），当老用户已完成配套组件初始配齐、伴侣版本未升级且未满 24 小时检查周期、且无旧版独立《界面整理》运行态时，启动阶段直接跳过 `GET /api/extensions/discover` 与 `manifest.json` 巡检（改为打开设置「配套组件」或点击「复制环境体检单」时按需检测），同时并发 `audit()` 自动合并去重；（2）为 `index.js` 开机 `boot()` 与 `APP_READY` 的自动检查增加单次会话防重锁并推迟 `boot()` 兜底时机，避免慢速手机 Termux 启动阶段重复触发检查，让进酒馆过程更轻快安静。"

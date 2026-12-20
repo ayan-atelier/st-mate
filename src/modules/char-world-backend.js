@@ -7700,6 +7700,166 @@ export async function replacePrimaryCharacterAvatarFile(
   return { ok: true, avatar: targetAvatar, stamp: freshStamp };
 }
 
+const REPLACE_CARD_EXTENSIONS = new Set(['png', 'json', 'yaml', 'yml', 'charx', 'byaf']);
+
+/**
+ * 识别待替换角色卡的文件格式（兼容 iOS Safari 上 `.json` / `.charx` / `.yaml` 的 `file.type` 为空字符串的场景）。
+ */
+export function resolveCharacterCardFileFormat(file) {
+  const rawName = String(file?.name || '').trim();
+  const extMatch = rawName.match(/\.([A-Za-z0-9]+)$/);
+  if (extMatch) {
+    const ext = extMatch[1].toLowerCase();
+    if (REPLACE_CARD_EXTENSIONS.has(ext)) return ext;
+  }
+  const mime = String(file?.type || '').toLowerCase();
+  if (mime === 'image/png') return 'png';
+  if (mime === 'application/json' || mime === 'text/json') return 'json';
+  if (mime.includes('yaml')) return 'yaml';
+  return '';
+}
+
+/**
+ * 原地替换 / 更新单人角色卡（保留全部聊天存档、资源与群聊关系）。
+ * 直接对接酒馆 `/api/characters/import`（携带 `preserved_name`），彻底绕开酒馆原生弹窗在 iOS Safari
+ * 跨 `await Popup.show.confirm()` 后触发隐藏 `<input type="file">` 导致用户手势失效、点无反应的限制。
+ */
+export async function replaceCharacterCardFromFile(
+  file,
+  {
+    getContext,
+    avatar = '',
+    fetchImpl = globalThis.fetch,
+    openCharacterChatImpl = null,
+    selectCharacterByIdImpl = null,
+    doc = globalThis.document,
+  } = {},
+) {
+  if (!file) throw new Error('请选择要替换的角色卡文件');
+  const format = resolveCharacterCardFileFormat(file);
+  if (!format) {
+    throw new Error('仅支持 .png / .json / .yaml / .yml / .charx / .byaf 格式的角色卡文件');
+  }
+
+  const ctx = getContext?.();
+  const profile = readActiveCharacterProfile(ctx);
+  const targetAvatar =
+    (typeof avatar === 'string' && avatar.trim()) ||
+    (profile?.kind === 'char' ? profile.avatar : '') ||
+    '';
+  if (!targetAvatar || targetAvatar === 'none') {
+    throw new Error('当前未选中可替换的单人角色卡');
+  }
+
+  const charsBefore = Array.isArray(ctx?.characters) ? ctx.characters : [];
+  const chidBefore = Number(ctx?.characterId);
+  const activeCharBefore =
+    Number.isInteger(chidBefore) && charsBefore[chidBefore]?.avatar === targetAvatar
+      ? charsBefore[chidBefore]
+      : charsBefore.find(c => c?.avatar === targetAvatar) || null;
+  const currentChatFile =
+    (typeof activeCharBefore?.chat === 'string' && activeCharBefore.chat.trim()) ||
+    (typeof ctx?.chatId === 'string' && ctx.chatId.trim()) ||
+    '';
+  const userName = String(ctx?.name1 || '').trim() || 'User';
+
+  const form = new FormData();
+  form.append('avatar', file, file.name || `character.${format}`);
+  form.append('file_type', format);
+  form.append('user_name', userName);
+  form.append('preserved_name', targetAvatar);
+
+  const headers = {
+    ...(ctx?.getRequestHeaders?.({ omitContentType: true }) || {}),
+  };
+  delete headers['Content-Type'];
+  delete headers['content-type'];
+
+  const base = doc?.baseURI || globalThis.location?.origin || 'http://localhost/';
+  const endpoint = new URL('api/characters/import', base).href;
+  const res = await fetchImpl(endpoint, {
+    method: 'POST',
+    headers,
+    body: form,
+    cache: 'no-store',
+  });
+  if (!res?.ok) {
+    throw new Error(`替换角色卡失败 (HTTP ${res?.status || 0})`);
+  }
+  const payload = typeof res.json === 'function' ? await res.json().catch(() => null) : null;
+  if (!payload || payload.error || !payload.file_name) {
+    throw new Error('角色卡文件可能无效或已损坏，无法替换');
+  }
+
+  const rawFileName = String(payload.file_name).trim();
+  const replacedAvatar = rawFileName.toLowerCase().endsWith('.png')
+    ? rawFileName
+    : `${rawFileName}.png`;
+
+  writeCharacterCoverGallery(ctx, replacedAvatar, {}, { bumpAvatars: true });
+  const freshStamp =
+    Number(ctx?.extensionSettings?.[BOOKSHELF_SETTINGS_NS]?.avatarStamps?.[`char:${replacedAvatar}`]) ||
+    Date.now();
+  bustLiveCharacterAvatarDom(replacedAvatar, freshStamp, doc);
+
+  try {
+    const thumbUrl = new URL(
+      `thumbnail?type=avatar&file=${encodeURIComponent(replacedAvatar)}`,
+      base,
+    ).href;
+    await fetchImpl(thumbUrl, { cache: 'reload' }).catch(() => {});
+  } catch {
+    // 忽略缩略图预热异常
+  }
+
+  if (typeof ctx?.getCharacters === 'function') {
+    try {
+      await Promise.resolve(ctx.getCharacters());
+    } catch {
+      // 忽略旧宿主刷新列表异常
+    }
+  }
+
+  const charsAfter = Array.isArray(ctx?.characters) ? ctx.characters : [];
+  const nextIdx = charsAfter.findIndex(c => c?.avatar === replacedAvatar);
+
+  const selectCharFn =
+    typeof selectCharacterByIdImpl === 'function'
+      ? selectCharacterByIdImpl
+      : typeof ctx?.selectCharacterById === 'function'
+        ? ctx.selectCharacterById
+        : null;
+  if (selectCharFn && nextIdx >= 0) {
+    try {
+      await Promise.resolve(selectCharFn(nextIdx, { switchMenu: false }));
+    } catch {
+      // 忽略切卡异常
+    }
+  }
+
+  const openChatFn =
+    typeof openCharacterChatImpl === 'function'
+      ? openCharacterChatImpl
+      : typeof ctx?.openCharacterChat === 'function'
+        ? ctx.openCharacterChat
+        : null;
+  if (openChatFn && currentChatFile) {
+    try {
+      await Promise.resolve(openChatFn(currentChatFile));
+    } catch {
+      // 忽略重载原聊天异常
+    }
+  }
+
+  return {
+    ok: true,
+    avatar: replacedAvatar,
+    fileName: rawFileName,
+    restoredChat: currentChatFile,
+    stamp: freshStamp,
+  };
+}
+
 export function bustLiveCharacterAvatarDom(avatarFile, stamp, doc = globalThis.document) {
   const cleanAvatar = String(avatarFile || '').trim();
   const cleanStamp = Number(stamp) || 0;

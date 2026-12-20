@@ -3072,6 +3072,60 @@ dialog.stm-dialog[open] {
   box-sizing: border-box;
 }
 
+.stm-cw-replace-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  width: 100%;
+  margin: 4px 0 6px;
+  padding: 11px 13px;
+  border: 1px solid var(--stm-border);
+  border-radius: 9px;
+  background: var(--stm-card-bg);
+  background: color-mix(in srgb, var(--stm-card-bg) 82%, transparent);
+  text-align: left;
+  box-sizing: border-box;
+}
+
+.stm-cw-replace-desc {
+  margin: 0 !important;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--stm-muted);
+}
+
+.stm-cw-replace-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.stm-cw-replace-file-label {
+  position: relative;
+  margin: 0 !important;
+  user-select: none;
+}
+
+.stm-cw-replace-file-label.is-disabled {
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+.stm-cw-visually-hidden-file {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  padding: 0 !important;
+  margin: -1px !important;
+  overflow: hidden !important;
+  clip-path: inset(50%) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
 .stm-cw-cover-head {
   display: flex;
   align-items: center;
