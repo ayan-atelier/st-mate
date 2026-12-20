@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.0.73",
+  "latest": "1.0.74",
   "releases": [
     {
-      "version": "1.0.73",
+      "version": "1.0.74",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "优化「配套组件 → 记忆插件」点击「设置」按钮时的入口兜底与状态提示：若记忆插件尚未注册控制句柄，优先尝试触发酒馆内已挂载的 `#yt-memory-menu` / `#yt-memory-settings` 原生入口；若仍未载入，则按真实开关与组件状态精准区分提示（未开开关 vs 已开开关待刷新/旧版需更新 vs 原生挂起），不再在右侧开关已开启的情况下误报「请先打开右侧开关」。"
+    },
+    {
+      "version": "1.0.73",
+      "branch": "release-1.0.73",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "两项 TauriTavern (TT) 与移动端顶栏安全区通用加固：（1）对接新版 TauriTavern 官方布局契约 `window.__TAURITAVERN__.api.layout.snapshot().safeInsets`：当宿主已扣除顶部/底部系统安全区（`safeInsets.top === 0` / `bottom === 0`）时，自动将伴侣 `--stm-safe-top` / `--stm-safe-bottom` 归零，杜绝新版 iOS/安卓 TT 在伴侣顶栏上方重复多垫一层刘海空白；（2）原版顶栏离顶退让护栏（`stm-native-topbar-detached`）：当第三方 TT 适配美化主题把可见 `#top-bar` 整体下移脱离视口顶边（`top >= 12px`）而在最上方留出未涂色空带时，自动令 `#sheld` 退回从顶栏下沿起算（与酒馆原生一致）并豁免 iOS `@supports` 强拉规则，彻底避免滚动正文从顶栏上方空隙漏出，同时完整保留《观月札记》等 `top: 0` 悬浮胶囊与常规主题的原有观感。"

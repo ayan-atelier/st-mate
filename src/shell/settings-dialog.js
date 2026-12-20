@@ -1532,7 +1532,33 @@ export function createSettingsDialog({
       handle.open();
       return;
     }
-    toastMessage('请先打开右侧开关以启用记忆增强系统', 'info');
+    const doc = globalThis.document;
+    const fallbackEntry =
+      doc?.getElementById?.('yt-memory-menu') ||
+      doc?.querySelector?.('#yt-memory-settings .menu_button');
+    if (fallbackEntry && typeof fallbackEntry.click === 'function') {
+      close();
+      fallbackEntry.click();
+      return;
+    }
+    const cur = store.get();
+    if (!cur?.modules?.memory) {
+      toastMessage('请先打开右侧开关以启用记忆插件', 'info');
+      return;
+    }
+    if (!cur?.shellEnabled) {
+      toastMessage('当前处于原生酒馆模式，记忆插件已随原生挂起，切回伴侣后即可打开设置', 'info');
+      return;
+    }
+    const latestComp = suiteCoordinator?.getCompanionStatus?.('memory') || null;
+    if (latestComp?.status === 'outdated') {
+      toastMessage('记忆插件版本偏旧，请到「版本与环境」或扩展管理更新「砚台 · 记忆插件」后刷新页面', 'warning');
+      return;
+    }
+    toastMessage(
+      '记忆插件开关已开，但尚未在当前页面载入：请先刷新一次酒馆页面；若刷新后仍打不开，请到扩展管理确认「砚台 · 记忆插件」已启用并更新至最新版',
+      'info',
+    );
   }
 
   function renderTidySubView(container, current) {

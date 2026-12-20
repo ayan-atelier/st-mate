@@ -39969,3 +39969,114 @@ test('v1.0.73 TauriTavern ABI v2 安全区去重与离顶原版顶栏退让护�
     'iOS @supports 规则必须豁免 stm-native-topbar-detached 避免反手拉回 top:0',
   );
 });
+
+test('v1.0.74 记忆插件设置按钮：支持 #yt-memory-menu 原生入口兜底，未载入时按开关真实状态精准提示不误报', async () => {
+  const { createSettingsDialog } = await import('../src/shell/settings-dialog.js');
+  const { createSettingsStore } = await import('../src/core/schema.js');
+
+  const harness = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  const prevToastr = globalThis.toastr;
+  globalThis.document = harness.doc;
+
+  const toasts = [];
+  globalThis.toastr = {
+    info(msg) {
+      toasts.push({ level: 'info', msg: String(msg || '') });
+    },
+    warning(msg) {
+      toasts.push({ level: 'warning', msg: String(msg || '') });
+    },
+    error(msg) {
+      toasts.push({ level: 'error', msg: String(msg || '') });
+    },
+    success(msg) {
+      toasts.push({ level: 'success', msg: String(msg || '') });
+    },
+  };
+
+  const mockCtx = {
+    extensionSettings: {
+      st_mate: {
+        shellEnabled: true,
+        modules: { memory: true },
+      },
+    },
+    saveSettingsDebounced() {},
+  };
+  const store = createSettingsStore({ getContext: () => mockCtx });
+  store.hydrate();
+
+  let compStatus = 'ready';
+  const dlg = createSettingsDialog({
+    getContext: () => mockCtx,
+    store,
+    moduleBridge: { getRegisteredHandle: () => null },
+    suiteCoordinator: {
+      isBusy: () => false,
+      getCompanionStatus: key => (key === 'memory' ? { status: compStatus } : null),
+    },
+    stmVersion: '1.0.74',
+  });
+
+  const clickMemorySettingsBtn = () => {
+    const memRow = harness.doc
+      .querySelectorAll('.stm-switch-card')
+      .find(r => (r.querySelector('.stm-switch-title')?.textContent || '').trim() === '记忆插件');
+    assert.ok(memRow, '配套组件页应存在「记忆插件」行');
+    const btn = memRow.querySelector('.stm-row-inline-btn');
+    assert.ok(btn, '记忆插件行应存在「设置」按钮');
+    btn.click();
+  };
+
+  try {
+    // 1. 开关已开但插件尚未载入 -> 不得误报「请先打开右侧开关」，应提示刷新页面
+    dlg.open('components');
+    clickMemorySettingsBtn();
+    await Promise.resolve();
+    assert.equal(toasts.length, 1);
+    assert.ok(
+      toasts[0].msg.includes('刷新') && !toasts[0].msg.includes('请先打开右侧开关'),
+      `开关已开时应提示刷新载入而非误报未开开关，实际：${toasts[0].msg}`,
+    );
+
+    // 2. 组件为旧版 -> 提示更新
+    compStatus = 'outdated';
+    toasts.length = 0;
+    clickMemorySettingsBtn();
+    await Promise.resolve();
+    assert.equal(toasts.length, 1);
+    assert.equal(toasts[0].level, 'warning');
+    assert.ok(toasts[0].msg.includes('版本偏旧'));
+
+    // 3. 开关确实关闭 -> 正常提示先打开右侧开关
+    compStatus = 'ready';
+    store.update({ modules: { memory: false } });
+    dlg.open('components');
+    toasts.length = 0;
+    clickMemorySettingsBtn();
+    await Promise.resolve();
+    assert.equal(toasts.length, 1);
+    assert.ok(toasts[0].msg.includes('请先打开右侧开关'));
+
+    // 4. 存在 #yt-memory-menu 原生入口时，自动兜底触发点击并关闭设置窗
+    store.update({ modules: { memory: true } });
+    let fallbackClicks = 0;
+    const menuEntry = harness.doc.createElement('a');
+    menuEntry.id = 'yt-memory-menu';
+    menuEntry.addEventListener('click', () => {
+      fallbackClicks += 1;
+    });
+    harness.doc.body.appendChild(menuEntry);
+    dlg.open('components');
+    toasts.length = 0;
+    clickMemorySettingsBtn();
+    await Promise.resolve();
+    assert.equal(fallbackClicks, 1, '存在 #yt-memory-menu 时应兜底触发打开');
+    assert.equal(toasts.length, 0);
+  } finally {
+    dlg.destroy();
+    globalThis.document = prevDoc;
+    globalThis.toastr = prevToastr;
+  }
+});
