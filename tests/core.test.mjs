@@ -40915,3 +40915,164 @@ test('v1.0.79 全局/正文/对话三部位细分字体归一化、CSS 分层、
     globalThis.document = prevDoc;
   }
 });
+
+test('v1.0.80 iOS TT 大前端脚本卡防闪退：悬浮球 BFS 限预算零冗余回流 + 楼底条零 subtree 浅层观测与防乒乓熔断', async () => {
+  const { discoverWildFloatingWidgets } = await import('../src/shell/float-capsule.js?v=1.0.80');
+  const { createFloorActions } = await import('../src/shell/floor-actions.js?v=1.0.80');
+  const { createSettingsStore } = await import('../src/core/schema.js?v=1.0.80');
+
+  // 1. 悬浮球扫描：面对巨型隐藏脚本面板 + 2000 节点游戏树，BFS 先发现同级顶层悬浮球，剪枝 CSS display:none 子树且非 fixed 节点零布局回流
+  const { doc } = createMiniDomHarness();
+  const hugeHiddenModal = doc.createElement('div');
+  hugeHiddenModal.id = 'rainday-jianghu-hidden';
+  hugeHiddenModal.className = 'is-closed';
+  for (let i = 0; i < 60; i += 1) {
+    const row = doc.createElement('div');
+    for (let j = 0; j < 10; j += 1) {
+      row.append(doc.createElement('span'));
+    }
+    hugeHiddenModal.append(row);
+  }
+
+  const hugeOpenApp = doc.createElement('div');
+  hugeOpenApp.id = 'rainday-jianghu-open';
+  for (let i = 0; i < 80; i += 1) {
+    const card = doc.createElement('div');
+    for (let j = 0; j < 8; j += 1) {
+      card.append(doc.createElement('span'));
+    }
+    hugeOpenApp.append(card);
+  }
+
+  const realOrb = doc.createElement('button');
+  realOrb.id = 'rainday-mini-orb';
+  realOrb.textContent = '江湖';
+  realOrb.style.position = 'fixed';
+  realOrb.getBoundingClientRect = () => ({ width: 44, height: 44, left: 12, top: 200, right: 56, bottom: 244 });
+
+  doc.body.append(hugeHiddenModal, hugeOpenApp, realOrb);
+
+  let styleCalls = 0;
+  let hiddenChildVisited = 0;
+  let staticLayoutReads = 0;
+  for (const child of Array.from(hugeHiddenModal.children)) {
+    child.getBoundingClientRect = () => {
+      hiddenChildVisited += 1;
+      return { width: 100, height: 40 };
+    };
+  }
+  for (const child of Array.from(hugeOpenApp.children)) {
+    child.getBoundingClientRect = () => {
+      staticLayoutReads += 1;
+      return { width: 100, height: 40 };
+    };
+  }
+
+  const fakeWin = {
+    innerWidth: 393,
+    innerHeight: 759,
+    getComputedStyle(el) {
+      styleCalls += 1;
+      if (el === hugeHiddenModal) {
+        return { display: 'none', position: 'fixed', visibility: 'visible', opacity: '1', pointerEvents: 'auto' };
+      }
+      if (el === realOrb) {
+        return { display: 'flex', position: 'fixed', visibility: 'visible', opacity: '1', pointerEvents: 'auto' };
+      }
+      return { display: 'block', position: 'static', visibility: 'visible', opacity: '1', pointerEvents: 'auto' };
+    },
+  };
+
+  const found = discoverWildFloatingWidgets(doc, fakeWin);
+  assert.equal(found.length, 1, 'BFS 必须优先完整发现排在巨型脚本之后的真实顶层悬浮球');
+  assert.equal(found[0].node, realOrb);
+  assert.equal(hiddenChildVisited, 0, 'CSS display:none 的大型隐藏脚本面板绝不可钻入扫描子节点');
+  assert.equal(staticLayoutReads, 0, '非 position:fixed 的常规流脚本树绝不可触发 getBoundingClientRect 强制回流');
+  assert.ok(styleCalls < 20, `巨型脚本树下 getComputedStyle 次数应被剪枝与静态列表上限压到极低（实测 ${styleCalls}）`);
+
+  // 2. floor-actions：彻底零 subtree:true 观测 + 防第三方脚本抢末位乒乓熔断
+  const { doc: fDoc } = createMiniDomHarness();
+  const chatEl = fDoc.createElement('div');
+  chatEl.id = 'chat';
+  const mes = fDoc.createElement('div');
+  mes.className = 'mes';
+  mes.setAttribute('mesid', '0');
+  const mesBlock = fDoc.createElement('div');
+  mesBlock.className = 'mes_block';
+  const mesText = fDoc.createElement('div');
+  mesText.className = 'mes_text';
+  mesText.textContent = '大型脚本开场白';
+  mesBlock.append(mesText);
+  mes.append(mesBlock);
+  chatEl.append(mes);
+  fDoc.body.append(chatEl);
+
+  const observeRecords = [];
+  class TrackingMutationObserver {
+    constructor(cb) {
+      this.cb = cb;
+    }
+    observe(target, opts) {
+      observeRecords.push({ target, opts });
+    }
+    disconnect() {}
+  }
+
+  const fCtx = {
+    extensionSettings: { st_mate: { shellEnabled: true, floorActionsBottom: true } },
+    saveSettingsDebounced() {},
+  };
+  const fStore = createSettingsStore({ getContext: () => fCtx });
+  fStore.hydrate();
+
+  const fa = createFloorActions({
+    store: fStore,
+    getContext: () => fCtx,
+    root: {
+      document: fDoc,
+      innerWidth: 393,
+      innerHeight: 759,
+      MutationObserver: TrackingMutationObserver,
+      requestAnimationFrame: fn => {
+        fn();
+        return 0;
+      },
+      cancelAnimationFrame() {},
+      getComputedStyle: () => ({ display: 'block', position: 'static', getPropertyValue: () => '' }),
+    },
+  });
+
+  try {
+    fa.refresh();
+    assert.ok(observeRecords.length >= 2, '应注册浅层 chatObserver 与 floorDetailObserver');
+    assert.equal(
+      observeRecords.some(r => Boolean(r.opts?.subtree)),
+      false,
+      'floor-actions 严禁注册任何 subtree:true 监听，确保大脚本在 .mes_text 内高频渲染时 WebKit 零 MutationRecord 分配',
+    );
+    assert.equal(
+      observeRecords.some(r => r.target === mesText),
+      false,
+      '绝不可直接观测 .mes_text',
+    );
+
+    // 验证防乒乓熔断：连续 4 次被第三方脚本抢占 .mes_block 末位，前 3 次正常贴底，第 4 次自动触发熔断让位不再死循环互抢
+    const bar = mesBlock.querySelector('.stm-floor-bar');
+    const rival = fDoc.createElement('div');
+    rival.className = 'third-party-footer';
+    for (let k = 1; k <= 3; k += 1) {
+      mesBlock.append(rival);
+      fa.refresh();
+      assert.equal(mesBlock.lastElementChild, bar, `第 ${k} 次常规追加媒体/节点后楼底条应正常贴底`);
+    }
+    mesBlock.append(rival);
+    fa.refresh();
+    assert.equal(
+      mesBlock.lastElementChild,
+      rival,
+      '2 秒内连续第 4 次被抢占末位时应触发防乒乓熔断，停止与第三方脚本互抢末位',
+    );
+  } finally {
+    fa.destroy();
+  }
+});

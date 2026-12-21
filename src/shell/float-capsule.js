@@ -147,6 +147,9 @@ const KNOWN_HOST_LABEL_MAP = Object.freeze({
 });
 
 const WILD_MAX_SCAN_DEPTH = 5;
+const WILD_MAX_SCAN_NODES = 320;
+const WILD_LARGE_STATIC_CHILD_LIMIT = 48;
+const CLUTTER_BURST_COOLDOWN_MS = 180;
 
 function setInlineStyleProp(node, prop, value, priority = '') {
   if (!node?.style) return;
@@ -1010,7 +1013,7 @@ function findPointerInteractiveDescendant(node, root = globalThis) {
 export function inspectWildFloatingCandidate(
   node,
   root = globalThis,
-  { allowAbsoluteInFixedOverlay = false, shadowHost = null } = {},
+  { allowAbsoluteInFixedOverlay = false, shadowHost = null, computedStyle = undefined } = {},
 ) {
   if (!node?.tagName) return null;
   const tag = String(node.tagName).toUpperCase();
@@ -1042,7 +1045,7 @@ export function inspectWildFloatingCandidate(
     node.dataset?.stmClutterHidden === '1' || node.dataset?.stmClicking === '1';
   if (!alreadyMarkedByUs && isIntrinsicallyHidden(node)) return null;
 
-  const cs = readComputedStyleSafe(node, root);
+  const cs = computedStyle !== undefined ? computedStyle : readComputedStyleSafe(node, root);
   let outerPointerNone = false;
   if (!alreadyMarkedByUs && cs) {
     const compDisp = String(cs.display || '').trim().toLowerCase();
@@ -1114,121 +1117,147 @@ export function inspectWildFloatingCandidate(
 
 /**
  * 扫描页面上当前挂载的全部野生悬浮挂件（穿透开放 Shadow DOM、浅层包裹容器与同源悬浮 iframe，支持球体/方块/横条/竖条胶囊）。
+ * 性能护栏（防大型前端角色卡脚本在 iOS / TT 触发回流与内存闪退）：
+ * 1. 采用 BFS 广度优先扫描：始终先 100% 扫完 body / html / #sheld 顶层节点与 Shadow Host，绝不被大脚本深层子树饿死；
+ * 2. 单节点复用单次 getComputedStyle，遇到 CSS display:none 的隐藏大面板（无 ShadowRoot）直接剪枝，非 fixed 节点零布局回流读取；
+ * 3. 对深层（depth > 0）遍历设置节点预算上限（默认 320）与超大非悬浮列表跳过护栏，彻底杜绝几千节点脚本树阻塞主线程。
  */
-export function discoverWildFloatingWidgets(doc, root = globalThis) {
+export function discoverWildFloatingWidgets(
+  doc,
+  root = globalThis,
+  { maxNodes = WILD_MAX_SCAN_NODES } = {},
+) {
   if (!doc?.body?.children) return [];
   const found = [];
   const seenNodes = new Set();
   const seenKeys = new Set();
+  const nodeBudget = Math.max(64, Number(maxNodes) || WILD_MAX_SCAN_NODES);
+  const vpW = Math.max(320, Number(root?.visualViewport?.width || root?.innerWidth || 1200));
+  const vpH = Math.max(480, Number(root?.visualViewport?.height || root?.innerHeight || 800));
 
-  const scanBranch = (container, depth, shadowHost, insideFixedOverlay) => {
+  const queue = [];
+  const enqueueChildren = (container, depth, shadowHost, insideFixedOverlay, { skipDocRootTags = false, skipSheldCore = false } = {}) => {
     if (!container?.children || depth > WILD_MAX_SCAN_DEPTH) return;
-
     for (const child of Array.from(container.children)) {
-      if (!child?.tagName || seenNodes.has(child)) continue;
-      const tag = String(child.tagName).toUpperCase();
-      const isIframe = tag === 'IFRAME';
-      if (!isIframe && IGNORED_TAG_NAMES.has(tag)) continue;
-
-      const cid = String(child.id || '');
-      if (CORE_BODY_EXCLUDED_IDS.has(cid) || isYantaiInternalNode(child)) {
-        continue;
+      if (!child?.tagName) continue;
+      if (skipDocRootTags) {
+        const t = String(child.tagName).toUpperCase();
+        if (t === 'HEAD' || t === 'BODY') continue;
       }
-      if (isExcludedOverlaySubtree(child)) {
-        continue;
+      if (skipSheldCore) {
+        const cid = String(child.id || '');
+        if (cid === 'chat' || cid === 'form_sheld') continue;
       }
-
-      const info = inspectWildFloatingCandidate(child, root, {
-        allowAbsoluteInFixedOverlay: insideFixedOverlay,
-        shadowHost,
-      });
-      if (info) {
-        seenNodes.add(child);
-        if (!seenKeys.has(info.key)) {
-          seenKeys.add(info.key);
-          found.push(info);
-        }
-        continue;
-      }
-      if (isIframe) continue;
-
-      // 判断当前容器是否为透明穿透型 fixed 视口壳（如 React/Vue 的 fixed inset:0 pointer-events:none 挂载层）
-      const childCs = readComputedStyleSafe(child, root);
-      const childPos = readEffectivePosition(child, root, childCs);
-      const childPe = String(child.style?.pointerEvents || childCs?.pointerEvents || '')
-        .trim()
-        .toLowerCase();
-      const childBox = readEffectiveBoxSize(child);
-      const isTransparentFixedShell =
-        childPos === 'fixed' && (childPe === 'none' || (childBox.w === 0 && childBox.h === 0));
-      const nextInsideFixed = insideFixedOverlay || isTransparentFixedShell;
-
-      // 优先穿透开放 Shadow DOM（如柏宝书、构画、千千结、柏宝绘等）
-      if (child.shadowRoot && child.shadowRoot.children) {
-        scanBranch(child.shadowRoot, depth + 1, shadowHost || child, nextInsideFixed);
-      }
-
-      // 继续穿透普通浅层包裹容器（跳过显式隐藏的非阴影容器以省开销）
-      if (depth < WILD_MAX_SCAN_DEPTH && child.children?.length > 0) {
-        const hiddenNonShadow =
-          !child.shadowRoot &&
-          child.dataset?.stmClutterHidden !== '1' &&
-          isIntrinsicallyHidden(child);
-        if (!hiddenNonShadow) {
-          scanBranch(child, depth + 1, shadowHost, nextInsideFixed);
-        }
-      }
+      queue.push({ node: child, depth, shadowHost, insideFixedOverlay });
     }
   };
 
-  scanBranch(doc.body, 0, null, false);
-
-  // 兼容挂载在 <html> (document.documentElement) 下的悬浮球宿主（如两三事 #tmt-fab-host / #tmt-card-fab-host）
+  enqueueChildren(doc.body, 0, null, false);
   if (doc.documentElement?.children) {
-    for (const child of Array.from(doc.documentElement.children)) {
-      if (!child?.tagName || seenNodes.has(child)) continue;
-      const tag = String(child.tagName).toUpperCase();
-      const isIframe = tag === 'IFRAME';
-      if (tag === 'HEAD' || tag === 'BODY' || (!isIframe && IGNORED_TAG_NAMES.has(tag))) continue;
-      const cid = String(child.id || '');
-      if (CORE_BODY_EXCLUDED_IDS.has(cid) || isYantaiInternalNode(child)) continue;
-      if (isExcludedOverlaySubtree(child)) continue;
-
-      const info = inspectWildFloatingCandidate(child, root);
-      if (info) {
-        seenNodes.add(child);
-        if (!seenKeys.has(info.key)) {
-          seenKeys.add(info.key);
-          found.push(info);
-        }
-        continue;
-      }
-      if (isIframe) continue;
-      if (child.shadowRoot?.children) {
-        scanBranch(child.shadowRoot, 1, child, false);
-      } else if (child.children?.length > 0 && !isIntrinsicallyHidden(child)) {
-        scanBranch(child, 1, null, false);
-      }
-    }
+    enqueueChildren(doc.documentElement, 0, null, false, { skipDocRootTags: true });
   }
-
   const sheld = doc.getElementById?.('sheld');
   if (sheld?.children) {
-    for (const child of Array.from(sheld.children)) {
-      const cid = String(child?.id || '');
-      if (cid === 'chat' || cid === 'form_sheld' || isYantaiInternalNode(child)) continue;
-      if (isExcludedOverlaySubtree(child)) continue;
-      const info = inspectWildFloatingCandidate(child, root);
-      if (info && !seenNodes.has(child) && !seenKeys.has(info.key)) {
-        seenNodes.add(child);
+    enqueueChildren(sheld, 0, null, false, { skipSheldCore: true });
+  }
+
+  let visitedDeepNodes = 0;
+  let head = 0;
+
+  while (head < queue.length) {
+    const item = queue[head];
+    head += 1;
+    const { node: child, depth, shadowHost, insideFixedOverlay } = item;
+    if (!child?.tagName || seenNodes.has(child)) continue;
+
+    // 顶层 depth === 0 始终完整扫完；depth > 0 严格受单次预算封顶，避免大前端脚本树拖爆 iOS 内存与主线程
+    if (depth > 0) {
+      if (visitedDeepNodes >= nodeBudget) break;
+      visitedDeepNodes += 1;
+    }
+
+    const tag = String(child.tagName).toUpperCase();
+    const isIframe = tag === 'IFRAME';
+    if (!isIframe && IGNORED_TAG_NAMES.has(tag)) continue;
+
+    const cid = String(child.id || '');
+    if (CORE_BODY_EXCLUDED_IDS.has(cid) || isYantaiInternalNode(child)) {
+      continue;
+    }
+    if (isExcludedOverlaySubtree(child)) {
+      continue;
+    }
+
+    const alreadyMarkedByUs =
+      child.dataset?.stmClutterHidden === '1' || child.dataset?.stmClicking === '1';
+    const hasShadow = Boolean(child.shadowRoot && child.shadowRoot.children);
+    const hasChildren = Boolean(child.children && child.children.length > 0);
+    const inlineHidden = !alreadyMarkedByUs && isIntrinsicallyHidden(child);
+
+    // 既内联隐藏、又无 ShadowRoot、也非我方收纳的节点，直接 O(1) 跳过（连 getComputedStyle 都省掉）
+    if (inlineHidden && !hasShadow) {
+      continue;
+    }
+
+    const childCs = readComputedStyleSafe(child, root);
+    const compDisp = String(childCs?.display || '').trim().toLowerCase();
+
+    const info = inspectWildFloatingCandidate(child, root, {
+      allowAbsoluteInFixedOverlay: insideFixedOverlay,
+      shadowHost,
+      computedStyle: childCs,
+    });
+    if (info) {
+      seenNodes.add(child);
+      if (!seenKeys.has(info.key)) {
         seenKeys.add(info.key);
         found.push(info);
-      } else if (isFloatingIframeTag(child)) {
-        continue;
-      } else if (child.shadowRoot?.children) {
-        scanBranch(child.shadowRoot, 1, child, false);
-      } else if (child.children?.length > 0 && !isIntrinsicallyHidden(child)) {
-        scanBranch(child, 1, null, false);
+      }
+      continue;
+    }
+    if (isIframe) continue;
+
+    // CSS display:none 的已关闭大型脚本弹窗/RPG 界面（无 ShadowRoot）直接整棵剪枝，绝不深入扫描其数千隐藏子节点
+    if (!hasShadow && !alreadyMarkedByUs && compDisp === 'none') {
+      continue;
+    }
+
+    if (depth >= WILD_MAX_SCAN_DEPTH || (!hasShadow && !hasChildren)) {
+      continue;
+    }
+
+    const childPos = readEffectivePosition(child, root, childCs);
+    let isTransparentFixedShell = false;
+    let isOpaqueFullscreenFixedApp = false;
+    if (childPos === 'fixed') {
+      const childPe = String(child.style?.pointerEvents || childCs?.pointerEvents || '')
+        .trim()
+        .toLowerCase();
+      if (childPe === 'none') {
+        isTransparentFixedShell = true;
+      } else {
+        // 仅在真正处于 position:fixed 且 pointer-events 非 none 时才测一次几何尺寸，彻底消除常规流节点的强制回流
+        const childBox = readEffectiveBoxSize(child);
+        if (childBox.w === 0 && childBox.h === 0) {
+          isTransparentFixedShell = true;
+        } else if (!hasShadow && childBox.w >= vpW * 0.85 && childBox.h >= vpH * 0.7) {
+          isOpaqueFullscreenFixedApp = true;
+        }
+      }
+    }
+    const nextInsideFixed = insideFixedOverlay || isTransparentFixedShell;
+
+    // 优先穿透开放 Shadow DOM（如柏宝书、构画、千千结、柏宝绘等）
+    if (hasShadow) {
+      enqueueChildren(child.shadowRoot, depth + 1, shadowHost || child, nextInsideFixed);
+    }
+
+    // 继续穿透普通浅层包裹容器（跳过全屏交互式脚本应用与超大平铺静态列表，防深钻游戏 UI 树）
+    if (hasChildren && !inlineHidden && !isOpaqueFullscreenFixedApp) {
+      const tooManyStaticChildren =
+        !hasShadow && !nextInsideFixed && child.children.length >= WILD_LARGE_STATIC_CHILD_LIMIT;
+      if (!tooManyStaticChildren) {
+        enqueueChildren(child, depth + 1, shadowHost, nextInsideFixed);
       }
     }
   }
@@ -2949,6 +2978,8 @@ export function createFloatCapsule({
 
   function syncClutterNow() {
     scanRaf = 0;
+    clearBurstScanTimer();
+    lastClutterScanAt = Date.now();
     const doc = root?.document;
     if (!doc) return;
 
@@ -3177,6 +3208,16 @@ export function createFloatCapsule({
     'stm-chat-vision-btn',
   ]);
 
+  let burstScanTimer = 0;
+  let lastClutterScanAt = 0;
+
+  function clearBurstScanTimer() {
+    if (burstScanTimer) {
+      clearTimeout(burstScanTimer);
+      burstScanTimer = 0;
+    }
+  }
+
   function clearFormAttrScanTimer() {
     if (formAttrScanTimer) {
       clearTimeout(formAttrScanTimer);
@@ -3188,6 +3229,24 @@ export function createFloatCapsule({
     if (scanRaf) return;
     const req = root?.requestAnimationFrame || (fn => setTimeout(fn, 16));
     scanRaf = req(syncClutterNow);
+  }
+
+  // 针对大前端脚本进卡瞬间连续向 body/html/form 批量挂载节点的突变风暴做 180ms 轻量合并，
+  // 空闲态首次触发仍立即走 rAF，连续突发期则封顶扫盘频率防止 iOS WKWebView 主线程与内存峰值拉爆。
+  function scheduleBurstClutterScan() {
+    if (scanRaf || burstScanTimer) return;
+    const elapsed = Date.now() - lastClutterScanAt;
+    if (elapsed >= CLUTTER_BURST_COOLDOWN_MS) {
+      scheduleClutterScan();
+      return;
+    }
+    const waitMs = Math.max(24, CLUTTER_BURST_COOLDOWN_MS - elapsed);
+    burstScanTimer = setTimeout(() => {
+      burstScanTimer = 0;
+      if (isCapsuleEnabled()) {
+        scheduleClutterScan();
+      }
+    }, waitMs);
   }
 
   function scheduleThrottledAttrScan() {
@@ -3284,7 +3343,7 @@ export function createFloatCapsule({
           }
         }
         if (hasExternalChange) {
-          scheduleClutterScan();
+          scheduleBurstClutterScan();
         }
       });
       bodyChildObserver.observe(doc.body, { childList: true });
@@ -3310,7 +3369,7 @@ export function createFloatCapsule({
           }
         }
         if (hasExternalChange) {
-          scheduleClutterScan();
+          scheduleBurstClutterScan();
         }
       });
       docElChildObserver.observe(doc.documentElement, { childList: true });
@@ -5200,6 +5259,7 @@ export function createFloatCapsule({
     clearStepSettle();
     pendingStepTarget = null;
     clearDelayedScanTimers();
+    clearBurstScanTimer();
     clearFormAttrScanTimer();
     if (quickJumpTimer) {
       clearTimeout(quickJumpTimer);

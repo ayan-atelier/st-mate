@@ -264,6 +264,9 @@ export function createFloorActions({
 } = {}) {
   let active = false;
   let observer = null;
+  const observedChatContainers = new Set();
+  let observedFloorSet = new WeakSet();
+  const barRepositionGuard = new WeakMap();
   let syncRaf = 0;
   let fullScanNeeded = true;
   const dirtyFloors = new Set();
@@ -725,12 +728,31 @@ export function createFloorActions({
     return null;
   }
 
-  function ensureFloorBarsOnMessage(mesEl, { recheckSubgrid = false } = {}) {
-    if (!mesEl || isSystemNoticeFloor(mesEl)) return;
+  function canRepositionFloorBar(mesEl) {
+    if (!mesEl) return true;
+    const now = Date.now();
+    let rec = barRepositionGuard.get(mesEl);
+    if (rec && rec.lockedUntil > now) {
+      return false;
+    }
+    if (!rec || now - rec.windowStart > 2000) {
+      rec = { windowStart: now, count: 1, lockedUntil: 0 };
+      barRepositionGuard.set(mesEl, rec);
+      return true;
+    }
+    rec.count += 1;
+    if (rec.count > 3) {
+      rec.lockedUntil = now + 15000;
+      return false;
+    }
+    return true;
+  }
+
+  function probeFloorReadState(mesEl, { recheckSubgrid = false } = {}) {
+    if (!mesEl || isSystemNoticeFloor(mesEl)) return null;
     const mesBlock =
       findDirectChildByClass(mesEl, 'mes_block') || mesEl.querySelector?.('.mes_block');
-    if (!mesBlock) return;
-    const doc = getDoc();
+    if (!mesBlock) return null;
 
     const editing = isMessageEditing(mesEl, root);
     const hiddenFromAi = isMessageHiddenFromAi(mesEl);
@@ -738,15 +760,14 @@ export function createFloorActions({
     const hasBookmark = Boolean(
       nativeBookmarkOpen && isNodeEffectivelyVisible(nativeBookmarkOpen, root),
     );
-
-    // 1. 常态底部极简 3 键条（··· / 复制 / 编辑）
-    let bar = findDirectChildByClass(mesBlock, 'stm-floor-bar');
+    const bar = findDirectChildByClass(mesBlock, 'stm-floor-bar');
 
     // 兼容《观月札记》首楼 / 每楼封面 7 行 subgrid 及原生右下角悬浮翻页块 (.swipeRightBlock) 避让：
-    // 仅在首次挂载楼底条或显式 refresh 时探测一次，杜绝增量更新反复调用 getComputedStyle 造成发烫
-    if ((!bar || recheckSubgrid) && typeof root?.getComputedStyle === 'function') {
-      let isNineRowSubgrid = false;
-      let isSwipeOverlay = false;
+    // 仅在首次挂载楼底条或显式 refresh 时集中于纯读阶段探测一次，杜绝读写交替同步重排
+    const shouldApplySubgridProbe = Boolean((!bar || recheckSubgrid) && typeof root?.getComputedStyle === 'function');
+    let isNineRowSubgrid = false;
+    let isSwipeOverlay = false;
+    if (shouldApplySubgridProbe) {
       try {
         const blockCs = root.getComputedStyle(mesBlock);
         const mesCs = root.getComputedStyle(mesEl);
@@ -769,9 +790,43 @@ export function createFloorActions({
       } catch {
         // ignore mock DOM
       }
+    }
+
+    return {
+      mesEl,
+      mesBlock,
+      bar,
+      editing,
+      hiddenFromAi,
+      hasBookmark,
+      shouldApplySubgridProbe,
+      isNineRowSubgrid,
+      isSwipeOverlay,
+    };
+  }
+
+  function applyFloorWritePlan(plan) {
+    if (!plan) return;
+    const {
+      mesEl,
+      mesBlock,
+      editing,
+      hiddenFromAi,
+      hasBookmark,
+      shouldApplySubgridProbe,
+      isNineRowSubgrid,
+      isSwipeOverlay,
+    } = plan;
+    let bar = plan.bar;
+    const doc = getDoc();
+
+    if (shouldApplySubgridProbe) {
       if (isNineRowSubgrid) {
-        if (mesEl.dataset) mesEl.dataset.stmSubgridFloor = '1';
-        else mesEl.setAttribute?.('data-stm-subgrid-floor', '1');
+        if (mesEl.dataset) {
+          if (mesEl.dataset.stmSubgridFloor !== '1') mesEl.dataset.stmSubgridFloor = '1';
+        } else if (mesEl.getAttribute?.('data-stm-subgrid-floor') !== '1') {
+          mesEl.setAttribute?.('data-stm-subgrid-floor', '1');
+        }
       } else if (mesEl.dataset?.stmSubgridFloor === '1') {
         delete mesEl.dataset.stmSubgridFloor;
       } else if (mesEl.getAttribute?.('data-stm-subgrid-floor') === '1') {
@@ -779,8 +834,11 @@ export function createFloorActions({
       }
 
       if (isSwipeOverlay) {
-        if (mesEl.dataset) mesEl.dataset.stmSwipeOverlay = '1';
-        else mesEl.setAttribute?.('data-stm-swipe-overlay', '1');
+        if (mesEl.dataset) {
+          if (mesEl.dataset.stmSwipeOverlay !== '1') mesEl.dataset.stmSwipeOverlay = '1';
+        } else if (mesEl.getAttribute?.('data-stm-swipe-overlay') !== '1') {
+          mesEl.setAttribute?.('data-stm-swipe-overlay', '1');
+        }
       } else if (mesEl.dataset?.stmSwipeOverlay === '1') {
         delete mesEl.dataset.stmSwipeOverlay;
       } else if (mesEl.getAttribute?.('data-stm-swipe-overlay') === '1') {
@@ -912,12 +970,12 @@ export function createFloorActions({
 
     if (!editing) {
       // 若第三方生图/语音/媒体插件异步往 .mes_block 末尾追加了新节点，确保 .stm-floor-bar 始终贴在正文与媒体最底部
-      // （仅在顺序确实落后于正文/媒体节点时才移动，绝不触发多余 MutationObserver 重排）
+      // 同时内建 2 秒内最多重排 3 次的防乒乓熔断，防止与抢占 .mes_block 末位的第三方脚本陷入 60fps 互抢循环
       const lastEl = mesBlock.lastElementChild;
       const trailingEditBar =
         lastEl && lastEl.classList?.contains?.('stm-floor-edit-bar') ? lastEl : null;
       const expectedPrev = trailingEditBar ? trailingEditBar.previousElementSibling : lastEl;
-      if (expectedPrev !== bar) {
+      if (expectedPrev !== bar && canRepositionFloorBar(mesEl)) {
         if (trailingEditBar) {
           mesBlock.insertBefore(bar, trailingEditBar);
         } else {
@@ -1021,6 +1079,83 @@ export function createFloorActions({
     } else if (editBar) {
       editBar.hidden = true;
     }
+
+    observeFloorShallow(mesEl, mesBlock);
+  }
+
+  function observeChatContainerShallow(container) {
+    if (!container || !observer || observedChatContainers.has(container)) return;
+    try {
+      observer.observe(container, { childList: true });
+      observedChatContainers.add(container);
+    } catch {
+      // ignore mock DOM
+    }
+  }
+
+  function observeFloorShallow(mesEl, mesBlock) {
+    if (!mesEl || !observer || observedFloorSet.has(mesEl)) return;
+    observedFloorSet.add(mesEl);
+    try {
+      observer.observe(mesEl, {
+        attributes: true,
+        attributeFilter: ['is_system'],
+      });
+      if (mesBlock) {
+        observer.observe(mesBlock, { childList: true });
+      }
+      const editBtns = mesEl.querySelector?.('.mes_edit_buttons');
+      if (editBtns) {
+        observer.observe(editBtns, {
+          attributes: true,
+          attributeFilter: ['style', 'class'],
+        });
+      }
+      const bmEl = mesEl.querySelector?.('.mes_bookmark');
+      if (bmEl) {
+        observer.observe(bmEl, {
+          attributes: true,
+          attributeFilter: ['style', 'class'],
+        });
+      }
+    } catch {
+      // ignore mock DOM
+    }
+  }
+
+  function collectFloorsFromChatShallow(chatEl) {
+    const floors = [];
+    const wrappers = [];
+    if (!chatEl?.children) return { floors, wrappers };
+
+    for (const child of Array.from(chatEl.children)) {
+      if (!child?.classList) continue;
+      if (child.classList.contains('mes')) {
+        floors.push(child);
+        continue;
+      }
+      // 兼容 TauriTavern ChatSurface 虚拟化外包容器（仅浅探最多 2 层，绝不向巨型脚本节点做全子树 querySelectorAll）
+      if (child.children?.length > 0 && !child.classList.contains('mes_text')) {
+        let foundInChild = false;
+        for (const sub of Array.from(child.children)) {
+          if (sub?.classList?.contains?.('mes')) {
+            floors.push(sub);
+            foundInChild = true;
+          } else if (sub?.children?.length > 0 && !sub.classList?.contains?.('mes_text')) {
+            let foundInSub = false;
+            for (const leaf of Array.from(sub.children)) {
+              if (leaf?.classList?.contains?.('mes')) {
+                floors.push(leaf);
+                foundInSub = true;
+              }
+            }
+            if (foundInSub) wrappers.push(sub);
+          }
+        }
+        if (foundInChild) wrappers.push(child);
+      }
+    }
+    return { floors, wrappers };
   }
 
   function syncAllFloorsNow() {
@@ -1051,22 +1186,37 @@ export function createFloorActions({
     if (fullScanNeeded) {
       fullScanNeeded = false;
       dirtyFloors.clear();
-      const directFloors = chatEl.children
-        ? [...chatEl.children].filter(node => node?.classList?.contains('mes'))
-        : [];
-      const floors =
-        directFloors.length > 0
-          ? directFloors
-          : Array.from(chatEl.querySelectorAll?.('.mes') || []);
+      // 切卡/全扫时释放旧对话残留的底层观测槽，防止 iOS WKWebView 长期切卡后在内部观测表堆积离屏楼层引用
+      if (observer) {
+        observer.disconnect();
+        observedChatContainers.clear();
+        observedFloorSet = new WeakSet();
+        observeChatContainerShallow(chatEl);
+      }
+      const { floors, wrappers } = collectFloorsFromChatShallow(chatEl);
+      for (const wrap of wrappers) {
+        observeChatContainerShallow(wrap);
+      }
+      // 两阶段批处理（先纯读全部样式、再统一写入 DOM），消除进卡首扫期间的读写交替强制同步重排
+      const plans = [];
       for (const mesEl of floors) {
-        ensureFloorBarsOnMessage(mesEl, { recheckSubgrid: true });
+        const plan = probeFloorReadState(mesEl, { recheckSubgrid: true });
+        if (plan) plans.push(plan);
+      }
+      for (const plan of plans) {
+        applyFloorWritePlan(plan);
       }
     } else if (dirtyFloors.size > 0) {
       const batch = [...dirtyFloors];
       dirtyFloors.clear();
+      const plans = [];
       for (const mesEl of batch) {
         if (!mesEl || mesEl.isConnected === false) continue;
-        ensureFloorBarsOnMessage(mesEl, { recheckSubgrid: false });
+        const plan = probeFloorReadState(mesEl, { recheckSubgrid: false });
+        if (plan) plans.push(plan);
+      }
+      for (const plan of plans) {
+        applyFloorWritePlan(plan);
       }
     }
 
@@ -1087,25 +1237,6 @@ export function createFloorActions({
     } else {
       syncRaf = setTimeout(syncAllFloorsNow, 16);
     }
-  }
-
-  function isIgnoredFloorMutationTarget(target) {
-    if (!target || typeof target.closest !== 'function') return false;
-    return Boolean(
-      target.closest(
-        '.stm-floor-bar, .stm-floor-edit-bar, .stm-floor-menu, .mes_text, .mes_reasoning_details, .mes_reasoning, .TH-streaming, .mes_media_wrapper, .mes_file_wrapper, .mesAvatarWrapper, .mes_bias',
-      ),
-    );
-  }
-
-  function isFloorControlAttrTarget(target) {
-    const cl = target?.classList;
-    if (!cl) return false;
-    return Boolean(
-      cl.contains('mes_edit_buttons') ||
-        cl.contains('mes_bookmark') ||
-        cl.contains('edit_textarea'),
-    );
   }
 
   function resolveEnclosingMes(target) {
@@ -1162,53 +1293,69 @@ export function createFloorActions({
 
     const chatEl = doc.getElementById('chat');
     if (chatEl && !observer && typeof root?.MutationObserver === 'function') {
+      const triggerRafSync = () => {
+        if (syncRaf) return;
+        if (typeof root?.requestAnimationFrame === 'function') {
+          syncRaf = root.requestAnimationFrame(syncAllFloorsNow);
+        } else {
+          syncRaf = setTimeout(syncAllFloorsNow, 16);
+        }
+      };
+
+      // 单一浅层 MutationObserver（全程零 subtree:true！）：
+      // 大前端卡脚本在 .mes_text 内渲染数千节点与动效时，WebKit C++ 底层零 MutationRecord 分配，消除 iOS / TT 内存峰值与闪退。
+      // 仅精准浅层观测：#chat（及 TT ChatSurface 虚拟容器）childList、每层 .mes 的 is_system、.mes_block 的浅层 childList，以及编辑/书签两枚小按钮。
       observer = new root.MutationObserver(mutations => {
         let shouldSchedule = false;
         for (const m of mutations) {
           const target = m.target;
           if (!target) continue;
 
-          const collectAddedFloors = nodes => {
-            for (const added of Array.from(nodes || [])) {
-              if (added?.classList?.contains?.('mes')) {
-                dirtyFloors.add(added);
-                shouldSchedule = true;
-              } else if (typeof added?.querySelectorAll === 'function') {
-                const nested = added.querySelectorAll('.mes');
-                if (nested && nested.length > 0) {
-                  for (const n of nested) dirtyFloors.add(n);
+          if (target === chatEl || observedChatContainers.has(target)) {
+            if (m.type === 'childList') {
+              for (const added of Array.from(m.addedNodes || [])) {
+                if (!added?.classList) continue;
+                if (added.classList.contains('mes')) {
+                  dirtyFloors.add(added);
                   shouldSchedule = true;
+                } else if (added.children?.length > 0 && !added.classList.contains('mes_text')) {
+                  let hasNestedMes = false;
+                  for (const sub of Array.from(added.children)) {
+                    if (sub?.classList?.contains?.('mes')) {
+                      dirtyFloors.add(sub);
+                      hasNestedMes = true;
+                      shouldSchedule = true;
+                    } else if (sub?.children?.length > 0 && !sub.classList?.contains?.('mes_text')) {
+                      let subHasMes = false;
+                      for (const leaf of Array.from(sub.children)) {
+                        if (leaf?.classList?.contains?.('mes')) {
+                          dirtyFloors.add(leaf);
+                          subHasMes = true;
+                          shouldSchedule = true;
+                        }
+                      }
+                      if (subHasMes) observeChatContainerShallow(sub);
+                    }
+                  }
+                  if (hasNestedMes) observeChatContainerShallow(added);
                 }
               }
-            }
-          };
-
-          if (target === chatEl) {
-            if (m.type === 'childList') {
-              collectAddedFloors(m.addedNodes);
-              if (
-                isMenuOpen() &&
-                menuMesEl &&
-                !menuMesEl.isConnected
-              ) {
+              if (isMenuOpen() && menuMesEl && !menuMesEl.isConnected) {
                 shouldSchedule = true;
               }
             }
             continue;
           }
 
-          if (isIgnoredFloorMutationTarget(target)) {
+          if (
+            target.classList?.contains?.('mes_text') ||
+            target.closest?.('.mes_text, .stm-floor-bar, .stm-floor-edit-bar, .stm-floor-menu')
+          ) {
             continue;
           }
 
           const mesEl = resolveEnclosingMes(target);
-          if (!mesEl) {
-            // 兼容 TauriTavern ChatSurface 虚拟化外包容器：新增 .mes 挂载在中间虚拟层内时同样即时挂载楼底条
-            if (m.type === 'childList' && m.addedNodes?.length) {
-              collectAddedFloors(m.addedNodes);
-            }
-            continue;
-          }
+          if (!mesEl) continue;
 
           if (m.type === 'childList' && target.classList?.contains?.('mes_block')) {
             const touchedNodes = [
@@ -1229,31 +1376,27 @@ export function createFloorActions({
 
           if (m.type === 'attributes') {
             if (target === mesEl) {
-              // 仅响应楼层自身的 AI 隐藏状态变化，严禁因流畅渲染切换 stm-mes-hibernate / --stm-floor-h 唤醒楼底条重扫
               if (m.attributeName !== 'is_system') continue;
-            } else if (!isFloorControlAttrTarget(target)) {
-              // 过滤楼层内第三方挂件、主题动效或状态栏的 style/class 高频变更
-              continue;
+            } else {
+              const cl = target.classList;
+              if (
+                !cl?.contains?.('mes_edit_buttons') &&
+                !cl?.contains?.('mes_bookmark') &&
+                !cl?.contains?.('edit_textarea')
+              ) {
+                continue;
+              }
             }
           }
 
           dirtyFloors.add(mesEl);
           shouldSchedule = true;
         }
-        if (shouldSchedule && !syncRaf) {
-          if (typeof root?.requestAnimationFrame === 'function') {
-            syncRaf = root.requestAnimationFrame(syncAllFloorsNow);
-          } else {
-            syncRaf = setTimeout(syncAllFloorsNow, 16);
-          }
+        if (shouldSchedule) {
+          triggerRafSync();
         }
       });
-      observer.observe(chatEl, {
-        childList: true,
-        subtree: true,
-        attributes: true,
-        attributeFilter: ['style', 'is_system', 'class'],
-      });
+      observeChatContainerShallow(chatEl);
     }
   }
 
@@ -1263,6 +1406,8 @@ export function createFloorActions({
       observer.disconnect();
       observer = null;
     }
+    observedChatContainers.clear();
+    observedFloorSet = new WeakSet();
     if (docClickHandler && doc) {
       doc.removeEventListener('click', docClickHandler, true);
       docClickHandler = null;

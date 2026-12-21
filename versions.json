@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.0.79",
+  "latest": "1.0.80",
   "releases": [
     {
-      "version": "1.0.79",
+      "version": "1.0.80",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "针对 iOS TauriTavern (WKWebView) 及手机端加载大型前端角色卡脚本（如纸上江湖 / 折玉说书 / 段评等）时的内存峰值与闪退问题，深度减负两大高频模块：（1）「悬浮快捷栏」野生悬浮球扫描（`discoverWildFloatingWidgets`）重构为 BFS 广度优先 + 320 深层节点预算上限，优先 100% 扫完顶层与 Shadow Host 悬浮球、自动剪枝 CSS `display:none` 隐藏巨型脚本面板与全屏交互式应用、单节点仅读一次 `getComputedStyle` 且非 `fixed` 节点零强制布局回流，同时为 `body` / `html` 节点突发挂载增加 180ms 轻量合并防抖；（2）「楼层操作移至底部」彻底移除 `#chat` 全子树 `subtree: true` + `attributes` 监听，改为仅浅层观测 `#chat`/虚拟容器及每楼自身 `is_system`、`.mes_block` 浅层子节点与编辑/书签按钮（大脚本在 `.mes_text` 内渲染数千节点与动效时 WebKit 底层零 `MutationRecord` 分配），首扫改为先纯读后统一写的两阶段批处理消除读写交替重排，并为底栏贴底重排增加防第三方脚本互抢末位的 2 秒熔断护栏。"
+    },
+    {
+      "version": "1.0.79",
+      "branch": "release-1.0.79",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "两项顺手体验升级：（1）排版与背景（Aa）字体设置支持「全局界面字体 / 正文字体 / 对话（引号内）字体」三部位独立配置，并采用复杂度分级设计——第一层保持现有正文字体简洁选择，下方新增可折叠「细分字体（全局 / 对话）」面板（默认收起零干扰），支持「全局跟随正文」一键同步、三部位各自独立选云端/自定义/本地离线字体（IndexedDB 独立槽位），全局字体自动避开图标与代码块，对话字体精准覆盖引号对白且权重高于正文；（2）限制发给 AI 的上下文楼层弹窗新增「第 0 楼已隐藏」主动检测：当开启「始终保留第 0 楼」但检测到第 0 楼当前被其他楼层隐藏插件或手动隐藏时，弹窗内将清晰提示原因并提供一键「恢复第 0 楼可见」按钮。"
