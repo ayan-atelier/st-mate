@@ -41565,3 +41565,20 @@ test('v1.0.84 侧边悬浮快捷栏与收纳仓按钮全量锁定 min-width/min-
     assert.match(block, pattern, `${anchor} 必须锁定最小尺寸以免疫角色卡全局 button 样式污染`);
   }
 });
+
+test('v1.0.85 全系伴侣按钮防污染基线（覆盖 Aa 排版与背景等全部面板，且不破坏下方组件自身 min-height）', () => {
+  const cssText = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  const shieldAnchor = ':where(button, a, label)[class*="stm-"] {';
+  const shieldIdx = cssText.indexOf(shieldAnchor);
+  assert.ok(shieldIdx > 0, 'style.css 必须在顶层声明全系伴侣按钮防污染基线规则');
+  const firstComponentIdx = cssText.indexOf('.stm-topbar {');
+  assert.ok(
+    firstComponentIdx > shieldIdx,
+    '防污染基线必须位于所有组件样式之前，确保自然让位给下方各组件自身精确 min-width / min-height',
+  );
+  const blockEnd = cssText.indexOf('}', shieldIdx);
+  const shieldBlock = cssText.slice(shieldIdx, blockEnd + 1);
+  assert.match(shieldBlock, /min-width:\s*auto;/);
+  assert.match(shieldBlock, /min-height:\s*auto;/);
+  assert.doesNotMatch(shieldBlock, /!important/, '顶层基线不得加 !important，避免覆盖下方组件自身的 min-height');
+});

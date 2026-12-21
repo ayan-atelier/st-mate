@@ -98,8 +98,8 @@ import { syncActiveCompanionThemeOnBoot } from './src/core/companion-kit.js?v=1.
 import { createSettingsDialog } from './src/shell/settings-dialog.js?v=1.0.79';
 import { createWelcomeGuide } from './src/shell/welcome-guide.js?v=1.0.8';
 
-const STM_VERSION = '1.0.84';
-const STM_ASSET_REV = '1.0.84';
+const STM_VERSION = '1.0.85';
+const STM_ASSET_REV = '1.0.85';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，

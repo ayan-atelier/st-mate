@@ -886,6 +886,67 @@ async function main() {
       },
     });
 
+    await runScenario(cdp, {
+      name: '角色卡泄漏全局 button { min-width:44px; min-height:44px } 时全系伴侣 Aa 面板与悬浮栏尺寸零膨胀',
+      url: `${server.baseUrl}/smoke.html?topbar=rp`,
+      width: 390,
+      height: 844,
+      verifyFn: async client => {
+        const res = await client.evaluate(`(async () => {
+          await new Promise(r => setTimeout(r, 120));
+          // 模拟带前端状态栏/变量系统的角色卡在 #chat 中注入未限作用域的移动端触控按钮兜底规则
+          const rogueStyle = document.createElement('style');
+          rogueStyle.textContent = 'button { min-width: 44px; min-height: 44px; }';
+          document.getElementById('chat')?.appendChild(rogueStyle);
+
+          const aaBtn = document.querySelector('#stm-topbar .stm-topbar-reader-btn');
+          aaBtn?.click();
+          await new Promise(r => setTimeout(r, 160));
+
+          const dock = document.getElementById('stm-reader-dock');
+          const indentToggle = Array.from(dock?.querySelectorAll('.stm-toggle-pill') || []).find(
+            el => (el.textContent || '').trim() === '缩进',
+          );
+          indentToggle?.click();
+          await new Promise(r => setTimeout(r, 80));
+
+          const togglePill = dock?.querySelector('.stm-toggle-pill');
+          const indentBtn = dock?.querySelector('.stm-indent-step-btn');
+          const wrStep = dock?.querySelector('.stm-wr-step');
+          const colorTrigger = dock?.querySelector('.stm-color-trigger');
+          const resetLink = dock?.querySelector('.stm-reset-link');
+          const modeBtn = Array.from(dock?.querySelectorAll('.stm-dock-mode-btn') || []).find(
+            el => el.getBoundingClientRect().height > 0,
+          );
+          const floatSlot = document.querySelector('.stm-float-slot');
+
+          const box = el => {
+            if (!el) return null;
+            const r = el.getBoundingClientRect();
+            return { w: Math.round(r.width), h: Math.round(r.height) };
+          };
+          return {
+            togglePill: box(togglePill),
+            indentBtn: box(indentBtn),
+            wrStep: box(wrStep),
+            colorTrigger: box(colorTrigger),
+            resetLink: box(resetLink),
+            modeBtn: box(modeBtn),
+            floatSlot: box(floatSlot),
+          };
+        })()`);
+
+        assert.ok(res.togglePill && res.togglePill.h <= 32, `Aa 顶格/缩进胶囊不得被撑到 44px: ${JSON.stringify(res.togglePill)}`);
+        assert.ok(res.indentBtn && res.indentBtn.w <= 22 && res.indentBtn.h <= 22, `Aa 缩进步进 -/+ 按钮不得被撑大: ${JSON.stringify(res.indentBtn)}`);
+        assert.ok(res.wrStep && res.wrStep.w <= 34 && res.wrStep.h <= 24, `Aa 滑条 A-/+A 按钮不得被撑宽: ${JSON.stringify(res.wrStep)}`);
+        assert.ok(res.colorTrigger && res.colorTrigger.h <= 32, `Aa 文字样式胶囊不得被撑到 44px: ${JSON.stringify(res.colorTrigger)}`);
+        assert.ok(res.resetLink && res.resetLink.h <= 28, `Aa 重置按钮不得被撑到 44px: ${JSON.stringify(res.resetLink)}`);
+        assert.ok(res.modeBtn && res.modeBtn.h >= 26 && res.modeBtn.h <= 34, `Aa 背景模式按钮应保持自身 min-height 27px: ${JSON.stringify(res.modeBtn)}`);
+        assert.ok(res.floatSlot && res.floatSlot.w <= 32 && res.floatSlot.h <= 32, `侧边悬浮球不得被撑到 44px: ${JSON.stringify(res.floatSlot)}`);
+        return `pillH=${res.togglePill.h}px, step=${res.indentBtn.w}x${res.indentBtn.h}px, wr=${res.wrStep.w}px, colorH=${res.colorTrigger.h}px, slot=${res.floatSlot.w}px`;
+      },
+    });
+
     assert.deepEqual(
       server.missingAssets,
       [],
@@ -893,7 +954,7 @@ async function main() {
     );
 
     const elapsed = ((Date.now() - startedAt) / 1000).toFixed(2);
-    console.log(`[PASS] 全部 5 项真 Chromium/Blink 冒烟质检通过 (${elapsed}s)`);
+    console.log(`[PASS] 全部 6 项真 Chromium/Blink 冒烟质检通过 (${elapsed}s)`);
   } finally {
     if (cdp) {
       try {

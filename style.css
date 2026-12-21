@@ -23,6 +23,14 @@
   --stm-accent: var(--SmartThemeUnderlineColor, #c4c9d4);
 }
 
+/* 全系伴侣按钮防污染基线：免疫角色卡/正则/前端状态栏向页面泄漏的未限作用域 `button { min-width: 44px; min-height: 44px }` 等触控兜底规则。
+   利用 `:where(button, a, label)[class*="stm-"]` 恰好 (0,1,0) 的权重，100% 压过一切元素级全局规则；
+   置于样式表最前端且使用标准初值 `auto`，自然让位给下方所有 `.stm-*` 组件自身的精确尺寸且不破坏 flex 子项内在宽度保护。 */
+:where(button, a, label)[class*="stm-"] {
+  min-width: auto;
+  min-height: auto;
+}
+
 /* ==========================================================================
    1. 原生顶栏保活折叠 & 零重排全视口接管（严禁对 #top-settings-holder 设 display:none!）
    ========================================================================== */
@@ -4095,7 +4103,9 @@ body.stm-shell-active.stm-pure-reading .stm-reader-dock {
   align-items: center;
   justify-content: center;
   width: 18px;
+  min-width: 18px;
   height: 18px;
+  min-height: 18px;
   padding: 0;
   margin: 0;
   border: 0 !important;
@@ -4156,6 +4166,7 @@ body.stm-shell-active.stm-pure-reading .stm-reader-dock {
 .stm-toggle-pill {
   appearance: none;
   height: 30px;
+  min-height: 30px;
   padding: 0 8px;
   margin: 0;
   border-radius: 999px;
@@ -4189,6 +4200,8 @@ body.stm-shell-active.stm-pure-reading .stm-reader-dock {
   appearance: none;
   border: 0;
   background: none;
+  min-width: 0;
+  min-height: 0;
   padding: 2px 3px;
   margin: 0;
   color: var(--stm-muted);
@@ -4550,6 +4563,7 @@ body.stm-shell-active.stm-pure-reading .stm-reader-dock {
   flex: 1 1 auto;
   min-width: 0;
   height: 28px;
+  min-height: 28px;
   margin: 0 !important;
   padding: 0 2px 0 0;
   display: flex;
