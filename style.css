@@ -1279,6 +1279,25 @@ body.stm-shell-active.jd-bookshelf-home-active #chat.jd-bookshelf-home:has(> .hp
   }
 }
 
+/* 桌面宽屏或横屏等左侧余量充裕时（availableLeft >= 280px），将预设名完整展开展示，超长再优雅省略 */
+.stm-topbar[data-wide-preset="1"]:not([data-compact-preset="1"]) .stm-topbar-identity {
+  max-width: calc(100% - 148px);
+}
+
+.stm-topbar[data-wide-preset="1"]:not([data-compact-preset="1"]) .stm-topbar-preset {
+  flex: 0 100 auto;
+  min-width: 72px;
+  max-width: 380px;
+  margin-left: 2px;
+  padding-inline: 7px;
+  font-size: 12px;
+  opacity: 0.84;
+}
+
+.stm-topbar[data-lobby="1"][data-wide-preset="1"]:not([data-compact-preset="1"]) .stm-topbar-preset {
+  max-width: 460px;
+}
+
 @media (max-width: 420px) {
   .stm-topbar-btn {
     width: 32px;

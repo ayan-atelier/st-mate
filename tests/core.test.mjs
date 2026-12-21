@@ -41186,3 +41186,122 @@ test('v1.0.81 伴侣顶栏右侧工具较多或窄屏时两级自适应图标化
     globalThis.innerWidth = prevInnerWidth;
   }
 });
+
+test('v1.0.82 桌面宽屏伴侣顶栏自动展开完整预设名，收窄自动回落短名与图标态', async () => {
+  const { computeRpTopbarCompactState, createTopbar } = await import(
+    '../src/shell/topbar.js?v=1.0.82'
+  );
+  const { createSettingsStore } = await import('../src/core/schema.js?v=1.0.82');
+
+  // 1. 纯算法：桌面宽屏余量充裕 -> widePreset=true；手机 390px -> widePreset=false
+  const desktopWide = computeRpTopbarCompactState({
+    barWidth: 880,
+    rightWidth: 188,
+    fixedLeftWidth: 36,
+    showIdentity: true,
+  });
+  assert.equal(desktopWide.widePreset, true, '电脑端宽屏余量充裕时应触发完整预设展开');
+  assert.equal(desktopWide.compactPreset, false);
+  assert.equal(desktopWide.compactIdentity, false);
+
+  const phoneStandard = computeRpTopbarCompactState({
+    barWidth: 390,
+    rightWidth: 134,
+    fixedLeftWidth: 32,
+    showIdentity: true,
+  });
+  assert.equal(phoneStandard.widePreset, false, '390px 手机竖屏保持紧凑短名不挤占角色名');
+  assert.equal(phoneStandard.compactPreset, false);
+
+  const lobbyWide = computeRpTopbarCompactState({
+    barWidth: 680,
+    rightWidth: 188,
+    fixedLeftWidth: 36,
+    showIdentity: false,
+  });
+  assert.equal(lobbyWide.widePreset, true, '宽屏大厅态应触发更宽的预设展示上限');
+
+  // 2. 真实 DOM：桌面宽屏展开完整预设名 -> 缩窄到手机宽自动切回 7 字短名 -> 工具增多进入图标态
+  const { doc } = createMiniDomHarness();
+  const sheld = doc.getElementById('sheld');
+  let sheldWidth = 900;
+  sheld.getBoundingClientRect = () => ({ left: 270, top: 0, width: sheldWidth, height: 860 });
+
+  const mainApi = doc.createElement('select');
+  mainApi.id = 'main_api';
+  const optApi = doc.createElement('option');
+  optApi.value = 'openai';
+  optApi.textContent = 'openai';
+  mainApi.append(optApi);
+  mainApi.value = 'openai';
+  doc.body.append(mainApi);
+
+  const presetSelect = doc.createElement('select');
+  presetSelect.id = 'settings_preset_openai';
+  const optPreset = doc.createElement('option');
+  optPreset.value = '书砚预设_V1.4_深度文风版.json';
+  optPreset.textContent = '书砚预设_V1.4_深度文风版.json';
+  optPreset.selected = true;
+  presetSelect.append(optPreset);
+  presetSelect.value = '书砚预设_V1.4_深度文风版.json';
+  presetSelect.selectedIndex = 0;
+  doc.body.append(presetSelect);
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevInnerWidth = globalThis.innerWidth;
+  const winObj = { innerWidth: 1440, innerHeight: 900, document: doc };
+  globalThis.document = doc;
+  globalThis.window = winObj;
+  globalThis.innerWidth = 1440;
+
+  const ctx = {
+    characterId: 0,
+    groupId: null,
+    chat: [{ mes: 'hi' }],
+    characters: [{ name: '散场前夜', avatar: 'sanchang.png' }],
+    extensionSettings: {
+      st_mate: {
+        shellEnabled: true,
+        topbarMode: 'rp',
+        rpTopbarRightIcons: ['games', 'api', 'persona', 'reader'],
+      },
+    },
+    saveSettingsDebounced() {},
+  };
+  const store = createSettingsStore({ getContext: () => ctx });
+  store.hydrate();
+  const topbar = createTopbar({ getContext: () => ctx, store });
+
+  try {
+    topbar.refresh();
+    const bar = doc.getElementById('stm-topbar');
+    const presetText = bar.querySelector('.stm-topbar-preset-text');
+    assert.equal(bar.dataset.widePreset, '1', '电脑端 900px 顶栏应挂上 data-wide-preset="1"');
+    assert.equal(
+      presetText.textContent,
+      '书砚预设_V1.4_深度文风版',
+      '电脑端宽屏应直接展示完整预设名，不再被硬截成 7 字省略号',
+    );
+
+    // 缩窄到 390px 手机竖屏 -> 自动回落为 7 字短名
+    winObj.innerWidth = 390;
+    globalThis.innerWidth = 390;
+    sheldWidth = 390;
+    store.update({ rpTopbarRightIcons: ['api', 'persona', 'reader'] });
+    topbar.refresh();
+    assert.equal(bar.dataset.widePreset, '0', '手机竖屏应退出宽屏展开态');
+    assert.equal(presetText.textContent, '书砚预设_V1…', '手机竖屏应自动回落为 7 字紧凑短名');
+
+    // 手机竖屏再增加右侧图标 -> 自动退回 Stage 1 图标态，且保持 widePreset=0
+    store.update({ rpTopbarRightIcons: ['games', 'api', 'worldbook', 'persona', 'reader'] });
+    topbar.refresh();
+    assert.equal(bar.dataset.compactPreset, '1', '拥挤时预设自动收敛为图标');
+    assert.equal(bar.dataset.widePreset, '0', '紧凑图标态下绝不误开宽屏展开');
+  } finally {
+    topbar.destroy();
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.innerWidth = prevInnerWidth;
+  }
+});
