@@ -12,7 +12,7 @@ import {
   isQuietRoomSidebarOpen,
   toggleQuietRoomSidebar,
 } from '../core/compat-bridges.js?v=1.0.8';
-import { svgMarkup } from '../core/icons.js?v=1.0.8';
+import { createIconNode, svgMarkup } from '../core/icons.js?v=1.0.8';
 import {
   DEFAULT_RP_TOPBAR_RIGHT_ICONS,
   NATIVE_TOPBAR_DRAWER_ITEMS,
@@ -209,6 +209,43 @@ export function discoverExternalTopbarDrawers(doc = globalThis.document) {
   return results;
 }
 
+/**
+ * 根据伴侣顶栏实际可用宽度与右侧工具图标占用宽度，计算左侧「角色名 + 预设」的两级渐进紧凑态：
+ * - 余量充足 (>= 168px)：角色名与预设名全部展开；
+ * - 轻度拥挤 (118px ~ 167px)：预设先优雅收成细线小图标，把宽度让给角色名防截断成单字；
+ * - 高度拥挤 (< 118px)：角色卡收成圆形头像小图标、预设保持细线小图标，告别「t / E...」挤压割裂感；
+ * - 极端满载 (< 74px，如 360px 窄屏同时开启 8~10 个图标)：微缩按钮尺寸与缝隙防右侧溢出。
+ */
+export function computeRpTopbarCompactState({
+  barWidth = 0,
+  rightWidth = 0,
+  fixedLeftWidth = 0,
+  showIdentity = true,
+} = {}) {
+  const total = Number(barWidth) || 0;
+  if (total <= 0) {
+    return { compactIdentity: false, compactPreset: false, crowded: false, availableLeft: 0 };
+  }
+  const availableLeft = Math.max(
+    0,
+    Math.round(total - (Number(rightWidth) || 0) - (Number(fixedLeftWidth) || 0) - 24),
+  );
+  if (!showIdentity) {
+    return {
+      compactIdentity: false,
+      compactPreset: availableLeft < 78,
+      crowded: availableLeft < 40,
+      availableLeft,
+    };
+  }
+  return {
+    compactIdentity: availableLeft < 118,
+    compactPreset: availableLeft < 168,
+    crowded: availableLeft < 74,
+    availableLeft,
+  };
+}
+
 export function createTopbar({
   getContext,
   store,
@@ -284,6 +321,81 @@ export function createTopbar({
   let topbarSwipeStart = null;
   let homeListenersDoc = null;
 
+  function syncRpTopbarCompactLayout() {
+    if (!rootEl || rootEl.hidden || rootEl.dataset?.mode !== 'rp') return;
+    const win = globalThis.window || globalThis;
+    const innerEl = rootEl.querySelector?.('.stm-topbar-inner') || rootEl;
+    const rightEl = rootEl.querySelector?.('.stm-topbar-right') || null;
+    const winW = Math.round(Number(win?.innerWidth || 0));
+    const rectW =
+      typeof innerEl?.getBoundingClientRect === 'function'
+        ? Number(innerEl.getBoundingClientRect()?.width || 0)
+        : 0;
+    let barWidth = Math.round(
+      rectW > 0
+        ? rectW
+        : Number(innerEl?.clientWidth || rootEl.clientWidth || winW || 0),
+    );
+    if (winW > 0 && winW <= 1000 && (barWidth <= 0 || barWidth > winW)) {
+      barWidth = winW;
+    }
+    if (barWidth <= 0) return;
+
+    const baseBtnW = barWidth <= 420 ? 32 : 36;
+    const btnGap = 2;
+
+    let visibleRightCount = 0;
+    if (rightEl?.children) {
+      for (const ch of Array.from(rightEl.children)) {
+        if (!ch || ch.hidden) continue;
+        if (ch === extDrawersWrap) {
+          for (const extBtn of Array.from(ch.children || [])) {
+            if (extBtn && !extBtn.hidden) visibleRightCount += 1;
+          }
+        } else {
+          visibleRightCount += 1;
+        }
+      }
+    }
+
+    let visibleFixedLeftCount = 0;
+    for (const fixedBtn of [backBtn, btnHomeCollapse, btnWorld]) {
+      if (fixedBtn && !fixedBtn.hidden) visibleFixedLeftCount += 1;
+    }
+
+    const wasCrowded = rootEl.dataset?.crowded === '1';
+    const estimatedRightW =
+      visibleRightCount > 0 ? visibleRightCount * baseBtnW + (visibleRightCount - 1) * btnGap : 0;
+    const measuredRightW =
+      !wasCrowded && Number(rightEl?.offsetWidth || 0) > 0 ? Number(rightEl.offsetWidth) : 0;
+    const effectiveRightW = Math.max(estimatedRightW, measuredRightW);
+    const fixedLeftWidth =
+      visibleFixedLeftCount > 0
+        ? visibleFixedLeftCount * baseBtnW + (visibleFixedLeftCount - 1) * btnGap
+        : 0;
+    const showIdentity = Boolean(identityBtn && !identityBtn.hidden);
+
+    const state = computeRpTopbarCompactState({
+      barWidth,
+      rightWidth: effectiveRightW,
+      fixedLeftWidth,
+      showIdentity,
+    });
+
+    const nextIdentity = state.compactIdentity ? '1' : '0';
+    const nextPreset = state.compactPreset ? '1' : '0';
+    const nextCrowded = state.crowded ? '1' : '0';
+    if (rootEl.dataset.compactIdentity !== nextIdentity) {
+      rootEl.dataset.compactIdentity = nextIdentity;
+    }
+    if (rootEl.dataset.compactPreset !== nextPreset) {
+      rootEl.dataset.compactPreset = nextPreset;
+    }
+    if (rootEl.dataset.crowded !== nextCrowded) {
+      rootEl.dataset.crowded = nextCrowded;
+    }
+  }
+
   function applySheldBoundsNow() {
     boundsRaf = 0;
     const doc = globalThis.document;
@@ -310,19 +422,22 @@ export function createTopbar({
         rootEl.style.removeProperty('--stm-sheld-width');
         rootEl.style.removeProperty('--stm-sheld-margin');
       }
+      syncRpTopbarCompactLayout();
       return;
     }
 
     ensureDesktopSheldObservers(doc);
     const sheld = doc.getElementById('sheld');
-    if (!sheld || typeof sheld.getBoundingClientRect !== 'function') return;
-    const rect = sheld.getBoundingClientRect();
-    if (!rect || rect.width <= 0) return;
-
-    rootEl.style.setProperty('--stm-sheld-left', `${Math.round(rect.left)}px`);
-    rootEl.style.setProperty('--stm-sheld-right', 'auto');
-    rootEl.style.setProperty('--stm-sheld-width', `${Math.round(rect.width)}px`);
-    rootEl.style.setProperty('--stm-sheld-margin', '0');
+    if (sheld && typeof sheld.getBoundingClientRect === 'function') {
+      const rect = sheld.getBoundingClientRect();
+      if (rect && rect.width > 0) {
+        rootEl.style.setProperty('--stm-sheld-left', `${Math.round(rect.left)}px`);
+        rootEl.style.setProperty('--stm-sheld-right', 'auto');
+        rootEl.style.setProperty('--stm-sheld-width', `${Math.round(rect.width)}px`);
+        rootEl.style.setProperty('--stm-sheld-margin', '0');
+      }
+    }
+    syncRpTopbarCompactLayout();
   }
 
   function scheduleSheldBounds() {
@@ -1858,13 +1973,14 @@ export function createTopbar({
     presetBtn = doc.createElement('button');
     presetBtn.type = 'button';
     presetBtn.className = 'stm-topbar-preset';
+    const presetIconSpan = createIconNode(doc, 'layers', 'stm-topbar-preset-icon');
     presetTextSpan = doc.createElement('span');
     presetTextSpan.className = 'stm-topbar-preset-text';
     const presetCaret = doc.createElement('span');
     presetCaret.className = 'stm-topbar-preset-caret';
     presetCaret.setAttribute('aria-hidden', 'true');
     presetCaret.textContent = '▾';
-    presetBtn.append(presetTextSpan, presetCaret);
+    presetBtn.append(presetIconSpan, presetTextSpan, presetCaret);
     presetBtn.addEventListener('click', event => {
       event.preventDefault();
       event.stopPropagation();
@@ -2026,6 +2142,7 @@ export function createTopbar({
         extDrawerButtons.set(item.id, btn);
       }
       extDrawersWrap.hidden = extItems.length === 0;
+      syncRpTopbarCompactLayout();
     }
   }
 

@@ -533,7 +533,9 @@ html body.stm-shell-active.stm-native-topbar.stm-home-cloak #chat#chat:not(.jd-b
     top: var(--stm-drawer-top) !important;
     margin-top: 0 !important;
     transform: none !important;
+    height: calc(100vh - var(--stm-drawer-top) - 12px) !important;
     height: calc(100dvh - var(--stm-drawer-top) - 12px) !important;
+    max-height: calc(100vh - var(--stm-drawer-top) - 12px) !important;
     max-height: calc(100dvh - var(--stm-drawer-top) - 12px) !important;
   }
 }
@@ -1173,6 +1175,19 @@ body.stm-shell-active.jd-bookshelf-home-active #chat.jd-bookshelf-home:has(> .hp
   background: rgba(128, 128, 128, 0.16);
 }
 
+.stm-topbar-preset-icon {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  pointer-events: none;
+}
+
+.stm-topbar-preset-icon svg {
+  width: 18px;
+  height: 18px;
+}
+
 .stm-topbar-preset-text {
   min-width: 0;
   overflow: hidden;
@@ -1184,6 +1199,55 @@ body.stm-shell-active.jd-bookshelf-home-active #chat.jd-bookshelf-home:has(> .hp
   flex: 0 0 auto;
   font-size: 10px;
   opacity: 0.75;
+}
+
+/* 伴侣顶栏右侧工具较多导致左侧空间紧张时的两级自适应图标化：
+   Stage 1 (data-compact-preset="1")：预设先收敛为细线层叠小图标，完整保住角色名；
+   Stage 2 (data-compact-identity="1")：空间继续收紧时角色名也收敛为圆形头像按钮，告别「t / E...」单字割裂感 */
+.stm-topbar[data-compact-preset="1"] .stm-topbar-preset {
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 36px;
+  min-width: 36px;
+  max-width: 36px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0;
+  gap: 0;
+  border-radius: 8px;
+  color: var(--stm-ink);
+  opacity: 0.78;
+}
+
+.stm-topbar[data-compact-preset="1"] .stm-topbar-preset-icon {
+  display: inline-flex;
+}
+
+.stm-topbar[data-compact-preset="1"] .stm-topbar-preset-text,
+.stm-topbar[data-compact-preset="1"] .stm-topbar-preset-caret {
+  display: none !important;
+}
+
+.stm-topbar[data-compact-preset="1"]:not([data-compact-identity="1"]) .stm-topbar-identity {
+  max-width: calc(100% - 70px);
+}
+
+.stm-topbar[data-compact-identity="1"] .stm-topbar-identity {
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 36px;
+  min-width: 36px;
+  max-width: 36px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0;
+  gap: 0;
+  border-radius: 8px;
+}
+
+.stm-topbar[data-compact-identity="1"] .stm-topbar-name {
+  display: none !important;
 }
 
 .stm-topbar-home-collapse {
@@ -1249,6 +1313,54 @@ body.stm-shell-active.jd-bookshelf-home-active #chat.jd-bookshelf-home:has(> .hp
     padding-inline: 5px;
     font-size: 11.5px;
   }
+
+  .stm-topbar[data-compact-preset="1"] .stm-topbar-preset,
+  .stm-topbar[data-compact-identity="1"] .stm-topbar-identity {
+    width: 32px;
+    min-width: 32px;
+    max-width: 32px;
+    height: 32px;
+    min-height: 32px;
+    padding: 0;
+  }
+
+  .stm-topbar[data-compact-preset="1"]:not([data-compact-identity="1"]) .stm-topbar-identity {
+    max-width: calc(100% - 66px);
+  }
+}
+
+.stm-topbar[data-crowded="1"] .stm-topbar-inner {
+  padding-inline: 5px;
+  gap: 3px;
+}
+
+.stm-topbar[data-crowded="1"] .stm-topbar-left,
+.stm-topbar[data-crowded="1"] .stm-topbar-right,
+.stm-topbar[data-crowded="1"] .stm-topbar-ext-drawers {
+  gap: 1px;
+}
+
+.stm-topbar[data-crowded="1"] .stm-topbar-btn,
+.stm-topbar[data-crowded="1"][data-compact-preset="1"] .stm-topbar-preset,
+.stm-topbar[data-crowded="1"][data-compact-identity="1"] .stm-topbar-identity {
+  width: 28px;
+  min-width: 28px;
+  max-width: 28px;
+  height: 28px;
+  min-height: 28px;
+}
+
+.stm-topbar[data-crowded="1"] .stm-topbar-btn svg,
+.stm-topbar[data-crowded="1"] .stm-topbar-preset-icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+.stm-topbar[data-crowded="1"] .stm-topbar-avatar {
+  width: 22px !important;
+  min-width: 22px !important;
+  height: 22px !important;
+  min-height: 22px !important;
 }
 
 /* ==========================================================================
@@ -3805,6 +3917,7 @@ body.stm-shell-active.stm-composer-auto-expand #send_form #nonQRFormItems.stm-co
   left: var(--stm-dock-left, 0px);
   width: var(--stm-dock-width, var(--sheldWidth, 100vw));
   max-width: 100vw;
+  max-height: min(480px, calc(100vh - var(--stm-drawer-top) - 16px));
   max-height: min(480px, calc(100dvh - var(--stm-drawer-top) - 16px));
   z-index: 3050;
   display: flex;
@@ -6260,6 +6373,7 @@ body.stm-turbo-mobile .stm-float-capsule.is-style-pill .stm-float-track {
   left: var(--stm-dock-left, 0px);
   width: var(--stm-dock-width, var(--sheldWidth, 100vw));
   max-width: 100vw;
+  max-height: calc(100vh - var(--stm-drawer-top) - 10px);
   max-height: calc(100dvh - var(--stm-drawer-top) - 10px);
   z-index: 3052;
   display: flex;
@@ -7423,6 +7537,7 @@ body.stm-shell-active.stm-pure-reading .stm-api-dock {
   left: var(--stm-dock-left, 0px);
   width: var(--stm-dock-width, var(--sheldWidth, 100vw));
   max-width: 100vw;
+  max-height: calc(100vh - var(--stm-drawer-top) - 10px);
   max-height: calc(100dvh - var(--stm-drawer-top) - 10px);
   z-index: 3052;
   display: flex;
@@ -10162,6 +10277,7 @@ button.stm-preset-save-btn:disabled {
   left: var(--stm-dock-left, 0px);
   width: var(--stm-dock-width, var(--sheldWidth, 100vw));
   max-width: 100vw;
+  max-height: calc(100vh - var(--stm-drawer-top) - 10px);
   max-height: calc(100dvh - var(--stm-drawer-top) - 10px);
   z-index: 3053;
   display: flex;

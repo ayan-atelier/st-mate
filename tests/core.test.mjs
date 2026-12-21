@@ -41076,3 +41076,113 @@ test('v1.0.80 iOS TT 大前端脚本卡防闪退：悬浮球 BFS 限预算零冗
     fa.destroy();
   }
 });
+
+test('v1.0.81 伴侣顶栏右侧工具较多或窄屏时两级自适应图标化（先收预设再收角色名，极端满载防溢出）', async () => {
+  const { computeRpTopbarCompactState, createTopbar } = await import(
+    '../src/shell/topbar.js?v=1.0.81'
+  );
+  const { createSettingsStore } = await import('../src/core/schema.js?v=1.0.81');
+
+  // 1. 纯算法分档校验
+  // 390px 手机默认 4 个右侧图标（134px）+ 返回键（32px）=> 余量 200px，角色名和预设名全显
+  const roomy = computeRpTopbarCompactState({
+    barWidth: 390,
+    rightWidth: 134,
+    fixedLeftWidth: 32,
+    showIdentity: true,
+  });
+  assert.equal(roomy.compactPreset, false);
+  assert.equal(roomy.compactIdentity, false);
+  assert.equal(roomy.crowded, false);
+
+  // 390px 手机开 5 个右侧图标（168px）=> 余量 166px，Stage 1 先把预设收成小图标，保留完整角色名
+  const stage1 = computeRpTopbarCompactState({
+    barWidth: 390,
+    rightWidth: 168,
+    fixedLeftWidth: 32,
+    showIdentity: true,
+  });
+  assert.equal(stage1.compactPreset, true, '轻度拥挤时应先将预设收敛为图标');
+  assert.equal(stage1.compactIdentity, false, '轻度拥挤时应把宽度让给角色名不提前隐藏');
+  assert.equal(stage1.crowded, false);
+
+  // 390px 手机开 7 个右侧图标（236px，复刻玩家反馈场景）=> 余量 98px，Stage 2 角色名与预设双双收为图标
+  const stage2 = computeRpTopbarCompactState({
+    barWidth: 390,
+    rightWidth: 236,
+    fixedLeftWidth: 32,
+    showIdentity: true,
+  });
+  assert.equal(stage2.compactPreset, true);
+  assert.equal(stage2.compactIdentity, true, '高度拥挤时角色卡应收敛为圆形头像图标，告别单字截断');
+  assert.equal(stage2.crowded, false);
+
+  // 360px 窄屏开 9 个右侧图标（304px）=> 余量 0px，触发 crowded 防溢出微缩
+  const crowded = computeRpTopbarCompactState({
+    barWidth: 360,
+    rightWidth: 304,
+    fixedLeftWidth: 32,
+    showIdentity: true,
+  });
+  assert.equal(crowded.compactPreset, true);
+  assert.equal(crowded.compactIdentity, true);
+  assert.equal(crowded.crowded, true);
+
+  // 2. createTopbar 运行态集成校验：动态增减右侧自选图标时自动切换 data-compact-preset / data-compact-identity
+  const { doc } = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevInnerWidth = globalThis.innerWidth;
+  globalThis.document = doc;
+  globalThis.window = { innerWidth: 390, innerHeight: 844, document: doc };
+  globalThis.innerWidth = 390;
+
+  const ctx = {
+    characterId: 0,
+    groupId: null,
+    chat: [{ mes: 'hi' }],
+    characters: [{ name: 'theodora', avatar: 'theo.png' }],
+    extensionSettings: {
+      st_mate: {
+        shellEnabled: true,
+        topbarMode: 'rp',
+        rpTopbarRightIcons: ['api', 'persona', 'reader'],
+      },
+    },
+    saveSettingsDebounced() {},
+  };
+  const store = createSettingsStore({ getContext: () => ctx });
+  store.hydrate();
+  const topbar = createTopbar({ getContext: () => ctx, store });
+
+  try {
+    topbar.refresh();
+    const bar = doc.getElementById('stm-topbar');
+    assert.ok(bar, '应挂载伴侣顶栏');
+    const presetIcon = bar.querySelector('.stm-topbar-preset-icon');
+    assert.ok(presetIcon && presetIcon.innerHTML.includes('<svg'), '预设按钮应内置细线图标供紧凑态切换');
+    assert.equal(bar.dataset.compactPreset, '0', '默认 4 图标下预设保持文字显示');
+    assert.equal(bar.dataset.compactIdentity, '0', '默认 4 图标下角色名保持文字显示');
+
+    // 开启 6 个可选图标（+ 固定设置共 7 个）=> 模拟反馈截图，自动进入双图标紧凑态
+    store.update({
+      rpTopbarRightIcons: ['games', 'api', 'worldbook', 'persona', 'reader', 'extensions'],
+    });
+    topbar.refresh();
+    assert.equal(bar.dataset.compactPreset, '1', '7 个右侧图标时预设应自动切为小图标');
+    assert.equal(bar.dataset.compactIdentity, '1', '7 个右侧图标时角色卡应自动切为头像小图标');
+
+    // 减少到 4 个可选图标（+ 固定设置共 5 个）=> 自动退回 Stage 1（仅预设为图标，角色名重新完整展开）
+    store.update({
+      rpTopbarRightIcons: ['api', 'worldbook', 'persona', 'reader'],
+    });
+    topbar.refresh();
+    assert.equal(bar.dataset.compactPreset, '1', '5 个右侧图标时预设保持图标');
+    assert.equal(bar.dataset.compactIdentity, '0', '5 个右侧图标时角色名自动恢复显示');
+  } finally {
+    topbar.destroy();
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.innerWidth = prevInnerWidth;
+  }
+});

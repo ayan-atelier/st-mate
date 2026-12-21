@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.0.80",
+  "latest": "1.0.81",
   "releases": [
     {
-      "version": "1.0.80",
+      "version": "1.0.81",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "伴侣顶栏新增窄屏/多图标两级自适应图标化 + 旧版 WebView 高度回退加固：（1）当伴侣顶栏右侧开启较多工具图标或处于窄屏导致左侧空间吃紧时，不再把角色名和预设名硬挤成单字「t / E...」，改为两级渐进平滑收敛——轻度拥挤时先把预设切换为细线层叠小图标、把宽度留给角色名；空间继续收紧时角色栏自动收敛为圆形头像按钮、预设保持细线小图标（悬停/提示完整保留角色名与预设名），同时极端多图标满载时微缩按钮间距防止溢出，空间充裕时自动恢复文字全显；（2）顺手为四大伴侣工作台抽屉与 iOS 原生抽屉高度规则补齐 `100vh` 回退（位于 `100dvh` 之前），增强旧版安卓 WebView 与老版本 iOS 下的面板滚动兼容性。"
+    },
+    {
+      "version": "1.0.80",
+      "branch": "release-1.0.80",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "针对 iOS TauriTavern (WKWebView) 及手机端加载大型前端角色卡脚本（如纸上江湖 / 折玉说书 / 段评等）时的内存峰值与闪退问题，深度减负两大高频模块：（1）「悬浮快捷栏」野生悬浮球扫描（`discoverWildFloatingWidgets`）重构为 BFS 广度优先 + 320 深层节点预算上限，优先 100% 扫完顶层与 Shadow Host 悬浮球、自动剪枝 CSS `display:none` 隐藏巨型脚本面板与全屏交互式应用、单节点仅读一次 `getComputedStyle` 且非 `fixed` 节点零强制布局回流，同时为 `body` / `html` 节点突发挂载增加 180ms 轻量合并防抖；（2）「楼层操作移至底部」彻底移除 `#chat` 全子树 `subtree: true` + `attributes` 监听，改为仅浅层观测 `#chat`/虚拟容器及每楼自身 `is_system`、`.mes_block` 浅层子节点与编辑/书签按钮（大脚本在 `.mes_text` 内渲染数千节点与动效时 WebKit 底层零 `MutationRecord` 分配），首扫改为先纯读后统一写的两阶段批处理消除读写交替重排，并为底栏贴底重排增加防第三方脚本互抢末位的 2 秒熔断护栏。"
