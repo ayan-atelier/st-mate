@@ -20,17 +20,21 @@ import {
 import {
   API_SOURCES,
   CUSTOM_API_FORMAT_SPECS,
+  HOST_MODEL_CONTROL_IDS,
   MORE_SOURCE_IDS,
   POST_PROCESSING_OPTIONS,
   PRIMARY_SOURCE_IDS,
   TT_CUSTOM_MORE_VARIANTS,
   TT_CUSTOM_PRIMARY_VARIANTS,
+  alignHostModelControlsDom,
   appendV1Suffix,
   applyStationToHost,
+  buildStationFromCurrentHost,
   doesStationMatchHostApi,
   duplicateApiStation,
   fetchStationModels,
   filterModelsByQuery,
+  findMatchingStationForHost,
   formatStationCompactSummary,
   generateStationId,
   getCustomApiFormatSpec,
@@ -43,6 +47,7 @@ import {
   normalizePostProcessingValue,
   parseStationSourceSelectValue,
   primeHostScriptModule,
+  readHostActiveApiSnapshot,
   readHostOnlineStatus,
   readHostPostProcessing,
   readSecretsMap,
@@ -58,7 +63,7 @@ import {
   testStationChatReply,
   toggleFavoriteModel,
   writeStationSecret,
-} from './api-backend.js?v=1.0.59';
+} from './api-backend.js?v=1.0.83';
 
 export function createApiDock({
   getContext,
@@ -71,8 +76,9 @@ export function createApiDock({
   let bodyEl = null;
   let isOpen = false;
   let lastOpenedAt = 0;
-  let syncingHostPostProcessing = false;
-  let nativePostProcessingAlignTimers = [];
+  let syncingHostControls = false;
+  let nativeControlsAlignTimers = [];
+  let hostChangeSyncTimer = 0;
   let boundsRaf = 0;
 
   const desktopLayout = createDesktopDockController({
@@ -219,22 +225,22 @@ export function createApiDock({
 
   function applyStationToHostGuarded(station) {
     if (!station) return false;
-    syncingHostPostProcessing = true;
+    syncingHostControls = true;
     try {
       return applyStationToHost(station, { getContext });
     } finally {
-      syncingHostPostProcessing = false;
+      syncingHostControls = false;
     }
   }
 
-  function clearNativePostProcessingAlignTimers() {
-    while (nativePostProcessingAlignTimers.length) {
-      globalThis.clearTimeout?.(nativePostProcessingAlignTimers.pop());
+  function clearNativeControlsAlignTimers() {
+    while (nativeControlsAlignTimers.length) {
+      globalThis.clearTimeout?.(nativeControlsAlignTimers.pop());
     }
   }
 
-  function scheduleAlignNativePostProcessingDom() {
-    clearNativePostProcessingAlignTimers();
+  function scheduleAlignNativeApiDom() {
+    clearNativeControlsAlignTimers();
     const runAlign = () => {
       const doc = globalThis.document;
       const ctx = getContext?.();
@@ -243,32 +249,110 @@ export function createApiDock({
         oai && typeof oai.custom_prompt_post_processing === 'string'
           ? normalizePostProcessingValue(oai.custom_prompt_post_processing)
           : normalizePostProcessingValue(getActiveStation()?.postProcessing);
-      const ppSelect = doc?.getElementById?.('custom_prompt_post_processing');
-      if (!ppSelect || String(ppSelect.value ?? '') === desired) return;
-      syncingHostPostProcessing = true;
+      syncingHostControls = true;
       try {
-        syncHostPostProcessingControl(desired, { getContext, doc });
+        const ppSelect = doc?.getElementById?.('custom_prompt_post_processing');
+        if (ppSelect && String(ppSelect.value ?? '') !== desired) {
+          syncHostPostProcessingControl(desired, { getContext, doc });
+        }
+        alignHostModelControlsDom({ getContext, doc });
       } finally {
-        syncingHostPostProcessing = false;
+        syncingHostControls = false;
       }
     };
     runAlign();
-    nativePostProcessingAlignTimers.push(
+    nativeControlsAlignTimers.push(
       globalThis.setTimeout?.(runAlign, 0),
       globalThis.setTimeout?.(runAlign, 120),
     );
   }
 
-  function syncActiveStationPostProcessingFromHost({ renderIfOpen = false } = {}) {
-    const active = getActiveStation();
-    if (!active || !doesStationMatchHostApi(active, { getContext })) return false;
-    const hostPp = readHostPostProcessing({ getContext });
-    if (hostPp === normalizePostProcessingValue(active.postProcessing)) return false;
-    updateStationById(active.id, { postProcessing: hostPp }, { silent: true });
+  function syncActiveStationFromHost({ renderIfOpen = false } = {}) {
+    if (busyConnecting || busyTesting || Boolean(switchingStationId) || Boolean(forceExpandStationId)) {
+      return false;
+    }
+    const studio = getStudioState();
+    if (!Array.isArray(studio.stations) || studio.stations.length === 0) return false;
+    const { snapshot, matchedStation } = findMatchingStationForHost(studio.stations, {
+      activeStationId: studio.activeStationId,
+      getContext,
+    });
+    if (!snapshot || snapshot.mainApi !== 'openai') return false;
+    if (!matchedStation) {
+      if (renderIfOpen && isOpen && !pointerInsideDown) {
+        renderBody();
+      }
+      return false;
+    }
+
+    const patch = {};
+    if (snapshot.model && snapshot.model !== matchedStation.model) {
+      patch.model = snapshot.model;
+    }
+    const hostPp = normalizePostProcessingValue(snapshot.postProcessing);
+    if (hostPp !== normalizePostProcessingValue(matchedStation.postProcessing)) {
+      patch.postProcessing = hostPp;
+    }
+    const switchActive = matchedStation.id !== studio.activeStationId;
+    if (!switchActive && Object.keys(patch).length === 0) return false;
+
+    const nextStations =
+      Object.keys(patch).length > 0
+        ? studio.stations.map((st, idx) =>
+            st.id === matchedStation.id
+              ? normalizeApiStation({ ...st, ...patch, id: st.id }, idx)
+              : st,
+          )
+        : studio.stations;
+    store.update(
+      {
+        apiStudio: {
+          activeStationId: matchedStation.id,
+          defaultStationId: studio.defaultStationId || '',
+          stations: nextStations,
+        },
+      },
+      { silent: true },
+    );
+    const latestMatched = nextStations.find(st => st.id === matchedStation.id) || matchedStation;
+    if (!modelFilterTouched) {
+      modelFilterText = latestMatched.model || '';
+    }
     if (renderIfOpen && isOpen && !pointerInsideDown) {
       renderBody();
     }
     return true;
+  }
+
+  function handleImportCurrentHostStation() {
+    const ctx = getContext?.();
+    const built = buildStationFromCurrentHost(ctx, secretsCache);
+    if (!built) return;
+    const studio = getStudioState();
+    const { matchedStation } = findMatchingStationForHost(studio.stations, {
+      activeStationId: studio.activeStationId,
+      getContext,
+    });
+    if (matchedStation) {
+      syncActiveStationFromHost({ renderIfOpen: true });
+      toastMessage(`已对齐至站子「${matchedStation.name}」`, 'success');
+      return;
+    }
+    const nextStations = [...studio.stations, built];
+    modelFilterTouched = false;
+    modelFilterText = built.model || '';
+    store.update(
+      {
+        apiStudio: {
+          activeStationId: built.id,
+          defaultStationId: studio.defaultStationId || '',
+          stations: nextStations,
+        },
+      },
+      { silent: true },
+    );
+    toastMessage(`已导入并切换至当前原生连接「${built.name}」`, 'success');
+    if (isOpen) renderBody();
   }
 
   function syncBoundsToSheldNow() {
@@ -1473,7 +1557,7 @@ export function createApiDock({
     nativeLinkBtn.addEventListener('click', () => {
       close();
       openNativeDrawer('sys-settings-button', { getContext });
-      scheduleAlignNativePostProcessingDom();
+      scheduleAlignNativeApiDom();
     });
 
     const closeBtn = el('button', 'stm-dock-close-btn stm-api-dock-close');
@@ -1657,6 +1741,47 @@ export function createApiDock({
     );
     summaryText.title = `${meta.label}${station.url ? ` · ${station.url}` : ''} · ${secStatus.statusText}`;
     summaryBar.append(summaryText);
+
+    // 若用户在酒馆原生面板切到了伴侣尚未收录的新渠道/地址，清晰提示当前真实生效模型并提供一键对齐，绝不误覆盖现有站子
+    const hostMatchCheck =
+      !switchingStationId && !busyConnecting && !busyTesting && !forceExpandStationId
+        ? findMatchingStationForHost(studio.stations, {
+            activeStationId: station.id,
+            getContext,
+            doc,
+          })
+        : null;
+    const hostSnap = hostMatchCheck?.snapshot || null;
+    const hasHostDrift = Boolean(
+      hostSnap &&
+        hostSnap.mainApi === 'openai' &&
+        !hostMatchCheck.matchedStation &&
+        (hostSnap.model || hostSnap.url || hostSnap.source !== station.source),
+    );
+    if (hasHostDrift) {
+      const hostMeta = getSourceMeta(hostSnap.source);
+      const driftBar = el('div', 'stm-host-drift-bar');
+      const driftDesc = `${hostMeta.shortLabel}${hostSnap.model ? ` · ${hostSnap.model}` : ''}`;
+      driftBar.append(
+        el(
+          'div',
+          'stm-host-drift-text',
+          `酒馆原生当前生效：${driftDesc}（与下方卡片不同）`,
+        ),
+      );
+      const driftOps = el('div', 'stm-host-drift-actions');
+      const importDriftBtn = el('button', 'stm-mini-action-btn stm-host-drift-import', '导入并对齐');
+      importDriftBtn.type = 'button';
+      importDriftBtn.addEventListener('click', () => handleImportCurrentHostStation());
+      const applyCardBtn = el('button', 'stm-mini-action-btn stm-host-drift-apply', '切回此卡片');
+      applyCardBtn.type = 'button';
+      applyCardBtn.addEventListener('click', () => {
+        void handleSwitchStation(station.id);
+      });
+      driftOps.append(importDriftBtn, applyCardBtn);
+      driftBar.append(driftOps);
+      summaryBar.append(driftBar);
+    }
 
     if (
       connectionBanner.text &&
@@ -2661,6 +2786,7 @@ export function createApiDock({
       .map(k => `${k}:${Array.isArray(secretsCache[k]) ? secretsCache[k].length : 0}`)
       .join(',');
     const hostOnlineSig = readHostOnlineStatus({ getContext });
+    const hostSnapSig = readHostActiveApiSnapshot({ getContext });
     return [
       studio.activeStationId || '',
       studio.defaultStationId || '',
@@ -2668,6 +2794,9 @@ export function createApiDock({
       `${aux.mode || ''}|${aux.stationId || ''}|${aux.model || ''}`,
       secSig,
       `${hostOnlineSig.known ? 1 : 0}:${hostOnlineSig.connected ? 1 : 0}:${hostOnlineSig.rawStatus}`,
+      hostSnapSig
+        ? `${hostSnapSig.mainApi}|${hostSnapSig.source}|${hostSnapSig.url}|${hostSnapSig.model}|${hostSnapSig.postProcessing}`
+        : '',
       `${configExpanded ? 1 : 0}:${advancedExpanded ? 1 : 0}:${stationPickerOpen ? 1 : 0}:${modelDropdownOpen ? 1 : 0}:${auxModelDropdownOpen ? 1 : 0}`,
       `${connectionBanner.tone}:${connectionBanner.text}`,
     ].join('\u0003');
@@ -2765,16 +2894,31 @@ export function createApiDock({
         }
       };
       const onDocChange = evt => {
-        if (syncingHostPostProcessing) return;
+        if (syncingHostControls) return;
         const target = evt?.target;
-        if (!target || target.id !== 'custom_prompt_post_processing') return;
-        const nextPp = normalizePostProcessingValue(target.value);
-        const active = getActiveStation();
-        if (!active || normalizePostProcessingValue(active.postProcessing) === nextPp) return;
-        if (!doesStationMatchHostApi(active, { getContext })) return;
-        updateStationById(active.id, { postProcessing: nextPp }, { silent: true });
-        if (isOpen && !pointerInsideDown) {
-          renderBody();
+        const targetId = String(target?.id || '').trim();
+        if (!targetId) return;
+        if (targetId === 'custom_prompt_post_processing') {
+          const nextPp = normalizePostProcessingValue(target.value);
+          const active = getActiveStation();
+          if (!active || normalizePostProcessingValue(active.postProcessing) === nextPp) return;
+          if (!doesStationMatchHostApi(active, { getContext })) return;
+          updateStationById(active.id, { postProcessing: nextPp }, { silent: true });
+          if (isOpen && !pointerInsideDown) {
+            renderBody();
+          }
+          return;
+        }
+        if (HOST_MODEL_CONTROL_IDS.has(targetId)) {
+          // 捕获阶段原生 jQuery 监听可能尚未回写 oai_settings，立即尝试一次并在本轮事件循环后再补齐一次
+          syncActiveStationFromHost({ renderIfOpen: true });
+          if (hostChangeSyncTimer) globalThis.clearTimeout?.(hostChangeSyncTimer);
+          hostChangeSyncTimer = globalThis.setTimeout?.(() => {
+            hostChangeSyncTimer = 0;
+            if (!syncingHostControls) {
+              syncActiveStationFromHost({ renderIfOpen: true });
+            }
+          }, 0);
         }
       };
       doc.addEventListener('pointerdown', onDocPointerDown, true);
@@ -2816,9 +2960,6 @@ export function createApiDock({
     confirmProbeId = '';
     modelFilterTouched = false;
     auxModelFilterTouched = false;
-    const active = getActiveStation();
-    modelFilterText = active?.model || '';
-    auxModelFilterText = store.get().auxApi?.model || '';
 
     if (dockEl) {
       dockEl.hidden = false;
@@ -2844,8 +2985,12 @@ export function createApiDock({
         );
       }
     } else {
-      syncActiveStationPostProcessingFromHost({ renderIfOpen: false });
+      syncActiveStationFromHost({ renderIfOpen: false });
     }
+
+    const active = getActiveStation();
+    modelFilterText = active?.model || '';
+    auxModelFilterText = store.get().auxApi?.model || '';
 
     renderBody();
     onOpenStateChange?.(true);
@@ -2934,12 +3079,16 @@ export function createApiDock({
       return;
     }
 
-    syncActiveStationPostProcessingFromHost({ renderIfOpen: false });
+    syncActiveStationFromHost({ renderIfOpen: false });
     renderBodyPreservingScroll();
   }
 
   function destroy() {
-    clearNativePostProcessingAlignTimers();
+    clearNativeControlsAlignTimers();
+    if (hostChangeSyncTimer) {
+      globalThis.clearTimeout?.(hostChangeSyncTimer);
+      hostChangeSyncTimer = 0;
+    }
     opSeq += 1;
     switchingStationId = '';
     busyConnecting = false;

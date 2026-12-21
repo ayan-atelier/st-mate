@@ -405,6 +405,129 @@ export function readHostPostProcessing({ getContext, doc = globalThis.document }
 }
 
 /**
+ * 所有原生酒馆模型/渠道控件 ID 集合（用于实时监听原生面板变更并反向同步伴侣工作台）。
+ */
+export const HOST_MODEL_CONTROL_IDS = Object.freeze(
+  new Set([
+    'chat_completion_source',
+    'custom_model_id',
+    ...Object.values(API_SOURCES)
+      .map(meta => String(meta?.modelSelectSelector || '').replace(/^#/, '').trim())
+      .filter(Boolean),
+  ]),
+);
+
+/**
+ * 读取酒馆当前真实生效的聊天补全连接快照（只读，不修改宿主状态）。
+ */
+export function readHostActiveApiSnapshot({ getContext, doc = globalThis.document } = {}) {
+  const ctx = getContext?.();
+  const oai = ctx?.chatCompletionSettings;
+  if (!oai || typeof oai !== 'object') return null;
+
+  const mainApi = String(doc?.getElementById?.('main_api')?.value || ctx?.mainApi || 'openai')
+    .trim()
+    .toLowerCase();
+  const rawSource = String(
+    oai.chat_completion_source || doc?.getElementById?.('chat_completion_source')?.value || '',
+  ).trim();
+  if (!rawSource) return null;
+
+  const parsed = parseStationSourceSelectValue(rawSource);
+  const source = parsed.source;
+  const rawCustomFmt =
+    typeof oai.custom_api_format === 'string' && CUSTOM_API_FORMATS.includes(oai.custom_api_format.trim())
+      ? oai.custom_api_format.trim()
+      : '';
+  const customApiFormat =
+    source === 'custom'
+      ? parsed.customApiFormat && parsed.customApiFormat !== 'openai_compat'
+        ? parsed.customApiFormat
+        : rawCustomFmt || 'openai_compat'
+      : '';
+  const meta = getSourceMeta(source);
+  let url = getHostUrlForSource(oai, source);
+  if (!url && meta.urlMode === 'custom_url') {
+    url = sanitizeEndpointUrl(doc?.getElementById?.('custom_api_url_text')?.value || '');
+  }
+  let model = getHostModelForSource(oai, source);
+  if (!model && meta.modelInputSelector) {
+    model = String(doc?.querySelector?.(meta.modelInputSelector)?.value || '').trim();
+  }
+  if (!model && meta.modelSelectSelector) {
+    const domVal = String(doc?.querySelector?.(meta.modelSelectSelector)?.value || '').trim();
+    if (domVal && !(source === 'openrouter' && domVal === 'OR_Website')) {
+      model = domVal;
+    }
+  }
+  const postProcessing = readHostPostProcessing({ getContext, doc });
+  return {
+    mainApi: mainApi || 'openai',
+    source,
+    customApiFormat,
+    url,
+    model,
+    postProcessing,
+  };
+}
+
+function doesStationStrictlyMatchHostSnapshot(station, snap) {
+  if (!station || !snap) return false;
+  if (station.source !== snap.source) return false;
+  if (snap.source === 'custom') {
+    const stFmt = station.customApiFormat || 'openai_compat';
+    const hostFmt = snap.customApiFormat || 'openai_compat';
+    if (stFmt !== hostFmt) return false;
+  }
+  const meta = getSourceMeta(snap.source);
+  if (meta.urlMode === 'custom_url' || meta.urlMode === 'azure_base_url') {
+    const hostUrl = sanitizeEndpointUrl(snap.url || '');
+    const stUrl = sanitizeEndpointUrl(station.url || '');
+    if (!hostUrl && !stUrl) return true;
+    return Boolean(hostUrl && stUrl && hostUrl === stUrl);
+  }
+  if (meta.urlMode === 'reverse_proxy') {
+    const hostUrl = sanitizeEndpointUrl(snap.url || '');
+    const stUrl = sanitizeEndpointUrl(station.url || '');
+    return hostUrl === stUrl;
+  }
+  return true;
+}
+
+/**
+ * 按酒馆当前真实生效的连接快照匹配伴侣站子列表：
+ * - 优先保留当前已选中的匹配站子（防同地址多密钥站子乱跳）；
+ * - 若当前选中站子不匹配但列表里有精确匹配项，自动定位到那张站子；
+ * - 若列表里完全没有匹配站子，返回 matchedStation: null（绝不误覆盖用户现有站子）。
+ */
+export function findMatchingStationForHost(
+  stations = [],
+  { activeStationId = '', getContext, doc = globalThis.document } = {},
+) {
+  const snap = readHostActiveApiSnapshot({ getContext, doc });
+  if (!snap || snap.mainApi !== 'openai') {
+    return { snapshot: snap, matchedStation: null, exactMatch: false };
+  }
+  const list = Array.isArray(stations) ? stations : [];
+  const active = list.find(st => st && st.id === activeStationId) || null;
+  if (active && doesStationStrictlyMatchHostSnapshot(active, snap)) {
+    return { snapshot: snap, matchedStation: active, exactMatch: true };
+  }
+  const candidates = list.filter(st => doesStationStrictlyMatchHostSnapshot(st, snap));
+  if (candidates.length > 0) {
+    const byModel = snap.model
+      ? candidates.find(st => String(st.model || '').trim() === snap.model)
+      : null;
+    return {
+      snapshot: snap,
+      matchedStation: byModel || candidates[0],
+      exactMatch: true,
+    };
+  }
+  return { snapshot: snap, matchedStation: null, exactMatch: false };
+}
+
+/**
  * 判断某个站子当前是否与酒馆宿主正在生效的聊天补全连接一致（同来源，且通用接口时同 URL 或同模型），
  * 用于安全执行「原生面板 -> 伴侣活动站子」反向字段对齐，绝不误改未激活的其他站子。
  */
@@ -1513,12 +1636,44 @@ function dispatchDomEvent(el, eventName, root = globalThis) {
   }
 }
 
-function ensureSelectOptionAndValue(doc, selectEl, value, root = globalThis) {
+function syncSelect2Visual(selectEl, value, root = globalThis) {
+  if (!selectEl) return;
+  const jq = root?.jQuery || root?.$ || globalThis.jQuery || globalThis.$;
+  if (typeof jq !== 'function') return;
+  const isRealDomEl = typeof root?.HTMLElement === 'function' ? selectEl instanceof root.HTMLElement : true;
+  if (!isRealDomEl && !selectEl.__stmAllowJquerySync) return;
+  try {
+    const $el = jq(selectEl);
+    $el?.val?.(value);
+    if ($el?.data?.('select2') || selectEl.classList?.contains?.('select2-hidden-accessible')) {
+      $el.trigger?.('change.select2');
+    }
+  } catch {
+    // ignore host jQuery / select2 errors
+  }
+}
+
+function collectSelectOptionNodes(selectEl) {
+  if (!selectEl) return [];
+  const queried =
+    typeof selectEl.querySelectorAll === 'function'
+      ? Array.from(selectEl.querySelectorAll('option'))
+      : [];
+  return queried.length > 0 ? queried : Array.from(selectEl.options || []);
+}
+
+function ensureSelectOptionAndValue(
+  doc,
+  selectEl,
+  value,
+  root = globalThis,
+  { forceDispatch = false, silent = false } = {},
+) {
   if (!selectEl) return false;
   const strVal = String(value ?? '');
+  const optNodes = collectSelectOptionNodes(selectEl);
   if (strVal) {
-    const options = Array.from(selectEl.options || []);
-    const exists = options.some(opt => opt.value === strVal);
+    const exists = optNodes.some(opt => opt && opt.value === strVal);
     if (!exists && doc && typeof doc.createElement === 'function') {
       const opt = doc.createElement('option');
       opt.value = strVal;
@@ -1528,14 +1683,21 @@ function ensureSelectOptionAndValue(doc, selectEl, value, root = globalThis) {
       } else if (Array.isArray(selectEl.options)) {
         selectEl.options.push(opt);
       }
+      optNodes.push(opt);
     }
   }
-  const changed = selectEl.value !== strVal;
+  for (const opt of optNodes) {
+    if (opt && 'selected' in opt) {
+      opt.selected = String(opt.value ?? '') === strVal;
+    }
+  }
+  const changed = String(selectEl.value ?? '') !== strVal;
   selectEl.value = strVal;
-  if (changed) {
+  syncSelect2Visual(selectEl, strVal, root);
+  if (!silent && (changed || forceDispatch)) {
     dispatchDomEvent(selectEl, 'change', root);
   }
-  return changed;
+  return changed || forceDispatch;
 }
 
 const STM_HOST_PROXY_PREFIX = '[ST伴侣] ';
@@ -2228,18 +2390,13 @@ export function applyStationToHost(station, { getContext, doc = globalThis.docum
   }
 
   // 预先把 option 补入模型下拉框（不抢先触发旧来源冲突，供 source change 内部 toggleChatCompletionForms 直接命中）
+  // 务必先记录修改前的原生值，确保第 4 步不会因预填把 modelSelect.value 提前改齐而吞掉原生 change 与 Select2 刷新！
+  let prevModelSelectVal = '';
   if (meta.modelSelectSelector && doc?.querySelector && targetModel) {
     const preSelect = doc.querySelector(meta.modelSelectSelector);
     if (preSelect) {
-      const options = Array.from(preSelect.options || []);
-      if (!options.some(opt => opt.value === targetModel) && typeof doc.createElement === 'function') {
-        const opt = doc.createElement('option');
-        opt.value = targetModel;
-        opt.textContent = targetModel;
-        if (typeof preSelect.appendChild === 'function') preSelect.appendChild(opt);
-        else if (Array.isArray(preSelect.options)) preSelect.options.push(opt);
-      }
-      preSelect.value = targetModel;
+      prevModelSelectVal = String(preSelect.value ?? '');
+      ensureSelectOptionAndValue(doc, preSelect, targetModel, root, { silent: true });
     }
   }
 
@@ -2255,6 +2412,7 @@ export function applyStationToHost(station, { getContext, doc = globalThis.docum
       oai.custom_api_format = effectiveCustomFmt;
     }
   }
+  let sourceChanged = false;
   const sourceSelect = doc?.getElementById?.('chat_completion_source');
   if (sourceSelect) {
     const desiredVariant = resolveStationSourceSelectValue(station);
@@ -2263,15 +2421,17 @@ export function applyStationToHost(station, { getContext, doc = globalThis.docum
     );
     const selectTargetVal = hasVariantOption ? desiredVariant : station.source;
     if (sourceSelect.value !== selectTargetVal) {
-      ensureSelectOptionAndValue(doc, sourceSelect, selectTargetVal, root);
+      sourceChanged = ensureSelectOptionAndValue(doc, sourceSelect, selectTargetVal, root);
     }
   }
 
-  // 4. 同步对应来源模型（若原生 <select> 无该 option 或刚被 source change 清空，动态补齐再设值，防吞空！）
+  // 4. 同步对应来源模型（若原生 <select> 无该 option 或刚被 source change 清空，动态补齐再设值，并确保派发 change + Select2 视觉同步！）
   if (meta.modelSelectSelector && doc?.querySelector && targetModel) {
     const modelSelect = doc.querySelector(meta.modelSelectSelector);
     if (modelSelect) {
-      ensureSelectOptionAndValue(doc, modelSelect, targetModel, root);
+      ensureSelectOptionAndValue(doc, modelSelect, targetModel, root, {
+        forceDispatch: sourceChanged || prevModelSelectVal !== targetModel,
+      });
     }
   }
   if (meta.modelInputSelector && doc?.querySelector) {
@@ -2279,6 +2439,7 @@ export function applyStationToHost(station, { getContext, doc = globalThis.docum
     if (modelInput && modelInput.value !== targetModel) {
       modelInput.value = targetModel;
       dispatchDomEvent(modelInput, 'input', root);
+      dispatchDomEvent(modelInput, 'change', root);
     }
   }
   // 二次强制锁死 oai_settings[modelField] 与 URL / 自定义格式字段，彻底免疫原生异步/同步回写覆盖
@@ -2322,13 +2483,49 @@ function readStaticModelsFromDomOrFallback(source, doc = globalThis.document) {
   return [...(STATIC_FALLBACK_MODELS[source] || [])];
 }
 
-function populateHostModelSelectOptions(source, models, selectedModel, doc = globalThis.document) {
+/**
+ * 仅对齐酒馆原生面板的模型控件 DOM 与 Select2 视觉文本，使其与内存 `oai_settings` 正在生效的模型 100% 一致
+ * （供点击「原生面板 ›」或 TauriTavern 懒挂载后补齐使用，绝不篡改 `oai_settings` 或触发源重连）。
+ */
+export function alignHostModelControlsDom({
+  getContext,
+  doc = globalThis.document,
+  root = globalThis,
+} = {}) {
+  const snap = readHostActiveApiSnapshot({ getContext, doc });
+  if (!snap || snap.mainApi !== 'openai' || !snap.model) return false;
+  const meta = getSourceMeta(snap.source);
+  let aligned = false;
+  if (meta.modelSelectSelector && doc?.querySelector) {
+    const selectEl = doc.querySelector(meta.modelSelectSelector);
+    if (selectEl) {
+      ensureSelectOptionAndValue(doc, selectEl, snap.model, root, { silent: true });
+      aligned = true;
+    }
+  }
+  if (meta.modelInputSelector && doc?.querySelector) {
+    const inputEl = doc.querySelector(meta.modelInputSelector);
+    if (inputEl && inputEl.value !== snap.model) {
+      inputEl.value = snap.model;
+      aligned = true;
+    }
+  }
+  return aligned;
+}
+
+function populateHostModelSelectOptions(
+  source,
+  models,
+  selectedModel,
+  doc = globalThis.document,
+  root = globalThis,
+) {
   if (!doc || !Array.isArray(models) || models.length === 0) return;
   const meta = getSourceMeta(source);
   const selectEl = meta.modelSelectSelector ? doc.querySelector?.(meta.modelSelectSelector) : null;
   if (!selectEl || typeof doc.createElement !== 'function') return;
 
-  const existingValues = new Set(Array.from(selectEl.options || []).map(o => o.value));
+  const existingValues = new Set(collectSelectOptionNodes(selectEl).map(o => o.value));
   for (const id of models) {
     if (!id || existingValues.has(id)) continue;
     const opt = doc.createElement('option');
@@ -2337,8 +2534,9 @@ function populateHostModelSelectOptions(source, models, selectedModel, doc = glo
     selectEl.appendChild?.(opt);
     existingValues.add(id);
   }
-  if (selectedModel && existingValues.has(selectedModel)) {
-    selectEl.value = selectedModel;
+  const cleanSelected = String(selectedModel || '').trim();
+  if (cleanSelected) {
+    ensureSelectOptionAndValue(doc, selectEl, cleanSelected, root, { silent: true });
   }
 }
 

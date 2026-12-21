@@ -41305,3 +41305,239 @@ test('v1.0.82 桌面宽屏伴侣顶栏自动展开完整预设名，收窄自动
     globalThis.innerWidth = prevInnerWidth;
   }
 });
+
+test('v1.0.83 API 工作台与酒馆原生面板全链路双向同步（修复 change 被吞 + Select2 视觉刷新 + 原生改模型实时/打开对齐 + 未知渠道防误覆提示）', async () => {
+  const {
+    alignHostModelControlsDom,
+    applyStationToHost,
+    findMatchingStationForHost,
+  } = await import('../src/modules/api-backend.js?v=1.0.83');
+  const { createApiDock } = await import('../src/modules/api-dock.js?v=1.0.83');
+  const { createSettingsStore } = await import('../src/core/schema.js?v=1.0.83');
+
+  const { doc } = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevJquery = globalThis.jQuery;
+  globalThis.document = doc;
+  globalThis.window = { innerWidth: 1280, innerHeight: 820, document: doc };
+
+  const mainApi = doc.createElement('select');
+  mainApi.id = 'main_api';
+  const optOai = doc.createElement('option');
+  optOai.value = 'openai';
+  optOai.textContent = 'openai';
+  mainApi.append(optOai);
+  mainApi.value = 'openai';
+  doc.body.append(mainApi);
+
+  const srcSelect = doc.createElement('select');
+  srcSelect.id = 'chat_completion_source';
+  for (const s of ['custom', 'openrouter', 'deepseek']) {
+    const opt = doc.createElement('option');
+    opt.value = s;
+    opt.textContent = s;
+    srcSelect.append(opt);
+  }
+  srcSelect.value = 'openrouter';
+  doc.body.append(srcSelect);
+
+  const orSelect = doc.createElement('select');
+  orSelect.id = 'model_openrouter_select';
+  orSelect.classList.add('select2-hidden-accessible');
+  orSelect.__stmAllowJquerySync = true;
+  for (const m of ['anthropic/claude-sonnet-4', 'google/gemini-2.5-pro']) {
+    const opt = doc.createElement('option');
+    opt.value = m;
+    opt.textContent = m;
+    orSelect.append(opt);
+  }
+  orSelect.value = 'anthropic/claude-sonnet-4';
+  let orChangeCount = 0;
+  orSelect.addEventListener('change', () => {
+    orChangeCount += 1;
+  });
+  doc.body.append(orSelect);
+
+  const customUrlInput = doc.createElement('input');
+  customUrlInput.id = 'custom_api_url_text';
+  customUrlInput.value = 'https://relay-a.example.com/v1';
+  doc.body.append(customUrlInput);
+
+  const customModelInput = doc.createElement('input');
+  customModelInput.id = 'custom_model_id';
+  customModelInput.value = 'claude-opus-4-6';
+  doc.body.append(customModelInput);
+
+  const customModelSelect = doc.createElement('select');
+  customModelSelect.id = 'model_custom_select';
+  const optNone = doc.createElement('option');
+  optNone.value = '';
+  optNone.textContent = 'None';
+  customModelSelect.append(optNone);
+  customModelSelect.value = '';
+  let customSelectChanges = 0;
+  customModelSelect.addEventListener('change', () => {
+    customSelectChanges += 1;
+  });
+  doc.body.append(customModelSelect);
+
+  const select2Triggers = [];
+  globalThis.jQuery = node => ({
+    val(v) {
+      if (arguments.length === 0) return node?.value;
+      if (node) node.value = v;
+      return this;
+    },
+    data(k) {
+      return k === 'select2' && node === orSelect ? { active: true } : null;
+    },
+    trigger(evtName) {
+      select2Triggers.push({ id: node?.id, evtName, value: node?.value });
+      return this;
+    },
+  });
+
+  const oai = {
+    chat_completion_source: 'openrouter',
+    openrouter_model: 'anthropic/claude-sonnet-4',
+    custom_url: 'https://relay-a.example.com/v1',
+    custom_model: 'claude-opus-4-6',
+    deepseek_model: 'deepseek-chat',
+    custom_prompt_post_processing: '',
+  };
+
+  const ctx = {
+    mainApi: 'openai',
+    chatCompletionSettings: oai,
+    extensionSettings: {
+      st_mate: {
+        shellEnabled: true,
+        modules: { api: true },
+        apiStudio: {
+          activeStationId: 'st-or',
+          stations: [
+            {
+              id: 'st-or',
+              name: 'OpenRouter主力',
+              source: 'openrouter',
+              url: '',
+              model: 'anthropic/claude-sonnet-4',
+              favoriteModels: ['anthropic/claude-sonnet-4'],
+            },
+            {
+              id: 'st-relay-a',
+              name: '公益中转A',
+              source: 'custom',
+              url: 'https://relay-a.example.com/v1',
+              model: 'claude-opus-4-6',
+              favoriteModels: [],
+            },
+          ],
+        },
+      },
+    },
+    saveSettingsDebounced() {},
+    getRequestHeaders: () => ({}),
+  };
+
+  const store = createSettingsStore({ getContext: () => ctx });
+  store.hydrate();
+  const apiDock = createApiDock({ getContext: () => ctx, store });
+
+  try {
+    // 1) 同来源（openrouter）切换模型：必须正常触发原生 change 且驱动 Select2 视觉同步，不再被预填吞掉！
+    applyStationToHost(
+      {
+        id: 'st-or',
+        name: 'OpenRouter主力',
+        source: 'openrouter',
+        url: '',
+        model: 'google/gemini-2.5-pro',
+        postProcessing: '',
+      },
+      { getContext: () => ctx, doc, root: globalThis },
+    );
+    assert.equal(oai.openrouter_model, 'google/gemini-2.5-pro');
+    assert.equal(orSelect.value, 'google/gemini-2.5-pro');
+    assert.equal(orChangeCount, 1, '同渠道切换模型时必须派发原生 <select> change 事件');
+    assert.ok(
+      select2Triggers.some(
+        t => t.id === 'model_openrouter_select' && t.evtName === 'change.select2' && t.value === 'google/gemini-2.5-pro',
+      ),
+      '挂有 Select2 的原生下拉框必须同步触发 change.select2 更新界面文字',
+    );
+
+    // 2) 原生面板改了同渠道模型（oai.openrouter_model = 'openai/gpt-5'）-> 打开伴侣 API 面板应自动反向对齐！
+    oai.openrouter_model = 'openai/gpt-5';
+    orSelect.value = 'openai/gpt-5';
+    apiDock.open();
+    const dockEl = doc.getElementById('stm-api-dock');
+    const modelInput = dockEl.querySelector('.stm-model-combo-input');
+    assert.equal(
+      store.get().apiStudio.stations.find(s => s.id === 'st-or').model,
+      'openai/gpt-5',
+      '打开伴侣 API 工作台应自动将同站子模型与原生当前生效模型对齐',
+    );
+    assert.equal(modelInput.value, 'openai/gpt-5', '主对话模型输入框应直接展示对齐后的最新原生模型');
+
+    // 3) 用户在酒馆原生面板切到另一张已保存的站子（公益中转A + 新模型 gemini-3-pro）-> 实时触发 change 自动切站并同步模型！
+    oai.chat_completion_source = 'custom';
+    oai.custom_url = 'https://relay-a.example.com/v1';
+    oai.custom_model = 'gemini-3-pro';
+    srcSelect.value = 'custom';
+    customModelInput.value = 'gemini-3-pro';
+    doc.dispatchEvent({ type: 'change', target: customModelInput, bubbles: true });
+    assert.equal(
+      store.get().apiStudio.activeStationId,
+      'st-relay-a',
+      '原生切到已保存的另一张站子时，伴侣应自动切换高亮该站子',
+    );
+    assert.equal(
+      store.get().apiStudio.stations.find(s => s.id === 'st-relay-a').model,
+      'gemini-3-pro',
+      '对应站子的模型名应同步为原生最新模型',
+    );
+
+    // 4) 切回「原生面板 ›」对齐 DOM：即使原生 #model_custom_select 之前为空/None，alignHostModelControlsDom 也自动补齐并选中当前生效模型
+    customModelSelect.value = '';
+    alignHostModelControlsDom({ getContext: () => ctx, doc, root: globalThis });
+    assert.equal(customModelSelect.value, 'gemini-3-pro', '原生自定义下拉框应对齐至当前实际生效模型，不再残留 None');
+    assert.equal(customModelInput.value, 'gemini-3-pro');
+    assert.equal(customSelectChanges, 0, '纯 DOM 视觉对齐绝不额外派发 change 触发重连');
+
+    // 5) 原生切到伴侣未收录的全新渠道（deepseek）-> 绝不篡改现有站子，清晰展示原生偏差提示并支持一键导入对齐！
+    oai.chat_completion_source = 'deepseek';
+    oai.deepseek_model = 'deepseek-reasoner';
+    srcSelect.value = 'deepseek';
+    const matchMiss = findMatchingStationForHost(store.get().apiStudio.stations, {
+      activeStationId: store.get().apiStudio.activeStationId,
+      getContext: () => ctx,
+      doc,
+    });
+    assert.equal(matchMiss.matchedStation, null, '未收录的新渠道不应误匹配到已有站子');
+    apiDock.refresh();
+    const driftText = dockEl.querySelector('.stm-host-drift-text')?.textContent || '';
+    assert.match(driftText, /DeepSeek.*deepseek-reasoner/, '应清晰提示酒馆原生当前真实生效的渠道与模型');
+    assert.equal(
+      store.get().apiStudio.stations.find(s => s.id === 'st-relay-a').model,
+      'gemini-3-pro',
+      '现有站子配置必须原封不动',
+    );
+
+    const importDriftBtn = dockEl.querySelector('.stm-host-drift-import');
+    assert.ok(importDriftBtn, '偏差提示条应提供一键「导入并对齐」按钮');
+    importDriftBtn.click();
+    const activeAfterImport = store
+      .get()
+      .apiStudio.stations.find(s => s.id === store.get().apiStudio.activeStationId);
+    assert.equal(activeAfterImport.source, 'deepseek', '点击「导入并对齐」应把原生连接导入并激活');
+    assert.equal(activeAfterImport.model, 'deepseek-reasoner');
+    assert.equal(dockEl.querySelector('.stm-host-drift-bar'), null, '对齐后偏差提示条应自动消失');
+  } finally {
+    apiDock.destroy();
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.jQuery = prevJquery;
+  }
+});
