@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.0.83",
+  "latest": "1.0.84",
   "releases": [
     {
-      "version": "1.0.83",
+      "version": "1.0.84",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "为侧边悬浮快捷栏与收纳仓按钮补齐全局样式防污染护盾：显式锁定侧边悬浮球（`.stm-float-slot` 含冰透圆球 / 磨砂胶囊 / 贴边微点三款样式）以及收纳仓内全部操作按钮（点选收纳、铅笔改名、刷新、原位显示、条目胶囊、右侧 `×` 放出键、底栏快捷按钮等，含跟随 / 偏大 / 大号三档尺寸）的 `min-width` / `min-height` / `padding`，防止部分带变量系统或前端状态栏的角色卡向页面泄漏未限作用域的全局 `button { min-width: 44px; min-height: 44px }` 样式时把侧边收纳栏异常撑大成巨型圆圈。"
+    },
+    {
+      "version": "1.0.83",
+      "branch": "release-1.0.83",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "修复伴侣 API 工作台与酒馆原生 API 面板模型显示不同步的问题：（1）伴侣 → 原生方向：修复 `applyStationToHost` 在同渠道切换模型时因预填选项提前改写 `<select>.value` 导致原生 `change` 事件被吞掉的缺陷，并补齐桌面端 Select2（OpenRouter / Chutes / NanoGPT 等）视觉刷新（`change.select2`）与切回「原生面板 ›」时的控件实时对齐，避免原生面板还停留在旧模型或自定义下拉残留 None；（2）原生 → 伴侣方向：新增打开面板与原生控件变更时的实时反向同步，在酒馆原生面板、原生连接配置（Connection Manager）或第三方插件里修改模型/切换站子后，打开伴侣 API 工作台会自动对齐到酒馆当前真实生效的站子与模型；若原生切到了伴侣尚未收录的新渠道或地址，则在面板内清晰提示原生当前生效的模型并提供一键「导入并对齐」或「切回此卡片」，绝不误覆盖现有站子。"

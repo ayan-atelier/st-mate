@@ -41541,3 +41541,27 @@ test('v1.0.83 API 工作台与酒馆原生面板全链路双向同步（修复 c
     globalThis.jQuery = prevJquery;
   }
 });
+
+test('v1.0.84 侧边悬浮快捷栏与收纳仓按钮全量锁定 min-width/min-height/padding，免疫角色卡全局 button { min-width:44px; min-height:44px } 污染', () => {
+  const cssText = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  const expectedLocks = [
+    ['.stm-float-slot {', /width:\s*28px\s*!important;[\s\S]*?min-width:\s*28px\s*!important;[\s\S]*?height:\s*28px\s*!important;[\s\S]*?min-height:\s*28px\s*!important;/],
+    ['.stm-float-capsule.is-style-pill .stm-float-slot {', /width:\s*26px\s*!important;[\s\S]*?min-width:\s*26px\s*!important;[\s\S]*?height:\s*26px\s*!important;[\s\S]*?min-height:\s*26px\s*!important;/],
+    ['.stm-float-capsule.is-style-dot .stm-float-slot {', /width:\s*22px\s*!important;[\s\S]*?min-width:\s*22px\s*!important;[\s\S]*?height:\s*22px\s*!important;[\s\S]*?min-height:\s*22px\s*!important;/],
+    ['.stm-float-rescan-btn,\n.stm-float-rename-btn {', /width:\s*22px\s*!important;[\s\S]*?min-width:\s*22px\s*!important;[\s\S]*?height:\s*22px\s*!important;[\s\S]*?min-height:\s*22px\s*!important;/],
+    ['.stm-float-pick-btn {', /min-width:\s*0\s*!important;[\s\S]*?min-height:\s*22px\s*!important;/],
+    ['.stm-float-raw-toggle {', /min-width:\s*0\s*!important;[\s\S]*?min-height:\s*22px\s*!important;/],
+    ['.stm-float-pop-item {', /min-width:\s*0\s*!important;[\s\S]*?min-height:\s*30px\s*!important;/],
+    ['.stm-float-item-release {', /width:\s*24px\s*!important;[\s\S]*?min-width:\s*24px\s*!important;[\s\S]*?min-height:\s*0\s*!important;/],
+    ['.stm-float-bottom-release {', /width:\s*24px\s*!important;[\s\S]*?min-width:\s*24px\s*!important;[\s\S]*?min-height:\s*0\s*!important;/],
+    ['.stm-float-popover.is-scale-lg .stm-float-rescan-btn,', /width:\s*27px\s*!important;[\s\S]*?min-width:\s*27px\s*!important;[\s\S]*?min-height:\s*27px\s*!important;/],
+    ['.stm-float-popover.is-scale-xl .stm-float-rescan-btn,', /width:\s*31px\s*!important;[\s\S]*?min-width:\s*31px\s*!important;[\s\S]*?min-height:\s*31px\s*!important;/],
+  ];
+  for (const [anchor, pattern] of expectedLocks) {
+    const idx = cssText.indexOf(anchor);
+    assert.ok(idx >= 0, `style.css 应包含规则块: ${anchor}`);
+    const blockEnd = cssText.indexOf('}', idx);
+    const block = cssText.slice(idx, blockEnd + 1);
+    assert.match(block, pattern, `${anchor} 必须锁定最小尺寸以免疫角色卡全局 button 样式污染`);
+  }
+});
