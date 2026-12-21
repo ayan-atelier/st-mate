@@ -111,6 +111,11 @@ export function computeFloorHidePlan(chat, rule = {}) {
     }
   }
 
+  const firstFloorHidden = Boolean(
+    total > 0 && list[0] && list[0].is_system && !list[0].extra?.uses_system_ui,
+  );
+  const firstFloorProtectedButHidden = Boolean(keepFirstFloor && firstFloorHidden);
+
   return {
     total,
     visibleCount,
@@ -118,6 +123,8 @@ export function computeFloorHidePlan(chat, rule = {}) {
     windowStart,
     keepLast,
     keepFirstFloor,
+    firstFloorHidden,
+    firstFloorProtectedButHidden,
     allOutOfWindowIndices,
     toHideIndices,
   };
@@ -178,6 +185,28 @@ export async function applyContextFloorHidePlan({ getContext, doc = globalThis.d
     lastHidden: plan.toHideIndices[plan.toHideIndices.length - 1],
     total: plan.total,
   };
+}
+
+/**
+ * 恢复当前对话中指定楼层（默认为第 0 楼开场白）对 AI 可见。
+ */
+export async function unhideChatFloor({ getContext, doc = globalThis.document, index = 0 }) {
+  const ctx = typeof getContext === 'function' ? getContext() : null;
+  const chat = Array.isArray(ctx?.chat) ? ctx.chat : null;
+  const targetIdx = Number.isInteger(index) ? index : Math.trunc(Number(index));
+  if (!chat || targetIdx < 0 || targetIdx >= chat.length) {
+    return { ok: true, changed: false, index: targetIdx };
+  }
+  const msg = chat[targetIdx];
+  if (!msg || !msg.is_system || msg.extra?.uses_system_ui) {
+    return { ok: true, changed: false, index: targetIdx };
+  }
+  msg.is_system = false;
+  syncMesDomHiddenFlag(doc, targetIdx, false);
+  if (typeof ctx.saveChat === 'function') {
+    await ctx.saveChat();
+  }
+  return { ok: true, changed: true, index: targetIdx };
 }
 
 /**
@@ -547,9 +576,42 @@ export function createContextFloorLimitController({
 
     body.append(formCard);
 
-    // 5. 当前对话即时预览 + 立即应用 / 恢复全部可见
+    // 5. 当前对话即时预览 + 第 0 楼隐藏提醒 + 立即应用 / 恢复全部可见
     if (hasChat) {
       const previewPlan = computeFloorHidePlan(chat, activeRule);
+      if (previewPlan.firstFloorProtectedButHidden) {
+        const floor0Alert = el(doc, 'div', 'stm-cfl-floor0-alert');
+        floor0Alert.append(
+          el(
+            doc,
+            'div',
+            'stm-cfl-floor0-alert-text',
+            '检测到第 0 楼当前处于隐藏状态（可能是手动或由其他楼层隐藏插件藏掉的）。「始终保留第 0 楼」不会自动翻出已隐藏楼层，因此第 0 楼目前不会发给 AI。',
+          ),
+        );
+        const unhide0Btn = el(
+          doc,
+          'button',
+          'stm-pill-btn stm-cfl-unhide0-btn',
+          '恢复第 0 楼可见',
+        );
+        unhide0Btn.type = 'button';
+        unhide0Btn.addEventListener('click', async () => {
+          const res = await unhideChatFloor({ getContext, doc, index: 0 });
+          if (res.changed) {
+            notify?.(
+              '已恢复第 0 楼对 AI 可见（如同时装有其他自动隐藏旧楼插件，请先关闭其隐藏开关以免下轮再次藏掉）',
+              'success',
+            );
+          } else {
+            notify?.('第 0 楼当前已是对 AI 可见状态', 'info');
+          }
+          renderDialog();
+        });
+        floor0Alert.append(unhide0Btn);
+        body.append(floor0Alert);
+      }
+
       const previewBox = el(doc, 'div', 'stm-cfl-preview');
       if (previewPlan.toHideIndices.length > 0) {
         const firstIdx = previewPlan.toHideIndices[0];

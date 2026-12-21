@@ -5031,6 +5031,94 @@ body.stm-shell-active.stm-pure-reading .stm-reader-dock {
   flex-shrink: 0;
 }
 
+.stm-font-custom-box {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.stm-font-split-toggle {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  margin: 2px 0 0;
+  border-radius: 8px;
+  border: 1px dashed color-mix(in srgb, var(--stm-border) 82%, transparent);
+  background: color-mix(in srgb, var(--stm-surface) 38%, transparent);
+  color: var(--stm-muted);
+  font-size: 11px;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.16s ease, color 0.16s ease, background 0.16s ease;
+}
+
+.stm-font-split-toggle:hover,
+.stm-font-split-toggle.is-active {
+  color: var(--stm-ink);
+  border-color: color-mix(in srgb, var(--stm-accent) 55%, var(--stm-border));
+  background: color-mix(in srgb, var(--stm-accent) 9%, transparent);
+}
+
+.stm-font-split-toggle-label {
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.stm-font-split-summary {
+  font-size: 10.5px;
+  color: var(--stm-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stm-font-split-toggle.is-active .stm-font-split-summary {
+  color: var(--stm-accent);
+  font-weight: 600;
+}
+
+.stm-font-split-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding-top: 7px;
+  border-top: 1px solid color-mix(in srgb, var(--stm-border) 62%, transparent);
+}
+
+.stm-font-split-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.stm-font-split-group + .stm-font-split-group {
+  padding-top: 7px;
+  border-top: 1px dashed color-mix(in srgb, var(--stm-border) 58%, transparent);
+}
+
+.stm-font-split-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+.stm-font-split-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--stm-ink);
+}
+
+.stm-font-split-hint {
+  font-size: 10.5px;
+  color: var(--stm-muted);
+}
+
 /* 全屏纯享阅读态右下角极淡呼出微标 */
 .stm-pure-aa-pill {
   position: fixed;
@@ -24392,6 +24480,26 @@ body.stm-shell-active #regex_container [data-stm-rx-head="1"] > .stm-rx-count:em
   padding: 0 8px !important;
   text-align: center;
   font-variant-numeric: tabular-nums;
+}
+
+.stm-cfl-floor0-alert {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 10px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--stm-accent) 45%, var(--stm-border));
+  background: color-mix(in srgb, var(--stm-accent) 11%, var(--stm-surface));
+}
+
+.stm-cfl-floor0-alert-text {
+  font-size: 11.5px;
+  line-height: 1.48;
+  color: var(--stm-ink);
+}
+
+.stm-cfl-unhide0-btn {
+  align-self: flex-start;
 }
 
 .stm-cfl-preview {

@@ -76,6 +76,24 @@ export const FONT_CHOICES = Object.freeze([
   'marker',
   'custom',
 ]);
+export const GLOBAL_FONT_CHOICES = Object.freeze([
+  'default',
+  'follow_body',
+  'huiwen',
+  'oldsong',
+  'serif',
+  'fangsong',
+  'kai',
+  'zhenkai',
+  'sans',
+  'xihei',
+  'yuan',
+  'round',
+  'xiaolai',
+  'yozai',
+  'marker',
+  'custom',
+]);
 export const TEXT_DECO_STYLES = Object.freeze(['none', 'marker', 'dashed', 'solid', 'wavy', 'mist']);
 export const EM_ITALIC_MODES = Object.freeze(['default', 'normal', 'italic']);
 export const VERTEX_AUTH_MODES = Object.freeze(['express', 'full']);
@@ -258,6 +276,12 @@ export const DEFAULT_SETTINGS = Object.freeze({
     fontFollowStatusBar: true, // true: 整条消息含 HTML 状态栏跟随字体；false: 仅正文段落换字体，状态栏保持原样
     customFontUrl: '',
     customFontLocalName: '', // 导入本地字体文件时记录显示文件名（二进制存在本机 IndexedDB）
+    globalFontChoice: 'default', // default (跟随原美化) | follow_body (跟随正文字体) | 内置字体 | custom
+    globalCustomFontUrl: '',
+    globalCustomFontLocalName: '',
+    quoteFontChoice: 'default', // default (跟随正文字体) | 内置字体 | custom
+    quoteCustomFontUrl: '',
+    quoteCustomFontLocalName: '',
     bodyColor: '', // '' 跟随原美化主题，或 '#rrggbb' 覆盖叙述正文颜色
     quoteColor: '', // '' 跟随原美化主题，或 '#rrggbb' 覆盖引号对话颜色
     quoteStyle: 'none', // 'none' | 'marker' | 'dashed' | 'solid' | 'wavy' | 'mist'
@@ -456,6 +480,13 @@ export function sanitizeAssetUrl(rawUrl) {
 }
 
 export const LOCAL_FONT_SENTINEL = 'local-font://reader';
+export const LOCAL_GLOBAL_FONT_SENTINEL = 'local-font://global';
+export const LOCAL_QUOTE_FONT_SENTINEL = 'local-font://quote';
+const LOCAL_FONT_SENTINEL_SET = new Set([
+  LOCAL_FONT_SENTINEL,
+  LOCAL_GLOBAL_FONT_SENTINEL,
+  LOCAL_QUOTE_FONT_SENTINEL,
+]);
 export const SYSTEM_FONT_PREFIX = 'system-font://';
 
 export function sanitizeSystemFontName(rawName) {
@@ -469,13 +500,13 @@ export function sanitizeSystemFontName(rawName) {
 }
 
 /**
- * 校验并归一化自定义字体引用：支持 https:// 远程字体、local-font://reader 本地文件与 system-font://<本机字体名>。
+ * 校验并归一化自定义字体引用：支持 https:// 远程字体、local-font://reader|global|quote 本地文件与 system-font://<本机字体名>。
  */
 export function sanitizeCustomFontRef(rawRef) {
   if (typeof rawRef !== 'string') return '';
   const trimmed = rawRef.trim();
   if (!trimmed) return '';
-  if (trimmed === LOCAL_FONT_SENTINEL) return LOCAL_FONT_SENTINEL;
+  if (LOCAL_FONT_SENTINEL_SET.has(trimmed)) return trimmed;
   if (trimmed.startsWith(SYSTEM_FONT_PREFIX)) {
     const cleanName = sanitizeSystemFontName(trimmed.slice(SYSTEM_FONT_PREFIX.length));
     return cleanName ? `${SYSTEM_FONT_PREFIX}${cleanName}` : '';
@@ -797,6 +828,26 @@ export function normalizeVibeSnapshot(rawVibe = {}, { omitLargeDataUrl = false }
     customFontLocalName:
       typeof rv.customFontLocalName === 'string'
         ? rv.customFontLocalName.trim().slice(0, 120)
+        : '',
+    globalFontChoice: pickEnum(
+      rv.globalFontChoice,
+      GLOBAL_FONT_CHOICES,
+      DEFAULT_SETTINGS.vibe.globalFontChoice,
+    ),
+    globalCustomFontUrl: sanitizeCustomFontRef(rv.globalCustomFontUrl),
+    globalCustomFontLocalName:
+      typeof rv.globalCustomFontLocalName === 'string'
+        ? rv.globalCustomFontLocalName.trim().slice(0, 120)
+        : '',
+    quoteFontChoice: pickEnum(
+      rv.quoteFontChoice,
+      FONT_CHOICES,
+      DEFAULT_SETTINGS.vibe.quoteFontChoice,
+    ),
+    quoteCustomFontUrl: sanitizeCustomFontRef(rv.quoteCustomFontUrl),
+    quoteCustomFontLocalName:
+      typeof rv.quoteCustomFontLocalName === 'string'
+        ? rv.quoteCustomFontLocalName.trim().slice(0, 120)
         : '',
     bodyColor: sanitizeHexColor(rv.bodyColor),
     quoteColor: sanitizeHexColor(rv.quoteColor),

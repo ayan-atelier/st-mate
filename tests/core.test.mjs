@@ -40669,3 +40669,249 @@ test('v1.0.78 char-world: 伴侣顶栏世界书按钮点外关闭豁免防闪回
     globalThis.document = prevDoc;
   }
 });
+
+test('v1.0.79 限制楼层弹窗检测第 0 楼被外部插件隐藏并提供一键恢复可见', async () => {
+  const {
+    computeFloorHidePlan,
+    createContextFloorLimitController,
+    unhideChatFloor,
+  } = await import('../src/shell/context-floor-limit.js?v=1.0.79');
+  const { createSettingsStore } = await import('../src/core/schema.js?v=1.0.79');
+
+  const chat = Array.from({ length: 10 }, (_, idx) => ({
+    mes: `第 ${idx} 楼`,
+    is_system: idx < 7, // 模拟柏宝书等外部插件把 0~6 楼全部藏掉
+  }));
+
+  const planKeep0 = computeFloorHidePlan(chat, { keepLast: 3, keepFirstFloor: true });
+  assert.equal(planKeep0.toHideIndices.length, 0);
+  assert.equal(planKeep0.firstFloorHidden, true);
+  assert.equal(planKeep0.firstFloorProtectedButHidden, true);
+
+  const planNoKeep0 = computeFloorHidePlan(chat, { keepLast: 3, keepFirstFloor: false });
+  assert.equal(planNoKeep0.firstFloorHidden, true);
+  assert.equal(planNoKeep0.firstFloorProtectedButHidden, false);
+
+  const { doc } = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  globalThis.document = doc;
+
+  const chatEl = doc.createElement('div');
+  chatEl.id = 'chat';
+  const mes0 = doc.createElement('div');
+  mes0.className = 'mes';
+  mes0.setAttribute('mesid', '0');
+  mes0.setAttribute('is_system', 'true');
+  chatEl.append(mes0);
+  doc.body.append(chatEl);
+
+  let saveCount = 0;
+  const ctx = {
+    characterId: 0,
+    groupId: null,
+    chatId: 'chat-floor0-test',
+    chat,
+    characters: [{ name: '测试角色', avatar: 'c0.png' }],
+    extensionSettings: {
+      st_mate: {
+        shellEnabled: true,
+        contextFloorLimit: { enabled: true, keepLast: 3, keepFirstFloor: true, autoEnforce: true },
+      },
+    },
+    saveSettingsDebounced() {},
+    async saveChat() {
+      saveCount += 1;
+    },
+  };
+  const store = createSettingsStore({ getContext: () => ctx });
+  store.hydrate();
+
+  const notifications = [];
+  const ctrl = createContextFloorLimitController({
+    root: { document: doc },
+    getContext: () => ctx,
+    store,
+    notify: (msg, level) => notifications.push({ msg, level }),
+  });
+
+  try {
+    ctrl.open({ scope: 'chat' });
+    const dialog = doc.getElementById('stm-context-limit-dialog');
+    assert.ok(dialog, '应渲染限制楼层弹窗');
+    const alertBox = dialog.querySelector('.stm-cfl-floor0-alert');
+    assert.ok(alertBox, '第 0 楼被外部插件隐藏且开启保留 0 楼时，必须展示醒目提醒条');
+    const restoreBtn = dialog.querySelector('.stm-cfl-unhide0-btn');
+    assert.ok(restoreBtn, '提醒条内必须提供一键恢复第 0 楼按钮');
+
+    restoreBtn.click();
+    await new Promise(r => setTimeout(r, 10));
+
+    assert.equal(chat[0].is_system, false, '点击后第 0 楼 is_system 必须恢复为 false');
+    assert.equal(mes0.getAttribute('is_system'), 'false', 'DOM 节点属性同步更新为 false');
+    assert.equal(saveCount, 1, '恢复第 0 楼后必须保存聊天');
+    assert.equal(
+      dialog.querySelector('.stm-cfl-floor0-alert'),
+      null,
+      '第 0 楼恢复可见后提醒条应自动消失',
+    );
+    assert.ok(notifications.some(n => n.level === 'success' && n.msg.includes('第 0 楼')));
+
+    // 再次调用 unhideChatFloor 对已可见楼层幂等无副作用
+    const noopRes = await unhideChatFloor({ getContext: () => ctx, doc, index: 0 });
+    assert.equal(noopRes.changed, false);
+    assert.equal(saveCount, 1);
+  } finally {
+    ctrl.destroy();
+    globalThis.document = prevDoc;
+  }
+});
+
+test('v1.0.79 全局/正文/对话三部位细分字体归一化、CSS 分层、3 槽内置字体共存与 Aa 折叠交互', async () => {
+  const {
+    GLOBAL_FONT_CHOICES,
+    LOCAL_GLOBAL_FONT_SENTINEL,
+    LOCAL_QUOTE_FONT_SENTINEL,
+    createSettingsStore,
+    normalizeSettings,
+  } = await import('../src/core/schema.js?v=1.0.79');
+  const { buildPageOverrideCss, createAtmosphere } = await import(
+    '../src/shell/atmosphere.js?v=1.0.79'
+  );
+  const { createReaderDock } = await import('../src/shell/reader-dock.js?v=1.0.79');
+
+  // 1. schema 归一化支持 globalFontChoice (含 follow_body) 与 quoteFontChoice 及独立本地哨兵
+  assert.ok(GLOBAL_FONT_CHOICES.includes('follow_body'));
+  const normalized = normalizeSettings({
+    vibe: {
+      fontChoice: 'serif',
+      globalFontChoice: 'follow_body',
+      globalCustomFontUrl: LOCAL_GLOBAL_FONT_SENTINEL,
+      quoteFontChoice: 'custom',
+      quoteCustomFontUrl: LOCAL_QUOTE_FONT_SENTINEL,
+    },
+  });
+  assert.equal(normalized.vibe.fontChoice, 'serif');
+  assert.equal(normalized.vibe.globalFontChoice, 'follow_body');
+  assert.equal(normalized.vibe.globalCustomFontUrl, LOCAL_GLOBAL_FONT_SENTINEL);
+  assert.equal(normalized.vibe.quoteFontChoice, 'custom');
+  assert.equal(normalized.vibe.quoteCustomFontUrl, LOCAL_QUOTE_FONT_SENTINEL);
+
+  // 2. buildPageOverrideCss 三层独立生成且全局支持在非聊天首页（readerActive:false, globalFontActive:true）生效
+  const homeOnlyGlobalCss = buildPageOverrideCss(
+    { ...normalized.vibe, fontChoice: 'huiwen', globalFontChoice: 'follow_body', quoteFontChoice: 'kai' },
+    { readerActive: false, globalFontActive: true },
+  );
+  assert.ok(homeOnlyGlobalCss.includes('Huiwen-mincho'), '全局选择跟随正文时应继承正文字体栈');
+  assert.ok(homeOnlyGlobalCss.includes('--mainFontFamily'), '全局字体应设置 --mainFontFamily');
+  assert.ok(homeOnlyGlobalCss.includes('.fa-solid'), '全局字体规则必须排除 FontAwesome 图标');
+  assert.equal(homeOnlyGlobalCss.includes('.mes_text q'), false, '非聊天态不输出正文/对话覆盖规则');
+
+  const threeWayCss = buildPageOverrideCss(
+    {
+      ...normalized.vibe,
+      fontChoice: 'serif',
+      fontFollowStatusBar: true,
+      globalFontChoice: 'xihei',
+      quoteFontChoice: 'kai',
+    },
+    { readerActive: true, globalFontActive: true },
+  );
+  const globalPos = threeWayCss.indexOf('LXGW Neo XiHei');
+  const bodyPos = threeWayCss.indexOf('Noto Serif CJK');
+  const quotePos = threeWayCss.indexOf('LXGW WenKai');
+  assert.ok(globalPos >= 0 && bodyPos > globalPos && quotePos > bodyPos, 'CSS 层序必须严格为 全局 -> 正文 -> 对话');
+  assert.ok(
+    threeWayCss.includes('.mes_text q:not([style*="font-family"]):not(.mes_text [style*="font-family"] *)'),
+    '对话字体选择器权重必须高于正文通配覆盖且避开带内联字体的状态栏',
+  );
+
+  // 3. createAtmosphere 同时启用 3 套内置云端字体时，LRU 绝不互相驱逐
+  const { doc } = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  globalThis.document = doc;
+  const chatEl = doc.createElement('div');
+  chatEl.id = 'chat';
+  doc.body.append(chatEl);
+
+  const ctx = {
+    characterId: 0,
+    groupId: null,
+    chat: [{ mes: 'hello' }],
+    characters: [{ name: '测试角色', avatar: 'a.png' }],
+    extensionSettings: {
+      st_mate: {
+        shellEnabled: true,
+        modules: { reader: true },
+        vibe: {
+          fontChoice: 'serif',
+          globalFontChoice: 'xihei',
+          quoteFontChoice: 'kai',
+        },
+      },
+    },
+    saveSettingsDebounced() {},
+  };
+  const store = createSettingsStore({ getContext: () => ctx });
+  store.hydrate();
+
+  const atmo = createAtmosphere({
+    getContext: () => ctx,
+    store,
+    isHomeCloaked: () => false,
+  });
+  const readerDock = createReaderDock({
+    getContext: () => ctx,
+    store,
+    onPreviewAtmosphere: () => atmo.refresh(),
+    onApplyCustomFont: (_url, slot) => atmo.applyCustomFontNow(slot),
+  });
+
+  try {
+    atmo.refresh();
+    assert.ok(doc.getElementById('stm-builtin-font-xihei'), '应挂载全局内置字体 stylesheet');
+    assert.ok(doc.getElementById('stm-builtin-font-serif'), '应挂载正文内置字体 stylesheet');
+    assert.ok(doc.getElementById('stm-builtin-font-kai'), '应挂载对话内置字体 stylesheet 且不被前两套驱逐');
+
+    // 4. Aa 抽屉分级折叠交互：默认折叠细分面板，点开后可独立切换全局/对话字体，点重置全部回默认
+    readerDock.open();
+    const fontCap = [...doc.querySelectorAll('.stm-wr-cap')].find(b => b.textContent.includes('字体'));
+    assert.ok(fontCap, '应渲染字体胶囊按钮');
+    assert.ok(fontCap.textContent.includes('宋体+'), '同时设了正文和细分字体时胶囊应提示 + 标记');
+    fontCap.click();
+
+    assert.equal(doc.querySelector('.stm-font-split-panel'), null, '细分字体面板默认应保持折叠零干扰');
+    const splitToggle = doc.querySelector('.stm-font-split-toggle');
+    assert.ok(splitToggle, '应展示分级折叠入口「细分字体（全局 / 对话）」');
+    const splitSummary = splitToggle.querySelector('.stm-font-split-summary');
+    assert.ok(splitSummary && splitSummary.textContent.includes('全局·晰黑'));
+    assert.ok(splitSummary && splitSummary.textContent.includes('对话·楷体'));
+
+    splitToggle.click();
+    assert.ok(doc.querySelector('.stm-font-split-panel'), '点击后应展开细分字体面板');
+
+    const followBodyBtn = [...doc.querySelectorAll('.stm-dock-chip-btn')].find(
+      b => b.dataset?.globalFontChoice === 'follow_body',
+    );
+    assert.ok(followBodyBtn, '全局字体应提供「跟随正文」快捷档');
+    followBodyBtn.click();
+    assert.equal(store.get().vibe.globalFontChoice, 'follow_body');
+
+    const quoteYuanBtn = [...doc.querySelectorAll('.stm-dock-chip-btn')].find(
+      b => b.dataset?.quoteFontChoice === 'yuan',
+    );
+    assert.ok(quoteYuanBtn, '对话字体应提供各款内置字体');
+    quoteYuanBtn.click();
+    assert.equal(store.get().vibe.quoteFontChoice, 'yuan');
+
+    const resetBtn = doc.querySelector('.stm-reset-link');
+    assert.ok(resetBtn && resetBtn.textContent.includes('重置'));
+    resetBtn.click();
+    assert.equal(store.get().vibe.fontChoice, 'default');
+    assert.equal(store.get().vibe.globalFontChoice, 'default');
+    assert.equal(store.get().vibe.quoteFontChoice, 'default');
+  } finally {
+    readerDock.destroy();
+    atmo.destroy();
+    globalThis.document = prevDoc;
+  }
+});

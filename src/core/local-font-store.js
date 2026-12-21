@@ -7,9 +7,20 @@
 const DB_NAME = 'stm_local_fonts_v1';
 const STORE_NAME = 'fonts';
 const READER_FONT_KEY = 'reader_custom_font';
+const LOCAL_FONT_SLOT_KEYS = Object.freeze({
+  reader: READER_FONT_KEY,
+  body: READER_FONT_KEY,
+  global: 'global_custom_font',
+  quote: 'quote_custom_font',
+});
 export const MAX_LOCAL_FONT_BYTES = 45 * 1024 * 1024; // 45 MB 上限（足够容纳几乎全部中文字库）
 
-let memFallbackRecord = null;
+const memFallbackRecords = new Map();
+
+function resolveFontStoreKey(slot = 'reader') {
+  const clean = typeof slot === 'string' ? slot.trim().toLowerCase() : 'reader';
+  return LOCAL_FONT_SLOT_KEYS[clean] || READER_FONT_KEY;
+}
 
 function openFontDb() {
   const idb = globalThis.indexedDB;
@@ -33,7 +44,7 @@ function openFontDb() {
   });
 }
 
-export async function saveLocalFontFile(file) {
+export async function saveLocalFontFile(file, slot = 'reader') {
   if (!file || typeof file !== 'object') {
     throw new Error('未选择有效的字体文件');
   }
@@ -45,6 +56,7 @@ export async function saveLocalFontFile(file) {
     throw new Error('字体文件超过 45MB 上限，建议使用压缩率更高的 .woff2 或 .ttf 字体');
   }
 
+  const storeKey = resolveFontStoreKey(slot);
   const name = String(file.name || 'custom-font.ttf').trim().slice(0, 120) || 'custom-font.ttf';
   const type = String(file.type || '').trim();
   const record = {
@@ -55,7 +67,7 @@ export async function saveLocalFontFile(file) {
     updatedAt: Date.now(),
   };
 
-  memFallbackRecord = record;
+  memFallbackRecords.set(storeKey, record);
 
   const db = await openFontDb();
   if (!db) {
@@ -66,7 +78,7 @@ export async function saveLocalFontFile(file) {
     try {
       const tx = db.transaction(STORE_NAME, 'readwrite');
       const store = tx.objectStore(STORE_NAME);
-      store.put(record, READER_FONT_KEY);
+      store.put(record, storeKey);
       tx.oncomplete = () => {
         db.close?.();
         resolve({ name, size, persisted: true });
@@ -82,42 +94,44 @@ export async function saveLocalFontFile(file) {
   });
 }
 
-export async function loadLocalFontFile() {
+export async function loadLocalFontFile(slot = 'reader') {
+  const storeKey = resolveFontStoreKey(slot);
   const db = await openFontDb();
   if (!db) {
-    return memFallbackRecord;
+    return memFallbackRecords.get(storeKey) || null;
   }
   return new Promise(resolve => {
     try {
       const tx = db.transaction(STORE_NAME, 'readonly');
       const store = tx.objectStore(STORE_NAME);
-      const req = store.get(READER_FONT_KEY);
+      const req = store.get(storeKey);
       req.onsuccess = () => {
-        const rec = req.result || memFallbackRecord || null;
-        if (rec) memFallbackRecord = rec;
+        const rec = req.result || memFallbackRecords.get(storeKey) || null;
+        if (rec) memFallbackRecords.set(storeKey, rec);
         db.close?.();
         resolve(rec);
       };
       req.onerror = () => {
         db.close?.();
-        resolve(memFallbackRecord || null);
+        resolve(memFallbackRecords.get(storeKey) || null);
       };
     } catch {
       db.close?.();
-      resolve(memFallbackRecord || null);
+      resolve(memFallbackRecords.get(storeKey) || null);
     }
   });
 }
 
-export async function clearLocalFontFile() {
-  memFallbackRecord = null;
+export async function clearLocalFontFile(slot = 'reader') {
+  const storeKey = resolveFontStoreKey(slot);
+  memFallbackRecords.delete(storeKey);
   const db = await openFontDb();
   if (!db) return true;
   return new Promise(resolve => {
     try {
       const tx = db.transaction(STORE_NAME, 'readwrite');
       const store = tx.objectStore(STORE_NAME);
-      store.delete(READER_FONT_KEY);
+      store.delete(storeKey);
       tx.oncomplete = () => {
         db.close?.();
         resolve(true);

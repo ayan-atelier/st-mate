@@ -10,9 +10,11 @@
 import { computeDockContentBounds, hasActiveChatSelection } from '../core/env.js?v=1.0.8';
 import { createDesktopDockController } from '../core/desktop-dock-layout.js?v=1.0.35';
 import { svgMarkup } from '../core/icons.js?v=1.0.34';
-import { clearLocalFontFile, saveLocalFontFile } from '../core/local-font-store.js?v=1.0.8';
+import { clearLocalFontFile, saveLocalFontFile } from '../core/local-font-store.js?v=1.0.79';
 import {
   LOCAL_FONT_SENTINEL,
+  LOCAL_GLOBAL_FONT_SENTINEL,
+  LOCAL_QUOTE_FONT_SENTINEL,
   MAX_THEME_GROUPS,
   SYSTEM_FONT_PREFIX,
   hexLuminance,
@@ -20,8 +22,8 @@ import {
   parseHexColorInput,
   sanitizeAssetUrl,
   sanitizeHexColor,
-} from '../core/schema.js?v=1.0.62';
-import { warmBuiltinFontPreconnect } from './atmosphere.js?v=1.0.14';
+} from '../core/schema.js?v=1.0.79';
+import { warmBuiltinFontPreconnect } from './atmosphere.js?v=1.0.79';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,
@@ -80,6 +82,17 @@ const FONT_OPTIONS = Object.freeze([
   { id: 'yozai', shortLabel: '悠哉', label: '悠哉手写', hint: '清秀细笔日常手写体，轻柔自然不花哨' },
   { id: 'marker', shortLabel: '漫黑', label: '霞鹜漫黑', hint: '清朗活泼的手绘漫黑体，适合轻小说与现代对话' },
   { id: 'custom', shortLabel: '自定义', label: '自定义字体', hint: '支持在线字体链接、导入本地 .ttf/.otf/.woff2 或系统字体名' },
+]);
+
+const GLOBAL_FONT_OPTIONS = Object.freeze([
+  { id: 'default', shortLabel: '默认', label: '跟随原美化', hint: '使用当前酒馆美化主题自带界面字体' },
+  { id: 'follow_body', shortLabel: '同正文', label: '跟随正文', hint: '让酒馆顶栏、抽屉、菜单与输入框自动跟随上方正文字体' },
+  ...FONT_OPTIONS.slice(1),
+]);
+
+const QUOTE_FONT_OPTIONS = Object.freeze([
+  { id: 'default', shortLabel: '同正文', label: '跟随正文', hint: '引号对话默认沿用正文字体或原美化字体' },
+  ...FONT_OPTIONS.slice(1),
 ]);
 
 export const TEXT_COLOR_SLOTS = Object.freeze([
@@ -491,6 +504,7 @@ export function createReaderDock({
   let activeTab = 'vibe'; // 'vibe' (排版与背景) | 'themes' (主题管理)
   let lastOpenedAt = 0;
   let fontDrawerOpen = false;
+  let fontSplitDrawerOpen = false;
   let styleTrayMode = 'none'; // 'none' | 'recipes' | 'body' | 'quote' | 'em'
   let manualPaletteTone = ''; // '' 跟随上方背景与主题智能联动 | 'dark' | 'light'
   let recipeCreateOpen = false;
@@ -2236,6 +2250,7 @@ export function createReaderDock({
     resetBtn.addEventListener('click', () => {
       showUrlInput = false;
       fontDrawerOpen = false;
+      fontSplitDrawerOpen = false;
       styleTrayMode = 'none';
       manualPaletteTone = '';
       commitVibe({
@@ -2255,6 +2270,8 @@ export function createReaderDock({
         fullWidth: false,
         fontChoice: 'default',
         fontFollowStatusBar: true,
+        globalFontChoice: 'default',
+        quoteFontChoice: 'default',
         bodyColor: '',
         quoteColor: '',
         quoteStyle: 'none',
@@ -3360,10 +3377,23 @@ export function createReaderDock({
     const capsGrid = el('div', 'stm-wr-capsules');
 
     const activeFont = FONT_OPTIONS.find(f => f.id === vibe.fontChoice) || FONT_OPTIONS[0];
+    const activeGlobalFont =
+      GLOBAL_FONT_OPTIONS.find(f => f.id === vibe.globalFontChoice) || GLOBAL_FONT_OPTIONS[0];
+    const activeQuoteFont =
+      QUOTE_FONT_OPTIONS.find(f => f.id === vibe.quoteFontChoice) || QUOTE_FONT_OPTIONS[0];
+    const hasSplitFont =
+      (vibe.globalFontChoice && vibe.globalFontChoice !== 'default') ||
+      (vibe.quoteFontChoice && vibe.quoteFontChoice !== 'default');
+    const fontBtnLabel =
+      vibe.fontChoice !== 'default'
+        ? `字体·${activeFont.shortLabel}${hasSplitFont ? '+' : ''} ▾`
+        : hasSplitFont
+          ? '字体·细分 ▾'
+          : `字体·${activeFont.shortLabel} ▾`;
     const fontBtn = el(
       'button',
-      `stm-wr-cap${vibe.fontChoice !== 'default' || fontDrawerOpen ? ' is-active' : ''}`,
-      `字体·${activeFont.shortLabel} ▾`,
+      `stm-wr-cap${vibe.fontChoice !== 'default' || hasSplitFont || fontDrawerOpen ? ' is-active' : ''}`,
+      fontBtnLabel,
     );
     fontBtn.type = 'button';
     fontBtn.addEventListener('click', () => {
@@ -3447,7 +3477,135 @@ export function createReaderDock({
     secOther.append(capsGrid);
 
     if (fontDrawerOpen) {
+      const renderCustomFontEditor = ({
+        slotKey,
+        choiceField,
+        urlField,
+        localNameField,
+        sentinel,
+        localSlot,
+        clearResetPatch,
+        slotLabel = '',
+      }) => {
+        const wrap = el('div', 'stm-font-custom-box');
+        const currentUrl = vibe[urlField] || '';
+        const currentLocalName = vibe[localNameField] || '';
+        const isLocalFile = currentUrl === sentinel;
+        const isSystemFont =
+          typeof currentUrl === 'string' && currentUrl.startsWith(SYSTEM_FONT_PREFIX);
+        const inputInitVal = isLocalFile
+          ? ''
+          : isSystemFont
+            ? currentUrl.slice(SYSTEM_FONT_PREFIX.length)
+            : currentUrl || '';
+
+        wrap.append(
+          makeInlineUrlRow({
+            initialValue: inputInitVal,
+            placeholder: '粘贴 ZeoSeven / CSS / woff2 链接，或填本机已装字体名…',
+            buttonText: '应用字体',
+            onApply: async raw => {
+              const { url: safe, kind, convertedFromPage, label } = normalizeCustomFontUrl(raw);
+              if (!safe) {
+                toastMessage('请粘贴有效的 https:// 字体链接，或输入本机已装字体名称', 'warning');
+                return;
+              }
+              commitVibe({ [choiceField]: 'custom', [urlField]: safe });
+              if (typeof onApplyCustomFont === 'function') {
+                const res = await onApplyCustomFont(safe, slotKey);
+                if (res && res.ok === false) {
+                  if (res.reason !== 'aborted' && res.message) {
+                    toastMessage(res.message, 'warning');
+                  }
+                  return;
+                }
+              }
+              const prefix = slotLabel ? `${slotLabel}` : '';
+              if (kind === 'system') {
+                toastMessage(`已切换${prefix}至本机字体「${label}」`, 'success');
+              } else {
+                toastMessage(
+                  convertedFromPage
+                    ? `已自动转为 ZeoSeven 字体直链并加载${prefix}`
+                    : `已加载${prefix}自定义字体`,
+                  'success',
+                );
+              }
+            },
+          }),
+        );
+
+        const localFontRow = el('div', 'stm-font-local-row');
+        const localFileInput = el('input', 'stm-font-local-input');
+        localFileInput.type = 'file';
+        localFileInput.accept = '.ttf,.otf,.woff2,.woff,font/ttf,font/otf,font/woff2,font/woff';
+        localFileInput.hidden = true;
+        localFileInput.addEventListener('change', async () => {
+          const file = localFileInput.files?.[0];
+          localFileInput.value = '';
+          if (!file) return;
+          try {
+            const saved = await saveLocalFontFile(file, localSlot);
+            commitVibe({
+              [choiceField]: 'custom',
+              [urlField]: sentinel,
+              [localNameField]: saved.name,
+            });
+            if (typeof onApplyCustomFont === 'function') {
+              const res = await onApplyCustomFont(sentinel, slotKey);
+              if (res && res.ok === false && res.message) {
+                toastMessage(res.message, 'warning');
+                return;
+              }
+            }
+            toastMessage(
+              `已加载${slotLabel}本地字体「${saved.name}」（本机离线缓存）`,
+              'success',
+            );
+          } catch (err) {
+            toastMessage(err?.message || '导入本地字体失败', 'warning');
+          }
+        });
+
+        const pickLocalBtn = el(
+          'button',
+          `stm-dock-chip-btn stm-font-local-btn${isLocalFile ? ' is-active' : ''}`,
+          isLocalFile ? '更换本地字体' : '导入本地字体 (.ttf/.otf/.woff2)',
+        );
+        pickLocalBtn.type = 'button';
+        pickLocalBtn.title = '直接选择手机或电脑里的本地字体文件，存入当前设备浏览器离线生效，不占酒馆配置空间';
+        pickLocalBtn.addEventListener('click', () => {
+          localFileInput.click();
+        });
+        localFontRow.append(localFileInput, pickLocalBtn);
+
+        if (isLocalFile && currentLocalName) {
+          localFontRow.append(el('span', 'stm-font-local-name', currentLocalName));
+          const clearLocalBtn = el('button', 'stm-dock-chip-btn stm-font-local-clear', '清除');
+          clearLocalBtn.type = 'button';
+          clearLocalBtn.title = '移除本机缓存的本地字体文件';
+          clearLocalBtn.addEventListener('click', async () => {
+            await clearLocalFontFile(localSlot);
+            commitVibe(clearResetPatch);
+            toastMessage(`已清除${slotLabel}本地字体`, 'info');
+          });
+          localFontRow.append(clearLocalBtn);
+        }
+
+        wrap.append(localFontRow);
+        return wrap;
+      };
+
       const fontBox = el('div', 'stm-font-drawer');
+      if (fontSplitDrawerOpen) {
+        const bodyHead = el('div', 'stm-font-split-head');
+        bodyHead.append(
+          el('span', 'stm-font-split-title', '正文字体'),
+          el('span', 'stm-font-split-hint', '聊天故事正文与段落'),
+        );
+        fontBox.append(bodyHead);
+      }
+
       const fontPills = el('div', 'stm-font-pills');
       for (const opt of FONT_OPTIONS) {
         const p = el(
@@ -3504,111 +3662,165 @@ export function createReaderDock({
       fontBox.append(scopeRow);
 
       if (vibe.fontChoice === 'custom') {
-        const isLocalFile = vibe.customFontUrl === LOCAL_FONT_SENTINEL;
-        const isSystemFont =
-          typeof vibe.customFontUrl === 'string' && vibe.customFontUrl.startsWith(SYSTEM_FONT_PREFIX);
-        const inputInitVal = isLocalFile
-          ? ''
-          : isSystemFont
-            ? vibe.customFontUrl.slice(SYSTEM_FONT_PREFIX.length)
-            : vibe.customFontUrl || '';
-
         fontBox.append(
-          makeInlineUrlRow({
-            initialValue: inputInitVal,
-            placeholder: '粘贴 ZeoSeven / CSS / woff2 链接，或填本机已装字体名…',
-            buttonText: '应用字体',
-            onApply: async raw => {
-              const { url: safe, kind, convertedFromPage, label } = normalizeCustomFontUrl(raw);
-              if (!safe) {
-                toastMessage('请粘贴有效的 https:// 字体链接，或输入本机已装字体名称', 'warning');
-                return;
-              }
-              commitVibe({ fontChoice: 'custom', customFontUrl: safe });
-              if (typeof onApplyCustomFont === 'function') {
-                const res = await onApplyCustomFont(safe);
-                if (res && res.ok === false) {
-                  if (res.reason !== 'aborted' && res.message) {
-                    toastMessage(res.message, 'warning');
-                  }
-                  return;
-                }
-              }
-              if (kind === 'system') {
-                toastMessage(`已切换至本机字体「${label}」`, 'success');
-              } else {
-                toastMessage(
-                  convertedFromPage ? '已自动转为 ZeoSeven 字体直链并加载' : '已加载自定义字体',
-                  'success',
-                );
-              }
+          renderCustomFontEditor({
+            slotKey: 'body',
+            choiceField: 'fontChoice',
+            urlField: 'customFontUrl',
+            localNameField: 'customFontLocalName',
+            sentinel: LOCAL_FONT_SENTINEL,
+            localSlot: 'reader',
+            clearResetPatch: {
+              fontChoice: 'default',
+              fontFollowStatusBar: true,
+              customFontUrl: '',
+              customFontLocalName: '',
             },
           }),
         );
-
-        const localFontRow = el('div', 'stm-font-local-row');
-        const localFileInput = el('input', 'stm-font-local-input');
-        localFileInput.type = 'file';
-        localFileInput.accept = '.ttf,.otf,.woff2,.woff,font/ttf,font/otf,font/woff2,font/woff';
-        localFileInput.hidden = true;
-        localFileInput.addEventListener('change', async () => {
-          const file = localFileInput.files?.[0];
-          localFileInput.value = '';
-          if (!file) return;
-          try {
-            const saved = await saveLocalFontFile(file);
-            commitVibe({
-              fontChoice: 'custom',
-              customFontUrl: LOCAL_FONT_SENTINEL,
-              customFontLocalName: saved.name,
-            });
-            if (typeof onApplyCustomFont === 'function') {
-              const res = await onApplyCustomFont(LOCAL_FONT_SENTINEL);
-              if (res && res.ok === false && res.message) {
-                toastMessage(res.message, 'warning');
-                return;
-              }
-            }
-            toastMessage(`已加载本地字体「${saved.name}」（本机离线缓存）`, 'success');
-          } catch (err) {
-            toastMessage(err?.message || '导入本地字体失败', 'warning');
-          }
-        });
-
-        const pickLocalBtn = el(
-          'button',
-          `stm-dock-chip-btn stm-font-local-btn${isLocalFile ? ' is-active' : ''}`,
-          isLocalFile ? '更换本地字体' : '导入本地字体 (.ttf/.otf/.woff2)',
-        );
-        pickLocalBtn.type = 'button';
-        pickLocalBtn.title = '直接选择手机或电脑里的本地字体文件，存入当前设备浏览器离线生效，不占酒馆配置空间';
-        pickLocalBtn.addEventListener('click', () => {
-          localFileInput.click();
-        });
-        localFontRow.append(localFileInput, pickLocalBtn);
-
-        if (isLocalFile && vibe.customFontLocalName) {
-          localFontRow.append(
-            el('span', 'stm-font-local-name', vibe.customFontLocalName),
-          );
-          const clearLocalBtn = el('button', 'stm-dock-chip-btn stm-font-local-clear', '清除');
-          clearLocalBtn.type = 'button';
-          clearLocalBtn.title = '移除本机缓存的本地字体文件';
-          clearLocalBtn.addEventListener('click', async () => {
-            await clearLocalFontFile();
-            commitVibe({
-              fontChoice: 'default',
-        fontFollowStatusBar: true,
-              customFontUrl: '',
-              customFontLocalName: '',
-            });
-            toastMessage('已清除本地字体', 'info');
-          });
-          localFontRow.append(clearLocalBtn);
-        }
-
-        fontBox.append(localFontRow);
       }
+
+      // 分级折叠：细分字体（全局界面 / 引号对话），默认收起保持界面清爽，点开即可独立配三套字体
+      const splitSummaryParts = [];
+      if (vibe.globalFontChoice && vibe.globalFontChoice !== 'default') {
+        splitSummaryParts.push(`全局·${activeGlobalFont.shortLabel}`);
+      }
+      if (vibe.quoteFontChoice && vibe.quoteFontChoice !== 'default') {
+        splitSummaryParts.push(`对话·${activeQuoteFont.shortLabel}`);
+      }
+      const splitSummaryText =
+        splitSummaryParts.length > 0 ? splitSummaryParts.join(' / ') : '默认跟随';
+
+      const splitToggleBtn = el(
+        'button',
+        `stm-font-split-toggle${hasSplitFont || fontSplitDrawerOpen ? ' is-active' : ''}`,
+      );
+      splitToggleBtn.type = 'button';
+      splitToggleBtn.dataset.fontSplitToggle = '1';
+      splitToggleBtn.setAttribute('aria-expanded', fontSplitDrawerOpen ? 'true' : 'false');
+      splitToggleBtn.title =
+        '可分别独立指定「全局界面字体」与「对话（引号内）字体」，与上方正文字体互不干扰';
+      splitToggleBtn.append(
+        el('span', 'stm-font-split-toggle-label', '细分字体（全局 / 对话）'),
+        el(
+          'span',
+          'stm-font-split-summary',
+          `${splitSummaryText} ${fontSplitDrawerOpen ? '▴' : '▾'}`,
+        ),
+      );
+      splitToggleBtn.addEventListener('click', () => {
+        fontSplitDrawerOpen = !fontSplitDrawerOpen;
+        if (fontSplitDrawerOpen) {
+          warmBuiltinFontPreconnect(globalThis.document);
+        }
+        renderBodyPreservingScroll({
+          revealSelector: fontSplitDrawerOpen ? '.stm-font-split-panel' : '',
+        });
+      });
+      fontBox.append(splitToggleBtn);
+
+      if (fontSplitDrawerOpen) {
+        const splitPanel = el('div', 'stm-font-split-panel');
+
+        // 1) 全局界面字体
+        const globalGroup = el('div', 'stm-font-split-group');
+        globalGroup.dataset.fontSplitSlot = 'global';
+        const globalHead = el('div', 'stm-font-split-head');
+        globalHead.append(
+          el('span', 'stm-font-split-title', '全局界面字体'),
+          el('span', 'stm-font-split-hint', '顶栏、菜单、抽屉与输入框（不含图标/代码）'),
+        );
+        globalGroup.append(globalHead);
+        const globalPills = el('div', 'stm-font-pills');
+        for (const opt of GLOBAL_FONT_OPTIONS) {
+          const p = el(
+            'button',
+            `stm-dock-chip-btn${(vibe.globalFontChoice || 'default') === opt.id ? ' is-active' : ''}`,
+            opt.label,
+          );
+          p.type = 'button';
+          p.dataset.globalFontChoice = opt.id;
+          p.title = opt.hint || opt.label;
+          p.addEventListener('click', () => {
+            commitVibe(
+              { globalFontChoice: opt.id },
+              { revealSelector: opt.id === 'custom' ? '[data-font-split-slot="global"]' : '' },
+            );
+          });
+          globalPills.append(p);
+        }
+        globalGroup.append(globalPills);
+        if (vibe.globalFontChoice === 'custom') {
+          globalGroup.append(
+            renderCustomFontEditor({
+              slotKey: 'global',
+              choiceField: 'globalFontChoice',
+              urlField: 'globalCustomFontUrl',
+              localNameField: 'globalCustomFontLocalName',
+              sentinel: LOCAL_GLOBAL_FONT_SENTINEL,
+              localSlot: 'global',
+              slotLabel: '全局界面',
+              clearResetPatch: {
+                globalFontChoice: 'default',
+                globalCustomFontUrl: '',
+                globalCustomFontLocalName: '',
+              },
+            }),
+          );
+        }
+        splitPanel.append(globalGroup);
+
+        // 2) 对话字体（引号内）
+        const quoteGroup = el('div', 'stm-font-split-group');
+        quoteGroup.dataset.fontSplitSlot = 'quote';
+        const quoteHead = el('div', 'stm-font-split-head');
+        quoteHead.append(
+          el('span', 'stm-font-split-title', '对话字体（引号内）'),
+          el('span', 'stm-font-split-hint', '单独美化「“……”」对白，默认跟随正文'),
+        );
+        quoteGroup.append(quoteHead);
+        const quotePills = el('div', 'stm-font-pills');
+        for (const opt of QUOTE_FONT_OPTIONS) {
+          const p = el(
+            'button',
+            `stm-dock-chip-btn${(vibe.quoteFontChoice || 'default') === opt.id ? ' is-active' : ''}`,
+            opt.label,
+          );
+          p.type = 'button';
+          p.dataset.quoteFontChoice = opt.id;
+          p.title = opt.hint || opt.label;
+          p.addEventListener('click', () => {
+            commitVibe(
+              { quoteFontChoice: opt.id },
+              { revealSelector: opt.id === 'custom' ? '[data-font-split-slot="quote"]' : '' },
+            );
+          });
+          quotePills.append(p);
+        }
+        quoteGroup.append(quotePills);
+        if (vibe.quoteFontChoice === 'custom') {
+          quoteGroup.append(
+            renderCustomFontEditor({
+              slotKey: 'quote',
+              choiceField: 'quoteFontChoice',
+              urlField: 'quoteCustomFontUrl',
+              localNameField: 'quoteCustomFontLocalName',
+              sentinel: LOCAL_QUOTE_FONT_SENTINEL,
+              localSlot: 'quote',
+              slotLabel: '对话',
+              clearResetPatch: {
+                quoteFontChoice: 'default',
+                quoteCustomFontUrl: '',
+                quoteCustomFontLocalName: '',
+              },
+            }),
+          );
+        }
+        splitPanel.append(quoteGroup);
+
+        fontBox.append(splitPanel);
+      }
+
       secOther.append(fontBox);
     }
 
@@ -3644,6 +3856,7 @@ export function createReaderDock({
       bindIncludeTheme ? '1' : '0',
       bindIncludeVibe ? '1' : '0',
       fontDrawerOpen ? '1' : '0',
+      fontSplitDrawerOpen ? '1' : '0',
       styleTrayMode,
       manualPaletteTone,
       recipeCreateOpen ? '1' : '0',

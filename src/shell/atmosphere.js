@@ -7,16 +7,18 @@
  */
 
 import { clarityToBlurPx, createBackdropCache } from '../core/backdrop-cache.js?v=1.0.8';
-import { loadLocalFontFile } from '../core/local-font-store.js?v=1.0.8';
+import { loadLocalFontFile } from '../core/local-font-store.js?v=1.0.79';
 import {
   EM_ITALIC_MODES,
   LOCAL_FONT_SENTINEL,
+  LOCAL_GLOBAL_FONT_SENTINEL,
+  LOCAL_QUOTE_FONT_SENTINEL,
   SYSTEM_FONT_PREFIX,
   TEXT_DECO_STYLES,
   hexLuminance,
   sanitizeHexColor,
   sanitizeSystemFontName,
-} from '../core/schema.js?v=1.0.8';
+} from '../core/schema.js?v=1.0.79';
 import { getCurrentEntityMeta, resolveAssetHref } from './host-actions.js?v=1.0.63';
 
 export const LOW_FREQ_OPTION_IDS = Object.freeze([
@@ -181,6 +183,9 @@ export const FONT_STACKS = Object.freeze({
   yozai: '"Yozai", "Yozai Regular", "悠哉字体", "Kaiti SC", "PingFang SC", sans-serif',
   marker: '"LXGW Marker Gothic", "霞鹜漫黑", "PingFang SC", "Microsoft YaHei", sans-serif',
   custom: '"StmReaderCustomFont", "Noto Serif CJK", "Noto Serif SC", serif',
+  customGlobal:
+    '"StmGlobalCustomFont", system-ui, -apple-system, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", sans-serif',
+  customQuote: '"StmQuoteCustomFont", "Noto Serif CJK", "Noto Serif SC", serif',
 });
 
 /**
@@ -221,7 +226,8 @@ export function resolveCssRelativeUrls(cssText, baseUrl) {
  * 2. 将全部 @font-face 块内的 font-family 统一改写为 "StmReaderCustomFont"（兼容多字重/多族名/中文字体名）；
  * 3. 提取外层包装样式表中的 @import 地址供二级跟进拉取。
  */
-export function rewriteCustomFontCss(cssText, baseUrl) {
+export function rewriteCustomFontCss(cssText, baseUrl, targetFamily = 'StmReaderCustomFont') {
+  const safeFamily = sanitizeSystemFontName(targetFamily) || 'StmReaderCustomFont';
   const absCss = resolveCssRelativeUrls(cssText, baseUrl);
   const noComments = absCss.replace(/\/\*[\s\S]*?\*\//g, '');
   const importedUrls = [];
@@ -239,8 +245,8 @@ export function rewriteCustomFontCss(cssText, baseUrl) {
     faceCount += 1;
     const hasFamily = /font-family\s*:/i.test(body);
     const nextBody = hasFamily
-      ? body.replace(/font-family\s*:\s*[^;]+/gi, 'font-family:"StmReaderCustomFont"')
-      : `font-family:"StmReaderCustomFont";${body}`;
+      ? body.replace(/font-family\s*:\s*[^;]+/gi, `font-family:"${safeFamily}"`)
+      : `font-family:"${safeFamily}";${body}`;
     return `@font-face{${nextBody}}`;
   });
 
@@ -350,18 +356,99 @@ function buildInlineDecoDecls({ styleId, markColor, textColor, isLightSurface = 
   ].join('\n');
 }
 
+function resolveFontSlotStack(
+  choice,
+  customUrl,
+  customFontFamilies = [],
+  customFallbackKey = 'custom',
+) {
+  if (!choice || choice === 'default') return '';
+  if (choice === 'custom') {
+    if (!customUrl) return '';
+    const baseStack = FONT_STACKS[customFallbackKey] || FONT_STACKS.custom;
+    const extraFamilies = [];
+    if (typeof customUrl === 'string' && customUrl.startsWith(SYSTEM_FONT_PREFIX)) {
+      const sysName = sanitizeSystemFontName(customUrl.slice(SYSTEM_FONT_PREFIX.length));
+      if (sysName) extraFamilies.push(sysName);
+    }
+    if (Array.isArray(customFontFamilies)) {
+      for (const fam of customFontFamilies) {
+        const clean = sanitizeSystemFontName(fam);
+        if (clean && !extraFamilies.includes(clean)) extraFamilies.push(clean);
+      }
+    }
+    if (extraFamilies.length > 0) {
+      const quoted = extraFamilies.map(f => `"${f.replace(/["\\]/g, '\\$&')}"`).join(', ');
+      return `${quoted}, ${baseStack}`;
+    }
+    return baseStack;
+  }
+  return FONT_STACKS[choice] || '';
+}
+
 export function buildPageOverrideCss(
   vibe,
   {
     readerActive = false,
+    globalFontActive = readerActive,
     backdropLive = false,
     isNotionTheme = false,
     isLightSurface = false,
     customFontFamilies = [],
+    globalCustomFontFamilies = [],
+    quoteCustomFontFamilies = [],
   } = {},
 ) {
-  if (!readerActive) return '';
+  if (!readerActive && !globalFontActive) return '';
   const rules = [];
+
+  const bodyFontStack = resolveFontSlotStack(
+    vibe?.fontChoice,
+    vibe?.customFontUrl,
+    customFontFamilies,
+    'custom',
+  );
+  const globalFontStack =
+    vibe?.globalFontChoice === 'follow_body'
+      ? bodyFontStack
+      : resolveFontSlotStack(
+          vibe?.globalFontChoice,
+          vibe?.globalCustomFontUrl,
+          globalCustomFontFamilies,
+          'customGlobal',
+        );
+  const quoteFontStack = resolveFontSlotStack(
+    vibe?.quoteFontChoice,
+    vibe?.quoteCustomFontUrl,
+    quoteCustomFontFamilies,
+    'customQuote',
+  );
+
+  // Layer 1：全局界面字体（作用于酒馆顶栏、抽屉、菜单、输入框、伴侣工作台与角色名/时间等 UI 文本；
+  // 严格避开 FontAwesome / Material 图标字体、SVG 与代码块，且不强压 .mes_text，让正文字体与对话字体自由分层覆盖）
+  if (globalFontActive && globalFontStack) {
+    const iconExclude =
+      '.fa, .fas, .far, .fab, .fal, .fad, .fa-solid, .fa-regular, .fa-brands, .fa-light, .fa-thin, .fa-duotone, .fa-sharp, i[class*="fa-"], [class^="fa-"], [class*=" fa-"], .material-icons, .material-symbols-outlined, .material-symbols-rounded';
+    const uiChildExclude = `pre, code, kbd, samp, .hljs, .hljs *, .monaco-editor, .monaco-editor *, .CodeMirror, .CodeMirror *, svg, svg *, ${iconExclude}`;
+    rules.push(`
+html,
+html body {
+  --mainFontFamily: ${globalFontStack} !important;
+  --stm-font-sans: ${globalFontStack} !important;
+  --nt-sans: ${globalFontStack} !important;
+  --jd-font: ${globalFontStack} !important;
+  font-family: ${globalFontStack} !important;
+}
+html body :is(button, input, textarea, select, optgroup, option):not(:is(${iconExclude})),
+html body :is(#top-bar, #top-settings-holder, #form_sheld, #left-nav-panel, #right-nav-panel, .drawer-content, .popup, .popup_content, .list-group, .stm-topbar, .stm-dialog, .stm-dock, .stm-sheet, .stm-popover, .stm-float-popover, .stm-cfl-panel, .stm-cw-dock, .stm-preset-dock, .stm-api-dock, .stm-reader-dock, .jd-bookshelf-home, .yt-ps-root, .yt-ps-panel) :not(:is(${uiChildExclude})),
+html body #chat .mes:not(.smallSysMes) :is(.ch_name, .name_text, .timestamp, .mesIDDisplay, .tokenCounterDisplay, .mes_buttons, .extraMesButtons, .stm-floor-bar, .stm-floor-bar *):not(:is(${iconExclude})) {
+  font-family: ${globalFontStack} !important;
+}`);
+  }
+
+  if (!readerActive) {
+    return rules.join('\n').trim();
+  }
 
   if (backdropLive) {
     rules.push(`
@@ -626,29 +713,9 @@ ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text p:not([align]):not([styl
 }`);
   }
 
-  const useFont =
-    vibe.fontChoice !== 'default' &&
-    FONT_STACKS[vibe.fontChoice] &&
-    (vibe.fontChoice !== 'custom' || vibe.customFontUrl);
-  if (useFont) {
-    let stack = FONT_STACKS[vibe.fontChoice];
-    if (vibe.fontChoice === 'custom') {
-      const extraFamilies = [];
-      if (typeof vibe.customFontUrl === 'string' && vibe.customFontUrl.startsWith(SYSTEM_FONT_PREFIX)) {
-        const sysName = sanitizeSystemFontName(vibe.customFontUrl.slice(SYSTEM_FONT_PREFIX.length));
-        if (sysName) extraFamilies.push(sysName);
-      }
-      if (Array.isArray(customFontFamilies)) {
-        for (const fam of customFontFamilies) {
-          const clean = sanitizeSystemFontName(fam);
-          if (clean && !extraFamilies.includes(clean)) extraFamilies.push(clean);
-        }
-      }
-      if (extraFamilies.length > 0) {
-        const quoted = extraFamilies.map(f => `"${f.replace(/["\\]/g, '\\$&')}"`).join(', ');
-        stack = `${quoted}, ${FONT_STACKS.custom}`;
-      }
-    }
+  // Layer 2：正文字体
+  if (bodyFontStack) {
+    const stack = bodyFontStack;
     const followStatusBar = vibe.fontFollowStatusBar !== false;
     if (followStatusBar) {
       rules.push(`
@@ -675,6 +742,15 @@ ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text > :is(p, blockquote, ul,
   font-family: var(--mainFontFamily, system-ui, -apple-system, sans-serif);
 }`);
     }
+  }
+
+  // Layer 3：对话字体（专门作用于酒馆引号包裹的 <q> 对白，选择器权重严格高于正文字体，并避开自带 font-family 的状态栏与图标/代码块）
+  if (quoteFontStack) {
+    rules.push(`
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text q:not([style*="font-family"]):not(.mes_text [style*="font-family"] *),
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text q:not([style*="font-family"]):not(.mes_text [style*="font-family"] *) :not(:is(pre, code, kbd, samp, .fa, .fas, .far, .fab, .fa-solid, .fa-regular, .fa-brands, i[class*="fa-"], [style*="font-family"])) {
+  font-family: ${quoteFontStack} !important;
+}`);
   }
 
   if (vibe.hideAvatars) {
@@ -1168,18 +1244,56 @@ export function createAtmosphere({
   let artEl = null;
   let shadeEl = null;
   let pageOverrideStyleEl = null;
-  let fontLinkEl = null;
-  let localFontObjectUrl = '';
-  let activeCustomFontFamilies = [];
   let lastOverrideCtx = null;
 
   let activeRawUrl = '';
   let activeDisplayUrl = '';
   let imageReqId = 0;
 
-  let fontStyleEl = null;
-  let loadedCustomFontUrl = '';
-  let customFontAbort = null;
+  const fontSlots = {
+    body: {
+      id: 'body',
+      familyName: 'StmReaderCustomFont',
+      localSentinel: LOCAL_FONT_SENTINEL,
+      localSlot: 'reader',
+      styleElId: 'stm-reader-fontface',
+      linkElId: 'stm-reader-font-link',
+      styleEl: null,
+      linkEl: null,
+      localObjectUrl: '',
+      loadedUrl: '',
+      abort: null,
+      activeFamilies: [],
+    },
+    global: {
+      id: 'global',
+      familyName: 'StmGlobalCustomFont',
+      localSentinel: LOCAL_GLOBAL_FONT_SENTINEL,
+      localSlot: 'global',
+      styleElId: 'stm-global-fontface',
+      linkElId: 'stm-global-font-link',
+      styleEl: null,
+      linkEl: null,
+      localObjectUrl: '',
+      loadedUrl: '',
+      abort: null,
+      activeFamilies: [],
+    },
+    quote: {
+      id: 'quote',
+      familyName: 'StmQuoteCustomFont',
+      localSentinel: LOCAL_QUOTE_FONT_SENTINEL,
+      localSlot: 'quote',
+      styleElId: 'stm-quote-fontface',
+      linkElId: 'stm-quote-font-link',
+      styleEl: null,
+      linkEl: null,
+      localObjectUrl: '',
+      loadedUrl: '',
+      abort: null,
+      activeFamilies: [],
+    },
+  };
   const builtinFontLinks = new Map();
 
   let brIndentObserver = null;
@@ -1325,7 +1439,7 @@ export function createAtmosphere({
 
   const MAX_MOUNTED_BUILTIN_FONT_LINKS = 2;
 
-  function ensureBuiltinFontStylesheet(doc, choiceId) {
+  function ensureBuiltinFontStylesheet(doc, choiceId, protectedKeys = null) {
     const href = BUILTIN_FONT_STYLESHEETS[choiceId];
     if (!href || !doc?.head) return null;
     warmBuiltinFontPreconnect(doc);
@@ -1347,17 +1461,24 @@ export function createAtmosphere({
       linkEl.setAttribute?.('referrerpolicy', 'no-referrer');
       linkEl.href = href;
     }
-    // LRU 刷新最近使用顺序并封顶页面同时常驻的云端字体样式表数量（最多保留 2 套）：
-    // 连续试切十余款中文字体时自动卸载最旧 <link>，防止 iOS WKWebView / TT 同时常驻数千条 @font-face 撑爆内存黑屏重载。
+    // LRU 刷新最近使用顺序并动态封顶常驻云端字体样式表数量：
+    // 平时仅保留最近 2 套释放 iOS CoreText 内存；当用户同时为全局 / 正文 / 对话启用 3 套不同云端字体时，自动放宽至当前激活槽位数绝不互相驱逐。
     builtinFontLinks.delete(choiceId);
     builtinFontLinks.set(choiceId, linkEl);
-    while (builtinFontLinks.size > MAX_MOUNTED_BUILTIN_FONT_LINKS) {
-      const oldestKey = builtinFontLinks.keys().next().value;
-      if (!oldestKey || oldestKey === choiceId) break;
-      const oldEl = builtinFontLinks.get(oldestKey);
-      builtinFontLinks.delete(oldestKey);
+    const maxMounted = Math.max(MAX_MOUNTED_BUILTIN_FONT_LINKS, protectedKeys?.size || 0);
+    while (builtinFontLinks.size > maxMounted) {
+      let victimKey = '';
+      for (const candidate of builtinFontLinks.keys()) {
+        if (candidate === choiceId) continue;
+        if (protectedKeys?.has?.(candidate)) continue;
+        victimKey = candidate;
+        break;
+      }
+      if (!victimKey) break;
+      const oldEl = builtinFontLinks.get(victimKey);
+      builtinFontLinks.delete(victimKey);
       oldEl?.remove?.();
-      doc.getElementById?.(`stm-builtin-font-${oldestKey}`)?.remove?.();
+      doc.getElementById?.(`stm-builtin-font-${victimKey}`)?.remove?.();
     }
     return linkEl;
   }
@@ -1384,25 +1505,35 @@ export function createAtmosphere({
     return '';
   }
 
-  function revokeLocalFontBlobUrl() {
-    if (localFontObjectUrl) {
+  function revokeSlotLocalFontBlobUrl(slot) {
+    if (slot.localObjectUrl) {
       try {
-        globalThis.URL?.revokeObjectURL?.(localFontObjectUrl);
+        globalThis.URL?.revokeObjectURL?.(slot.localObjectUrl);
       } catch {
         // ignore
       }
-      localFontObjectUrl = '';
+      slot.localObjectUrl = '';
     }
   }
 
-  function clearCustomFontNodes(doc) {
-    fontStyleEl?.remove();
-    fontStyleEl = null;
-    fontLinkEl?.remove();
-    fontLinkEl = null;
-    doc?.getElementById?.('stm-reader-font-link')?.remove?.();
-    revokeLocalFontBlobUrl();
-    activeCustomFontFamilies = [];
+  function clearSlotCustomFontNodes(doc, slot) {
+    slot.styleEl?.remove?.();
+    slot.styleEl = null;
+    doc?.getElementById?.(slot.styleElId)?.remove?.();
+    slot.linkEl?.remove?.();
+    slot.linkEl = null;
+    doc?.getElementById?.(slot.linkElId)?.remove?.();
+    revokeSlotLocalFontBlobUrl(slot);
+    slot.activeFamilies = [];
+  }
+
+  function clearAllCustomFontNodes(doc) {
+    for (const slot of Object.values(fontSlots)) {
+      slot.abort?.abort?.();
+      slot.abort = null;
+      slot.loadedUrl = '';
+      clearSlotCustomFontNodes(doc, slot);
+    }
   }
 
   function refreshOverrideWithActiveFamilies(doc) {
@@ -1410,69 +1541,59 @@ export function createAtmosphere({
     const current = store.get();
     const overrideCss = buildPageOverrideCss(current.vibe, {
       ...lastOverrideCtx,
-      customFontFamilies: activeCustomFontFamilies,
+      customFontFamilies: fontSlots.body.activeFamilies,
+      globalCustomFontFamilies: fontSlots.global.activeFamilies,
+      quoteCustomFontFamilies: fontSlots.quote.activeFamilies,
     });
     syncOverrideStyleSheet(doc, overrideCss);
   }
 
-  function ensureCustomFontStyleEl(doc) {
-    if (!fontStyleEl || !fontStyleEl.isConnected) {
-      fontStyleEl = doc.getElementById('stm-reader-fontface') || doc.createElement('style');
-      fontStyleEl.id = 'stm-reader-fontface';
-      doc.head.append(fontStyleEl);
+  function ensureSlotStyleEl(doc, slot) {
+    if (!slot.styleEl || !slot.styleEl.isConnected) {
+      slot.styleEl = doc.getElementById(slot.styleElId) || doc.createElement('style');
+      slot.styleEl.id = slot.styleElId;
+      doc.head.append(slot.styleEl);
     }
-    return fontStyleEl;
+    return slot.styleEl;
   }
 
-  function mountExternalFontLink(doc, href) {
-    fontStyleEl?.remove();
-    fontStyleEl = null;
-    revokeLocalFontBlobUrl();
-    if (!fontLinkEl || !fontLinkEl.isConnected) {
-      fontLinkEl = doc.getElementById?.('stm-reader-font-link') || doc.createElement('link');
-      fontLinkEl.id = 'stm-reader-font-link';
-      fontLinkEl.rel = 'stylesheet';
-      fontLinkEl.crossOrigin = 'anonymous';
-      fontLinkEl.referrerPolicy = 'no-referrer';
-      fontLinkEl.setAttribute?.('referrerpolicy', 'no-referrer');
-      doc.head.append(fontLinkEl);
+  function mountSlotExternalFontLink(doc, slot, href) {
+    slot.styleEl?.remove?.();
+    slot.styleEl = null;
+    revokeSlotLocalFontBlobUrl(slot);
+    if (!slot.linkEl || !slot.linkEl.isConnected) {
+      slot.linkEl = doc.getElementById?.(slot.linkElId) || doc.createElement('link');
+      slot.linkEl.id = slot.linkElId;
+      slot.linkEl.rel = 'stylesheet';
+      slot.linkEl.crossOrigin = 'anonymous';
+      slot.linkEl.referrerPolicy = 'no-referrer';
+      slot.linkEl.setAttribute?.('referrerpolicy', 'no-referrer');
+      doc.head.append(slot.linkEl);
     }
-    if (fontLinkEl.href !== href && fontLinkEl.getAttribute?.('href') !== href) {
-      fontLinkEl.referrerPolicy = 'no-referrer';
-      fontLinkEl.setAttribute?.('referrerpolicy', 'no-referrer');
-      fontLinkEl.href = href;
+    if (slot.linkEl.href !== href && slot.linkEl.getAttribute?.('href') !== href) {
+      slot.linkEl.referrerPolicy = 'no-referrer';
+      slot.linkEl.setAttribute?.('referrerpolicy', 'no-referrer');
+      slot.linkEl.href = href;
     }
   }
 
-  async function syncCustomFontFace(
+  async function syncSingleCustomFontSlot(
     doc,
-    readerActive,
-    vibe,
-    { allowCustom = readerActive, forceReload = false } = {},
+    slot,
+    { allowCustom = false, choice = 'default', rawCustomUrl = '', forceReload = false } = {},
   ) {
-    const builtinHref = readerActive ? BUILTIN_FONT_STYLESHEETS[vibe.fontChoice] : '';
-    if (builtinHref) {
-      customFontAbort?.abort?.();
-      customFontAbort = null;
-      if (loadedCustomFontUrl || activeCustomFontFamilies.length > 0 || fontLinkEl || fontStyleEl) {
-        loadedCustomFontUrl = '';
-        clearCustomFontNodes(doc);
-      }
-      // 保留已挂载的内置分片字体 <link> 在 <head> 缓存，反复在汇文/宋体/楷体之间切换实现 0ms 秒切
-      ensureBuiltinFontStylesheet(doc, vibe.fontChoice);
-      return { ok: true, kind: 'builtin' };
-    }
-
-    const wantCustom = Boolean(allowCustom && vibe.fontChoice === 'custom' && vibe.customFontUrl);
+    const wantCustom = Boolean(allowCustom && choice === 'custom' && rawCustomUrl);
     if (!wantCustom) {
-      customFontAbort?.abort?.();
-      customFontAbort = null;
-      loadedCustomFontUrl = '';
-      clearCustomFontNodes(doc);
-      return { ok: true, kind: 'none' };
+      slot.abort?.abort?.();
+      slot.abort = null;
+      if (slot.loadedUrl || slot.activeFamilies.length > 0 || slot.linkEl || slot.styleEl) {
+        slot.loadedUrl = '';
+        clearSlotCustomFontNodes(doc, slot);
+      }
+      return { ok: true, kind: BUILTIN_FONT_STYLESHEETS[choice] ? 'builtin' : 'none' };
     }
 
-    const rawRef = String(vibe.customFontUrl || '').trim();
+    const rawRef = String(rawCustomUrl || '').trim();
     if (!rawRef) return { ok: false, reason: 'invalid_url', message: '字体链接格式无效' };
 
     // 1) 本机系统已装字体名（system-font://<字体名>）
@@ -1481,50 +1602,50 @@ export function createAtmosphere({
       if (!sysName) {
         return { ok: false, reason: 'invalid_url', message: '请输入有效的本机字体名称' };
       }
-      customFontAbort?.abort?.();
-      customFontAbort = null;
-      clearCustomFontNodes(doc);
-      loadedCustomFontUrl = rawRef;
-      activeCustomFontFamilies = [sysName];
+      slot.abort?.abort?.();
+      slot.abort = null;
+      clearSlotCustomFontNodes(doc, slot);
+      slot.loadedUrl = rawRef;
+      slot.activeFamilies = [sysName];
       refreshOverrideWithActiveFamilies(doc);
       return { ok: true, kind: 'system', name: sysName };
     }
 
-    // 2) 导入的本地字体文件（local-font://reader -> IndexedDB Blob ObjectURL）
-    if (rawRef === LOCAL_FONT_SENTINEL) {
-      if (!forceReload && loadedCustomFontUrl === rawRef && fontStyleEl?.isConnected && fontStyleEl.textContent) {
+    // 2) 导入的本地字体文件（local-font://reader|global|quote -> IndexedDB Blob ObjectURL）
+    if (rawRef === slot.localSentinel) {
+      if (!forceReload && slot.loadedUrl === rawRef && slot.styleEl?.isConnected && slot.styleEl.textContent) {
         return { ok: true, kind: 'local_cached' };
       }
-      customFontAbort?.abort?.();
-      customFontAbort = null;
-      loadedCustomFontUrl = rawRef;
-      const rec = await loadLocalFont();
-      if (loadedCustomFontUrl !== rawRef) {
+      slot.abort?.abort?.();
+      slot.abort = null;
+      slot.loadedUrl = rawRef;
+      const rec = await loadLocalFont(slot.localSlot);
+      if (slot.loadedUrl !== rawRef) {
         return { ok: false, reason: 'aborted', message: '' };
       }
       if (!rec?.blob) {
-        loadedCustomFontUrl = '';
-        clearCustomFontNodes(doc);
+        slot.loadedUrl = '';
+        clearSlotCustomFontNodes(doc, slot);
         return {
           ok: false,
           reason: 'local_missing',
           message: '未找到本机缓存的本地字体文件，请重新点击「导入本地字体」选择文件',
         };
       }
-      fontLinkEl?.remove();
-      fontLinkEl = null;
-      activeCustomFontFamilies = [];
-      revokeLocalFontBlobUrl();
+      slot.linkEl?.remove?.();
+      slot.linkEl = null;
+      slot.activeFamilies = [];
+      revokeSlotLocalFontBlobUrl(slot);
       const createObjUrl = globalThis.URL?.createObjectURL;
       if (typeof createObjUrl !== 'function') {
-        loadedCustomFontUrl = '';
+        slot.loadedUrl = '';
         return { ok: false, reason: 'unsupported', message: '当前环境不支持本地字体文件加载' };
       }
-      localFontObjectUrl = createObjUrl(rec.blob);
-      const styleNode = ensureCustomFontStyleEl(doc);
+      slot.localObjectUrl = createObjUrl(rec.blob);
+      const styleNode = ensureSlotStyleEl(doc, slot);
       const fmt = inferFontFormatHint(rec.name || '');
-      const safeBlobUrl = localFontObjectUrl.replace(/["\\]/g, '\\$&');
-      styleNode.textContent = `@font-face{font-family:"StmReaderCustomFont";src:url("${safeBlobUrl}")${fmt};font-display:swap;}`;
+      const safeBlobUrl = slot.localObjectUrl.replace(/["\\]/g, '\\$&');
+      styleNode.textContent = `@font-face{font-family:"${slot.familyName}";src:url("${safeBlobUrl}")${fmt};font-display:swap;}`;
       refreshOverrideWithActiveFamilies(doc);
       return { ok: true, kind: 'local', name: rec.name || '' };
     }
@@ -1533,25 +1654,25 @@ export function createAtmosphere({
     const url = resolveAssetHref(rawRef);
     if (!url) return { ok: false, reason: 'invalid_url', message: '字体链接格式无效' };
     const alreadyMounted =
-      url === loadedCustomFontUrl &&
-      ((fontLinkEl?.isConnected && activeCustomFontFamilies.length > 0) ||
-        (fontStyleEl?.isConnected && Boolean(fontStyleEl.textContent)));
+      url === slot.loadedUrl &&
+      ((slot.linkEl?.isConnected && slot.activeFamilies.length > 0) ||
+        (slot.styleEl?.isConnected && Boolean(slot.styleEl.textContent)));
     if (!forceReload && alreadyMounted) {
       return { ok: true, kind: 'cached' };
     }
-    loadedCustomFontUrl = url;
+    slot.loadedUrl = url;
 
-    customFontAbort?.abort?.();
-    customFontAbort = typeof globalThis.AbortController === 'function' ? new globalThis.AbortController() : null;
+    slot.abort?.abort?.();
+    slot.abort = typeof globalThis.AbortController === 'function' ? new globalThis.AbortController() : null;
 
     const mountDirectFontFace = (fontHref, nameHint = '') => {
-      fontLinkEl?.remove();
-      fontLinkEl = null;
-      activeCustomFontFamilies = [];
-      const styleNode = ensureCustomFontStyleEl(doc);
+      slot.linkEl?.remove?.();
+      slot.linkEl = null;
+      slot.activeFamilies = [];
+      const styleNode = ensureSlotStyleEl(doc, slot);
       const safe = fontHref.replace(/["\\]/g, '\\$&');
       const fmt = inferFontFormatHint(nameHint || fontHref);
-      styleNode.textContent = `@font-face{font-family:"StmReaderCustomFont";src:url("${safe}")${fmt};font-display:swap;}`;
+      styleNode.textContent = `@font-face{font-family:"${slot.familyName}";src:url("${safe}")${fmt};font-display:swap;}`;
       refreshOverrideWithActiveFamilies(doc);
       return { ok: true, kind: 'font_file' };
     };
@@ -1560,14 +1681,14 @@ export function createAtmosphere({
     if (isExplicitFontBinary) {
       try {
         const binRes = await globalThis.fetch(url, {
-          signal: customFontAbort?.signal,
+          signal: slot.abort?.signal,
           credentials: 'omit',
           referrerPolicy: 'no-referrer',
         });
-        if (loadedCustomFontUrl !== url) return { ok: false, reason: 'aborted', message: '' };
+        if (slot.loadedUrl !== url) return { ok: false, reason: 'aborted', message: '' };
         if (binRes?.status === 204 || !binRes?.ok) {
-          loadedCustomFontUrl = '';
-          clearCustomFontNodes(doc);
+          slot.loadedUrl = '';
+          clearSlotCustomFontNodes(doc, slot);
           return {
             ok: false,
             reason: 'http_error',
@@ -1575,11 +1696,11 @@ export function createAtmosphere({
           };
         }
         const blob = typeof binRes.blob === 'function' ? await binRes.blob() : null;
-        if (loadedCustomFontUrl !== url) return { ok: false, reason: 'aborted', message: '' };
+        if (slot.loadedUrl !== url) return { ok: false, reason: 'aborted', message: '' };
         if (blob && typeof globalThis.URL?.createObjectURL === 'function') {
-          revokeLocalFontBlobUrl();
-          localFontObjectUrl = globalThis.URL.createObjectURL(blob);
-          return mountDirectFontFace(localFontObjectUrl, url);
+          revokeSlotLocalFontBlobUrl(slot);
+          slot.localObjectUrl = globalThis.URL.createObjectURL(blob);
+          return mountDirectFontFace(slot.localObjectUrl, url);
         }
       } catch (err) {
         if (err?.name === 'AbortError') return { ok: false, reason: 'aborted', message: '' };
@@ -1591,7 +1712,7 @@ export function createAtmosphere({
     const fetchAndAnalyzeCss = async (targetUrl, depth = 0) => {
       // 必须声明 referrerPolicy: 'no-referrer'：ZeoSeven 等国内字体 CDN 会对 http://127.0.0.1 / 局域网 IP 的 Referer 静默返回 HTTP 204 空响应！
       const res = await globalThis.fetch(targetUrl, {
-        signal: customFontAbort?.signal,
+        signal: slot.abort?.signal,
         credentials: 'omit',
         referrerPolicy: 'no-referrer',
       });
@@ -1620,7 +1741,7 @@ export function createAtmosphere({
       }
 
       const rawText = await res.text();
-      if (loadedCustomFontUrl !== url) {
+      if (slot.loadedUrl !== url) {
         return { ok: false, reason: 'aborted', message: '' };
       }
       if (
@@ -1636,7 +1757,7 @@ export function createAtmosphere({
 
       const finalUrl = res.url || targetUrl;
       const families = extractCustomFontFamilies(rawText);
-      const parsed = rewriteCustomFontCss(rawText, finalUrl);
+      const parsed = rewriteCustomFontCss(rawText, finalUrl, slot.familyName);
       if (families.length > 0 && parsed.faceCount > 0) {
         return {
           ok: true,
@@ -1664,12 +1785,12 @@ export function createAtmosphere({
 
     try {
       const result = await fetchAndAnalyzeCss(url, 0);
-      if (loadedCustomFontUrl !== url) {
+      if (slot.loadedUrl !== url) {
         return { ok: false, reason: 'aborted', message: '' };
       }
       if (!result.ok) {
-        loadedCustomFontUrl = '';
-        clearCustomFontNodes(doc);
+        slot.loadedUrl = '';
+        clearSlotCustomFontNodes(doc, slot);
         return result;
       }
       if (result.kind === 'font_file') {
@@ -1680,15 +1801,15 @@ export function createAtmosphere({
         // 1) CSS 本体不带本地 IP Referer 避免 204；
         // 2) 分片 .woff2 自动以该 CSS 自身域名作 Referer，彻底绕开 127.0.0.1 / 局域网 IP 防盗链 204；
         // 3) 避免把几百 KB 的 CSS 文本塞进内联 <style> 拖慢页面，同时享受浏览器原生 HTTP 缓存。
-        mountExternalFontLink(doc, result.href);
-        activeCustomFontFamilies = result.families;
+        mountSlotExternalFontLink(doc, slot, result.href);
+        slot.activeFamilies = result.families;
         refreshOverrideWithActiveFamilies(doc);
         return { ok: true, kind: 'css', families: result.families };
       }
-      fontLinkEl?.remove();
-      fontLinkEl = null;
-      activeCustomFontFamilies = [];
-      const styleNode = ensureCustomFontStyleEl(doc);
+      slot.linkEl?.remove?.();
+      slot.linkEl = null;
+      slot.activeFamilies = [];
+      const styleNode = ensureSlotStyleEl(doc, slot);
       styleNode.textContent = result.cssText;
       refreshOverrideWithActiveFamilies(doc);
       return { ok: true, kind: 'css' };
@@ -1696,14 +1817,63 @@ export function createAtmosphere({
       if (err?.name === 'AbortError') {
         return { ok: false, reason: 'aborted', message: '' };
       }
-      loadedCustomFontUrl = '';
-      clearCustomFontNodes(doc);
+      slot.loadedUrl = '';
+      clearSlotCustomFontNodes(doc, slot);
       return {
         ok: false,
         reason: 'network_or_cors',
         message: '字体链接拉取失败（可能跨域受限或网络不通），建议改用 ZeoSeven result.css 或导入本地字体文件',
       };
     }
+  }
+
+  async function syncCustomFontFace(
+    doc,
+    readerActive,
+    vibe,
+    {
+      allowBodyCustom = readerActive,
+      allowGlobalCustom = readerActive,
+      allowQuoteCustom = readerActive,
+      forceReloadSlot = '',
+    } = {},
+  ) {
+    if (readerActive) {
+      const activeBuiltinChoices = new Set();
+      for (const ch of [vibe?.fontChoice, vibe?.globalFontChoice, vibe?.quoteFontChoice]) {
+        if (ch && BUILTIN_FONT_STYLESHEETS[ch]) {
+          activeBuiltinChoices.add(ch);
+        }
+      }
+      for (const ch of activeBuiltinChoices) {
+        ensureBuiltinFontStylesheet(doc, ch, activeBuiltinChoices);
+      }
+    }
+
+    const [bodyRes, globalRes, quoteRes] = await Promise.all([
+      syncSingleCustomFontSlot(doc, fontSlots.body, {
+        allowCustom: allowBodyCustom,
+        choice: vibe?.fontChoice || 'default',
+        rawCustomUrl: vibe?.customFontUrl || '',
+        forceReload: forceReloadSlot === 'body' || forceReloadSlot === 'all',
+      }),
+      syncSingleCustomFontSlot(doc, fontSlots.global, {
+        allowCustom: allowGlobalCustom && vibe?.globalFontChoice !== 'follow_body',
+        choice: vibe?.globalFontChoice === 'follow_body' ? 'default' : vibe?.globalFontChoice || 'default',
+        rawCustomUrl: vibe?.globalCustomFontUrl || '',
+        forceReload: forceReloadSlot === 'global' || forceReloadSlot === 'all',
+      }),
+      syncSingleCustomFontSlot(doc, fontSlots.quote, {
+        allowCustom: allowQuoteCustom,
+        choice: vibe?.quoteFontChoice || 'default',
+        rawCustomUrl: vibe?.quoteCustomFontUrl || '',
+        forceReload: forceReloadSlot === 'quote' || forceReloadSlot === 'all',
+      }),
+    ]);
+
+    if (forceReloadSlot === 'global') return globalRes;
+    if (forceReloadSlot === 'quote') return quoteRes;
+    return bodyRes;
   }
 
   function disconnectBrIndentObserver() {
@@ -1853,22 +2023,32 @@ export function createAtmosphere({
     if (!current.shellEnabled) {
       clearBuiltinFontStylesheets(doc);
     }
-    // 对已选定的内置分片云端字体（汇文/宋体/楷体）在伴侣就绪时提前挂载 <link>，
-    // 浏览器仅在正文出现对应汉字时按片拉取（约 7~41KB/片），进聊天第 0 帧即就绪不迟滞
-    void syncCustomFontFace(doc, readerActive, vibe, { allowCustom: inChatReaderActive });
+    // 对已选定的内置分片云端字体（全局/正文/对话）在伴侣就绪时提前挂载 <link>，
+    // 浏览器仅在界面/正文出现对应汉字时按片拉取（约 7~41KB/片），进聊天第 0 帧即就绪不迟滞
+    const allowBodyCustom = Boolean(
+      inChatReaderActive || (readerActive && vibe.globalFontChoice === 'follow_body'),
+    );
+    void syncCustomFontFace(doc, readerActive, vibe, {
+      allowBodyCustom,
+      allowGlobalCustom: readerActive,
+      allowQuoteCustom: inChatReaderActive,
+    });
     const isNotionTheme = inChatReaderActive ? detectNotionTheme(doc) : false;
     const isLightTheme = inChatReaderActive ? detectLightInkTheme(doc) : false;
     const isLightSurface =
       isLightTheme || Boolean(backdropLive && Number(vibe.backdropBrightness) >= 68);
     lastOverrideCtx = {
       readerActive: inChatReaderActive,
+      globalFontActive: readerActive,
       backdropLive,
       isNotionTheme,
       isLightSurface,
     };
     const overrideCss = buildPageOverrideCss(vibe, {
       ...lastOverrideCtx,
-      customFontFamilies: activeCustomFontFamilies,
+      customFontFamilies: fontSlots.body.activeFamilies,
+      globalCustomFontFamilies: fontSlots.global.activeFamilies,
+      quoteCustomFontFamilies: fontSlots.quote.activeFamilies,
     });
     syncOverrideStyleSheet(doc, overrideCss);
     syncBrIndentLifecycle(doc, {
@@ -2418,13 +2598,10 @@ export function createAtmosphere({
     disconnectBrIndentObserver();
     stripSoftBreakIndents(globalThis.document?.getElementById?.('chat'));
     stripStandaloneQuoteMarks(globalThis.document?.getElementById?.('chat'));
-    customFontAbort?.abort?.();
-    customFontAbort = null;
-    clearCustomFontNodes(globalThis.document);
+    clearAllCustomFontNodes(globalThis.document);
     clearBuiltinFontStylesheets(globalThis.document);
     pageOverrideStyleEl?.remove();
     pageOverrideStyleEl = null;
-    loadedCustomFontUrl = '';
     lastOverrideCtx = null;
 
     restoreOptionsMenu();
@@ -2445,14 +2622,17 @@ export function createAtmosphere({
     );
   }
 
-  async function applyCustomFontNow() {
+  async function applyCustomFontNow(slotId = 'body') {
     const doc = globalThis.document;
     if (!doc) return { ok: false, reason: 'no_doc', message: '当前环境不可用' };
     const current = store.get();
     const readerActive = Boolean(current.shellEnabled && current.modules.reader);
+    const targetSlot = slotId === 'global' || slotId === 'quote' ? slotId : 'body';
     return syncCustomFontFace(doc, readerActive, current.vibe, {
-      allowCustom: readerActive,
-      forceReload: true,
+      allowBodyCustom: readerActive,
+      allowGlobalCustom: readerActive,
+      allowQuoteCustom: readerActive,
+      forceReloadSlot: targetSlot,
     });
   }
 

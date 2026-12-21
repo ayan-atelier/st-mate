@@ -21,7 +21,7 @@ import {
   isExportFallbackDialogOpen,
 } from './src/core/file-saver.js?v=1.0.8';
 import { shouldKeepOtherDockOpen } from './src/core/desktop-dock-layout.js?v=1.0.35';
-import { STM_SCHEMA_VERSION, createSettingsStore } from './src/core/schema.js?v=1.0.78';
+import { STM_SCHEMA_VERSION, createSettingsStore } from './src/core/schema.js?v=1.0.79';
 import { CONTROL_REGISTRY_KEY, STM_RUNTIME_KEY, createModuleBridge, ensureControlRegistry } from './src/core/registry.js?v=1.0.8';
 import {
   createRuntimeErrorRecorder,
@@ -50,11 +50,11 @@ import { createMusicFloat } from './src/shell/music-float.js?v=1.0.8';
 import { createTopbar } from './src/shell/topbar.js?v=1.0.73';
 import { createHomeCloak } from './src/shell/home-cloak.js?v=1.0.32';
 import { createTapImmersive } from './src/shell/tap-immersive.js?v=1.0.64';
-import { createAtmosphere } from './src/shell/atmosphere.js?v=1.0.63';
+import { createAtmosphere } from './src/shell/atmosphere.js?v=1.0.79';
 import { createPerfEngine } from './src/shell/perf-engine.js?v=1.0.75';
-import { createReaderDock } from './src/shell/reader-dock.js?v=1.0.64';
+import { createReaderDock } from './src/shell/reader-dock.js?v=1.0.79';
 import { createReadingTools } from './src/shell/reading-tools.js?v=1.0.13';
-import { createContextFloorLimitController } from './src/shell/context-floor-limit.js?v=1.0.8';
+import { createContextFloorLimitController } from './src/shell/context-floor-limit.js?v=1.0.79';
 import { readSecretsMap } from './src/modules/api-backend.js?v=1.0.59';
 import {
   requestAssistantCompletion,
@@ -82,7 +82,7 @@ import {
   getHostThemeState,
   syncAppearanceForActiveChat,
   syncThemeCompanionsForActiveTheme,
-} from './src/modules/theme-binding.js?v=1.0.62';
+} from './src/modules/theme-binding.js?v=1.0.79';
 import { createPresetDock } from './src/modules/preset-dock.js?v=1.0.71';
 import {
   primeHostWorldInfoModule,
@@ -95,11 +95,11 @@ import { createChatArchiveModal } from './src/modules/chat-archive-modal.js?v=1.
 import { createThemeStudioModal } from './src/modules/theme-studio-modal.js?v=1.0.63';
 import { createSmartImporterController } from './src/modules/smart-importer.js?v=1.0.58';
 import { syncActiveCompanionThemeOnBoot } from './src/core/companion-kit.js?v=1.0.58';
-import { createSettingsDialog } from './src/shell/settings-dialog.js?v=1.0.76';
+import { createSettingsDialog } from './src/shell/settings-dialog.js?v=1.0.79';
 import { createWelcomeGuide } from './src/shell/welcome-guide.js?v=1.0.8';
 
-const STM_VERSION = '1.0.78';
-const STM_ASSET_REV = '1.0.78';
+const STM_VERSION = '1.0.79';
+const STM_ASSET_REV = '1.0.79';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，
@@ -1192,7 +1192,7 @@ function createStMateRuntime() {
       store,
       baselineTracker: appearanceBaselineTracker,
       onPreviewAtmosphere: () => atmosphere?.refresh(),
-      onApplyCustomFont: () => atmosphere?.applyCustomFontNow?.(),
+      onApplyCustomFont: (url, slot = 'body') => atmosphere?.applyCustomFontNow?.(slot),
       onAppearanceChanged: handleAppearanceChanged,
       onOpenThemeStudio: options => themeStudioModal?.open(options),
       onToggleAutoScroll: () => readingTools?.toggleAutoScroll(),
