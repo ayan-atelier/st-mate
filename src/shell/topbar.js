@@ -2126,6 +2126,11 @@ export function createTopbar({
           drawerObserver.observe(content, { attributes: true, attributeFilter: ['class'] });
         }
       }
+      const charPopup = globalThis.document?.getElementById?.('character_popup');
+      if (charPopup && !observedDrawerContents.has(charPopup)) {
+        observedDrawerContents.add(charPopup);
+        drawerObserver.observe(charPopup, { attributes: true, attributeFilter: ['class'] });
+      }
     }
     if (extDrawerAttrObserver) {
       for (const drawer of holder.querySelectorAll(':scope > .drawer')) {
@@ -2330,7 +2335,32 @@ export function createTopbar({
       onExitPureReading?.();
     }
 
-    doc?.body?.classList?.toggle?.('stm-native-drawer-open', hasOpenDrawer);
+    setBodyClassIfChanged(doc, 'stm-native-drawer-open', hasOpenDrawer);
+    const holderEl = doc?.getElementById?.('top-settings-holder');
+    const drawerContents = holderEl?.querySelectorAll?.(':scope > .drawer > .drawer-content') || [];
+    let hasElevatedNativeDrawer = false;
+    let hasUnpinnedOpenDrawer = false;
+    if (shellActive) {
+      for (const dc of drawerContents) {
+        const cl = dc?.classList;
+        if (!cl) continue;
+        if (cl.contains('maximized') || cl.contains('open')) {
+          hasElevatedNativeDrawer = true;
+        }
+        if (cl.contains('openDrawer') && !cl.contains('fillLeft') && !cl.contains('fillRight')) {
+          hasUnpinnedOpenDrawer = true;
+        }
+      }
+      if (!hasElevatedNativeDrawer && doc?.getElementById?.('character_popup')?.classList?.contains?.('open')) {
+        hasElevatedNativeDrawer = true;
+      }
+    }
+    setBodyClassIfChanged(doc, 'stm-native-drawer-elevated', hasElevatedNativeDrawer);
+    if (holderEl?.classList) {
+      if (holderEl.classList.contains('stm-has-open-drawer') !== hasUnpinnedOpenDrawer) {
+        holderEl.classList.toggle('stm-has-open-drawer', hasUnpinnedOpenDrawer);
+      }
+    }
     if (shellActive && curSettings.topbarMode === 'native' && hasOpenDrawer) {
       syncNativeBarOffsetNow(doc);
     }
@@ -2600,9 +2630,11 @@ export function createTopbar({
     syncNativeTopbarIconHighlights(doc, { shellEnabled: false });
     syncPersonaTakeoverChrome(doc, false);
     syncOpenDrawerGeometry(doc, false);
+    doc?.getElementById?.('top-settings-holder')?.classList?.remove?.('stm-has-open-drawer');
     doc?.body.classList.remove(
       'stm-shell-active',
       'stm-native-drawer-open',
+      'stm-native-drawer-elevated',
       'stm-native-topbar',
       'stm-native-topbar-10',
       'stm-home-topbar-peek',

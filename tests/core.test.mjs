@@ -41759,3 +41759,76 @@ test('v1.0.86 预设与世界书「一键全局查找并替换」引擎：纯字
     globalThis.document = prevDoc;
   }
 });
+
+test('v1.0.87 深度性能减负：常规主题未开首行缩进零 #chat 监听、开启时零 subtree:true 且移除 body 级全局 :has(.open/.maximized)', () => {
+  const prevDoc = globalThis.document;
+  const prevMO = globalThis.MutationObserver;
+  const { doc } = createMiniDomHarness();
+  globalThis.document = doc;
+
+  const observedCalls = [];
+  globalThis.MutationObserver = class MockObserver {
+    constructor(cb) {
+      this.cb = cb;
+    }
+    observe(target, opts) {
+      observedCalls.push({ target, opts });
+    }
+    disconnect() {}
+  };
+
+  try {
+    const chatEl = doc.createElement('div');
+    chatEl.id = 'chat';
+    const mes = doc.createElement('div');
+    mes.className = 'mes last_mes';
+    mes.setAttribute('mesid', '1');
+    const mesText = doc.createElement('div');
+    mesText.className = 'mes_text';
+    const p = doc.createElement('p');
+    p.textContent = '第一行\n第二行';
+    mesText.append(p);
+    mes.append(mesText);
+    chatEl.append(mes);
+    doc.body.append(chatEl);
+
+    const ctx = {
+      characterId: 0,
+      characters: [{ avatar: 'a.png', name: 'A' }],
+      powerUserSettings: { theme: '观月札记', custom_css: '' },
+      extensionSettings: {},
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+
+    const atm = createAtmosphere({
+      getContext: () => ctx,
+      store,
+      isHomeCloaked: () => false,
+    });
+
+    // 1) 默认常规主题 + 未开首行缩进：绝不向 #chat 挂载任何 MutationObserver
+    atm.refresh();
+    const chatObserversDefault = observedCalls.filter(c => c.target === chatEl);
+    assert.equal(chatObserversDefault.length, 0, '常态未开首行缩进且主题无 stm-q-solo 时，不得向 #chat 挂载监听');
+
+    // 2) 开启首行缩进后：仅监听 #chat 直接子楼层（subtree 严格为 false）
+    store.update({ vibe: { paragraphIndent: 'indent' } });
+    atm.refresh();
+    const chatObserversIndent = observedCalls.filter(c => c.target === chatEl);
+    assert.equal(chatObserversIndent.length, 1);
+    assert.equal(chatObserversIndent[0].opts.subtree, false, '#chat 监听严禁开启 subtree:true');
+
+    atm.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.MutationObserver = prevMO;
+  }
+
+  // 3) style.css 严禁残留 body 级 :has(.drawer-content.open / .maximized / #character_popup.open)
+  const cssText = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  assert.doesNotMatch(cssText, /:has\(\.drawer-content\.maximized\)/);
+  assert.doesNotMatch(cssText, /:has\(\.drawer-content\.open\)/);
+  assert.doesNotMatch(cssText, /:has\(#character_popup\.open\)/);
+  assert.match(cssText, /\.stm-native-drawer-elevated/);
+});

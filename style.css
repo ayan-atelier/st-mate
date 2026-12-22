@@ -127,7 +127,7 @@ html body.stm-shell-active.stm-native-topbar.stm-dock-open:not(.stm-pure-reading
   z-index: 3056 !important;
 }
 
-html body.stm-shell-active.stm-native-topbar:not(.stm-pure-reading):is(:has(.drawer-content.maximized), :has(.drawer-content.open), :has(#character_popup.open)) #top-settings-holder:has(.drawer-content.openDrawer:not(.fillLeft):not(.fillRight)) {
+html body.stm-shell-active.stm-native-topbar.stm-native-drawer-elevated:not(.stm-pure-reading) #top-settings-holder.stm-has-open-drawer {
   z-index: 4005 !important;
 }
 
@@ -140,8 +140,8 @@ html body.stm-shell-active #world_popup {
   z-index: 3058 !important;
 }
 
-html body.stm-shell-active:is(:has(.drawer-content.maximized), :has(.drawer-content.open), :has(#character_popup.open)) #completion_prompt_manager_popup,
-html body.stm-shell-active:is(:has(.drawer-content.maximized), :has(.drawer-content.open), :has(#character_popup.open)) #world_popup {
+html body.stm-shell-active.stm-native-drawer-elevated #completion_prompt_manager_popup,
+html body.stm-shell-active.stm-native-drawer-elevated #world_popup {
   z-index: 4008 !important;
 }
 

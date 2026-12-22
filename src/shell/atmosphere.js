@@ -1171,6 +1171,19 @@ export function isStandaloneQuoteStyledAsBubble(pEl, win = globalThis.window || 
   return false;
 }
 
+/**
+ * 判断当前主题的自定义 CSS 是否引用了伴侣的纯对白段选择器 `stm-q-solo`（如角色写美化生成的独立对白气泡流）。
+ * 绝大多数常规美化主题不使用该选择器，且未开「首行缩进」时无需扫描或监听 `#chat`，实现流式与状态栏期零开销。
+ */
+export function doesThemeUseSoloQuoteRules(doc = globalThis.document, ctx = null) {
+  const customCss = String(ctx?.powerUserSettings?.custom_css || '');
+  if (customCss.includes('stm-q-solo')) return true;
+  const styleEl = doc?.getElementById?.('custom-style');
+  const liveCss = String(styleEl?.textContent || '');
+  if (liveCss.includes('stm-q-solo')) return true;
+  return false;
+}
+
 export function stripStandaloneQuoteMarks(rootEl) {
   if (!rootEl || typeof rootEl.querySelectorAll !== 'function') return;
   for (const node of [...rootEl.querySelectorAll('p.stm-q-solo')]) {
@@ -1185,7 +1198,7 @@ export function stripStandaloneQuoteMarks(rootEl) {
 
 export function syncStandaloneQuoteParagraphsInRoot(
   rootEl,
-  { active = false, win = globalThis.window || globalThis } = {},
+  { active = false, win = globalThis.window || globalThis, skipBubbleProbe = false } = {},
 ) {
   if (!rootEl) return 0;
   if (!active) {
@@ -1217,14 +1230,18 @@ export function syncStandaloneQuoteParagraphsInRoot(
     }
   }
 
-  const chatHost =
-    rootEl.id === 'chat'
-      ? rootEl
-      : rootEl.closest?.('#chat') || globalThis.document?.getElementById?.('chat') || null;
-  if (chatHost?.classList) {
-    const probeP = sampleSoloP || chatHost.querySelector?.('.mes:not(.smallSysMes) .mes_text p.stm-q-solo') || null;
-    const hasBubbleStyle = probeP ? isStandaloneQuoteStyledAsBubble(probeP, win) : false;
-    chatHost.classList.toggle('stm-has-q-bubbles', hasBubbleStyle);
+  if (!skipBubbleProbe) {
+    const chatHost =
+      rootEl.id === 'chat'
+        ? rootEl
+        : rootEl.closest?.('#chat') || globalThis.document?.getElementById?.('chat') || null;
+    if (chatHost?.classList) {
+      const probeP = sampleSoloP || chatHost.querySelector?.('.mes:not(.smallSysMes) .mes_text p.stm-q-solo') || null;
+      const hasBubbleStyle = probeP ? isStandaloneQuoteStyledAsBubble(probeP, win) : false;
+      if (chatHost.classList.contains('stm-has-q-bubbles') !== hasBubbleStyle) {
+        chatHost.classList.toggle('stm-has-q-bubbles', hasBubbleStyle);
+      }
+    }
   }
 
   return marked;
@@ -1876,6 +1893,40 @@ export function createAtmosphere({
     return bodyRes;
   }
 
+  let bubbleProbeThemeSig = '';
+  let bubbleProbeCachedValue = false;
+
+  function computeThemeStyleSignature(doc) {
+    const ctx = getContext?.();
+    const themeName = String(ctx?.powerUserSettings?.theme || '');
+    const customLen = String(ctx?.powerUserSettings?.custom_css || '').length;
+    const liveLen = String(doc?.getElementById?.('custom-style')?.textContent || '').length;
+    return `${themeName}|${customLen}|${liveLen}`;
+  }
+
+  function syncBubbleClassCached(chatEl, doc, { forceReprobe = false } = {}) {
+    if (!chatEl?.classList) return;
+    const sig = computeThemeStyleSignature(doc);
+    if (!forceReprobe && bubbleProbeThemeSig === sig) {
+      if (chatEl.classList.contains('stm-has-q-bubbles') !== bubbleProbeCachedValue) {
+        chatEl.classList.toggle('stm-has-q-bubbles', bubbleProbeCachedValue);
+      }
+      return;
+    }
+    const probeP = chatEl.querySelector?.('.mes:not(.smallSysMes) .mes_text p.stm-q-solo') || null;
+    if (!probeP) {
+      if (chatEl.classList.contains('stm-has-q-bubbles')) {
+        chatEl.classList.remove('stm-has-q-bubbles');
+      }
+      return;
+    }
+    bubbleProbeThemeSig = sig;
+    bubbleProbeCachedValue = isStandaloneQuoteStyledAsBubble(probeP, globalThis.window || globalThis);
+    if (chatEl.classList.contains('stm-has-q-bubbles') !== bubbleProbeCachedValue) {
+      chatEl.classList.toggle('stm-has-q-bubbles', bubbleProbeCachedValue);
+    }
+  }
+
   function disconnectBrIndentObserver() {
     if (brIndentTimer) {
       clearTimeout(brIndentTimer);
@@ -1897,7 +1948,8 @@ export function createAtmosphere({
         cur?.shellEnabled && cur?.modules?.reader && !isHomeCloaked?.(),
       );
       const indentActiveNow = Boolean(inChatReaderNow && cur?.vibe?.paragraphIndent === 'indent');
-      if (!inChatReaderNow) {
+      const themeUsesSoloQuote = inChatReaderNow && doesThemeUseSoloQuoteRules(doc, getContext?.());
+      if (!indentActiveNow && !themeUsesSoloQuote) {
         disconnectBrIndentObserver();
         return;
       }
@@ -1906,9 +1958,10 @@ export function createAtmosphere({
       if (brIndentFullScanPending) {
         brIndentFullScanPending = false;
         brIndentPendingMes.clear();
-        syncStandaloneQuoteParagraphsInRoot(chatEl, { active: true });
+        syncStandaloneQuoteParagraphsInRoot(chatEl, { active: true, skipBubbleProbe: true });
         if (indentActiveNow) {
           syncSoftBreakIndentsInRoot(chatEl, { active: true, doc });
+          syncBubbleClassCached(chatEl, doc);
         }
         return;
       }
@@ -1916,31 +1969,49 @@ export function createAtmosphere({
       brIndentPendingMes.clear();
       for (const mesEl of targets) {
         if (mesEl?.isConnected) {
-          syncStandaloneQuoteParagraphsInRoot(mesEl, { active: true });
+          syncStandaloneQuoteParagraphsInRoot(mesEl, { active: true, skipBubbleProbe: true });
           if (indentActiveNow) {
             syncSoftBreakIndentsInRoot(mesEl, { active: true, doc });
           }
         }
       }
-    }, 80);
+      if (indentActiveNow && targets.length > 0) {
+        syncBubbleClassCached(chatEl, doc);
+      }
+    }, 120);
   }
 
   function syncBrIndentLifecycle(doc, { readerActive = false, indentActive = false } = {}) {
     const chatEl = doc?.getElementById?.('chat');
-    if (!readerActive) {
+    const themeUsesSoloQuote = Boolean(readerActive && doesThemeUseSoloQuoteRules(doc, getContext?.()));
+    const needScan = Boolean(readerActive && (indentActive || themeUsesSoloQuote));
+
+    if (!needScan) {
       disconnectBrIndentObserver();
+      bubbleProbeThemeSig = '';
+      bubbleProbeCachedValue = false;
       if (chatEl) {
-        stripSoftBreakIndents(chatEl);
-        stripStandaloneQuoteMarks(chatEl);
+        if (chatEl.querySelector?.('.stm-br-indent')) {
+          stripSoftBreakIndents(chatEl);
+        }
+        if (chatEl.classList?.contains?.('stm-has-q-bubbles') || chatEl.querySelector?.('p.stm-q-solo')) {
+          stripStandaloneQuoteMarks(chatEl);
+        }
       }
       return;
     }
     if (!chatEl) return;
-    syncStandaloneQuoteParagraphsInRoot(chatEl, { active: true });
+    syncStandaloneQuoteParagraphsInRoot(chatEl, { active: true, skipBubbleProbe: true });
     if (indentActive) {
       syncSoftBreakIndentsInRoot(chatEl, { active: true, doc });
+      syncBubbleClassCached(chatEl, doc, { forceReprobe: true });
     } else {
-      stripSoftBreakIndents(chatEl);
+      if (chatEl.querySelector?.('.stm-br-indent')) {
+        stripSoftBreakIndents(chatEl);
+      }
+      if (chatEl.classList?.contains?.('stm-has-q-bubbles')) {
+        chatEl.classList.remove('stm-has-q-bubbles');
+      }
     }
 
     if (typeof globalThis.MutationObserver !== 'function') return;
@@ -1948,29 +2019,55 @@ export function createAtmosphere({
 
     disconnectBrIndentObserver();
     brIndentObservedChat = chatEl;
+    // 严格仅观测 #chat 直接子楼层增删（零 subtree:true！），彻底杜绝 AI 流式吐字与角色卡动态状态栏频繁触发回调及强制回流；
+    // 单楼内容渲染完成 / 编辑 / 翻页由宿主事件 notifyMessageRendered 精准按需补扫。
     brIndentObserver = new globalThis.MutationObserver(records => {
-      let hasRealChange = false;
+      let hasNewMes = false;
       for (const rec of records) {
         if (rec.type !== 'childList') continue;
-        const added = rec.addedNodes ? [...rec.addedNodes] : [];
-        const removed = rec.removedNodes ? [...rec.removedNodes] : [];
-        const allSpacers =
-          added.every(isBrIndentElement) && removed.every(isBrIndentElement);
-        if (allSpacers) continue;
-        hasRealChange = true;
-        const targetEl = rec.target?.nodeType === 1 ? rec.target : rec.target?.parentElement;
-        const mesEl = targetEl?.closest?.('.mes');
-        if (mesEl) {
-          brIndentPendingMes.add(mesEl);
-        } else {
-          brIndentFullScanPending = true;
+        for (const node of rec.addedNodes || []) {
+          if (node?.nodeType === 1 && node.classList?.contains?.('mes')) {
+            brIndentPendingMes.add(node);
+            hasNewMes = true;
+          }
         }
       }
-      if (hasRealChange) {
+      if (hasNewMes) {
         scheduleBrIndentFlush(doc);
       }
     });
-    brIndentObserver.observe(chatEl, { childList: true, subtree: true });
+    brIndentObserver.observe(chatEl, { childList: true, subtree: false });
+  }
+
+  function notifyMessageRendered(mesId = null) {
+    const doc = globalThis.document;
+    if (!doc) return;
+    const cur = store.get();
+    const inChatReaderNow = Boolean(
+      cur?.shellEnabled && cur?.modules?.reader && !isHomeCloaked?.(),
+    );
+    if (!inChatReaderNow) return;
+    const indentActiveNow = cur?.vibe?.paragraphIndent === 'indent';
+    const themeUsesSoloQuote = doesThemeUseSoloQuoteRules(doc, getContext?.());
+    if (!indentActiveNow && !themeUsesSoloQuote) return;
+
+    const chatEl = doc.getElementById?.('chat');
+    if (!chatEl) return;
+    if (mesId !== null && mesId !== undefined && String(mesId).trim() !== '') {
+      const targetMes = chatEl.querySelector?.(`.mes[mesid="${String(mesId).trim()}"]`);
+      if (targetMes) {
+        brIndentPendingMes.add(targetMes);
+        scheduleBrIndentFlush(doc);
+        return;
+      }
+    }
+    const lastMes = chatEl.querySelector?.('.mes.last_mes');
+    if (lastMes) {
+      brIndentPendingMes.add(lastMes);
+    } else {
+      brIndentFullScanPending = true;
+    }
+    scheduleBrIndentFlush(doc);
   }
 
   function applyBackdropAndTypography() {
@@ -2638,6 +2735,7 @@ export function createAtmosphere({
 
   return {
     refresh,
+    notifyMessageRendered,
     applyCustomFontNow,
     invalidateCurrentEntityBackdrop,
     destroy,

@@ -47,10 +47,10 @@ import { createGamesFloat } from './src/shell/games-float.js?v=1.0.53';
 import { createMusicEngine } from './src/core/music-engine.js?v=1.0.8';
 import { createGenerationKeepAlive } from './src/core/keep-alive.js?v=1.0.72';
 import { createMusicFloat } from './src/shell/music-float.js?v=1.0.8';
-import { createTopbar } from './src/shell/topbar.js?v=1.0.83';
+import { createTopbar } from './src/shell/topbar.js?v=1.0.87';
 import { createHomeCloak } from './src/shell/home-cloak.js?v=1.0.32';
 import { createTapImmersive } from './src/shell/tap-immersive.js?v=1.0.64';
-import { createAtmosphere } from './src/shell/atmosphere.js?v=1.0.79';
+import { createAtmosphere } from './src/shell/atmosphere.js?v=1.0.87';
 import { createPerfEngine } from './src/shell/perf-engine.js?v=1.0.75';
 import { createReaderDock } from './src/shell/reader-dock.js?v=1.0.79';
 import { createReadingTools } from './src/shell/reading-tools.js?v=1.0.13';
@@ -98,8 +98,8 @@ import { syncActiveCompanionThemeOnBoot } from './src/core/companion-kit.js?v=1.
 import { createSettingsDialog } from './src/shell/settings-dialog.js?v=1.0.79';
 import { createWelcomeGuide } from './src/shell/welcome-guide.js?v=1.0.8';
 
-const STM_VERSION = '1.0.86';
-const STM_ASSET_REV = '1.0.86';
+const STM_VERSION = '1.0.87';
+const STM_ASSET_REV = '1.0.87';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，
@@ -887,6 +887,7 @@ function createStMateRuntime() {
       chatVision?.setGenerating?.(false);
       gamesFloat?.setGenerating?.(false);
       perfEngine?.handleGenerationEnded?.();
+      atmosphere?.notifyMessageRendered?.();
       reconcilePresetGroupsAfterHostEvent({ allowPersist: true });
       scheduleBaibaiGroupGuardCheck(1150, { allowPersist: true, slot: 'debounced' });
       if (wasNormalReply) {
@@ -937,8 +938,21 @@ function createStMateRuntime() {
       scheduleRefreshAll({ skipExtensionReorder: true, lightweight: true });
     });
 
-    subscribe(types.MESSAGE_SWIPED, () => {
+    subscribe(types.MESSAGE_SWIPED, mesId => {
       charWorldDock?.handleExternalSwipeSync?.();
+      atmosphere?.notifyMessageRendered?.(mesId);
+    });
+
+    subscribe(types.CHARACTER_MESSAGE_RENDERED || 'character_message_rendered', mesId => {
+      atmosphere?.notifyMessageRendered?.(mesId);
+    });
+
+    subscribe(types.USER_MESSAGE_RENDERED || 'user_message_rendered', mesId => {
+      atmosphere?.notifyMessageRendered?.(mesId);
+    });
+
+    subscribe(types.MESSAGE_EDITED || 'message_edited', mesId => {
+      atmosphere?.notifyMessageRendered?.(mesId);
     });
 
     subscribe(types.CHARACTERS_IMPORTED, () => {
