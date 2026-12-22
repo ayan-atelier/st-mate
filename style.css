@@ -1537,6 +1537,18 @@ body.stm-turbo-active #top-settings-holder > .drawer > .drawer-content.closedDra
   content-visibility: hidden;
 }
 
+/* iOS Safari / WebKit 从 content-visibility:hidden 展开原生扩展抽屉后，酒馆原生给未启用正则名与关态开关加的 filter:grayscale(0.5)
+   会触发 CoreAnimation 滤镜层绘成纯透明（只剩白色 ≡ 拖拽图标、点击后才现形）；改为纯 opacity + filter:none 彻底根治隐身 */
+body.stm-shell-active #rm_extensions_block #regex_container .regex-script-label:has(.disable_regex:checked) .regex_script_name,
+body.stm-shell-active #rm_extensions_block #regex_container .regex-toggle-off {
+  filter: none !important;
+  opacity: 0.52;
+}
+
+body.stm-shell-active #rm_extensions_block #regex_container .regex-toggle-off:hover {
+  opacity: 1;
+}
+
 /* TauriTavern 原生窗口壁纸 (#bg1.tt-window-background) 已用 top: -insets.top 与完整窗高 --tt-window-height 抗键盘压扁，
    绝不可用内容视口高 --stm-stable-vh !important 强行截短它，否则底部会露出与状态栏等高的白条；
    普通手机浏览器改为 position:fixed + max(--stm-stable-vh, 100dvh)：既防键盘弹起压扁壁纸，

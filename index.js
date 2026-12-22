@@ -98,7 +98,7 @@ import { syncActiveCompanionThemeOnBoot } from './src/core/companion-kit.js?v=1.
 import { createSettingsDialog } from './src/shell/settings-dialog.js?v=1.0.95';
 import { createWelcomeGuide } from './src/shell/welcome-guide.js?v=1.0.8';
 
-const STM_VERSION = '1.0.95';
+const STM_VERSION = '1.0.96';
 const STM_ASSET_REV = '1.0.94';
 
 /**
@@ -618,6 +618,12 @@ function createStMateRuntime() {
           charWorldDock?.close();
           settingsDialog?.open(tabId);
         }
+      },
+      openWorldBook(bookName = '') {
+        readerDock?.close();
+        apiDock?.close();
+        presetDock?.close();
+        charWorldDock?.open('world', { bookName: String(bookName || '').trim() });
       },
       async setEnabled(val) {
         await toggleShell(Boolean(val));
@@ -2087,7 +2093,13 @@ function createStMateRuntime() {
     openApiDock: () => apiDock?.open(),
     openPresetDock: () => presetDock?.open(),
     openPresetAssistant: () => presetDock?.openAssistant(),
-    openCharWorldDock: tab => charWorldDock?.open(tab),
+    openCharWorldDock: (tab, options) => charWorldDock?.open(tab, options),
+    openWorldBook: bookName => {
+      readerDock?.close();
+      apiDock?.close();
+      presetDock?.close();
+      charWorldDock?.open('world', { bookName: String(bookName || '').trim() });
+    },
     openCharLibrary: options => charLibraryModal?.open(options),
     openChatArchive: options => chatArchiveModal?.open(options),
     openThemeStudio: options => themeStudioModal?.open(options),

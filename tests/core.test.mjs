@@ -42643,3 +42643,14 @@ test('v1.0.95 预设馆开关不跳顶 + 轻量撤回快照（零深拷贝巨型
     globalThis.fetch = prevFetch;
   }
 });
+
+test('v1.0.96 iOS Safari 正则未启用项防 filter:grayscale 透明隐身 CSS 护盾与 openWorldBook 桥接入口', async () => {
+  const cssText = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  assert.match(
+    cssText,
+    /body\.stm-shell-active #rm_extensions_block #regex_container \.regex-script-label:has\(\.disable_regex:checked\) \.regex_script_name,\s*body\.stm-shell-active #rm_extensions_block #regex_container \.regex-toggle-off\s*\{[^}]*filter:\s*none\s*!important;[^}]*opacity:\s*0\.52;/,
+    '必须覆盖酒馆原生 filter:grayscale(0.5) 改为纯 opacity 防止 iOS Safari 滤镜层透明隐身',
+  );
+  const indexSrc = fs.readFileSync(new URL('../index.js', import.meta.url), 'utf8');
+  assert.match(indexSrc, /openWorldBook\s*\(/, 'SillyTavern 伴侣应暴露 openWorldBook 桥接入口供人设馆直达世界书');
+});
