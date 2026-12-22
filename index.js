@@ -74,7 +74,7 @@ import {
   primeHostOpenAiModule,
   reconcileGuardedPresetPromptGroups,
   syncPresetForActiveChat,
-} from './src/modules/preset-backend.js?v=1.0.71';
+} from './src/modules/preset-backend.js?v=1.0.95';
 import {
   createActiveChatAppearanceSyncScheduler,
   createAppearanceBaselineTracker,
@@ -83,7 +83,7 @@ import {
   syncAppearanceForActiveChat,
   syncThemeCompanionsForActiveTheme,
 } from './src/modules/theme-binding.js?v=1.0.79';
-import { createPresetDock } from './src/modules/preset-dock.js?v=1.0.94';
+import { createPresetDock } from './src/modules/preset-dock.js?v=1.0.95';
 import {
   primeHostWorldInfoModule,
   refreshHostWorldInfoList,
@@ -95,10 +95,10 @@ import { createChatArchiveModal } from './src/modules/chat-archive-modal.js?v=1.
 import { createThemeStudioModal } from './src/modules/theme-studio-modal.js?v=1.0.83';
 import { createSmartImporterController } from './src/modules/smart-importer.js?v=1.0.58';
 import { syncActiveCompanionThemeOnBoot } from './src/core/companion-kit.js?v=1.0.58';
-import { createSettingsDialog } from './src/shell/settings-dialog.js?v=1.0.94';
+import { createSettingsDialog } from './src/shell/settings-dialog.js?v=1.0.95';
 import { createWelcomeGuide } from './src/shell/welcome-guide.js?v=1.0.8';
 
-const STM_VERSION = '1.0.94';
+const STM_VERSION = '1.0.95';
 const STM_ASSET_REV = '1.0.94';
 
 /**

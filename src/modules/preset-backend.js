@@ -1934,18 +1934,16 @@ export function buildPresetPayloadFromHost(
       ? basePreset.extensions
       : null;
   const cloneVal = val => (shallow ? val : structuredClone(val));
-  const payload =
+  const rawPayload =
     basePreset && typeof basePreset === 'object' && !Array.isArray(basePreset)
-      ? shallow
-        ? { ...basePreset }
-        : structuredClone(basePreset)
+      ? { ...basePreset }
       : {};
 
   if (typeof openAiMod?.getChatCompletionPreset === 'function' && ctx?.chatCompletionSettings) {
     try {
       const fromHostBuilder = openAiMod.getChatCompletionPreset(oai);
       if (fromHostBuilder && typeof fromHostBuilder === 'object') {
-        Object.assign(payload, shallow ? fromHostBuilder : structuredClone(fromHostBuilder));
+        Object.assign(rawPayload, fromHostBuilder);
       }
     } catch {
       // fall back to explicit OAI_PRESET_KEY_PAIRS below
@@ -1954,9 +1952,11 @@ export function buildPresetPayloadFromHost(
 
   for (const [presetKey, oaiKey] of OAI_PRESET_KEY_PAIRS) {
     if (oai[oaiKey] !== undefined) {
-      payload[presetKey] = cloneVal(oai[oaiKey]);
+      rawPayload[presetKey] = oai[oaiKey];
     }
   }
+
+  const payload = shallow ? rawPayload : structuredClone(rawPayload);
 
   // 防柏宝箱/非分组保存冲掉预设扩展分组：若 oai.extensions 为空或退化为 0 成员空壳（且并非用户主动清空分组），
   // 自动无损保留 basePreset.extensions 中仍有效的 baibaiToolkit.presetPromptGroups 与 entryGrouping，杜绝条目库塞入等操作写坏磁盘分组。
@@ -2268,6 +2268,7 @@ export async function saveHostPreset(
     updateDropdown = false,
     selectSaved = false,
     rawPresetName = '',
+    clonePayload = true,
     doc = globalThis.document,
   } = {},
 ) {
@@ -2302,7 +2303,7 @@ export async function saveHostPreset(
   });
   const requestName = preMatch.matched && preMatch.storageKey ? preMatch.storageKey : cleanName;
 
-  const cleanPayload = sanitizePresetForExport(presetBody);
+  const cleanPayload = sanitizePresetForExport(presetBody, { clone: clonePayload });
   const res = await fetchImpl(resolveEndpointHref('api/presets/save', doc), {
     method: 'POST',
     headers,
@@ -5222,19 +5223,29 @@ export async function syncHostPromptManagerAndSettings({
       } catch {
         nativePromptDomNeedsRender = true;
       }
+    } else if (!nativePanelMountedAndOpen) {
+      // 原生预设抽屉未打开时仅标脏，待用户真正打开原生面板再补渲一次，
+      // 避免在伴侣内开关条目时 650ms 后仍在后台无意义拆建几百条隐藏原生 DOM 拖垮 iPad/iOS WKWebView
+      if (hostPmRenderTimer) {
+        clearTimeout(hostPmRenderTimer);
+        hostPmRenderTimer = 0;
+      }
+      nativePromptDomNeedsRender = true;
     } else {
       if (hostPmRenderTimer) {
         clearTimeout(hostPmRenderTimer);
       }
       hostPmRenderTimer = setTimeout(() => {
         hostPmRenderTimer = 0;
+        const curLeftNav = doc?.getElementById?.('left-nav-panel');
+        const curList = doc?.getElementById?.('completion_prompt_manager_list');
+        if (!curLeftNav?.classList?.contains?.('openDrawer') || !curList?.isConnected) {
+          nativePromptDomNeedsRender = true;
+          return;
+        }
         try {
           pm.render(false);
-          const curLeftNav = doc?.getElementById?.('left-nav-panel');
-          const curList = doc?.getElementById?.('completion_prompt_manager_list');
-          if (curLeftNav?.classList?.contains?.('openDrawer') && curList?.isConnected) {
-            nativePromptDomNeedsRender = false;
-          }
+          nativePromptDomNeedsRender = false;
         } catch {
           nativePromptDomNeedsRender = true;
         }

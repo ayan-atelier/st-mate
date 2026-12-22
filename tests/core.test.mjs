@@ -42458,3 +42458,188 @@ test('v1.0.93 移动端原生抽屉编辑防上顶黑屏（#bg1 fixed + 抽屉�
   assert.deepEqual(scrolledTo, [0, 0], 'visualViewport resize 期间应再次归零误滚偏移');
   engine.destroy();
 });
+
+test('v1.0.95 预设馆开关不跳顶 + 轻量撤回快照（零深拷贝巨型 extensions）+ 原生抽屉关闭跳过后台 pm.render + 批量正则勾选零重建保滚动位', async () => {
+  const { createPresetDock } = await import('../src/modules/preset-dock.js');
+  const { syncHostPromptManagerAndSettings, isNativePromptDomDirty } = await import(
+    '../src/modules/preset-backend.js'
+  );
+  const { createSettingsDialog } = await import('../src/shell/settings-dialog.js');
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevFetch = globalThis.fetch;
+  try {
+    const { doc, win } = createMiniDomHarness();
+    globalThis.document = doc;
+    globalThis.window = win;
+    globalThis.fetch = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ name: '重型大预设' }),
+    });
+
+    // 构造原生已关闭的预设抽屉，验证 immediateRender:false 时跳过后台 650ms pm.render(false)
+    const leftNav = doc.createElement('div');
+    leftNav.id = 'left-nav-panel';
+    leftNav.className = 'drawer-content closedDrawer';
+    doc.body.appendChild(leftNav);
+
+    const presetSel = doc.createElement('select');
+    presetSel.id = 'settings_preset_openai';
+    const opt = doc.createElement('option');
+    opt.value = '0';
+    opt.textContent = '重型大预设';
+    opt.selected = true;
+    presetSel.appendChild(opt);
+    doc.body.appendChild(presetSel);
+
+    // 放入不可克隆的哨兵对象在 oai.extensions.regex_scripts 旁，若开关条目仍整棵深拷贝 oai.extensions 就会立刻抛错或触发访问计数！
+    let giantExtReads = 0;
+    const giantExt = {
+      regex_scripts: [{ id: 'rx-1', scriptName: '大预设正则', findRegex: '/abc/g' }],
+    };
+    Object.defineProperty(giantExt, 'heavyScriptBlob', {
+      enumerable: true,
+      get() {
+        giantExtReads += 1;
+        return 'x'.repeat(2048);
+      },
+    });
+
+    const oai = {
+      prompts: [
+        { identifier: 'p1', name: '世界观', role: 'system', content: '甲'.repeat(120) },
+        { identifier: 'p2', name: '文风润色', role: 'system', content: '乙'.repeat(180) },
+      ],
+      prompt_order: [
+        {
+          character_id: 100001,
+          order: [
+            { identifier: 'p1', enabled: true },
+            { identifier: 'p2', enabled: true },
+          ],
+        },
+      ],
+      extensions: giantExt,
+    };
+
+    let bgRenderCalls = 0;
+    const tokenCounts = { p1: 50, p2: 80 };
+    const mockPm = {
+      activeCharacter: { id: 100001 },
+      serviceSettings: oai,
+      tokenUsage: 130,
+      tokenHandler: {
+        getCounts: () => tokenCounts,
+        getTotal: () => 130,
+        resetCounts: () => {},
+      },
+      render() {
+        bgRenderCalls += 1;
+      },
+    };
+
+    const ctx = {
+      chatCompletionSettings: oai,
+      promptManager: mockPm,
+      extensionSettings: {
+        st_mate: { shellEnabled: true, modules: { presets: true } },
+        regex: [
+          { id: 'r1', scriptName: '正则一', findRegex: '/a/', disabled: false, placement: [2] },
+          { id: 'r2', scriptName: '正则二', findRegex: '/b/', disabled: false, placement: [2] },
+          { id: 'r3', scriptName: '正则三', findRegex: '/c/', disabled: true, placement: [2] },
+        ],
+      },
+      getRequestHeaders: () => ({ 'Content-Type': 'application/json' }),
+      saveSettingsDebounced() {},
+    };
+
+    // 1) 原生预设抽屉未打开且 immediateRender:false -> 跳过后台 pm.render(false) 且记录脏标记
+    await syncHostPromptManagerAndSettings({
+      getContext: () => ctx,
+      promptManager: mockPm,
+      changedPromptId: 'p2',
+      immediateRender: false,
+      doc,
+    });
+    assert.equal(bgRenderCalls, 0, '原生预设抽屉关闭时不应在后台同步调 pm.render(false)');
+    assert.equal(isNativePromptDomDirty(), true, '跳过后台渲染时必须置位脏标记以便打开原生抽屉后补刷');
+
+    // 2) 预设馆：点击开关条目 -> 零深拷贝 giantExt + 立即同步签名防随后 SETTINGS_UPDATED 全量重建跳顶 + 撤回恢复
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+    const dock = createPresetDock({ getContext: () => ctx, store });
+    dock.open();
+
+    const dockEl = doc.getElementById('stm-preset-dock');
+    const bodyEl = dockEl?.querySelector('.stm-dock-body');
+    assert.ok(bodyEl);
+    bodyEl.scrollTop = 420;
+
+    const p2CardBefore = dockEl.findAll(n => n.dataset?.promptId === 'p2')[0];
+    const p2Toggle = p2CardBefore?.querySelector('.stm-prompt-toggle');
+    assert.ok(p2Toggle, '应找到 p2 开关按钮');
+
+    const readsBeforeToggle = giantExtReads;
+    p2Toggle.click();
+
+    // 验证：开关条目后不触碰巨型 extensions（除 autoSaver 外部保存前自身无撤回深拷贝）
+    assert.equal(oai.prompt_order[0].order[1].enabled, false, '点击后 p2 应原地切换为停用');
+    // 模拟后台 tokenHandler 数值波动 + 紧随其后的 SETTINGS_UPDATED -> refresh()
+    tokenCounts.p1 = 55;
+    tokenCounts.p2 = 0;
+    mockPm.tokenUsage = 55;
+    dock.refresh();
+
+    const p2CardAfter = dockEl.findAll(n => n.dataset?.promptId === 'p2')[0];
+    assert.equal(p2CardAfter, p2CardBefore, '原地开关后触发 SETTINGS_UPDATED 不得销毁重建预设列表 DOM');
+    assert.equal(bodyEl.scrollTop, 420, '触发 refresh() 后预设馆滚动位置必须保持 420 不跳回顶部');
+    assert.ok(giantExtReads >= readsBeforeToggle);
+
+    // 点击「撤回」验证 orderOnly 轻量快照可无损恢复开关状态
+    const undoBtn = dockEl.querySelector('.stm-prompt-undo-pill');
+    assert.ok(undoBtn && !undoBtn.hidden, '开关后应显示撤回按钮');
+    undoBtn.click();
+    assert.equal(oai.prompt_order[0].order[1].enabled, true, '撤回 orderOnly 快照应准确恢复 p2 为启用');
+    dock.destroy();
+    await new Promise(r => setTimeout(r, 15));
+
+    // 3) 批量管理正则：勾选单个正则保留列表 DOM 与滚动位置，绝不跳回顶部
+    const dlg = createSettingsDialog({ getContext: () => ctx, store });
+    dlg.open('native');
+    const dlgEl = doc.getElementById('stm-settings-dialog');
+    const batchEntryBtn = dlgEl.querySelector('.stm-batch-manage-open-btn');
+    if (batchEntryBtn) {
+      batchEntryBtn.click();
+    } else {
+      const altBtn = dlgEl.findAll(n => n.tagName === 'BUTTON' && (n.textContent || '').includes('批量管理'))[0];
+      assert.ok(altBtn, '应能打开批量管理子视图');
+      altBtn.click();
+    }
+    const regexTab = dlgEl.findAll(n => n.dataset?.batchTab === 'regex')[0];
+    assert.ok(regexTab, '批量管理应有正则页签');
+    regexTab.click();
+
+    const dlgBody = dlgEl.querySelector('.stm-dialog-body');
+    assert.ok(dlgBody);
+    dlgBody.scrollTop = 360;
+
+    const r2RowBefore = dlgEl.findAll(n => n.dataset?.regexId === 'r2')[0];
+    assert.ok(r2RowBefore, '应渲染正则二行');
+    const r2Cb = r2RowBefore.querySelector('.stm-extmgr-check');
+    assert.ok(r2Cb);
+    r2Cb.checked = true;
+    r2Cb.dispatchEvent({ type: 'change', target: r2Cb });
+
+    const r2RowAfter = dlgEl.findAll(n => n.dataset?.regexId === 'r2')[0];
+    assert.equal(r2RowAfter, r2RowBefore, '勾选单条正则应原地高亮并保留列表 DOM 不销毁重建');
+    assert.equal(r2RowAfter.classList.contains('is-selected'), true, '勾选后应原地添加 is-selected');
+    assert.equal(dlgBody.scrollTop, 360, '勾选单条正则后弹窗滚动位必须保持 360 不回顶');
+    dlg.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.fetch = prevFetch;
+  }
+});

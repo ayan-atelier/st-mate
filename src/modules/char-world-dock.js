@@ -35,7 +35,7 @@ import {
   selectHostPresetByName,
   setBoundPresetForEntity,
   syncHostPromptManagerAndSettings,
-} from './preset-backend.js?v=1.0.71';
+} from './preset-backend.js?v=1.0.95';
 import {
   formatCompanionSyncToastNote,
   getAppearanceBindingForEntity,

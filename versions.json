@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.0.94",
+  "latest": "1.0.95",
   "releases": [
     {
-      "version": "1.0.94",
+      "version": "1.0.95",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "两项高频移动端 / iPad 体验与性能硬修复：①【预设馆彻底根治操作跳顶与 iPad/iOS TT 开关卡顿闪退】原地开关条目、局部刷列表与自动落盘后即时同步状态签名（并剥离后台 Token 计数波动对 DOM 签名的干扰），杜绝随后 SETTINGS_UPDATED 误拆整页弹回顶部；条目开关/排序改用轻量级撤回快照（不再整棵深拷贝巨型 oai.extensions 预设脚本与多余二次深拷贝），合并 buildPresetPayloadFromHost 重复克隆，且酒馆原生预设抽屉关闭时跳过后台无意义 pm.render(false)；②【批量管理正则 / 脚本 / 扩展勾选不再回顶】勾选单条改为原地高亮并保留列表 DOM（零销毁重建），全选/批量操作同步锁高恢复滚动位。"
+    },
+    {
+      "version": "1.0.94",
+      "branch": "release-1.0.94",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "将配套组件「上下文透视」中文展示名称统一更名为更直观好懂的「Token 查看器」（预设馆与世界书工作台右上角入口同步显示为「Token」），零门槛一眼看懂。"

@@ -90,7 +90,7 @@ import {
   togglePromptEntryEnabled,
   toggleTtPresetGroupFavorite,
   updatePromptEntryFields,
-} from './preset-backend.js?v=1.0.71';
+} from './preset-backend.js?v=1.0.95';
 import {
   applyDiffItemToCurrent,
   computeLineDiff,
@@ -600,13 +600,90 @@ export function createPresetDock({
     }
   }
 
-  function captureOaiStructureSnapshot(oai) {
+  function capturePromptGroupExtensionsSlice(oai) {
+    const ext = oai?.extensions && typeof oai.extensions === 'object' ? oai.extensions : null;
+    if (!ext) {
+      return {
+        hasBaibaiGroups: false,
+        baibaiGroups: null,
+        hasEntryGrouping: false,
+        entryGrouping: null,
+        hasGroupToggleMemory: false,
+        groupToggleMemory: null,
+      };
+    }
+    const bb =
+      ext.baibaiToolkit && typeof ext.baibaiToolkit === 'object' && !Array.isArray(ext.baibaiToolkit)
+        ? ext.baibaiToolkit
+        : null;
+    const hasBaibaiGroups = Boolean(bb && Object.prototype.hasOwnProperty.call(bb, 'presetPromptGroups'));
+    const hasEntryGrouping = Object.prototype.hasOwnProperty.call(ext, 'entryGrouping');
+    const hasGroupToggleMemory = Object.prototype.hasOwnProperty.call(ext, 'stmGroupToggleMemory');
     return {
+      hasBaibaiGroups,
+      baibaiGroups: hasBaibaiGroups ? safeDeepClone(bb.presetPromptGroups) : null,
+      hasEntryGrouping,
+      entryGrouping: hasEntryGrouping ? safeDeepClone(ext.entryGrouping) : null,
+      hasGroupToggleMemory,
+      groupToggleMemory: hasGroupToggleMemory ? safeDeepClone(ext.stmGroupToggleMemory) : null,
+    };
+  }
+
+  function applyPromptGroupExtensionsSlice(targetObj, slice) {
+    if (!targetObj || typeof targetObj !== 'object' || !slice) return;
+    if (
+      !targetObj.extensions ||
+      typeof targetObj.extensions !== 'object' ||
+      Array.isArray(targetObj.extensions)
+    ) {
+      if (!slice.hasBaibaiGroups && !slice.hasEntryGrouping && !slice.hasGroupToggleMemory) {
+        return;
+      }
+      targetObj.extensions = {};
+    }
+    const ext = targetObj.extensions;
+    if (slice.hasBaibaiGroups) {
+      if (!ext.baibaiToolkit || typeof ext.baibaiToolkit !== 'object' || Array.isArray(ext.baibaiToolkit)) {
+        ext.baibaiToolkit = {};
+      }
+      ext.baibaiToolkit.presetPromptGroups = safeDeepClone(slice.baibaiGroups);
+    } else if (ext.baibaiToolkit && typeof ext.baibaiToolkit === 'object' && !Array.isArray(ext.baibaiToolkit)) {
+      delete ext.baibaiToolkit.presetPromptGroups;
+      if (Object.keys(ext.baibaiToolkit).length === 0) {
+        delete ext.baibaiToolkit;
+      }
+    }
+    if (slice.hasEntryGrouping) {
+      ext.entryGrouping = safeDeepClone(slice.entryGrouping);
+    } else {
+      delete ext.entryGrouping;
+    }
+    if (slice.hasGroupToggleMemory) {
+      ext.stmGroupToggleMemory = safeDeepClone(slice.groupToggleMemory);
+    } else {
+      delete ext.stmGroupToggleMemory;
+    }
+  }
+
+  function captureOaiStructureSnapshot(oai, { mode = 'promptsAndGroups' } = {}) {
+    if (mode === 'orderOnly') {
+      return {
+        kind: 'orderOnly',
+        prompt_order: safeDeepClone(Array.isArray(oai?.prompt_order) ? oai.prompt_order : []),
+      };
+    }
+    if (mode === 'orderAndGroups') {
+      return {
+        kind: 'orderAndGroups',
+        prompt_order: safeDeepClone(Array.isArray(oai?.prompt_order) ? oai.prompt_order : []),
+        groupExtSlice: capturePromptGroupExtensionsSlice(oai),
+      };
+    }
+    return {
+      kind: 'promptsAndGroups',
       prompts: safeDeepClone(Array.isArray(oai?.prompts) ? oai.prompts : []),
       prompt_order: safeDeepClone(Array.isArray(oai?.prompt_order) ? oai.prompt_order : []),
-      extensions: safeDeepClone(
-        oai?.extensions && typeof oai.extensions === 'object' ? oai.extensions : {},
-      ),
+      groupExtSlice: capturePromptGroupExtensionsSlice(oai),
     };
   }
 
@@ -656,7 +733,7 @@ export function createPresetDock({
       presetName: String(presetName || ''),
       identifier: cleanId,
       promptClone: safeDeepClone(rawPrompt),
-      structureSnap: captureOaiStructureSnapshot(oai),
+      structureSnap: null,
       undoStepId: 0,
       dirty: false,
     };
@@ -666,11 +743,15 @@ export function createPresetDock({
     oai,
     presetName,
     label,
-    { structureSnap = null, expandedId = expandedPromptId } = {},
+    { structureSnap = null, expandedId = expandedPromptId, cloneSnap = false } = {},
   ) {
     if (!oai || typeof oai !== 'object') return 0;
     const key = String(presetName || '');
-    const snap = structureSnap ? safeDeepClone(structureSnap) : captureOaiStructureSnapshot(oai);
+    const snap = structureSnap
+      ? cloneSnap
+        ? safeDeepClone(structureSnap)
+        : structureSnap
+      : captureOaiStructureSnapshot(oai);
     const id = ++presetUndoStepSeq;
     presetEditUndoStack.push({
       id,
@@ -702,6 +783,8 @@ export function createPresetDock({
     }
     if (!promptOpenSnapshot) return;
     if (!promptOpenSnapshot.dirty) {
+      const preEditSnap = promptOpenSnapshot.structureSnap || captureOaiStructureSnapshot(oai);
+      promptOpenSnapshot.structureSnap = preEditSnap;
       promptOpenSnapshot.dirty = true;
       const titleLabel = String(
         promptOpenSnapshot.promptClone?.name || entry.name || cleanId,
@@ -711,8 +794,9 @@ export function createPresetDock({
         key,
         `编辑「${titleLabel}」`,
         {
-          structureSnap: promptOpenSnapshot.structureSnap,
+          structureSnap: preEditSnap,
           expandedId: cleanId,
+          cloneSnap: false,
         },
       );
     } else {
@@ -756,7 +840,7 @@ export function createPresetDock({
     const restoredName = promptOpenSnapshot.promptClone?.name || entry.name || cleanId;
     promptOpenSnapshot.dirty = false;
     promptOpenSnapshot.undoStepId = 0;
-    promptOpenSnapshot.structureSnap = captureOaiStructureSnapshot(oai);
+    promptOpenSnapshot.structureSnap = null;
     void syncHostPromptsIfLive({
       changedPromptId: cleanId,
       immediateRender: true,
@@ -776,11 +860,35 @@ export function createPresetDock({
     if (idx < 0) return;
     cancelPendingTypingTimer();
     const [step] = presetEditUndoStack.splice(idx, 1);
-    oai.prompts = safeDeepClone(step.structureSnap.prompts);
-    oai.prompt_order = safeDeepClone(step.structureSnap.prompt_order);
-    oai.extensions = safeDeepClone(step.structureSnap.extensions);
-    if (editTarget.fallbackPreset && editTarget.fallbackPreset !== oai) {
-      editTarget.fallbackPreset.extensions = safeDeepClone(step.structureSnap.extensions);
+    const snap = step.structureSnap || {};
+    if (snap.kind === 'orderOnly') {
+      oai.prompt_order = safeDeepClone(snap.prompt_order);
+    } else if (snap.kind === 'orderAndGroups') {
+      oai.prompt_order = safeDeepClone(snap.prompt_order);
+      if (snap.groupExtSlice) {
+        applyPromptGroupExtensionsSlice(oai, snap.groupExtSlice);
+        if (editTarget.fallbackPreset && editTarget.fallbackPreset !== oai) {
+          applyPromptGroupExtensionsSlice(editTarget.fallbackPreset, snap.groupExtSlice);
+        }
+      }
+    } else {
+      if (Array.isArray(snap.prompts)) {
+        oai.prompts = safeDeepClone(snap.prompts);
+      }
+      if (Array.isArray(snap.prompt_order)) {
+        oai.prompt_order = safeDeepClone(snap.prompt_order);
+      }
+      if (snap.groupExtSlice) {
+        applyPromptGroupExtensionsSlice(oai, snap.groupExtSlice);
+        if (editTarget.fallbackPreset && editTarget.fallbackPreset !== oai) {
+          applyPromptGroupExtensionsSlice(editTarget.fallbackPreset, snap.groupExtSlice);
+        }
+      } else if (snap.extensions) {
+        oai.extensions = safeDeepClone(snap.extensions);
+        if (editTarget.fallbackPreset && editTarget.fallbackPreset !== oai) {
+          editTarget.fallbackPreset.extensions = safeDeepClone(snap.extensions);
+        }
+      }
     }
     recordTrustedPresetPromptGroupsState(oai, { fallbackPreset: editTarget.fallbackPreset });
     confirmDeletePromptId = '';
@@ -960,11 +1068,13 @@ export function createPresetDock({
           rawPresetName: meta?.rawPresetName || '',
           updateDropdown: false,
           selectSaved: false,
+          clonePayload: false,
         });
       } catch (err) {
         console.warn('[ST伴侣] 自动落盘预设异常:', err);
         throw err;
       } finally {
+        syncRenderedSignatureNow();
         setTimeout(() => {
           internalBusy = false;
         }, 60);
@@ -1013,7 +1123,13 @@ export function createPresetDock({
     }
   }
 
+  function syncRenderedSignatureNow(doc = globalThis.document) {
+    if (!isOpen || !doc) return;
+    lastRenderedSignature = buildRefreshSignature(doc);
+  }
+
   function scheduleAutoPersist() {
+    syncRenderedSignatureNow();
     autoSaver.schedule();
   }
 
@@ -1156,6 +1272,7 @@ export function createPresetDock({
     const gp = readGenerationParams(oai);
     const stats = computePresetTextStats(oai, {
       promptManager: ctx?.promptManager || undefined,
+      allowNativeCounts: false,
     });
     const archived = Array.isArray(ps.archivedPresets) ? ps.archivedPresets.join('\u0002') : '';
     const bindingsSig =
@@ -1209,7 +1326,18 @@ export function createPresetDock({
     const bindScroll = liveRefs.bindCharListWrap ? liveRefs.bindCharListWrap.scrollTop : 0;
     const promptScroll = liveRefs.promptListWrap ? liveRefs.promptListWrap.scrollTop : 0;
     const astLogScroll = assistantOpen ? assistantPanel.getScrollTop() : 0;
-    renderBody();
+    const prevBodyMinH = bodyEl?.style?.minHeight || '';
+    const prevBodyScrollH = bodyEl ? Number(bodyEl.scrollHeight || 0) : 0;
+    if (bodyEl && bodyScroll > 0 && prevBodyScrollH > 0) {
+      bodyEl.style.minHeight = `${prevBodyScrollH}px`;
+    }
+    try {
+      renderBody();
+    } finally {
+      if (bodyEl) {
+        bodyEl.style.minHeight = prevBodyMinH;
+      }
+    }
     const restoreScrolls = () => {
       if (bodyEl && bodyScroll > 0) bodyEl.scrollTop = bodyScroll;
       if (liveRefs.presetListWrap && presetScroll > 0) liveRefs.presetListWrap.scrollTop = presetScroll;
@@ -1224,6 +1352,11 @@ export function createPresetDock({
         req(() => {
           if (isOpen && !pointerInsideDown) {
             restoreScrolls();
+            req(() => {
+              if (isOpen && !pointerInsideDown) {
+                restoreScrolls();
+              }
+            });
           }
         });
       }
@@ -2418,15 +2551,27 @@ export function createPresetDock({
     if (!wrap || !doc) return;
     const prevBodyScroll = bodyEl ? bodyEl.scrollTop : 0;
     const prevWrapScroll = wrap.scrollTop || 0;
+    const prevWrapMinH = wrap.style?.minHeight || '';
+    const prevWrapH = Number(wrap.offsetHeight || 0);
+    if (prevWrapH > 0 && wrap.style) {
+      wrap.style.minHeight = `${prevWrapH}px`;
+    }
     const restorePromptListScroll = () => {
+      if (wrap.style) {
+        wrap.style.minHeight = prevWrapMinH;
+      }
       const applyScroll = () => {
         if (bodyEl && prevBodyScroll > 0) bodyEl.scrollTop = prevBodyScroll;
         if (prevWrapScroll > 0) wrap.scrollTop = prevWrapScroll;
       };
       applyScroll();
       if (typeof globalThis.requestAnimationFrame === 'function') {
-        globalThis.requestAnimationFrame(applyScroll);
+        globalThis.requestAnimationFrame(() => {
+          applyScroll();
+          globalThis.requestAnimationFrame(applyScroll);
+        });
       }
+      syncRenderedSignatureNow(doc);
     };
     wrap.replaceChildren();
 
@@ -2829,7 +2974,7 @@ export function createPresetDock({
         cleanupListeners();
         if (!finalTarget) return;
 
-        const preDragSnap = captureOaiStructureSnapshot(oai);
+        const preDragSnap = captureOaiStructureSnapshot(oai, { mode: 'orderAndGroups' });
         const moveRes = relocatePromptEntry(oai, entry.identifier, finalTarget, { fallbackPreset });
         if (moveRes?.ok && moveRes.changed) {
           pushPresetEditUndoStep(oai, activePresetName, `调整「${entry.name}」顺序`, {
@@ -2901,7 +3046,7 @@ export function createPresetDock({
       toggleBtn.append(el('span', 'stm-prompt-toggle-knob'));
       toggleBtn.addEventListener('click', evt => {
         evt.stopPropagation();
-        const preToggleSnap = captureOaiStructureSnapshot(oai);
+        const preToggleSnap = captureOaiStructureSnapshot(oai, { mode: 'orderOnly' });
         const toggled = togglePromptEntryEnabled(oai, entry.identifier);
         if (toggled === null) return;
         const nowEnabled = toggled;
@@ -2929,6 +3074,7 @@ export function createPresetDock({
             groupHandles.get(gid).refreshHeader();
           }
           refreshPromptCounterHeader();
+          syncRenderedSignatureNow(doc);
         }
       });
 
@@ -3096,7 +3242,7 @@ export function createPresetDock({
         upBtn.addEventListener('click', evt => {
           evt.stopPropagation();
           flushTypingSync({ immediateRender: false });
-          const preUpSnap = captureOaiStructureSnapshot(oai);
+          const preUpSnap = captureOaiStructureSnapshot(oai, { mode: 'orderAndGroups' });
           if (movePromptEntryVisualOrder(oai, entry.identifier, 'up', { fallbackPreset })) {
             pushPresetEditUndoStep(oai, activePresetName, `上移「${entry.name}」`, {
               structureSnap: preUpSnap,
@@ -3122,7 +3268,7 @@ export function createPresetDock({
         downBtn.addEventListener('click', evt => {
           evt.stopPropagation();
           flushTypingSync({ immediateRender: false });
-          const preDownSnap = captureOaiStructureSnapshot(oai);
+          const preDownSnap = captureOaiStructureSnapshot(oai, { mode: 'orderAndGroups' });
           if (movePromptEntryVisualOrder(oai, entry.identifier, 'down', { fallbackPreset })) {
             pushPresetEditUndoStep(oai, activePresetName, `下移「${entry.name}」`, {
               structureSnap: preDownSnap,
@@ -3187,7 +3333,7 @@ export function createPresetDock({
           }
           grpSelect.addEventListener('change', () => {
             flushTypingSync({ immediateRender: false });
-            const preGrpSnap = captureOaiStructureSnapshot(oai);
+            const preGrpSnap = captureOaiStructureSnapshot(oai, { mode: 'orderAndGroups' });
             const nextGid = grpSelect.value;
             const assignRes = assignPromptToGroup(oai, entry.identifier, nextGid, { fallbackPreset });
             if (assignRes?.ok) {
@@ -6306,7 +6452,7 @@ export function createPresetDock({
       fBtn.addEventListener('click', () => {
         if (promptFilterMode === modeId) return;
         promptFilterMode = modeId;
-        renderBody();
+        renderBodyPreservingVaultScroll();
       });
       filterPills.append(fBtn);
     }

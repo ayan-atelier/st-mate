@@ -4312,7 +4312,22 @@ export function createSettingsDialog({
       }
     };
 
-    const renderExtDynamicParts = () => {
+    const restoreDialogBodyScroll = prevScroll => {
+      if (!bodyEl || prevScroll <= 0) return;
+      const apply = () => {
+        if (bodyEl) bodyEl.scrollTop = prevScroll;
+      };
+      apply();
+      if (typeof globalThis.requestAnimationFrame === 'function') {
+        globalThis.requestAnimationFrame(() => {
+          apply();
+          globalThis.requestAnimationFrame(apply);
+        });
+      }
+    };
+
+    const renderExtDynamicParts = ({ keepListDom = false } = {}) => {
+      const prevBodyScroll = bodyEl ? bodyEl.scrollTop || 0 : 0;
       const busyNow = Boolean(extMgrUi.busyAction);
       const filtered = getFilteredItems();
       const selectedItems = getSelectedItems();
@@ -4520,20 +4535,37 @@ export function createSettingsDialog({
         confirmSlot.append(box);
       }
 
+      if (keepListDom) {
+        restoreDialogBodyScroll(prevBodyScroll);
+        return;
+      }
+
       // 5) 第三方扩展清单
+      const prevListMinH = listSlot.style?.minHeight || '';
+      const prevListH = Number(listSlot.offsetHeight || 0);
+      if (prevListH > 0 && listSlot.style) {
+        listSlot.style.minHeight = `${prevListH}px`;
+      }
       listSlot.replaceChildren();
+      const finishExtList = () => {
+        if (listSlot.style) listSlot.style.minHeight = prevListMinH;
+        restoreDialogBodyScroll(prevBodyScroll);
+      };
       if (extMgrUi.loading && !extMgrUi.loaded) {
         listSlot.append(el('div', 'stm-extmgr-empty', '正在扫描已安装的第三方扩展…'));
+        finishExtList();
         return;
       }
       if (extMgrUi.items.length === 0) {
         listSlot.append(
           el('div', 'stm-extmgr-empty', '暂未发现已安装的第三方扩展（系统内置扩展默认隐藏防误删）。'),
         );
+        finishExtList();
         return;
       }
       if (filtered.length === 0) {
         listSlot.append(el('div', 'stm-extmgr-empty', '没有符合当前筛选条件的第三方扩展。'));
+        finishExtList();
         return;
       }
 
@@ -4554,7 +4586,8 @@ export function createSettingsDialog({
           extMgrUi.confirmDelete = false;
           if (cb.checked) extMgrUi.selected.add(item.fullName);
           else extMgrUi.selected.delete(item.fullName);
-          renderExtDynamicParts();
+          row.classList.toggle('is-selected', cb.checked);
+          renderExtDynamicParts({ keepListDom: true });
         });
 
         const info = el('div', 'stm-extmgr-row-info');
@@ -4606,6 +4639,7 @@ export function createSettingsDialog({
           '仅管理第三方扩展（不触碰酒馆系统扩展）。本地手动解压安装的非 Git 扩展会自动跳过更新，但仍支持批量启停与卸载。',
         ),
       );
+      finishExtList();
     };
 
     renderExtDynamicParts();
@@ -4699,7 +4733,22 @@ export function createSettingsDialog({
       }
     };
 
-    const renderScriptDynamicParts = ({ reloadFromHost = false } = {}) => {
+    const restoreScriptBodyScroll = prevScroll => {
+      if (!bodyEl || prevScroll <= 0) return;
+      const apply = () => {
+        if (bodyEl) bodyEl.scrollTop = prevScroll;
+      };
+      apply();
+      if (typeof globalThis.requestAnimationFrame === 'function') {
+        globalThis.requestAnimationFrame(() => {
+          apply();
+          globalThis.requestAnimationFrame(apply);
+        });
+      }
+    };
+
+    const renderScriptDynamicParts = ({ reloadFromHost = false, keepListDom = false } = {}) => {
+      const prevBodyScroll = bodyEl ? bodyEl.scrollTop || 0 : 0;
       if (reloadFromHost) {
         refreshScopeTabBadges();
       }
@@ -5047,8 +5096,22 @@ export function createSettingsDialog({
         actionSlot.append(box);
       }
 
+      if (keepListDom) {
+        restoreScriptBodyScroll(prevBodyScroll);
+        return;
+      }
+
       // 5. 脚本清单
+      const prevListMinH = listSlot.style?.minHeight || '';
+      const prevListH = Number(listSlot.offsetHeight || 0);
+      if (prevListH > 0 && listSlot.style) {
+        listSlot.style.minHeight = `${prevListH}px`;
+      }
       listSlot.replaceChildren();
+      const finishScriptList = () => {
+        if (listSlot.style) listSlot.style.minHeight = prevListMinH;
+        restoreScriptBodyScroll(prevBodyScroll);
+      };
       if (snap.unavailableReason === 'no_character') {
         listSlot.append(
           el(
@@ -5057,16 +5120,19 @@ export function createSettingsDialog({
             '当前未进入角色卡对话，进入任意角色聊天后即可在此批量管理该角色的局部脚本。',
           ),
         );
+        finishScriptList();
         return;
       }
       if (snap.scripts.length === 0) {
         const label =
           TAVERN_HELPER_SCRIPT_SCOPES.find(s => s.id === scriptMgrUi.scope)?.label || '当前分区';
         listSlot.append(el('div', 'stm-extmgr-empty', `「${label}」暂无酒馆助手脚本。`));
+        finishScriptList();
         return;
       }
       if (filtered.length === 0) {
         listSlot.append(el('div', 'stm-extmgr-empty', '没有符合当前筛选条件的脚本。'));
+        finishScriptList();
         return;
       }
 
@@ -5086,7 +5152,8 @@ export function createSettingsDialog({
           scriptMgrUi.confirmDelete = false;
           if (cb.checked) scriptMgrUi.selected.add(item.id);
           else scriptMgrUi.selected.delete(item.id);
-          renderScriptDynamicParts();
+          row.classList.toggle('is-selected', cb.checked);
+          renderScriptDynamicParts({ keepListDom: true });
         });
 
         const info = el('div', 'stm-extmgr-row-info');
@@ -5129,6 +5196,7 @@ export function createSettingsDialog({
           '通过《酒馆助手》官方脚本树接口单次原子写入：批量启用位于停用文件夹内的脚本时会自动放行父文件夹，批量删除绝不破坏文件夹容器。',
         ),
       );
+      finishScriptList();
     };
 
     renderScriptDynamicParts();
@@ -5232,7 +5300,22 @@ export function createSettingsDialog({
       }
     };
 
-    const renderRegexDynamicParts = ({ reloadFromHost = false } = {}) => {
+    const restoreRegexBodyScroll = prevScroll => {
+      if (!bodyEl || prevScroll <= 0) return;
+      const apply = () => {
+        if (bodyEl) bodyEl.scrollTop = prevScroll;
+      };
+      apply();
+      if (typeof globalThis.requestAnimationFrame === 'function') {
+        globalThis.requestAnimationFrame(() => {
+          apply();
+          globalThis.requestAnimationFrame(apply);
+        });
+      }
+    };
+
+    const renderRegexDynamicParts = ({ reloadFromHost = false, keepListDom = false } = {}) => {
+      const prevBodyScroll = bodyEl ? bodyEl.scrollTop || 0 : 0;
       if (reloadFromHost) {
         refreshScopeTabBadges();
       }
@@ -5632,8 +5715,22 @@ export function createSettingsDialog({
         actionSlot.append(box);
       }
 
+      if (keepListDom) {
+        restoreRegexBodyScroll(prevBodyScroll);
+        return;
+      }
+
       // 5. 正则清单
+      const prevListMinH = listSlot.style?.minHeight || '';
+      const prevListH = Number(listSlot.offsetHeight || 0);
+      if (prevListH > 0 && listSlot.style) {
+        listSlot.style.minHeight = `${prevListH}px`;
+      }
       listSlot.replaceChildren();
+      const finishRegexList = () => {
+        if (listSlot.style) listSlot.style.minHeight = prevListMinH;
+        restoreRegexBodyScroll(prevBodyScroll);
+      };
       if (snap.unavailableReason === 'no_character') {
         listSlot.append(
           el(
@@ -5642,6 +5739,7 @@ export function createSettingsDialog({
             '当前未进入角色卡对话，进入任意角色聊天后即可在此批量管理该角色的局部正则。',
           ),
         );
+        finishRegexList();
         return;
       }
       if (snap.unavailableReason === 'group_chat') {
@@ -5652,6 +5750,7 @@ export function createSettingsDialog({
             '酒馆原生限制群聊不支持编辑局部正则，请切回单人角色卡对话后再管理局部正则。',
           ),
         );
+        finishRegexList();
         return;
       }
       if (snap.unavailableReason === 'no_preset') {
@@ -5662,14 +5761,17 @@ export function createSettingsDialog({
             '当前接口未就绪或未选中预设，请先在「预设与参数」中选择一个预设。',
           ),
         );
+        finishRegexList();
         return;
       }
       if (snap.scripts.length === 0) {
         listSlot.append(el('div', 'stm-extmgr-empty', `「${scopeLabel}」暂无正则条目。`));
+        finishRegexList();
         return;
       }
       if (filtered.length === 0) {
         listSlot.append(el('div', 'stm-extmgr-empty', '没有符合当前筛选条件的正则。'));
+        finishRegexList();
         return;
       }
 
@@ -5689,7 +5791,8 @@ export function createSettingsDialog({
           regexMgrUi.confirmDelete = false;
           if (cb.checked) regexMgrUi.selected.add(item.id);
           else regexMgrUi.selected.delete(item.id);
-          renderRegexDynamicParts();
+          row.classList.toggle('is-selected', cb.checked);
+          renderRegexDynamicParts({ keepListDom: true });
         });
 
         const info = el('div', 'stm-extmgr-row-info');
@@ -5729,6 +5832,7 @@ export function createSettingsDialog({
           '直接读写酒馆官方正则数据（单次合并保存 + 原生正则面板静默对齐 + 单次防抖重载聊天）；批量导出为标准酒馆 JSON，可在原生正则面板直接回导。',
         ),
       );
+      finishRegexList();
     };
 
     renderRegexDynamicParts();
