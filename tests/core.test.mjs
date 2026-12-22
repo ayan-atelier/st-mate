@@ -42846,3 +42846,135 @@ test('v1.0.99 美化固定日夜锁定（无损改写 #custom-style 媒体查询
   const indexSrc = fs.readFileSync(new URL('../index.js', import.meta.url), 'utf8');
   assert.match(indexSrc, /THEME_UPDATED/, 'index.js 应监听酒馆 THEME_UPDATED 以即时同步日夜锁定');
 });
+
+test('v1.0.100 扩展面板防拔河熔断：第三方扩展反复迁回 #extensions_settings2 时立即就地放行杜绝上下跳动', async () => {
+  const { createExtensionsTidy } = await import('../src/shell/extensions-tidy.js');
+
+  function makeNode(tag, id = '', text = '') {
+    const children = [];
+    const node = {
+      tagName: tag.toUpperCase(),
+      id,
+      className: '',
+      textContent: text,
+      dataset: {},
+      style: {},
+      parentNode: null,
+      children,
+      isConnected: true,
+      classList: {
+        _set: new Set(),
+        add(...cls) { cls.forEach(c => this._set.add(c)); },
+        remove(...cls) { cls.forEach(c => this._set.delete(c)); },
+        contains(c) { return this._set.has(c); },
+        toggle(c, f) { if (f === undefined) { this._set.has(c) ? this._set.delete(c) : this._set.add(c); } else if (f) { this._set.add(c); } else { this._set.delete(c); } },
+      },
+      setAttribute() {},
+      removeAttribute() {},
+      addEventListener() {},
+      removeEventListener() {},
+      querySelector() { return null; },
+      querySelectorAll() { return []; },
+      appendChild(child) {
+        if (child.parentNode && child.parentNode.children) {
+          const oldIdx = child.parentNode.children.indexOf(child);
+          if (oldIdx >= 0) child.parentNode.children.splice(oldIdx, 1);
+        }
+        child.parentNode = node;
+        children.push(child);
+        return child;
+      },
+      insertBefore(child, ref) {
+        if (child.parentNode && child.parentNode.children) {
+          const oldIdx = child.parentNode.children.indexOf(child);
+          if (oldIdx >= 0) child.parentNode.children.splice(oldIdx, 1);
+        }
+        child.parentNode = node;
+        const idx = ref ? children.indexOf(ref) : -1;
+        if (idx >= 0) children.splice(idx, 0, child);
+        else children.push(child);
+        return child;
+      },
+      append(...nodes) { nodes.forEach(n => node.appendChild(n)); },
+      prepend(child) { node.insertBefore(child, children[0] || null); },
+      before(sibling) {
+        if (node.parentNode) node.parentNode.insertBefore(sibling, node);
+      },
+      replaceChildren(...nodes) {
+        children.forEach(c => { c.parentNode = null; });
+        children.length = 0;
+        nodes.forEach(n => node.appendChild(n));
+      },
+      remove() {
+        if (node.parentNode && node.parentNode.children) {
+          const idx = node.parentNode.children.indexOf(node);
+          if (idx >= 0) node.parentNode.children.splice(idx, 1);
+          node.parentNode = null;
+        }
+      },
+    };
+    return node;
+  }
+
+  const extBlock = makeNode('div', '');
+  extBlock.classList.add('extensions_block');
+  const col1 = makeNode('div', 'extensions_settings');
+  const col2 = makeNode('div', 'extensions_settings2');
+  const normalExt = makeNode('div', 'normal_ext_container', '常规扩展');
+  const stubbornExt = makeNode('div', 'click_effect_manager', '点击特效管理器');
+  col1.appendChild(normalExt);
+  col2.appendChild(stubbornExt);
+  extBlock.append(col1, col2);
+
+  const fakeDoc = {
+    createElement: tag => makeNode(tag),
+    getElementById(id) {
+      if (id === 'extensions_settings') return col1;
+      if (id === 'extensions_settings2') return col2;
+      return null;
+    },
+    querySelector(sel) {
+      if (sel.includes('.extensions_block')) return extBlock;
+      return null;
+    },
+  };
+
+  const fakeStore = {
+    get: () => ({
+      shellEnabled: true,
+      modules: { turbo: true },
+      tidy: { enabled: true, tidyExtensionsPanel: true, foldedExtensions: [], pinnedExtensions: [] },
+    }),
+  };
+
+  const tidy = createExtensionsTidy({ root: { document: fakeDoc }, store: fakeStore });
+
+  // 第 1 次整理：初次将 col2 中的普通第三方扩展合并进 col1
+  tidy.sync();
+  assert.equal(stubbornExt.parentNode, col1, '初次整理应将未触发拔河的扩展并入主栏');
+
+  // 模拟外部插件（点击特效管理器）把自己强行拉回 #extensions_settings2
+  col2.appendChild(stubbornExt);
+  assert.equal(stubbornExt.parentNode, col2);
+
+  // 第 2 次整理（5 秒内再次出现于 col2）：触发防拔河熔断，就地放行留在 col2，不再拉回 col1
+  tidy.sync();
+  assert.equal(stubbornExt.parentNode, col2, '触发防拔河熔断后必须放行留在 #extensions_settings2，杜绝反复上下跳动');
+
+  // 即使后续插件重绘重建同名节点或再次触发 sync()，依然保持稳定不拔河
+  const recreatedStubborn = makeNode('div', 'click_effect_manager', '点击特效管理器');
+  stubbornExt.remove();
+  col2.appendChild(recreatedStubborn);
+  tidy.sync();
+  assert.equal(recreatedStubborn.parentNode, col2, '被外部重建的同 key 节点亦受防拔河熔断保护');
+  assert.equal(normalExt.parentNode, col1, '普通扩展不受影响，仍稳居主栏');
+
+  const styleCss = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  assert.match(
+    styleCss,
+    /\.extensions_block\.stm-ext-tidied\s*>\s*#extensions_settings2:not\(:empty\)\s*\{[^}]*width:\s*100%\s*!important;/,
+    '防拔河放行留在 #extensions_settings2 的扩展应与主栏等宽无缝贴齐',
+  );
+
+  tidy.destroy();
+});

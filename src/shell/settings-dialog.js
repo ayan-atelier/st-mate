@@ -60,7 +60,7 @@ import { getContextLimitChatKey, resolveEffectiveContextLimit } from './context-
 import { copyTextSafely, openDiagnosticCopyFallback } from '../core/suite-guard.js?v=1.0.23';
 import { createVersionManager } from '../core/version-manager.js?v=1.0.94';
 import { discoverOptionsMenuEntries } from './atmosphere.js?v=1.0.99';
-import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=1.0.8';
+import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=1.0.100';
 import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=1.0.8';
 import { discoverExternalTopbarDrawers } from './topbar.js?v=1.0.57';
 

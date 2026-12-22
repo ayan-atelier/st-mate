@@ -284,6 +284,9 @@ export function createExtensionsTidy({
 
   const recordedNodes = new WeakSet();
   const originalRecords = [];
+  const col2RelocateStats = new Map(); // entryKey -> { count, lastAt }
+  const quarantinedCol2Keys = new Set(); // 短时间内反复被外部插件拉回 #extensions_settings2 的条目，自动就地放行防跳动拔河
+  const COL2_PINGPONG_WINDOW_MS = 5000;
   const userSettingsFoldBindings = new Map();
   let userSettingsSearchEl = null;
   let userSettingsSearchHandler = null;
@@ -541,6 +544,8 @@ export function createExtensionsTidy({
     lowFreqCountSpan = null;
     lowFreqToggleBtn = null;
     layoutIsTidied = false;
+    col2RelocateStats.clear();
+    quarantinedCol2Keys.clear();
   }
 
   function applyWandMenuTidy(doc, settings) {
@@ -873,6 +878,7 @@ export function createExtensionsTidy({
       const lowFreqItems = [];
       const deprecatedExtraItems = [];
       let customFoldedCount = 0;
+      const nowMs = Date.now();
       candidatePool.forEach((node, idx) => {
         const info = classifyExtensionEntry(node);
         if (info.kind === 'internal' || info.kind === 'ignore') return;
@@ -882,6 +888,25 @@ export function createExtensionsTidy({
         }
         const entryKey = getExtensionEntryKey(node);
         const isDefaultLowFreq = info.kind === 'low_freq_builtin';
+
+        // 防拔河熔断：若某个第三方扩展（如带自身定时/观测重插逻辑的插件）在 5 秒内反复把自己从
+        // #extensions_settings 拉回 #extensions_settings2，立即停止迁回并在 col2 原位放行，
+        // 彻底消除两栏之间反复上下跳动与 MutationObserver 空转。
+        const isFromCol2 = Boolean(col1 && col2 && col1 !== col2 && node.parentNode === col2);
+        if (isFromCol2 && !isDefaultLowFreq && entryKey) {
+          if (quarantinedCol2Keys.has(entryKey)) {
+            return;
+          }
+          const prev = col2RelocateStats.get(entryKey);
+          const nextCount =
+            prev && nowMs - prev.lastAt <= COL2_PINGPONG_WINDOW_MS ? prev.count + 1 : 1;
+          col2RelocateStats.set(entryKey, { count: nextCount, lastAt: nowMs });
+          if (nextCount >= 2) {
+            quarantinedCol2Keys.add(entryKey);
+            return;
+          }
+        }
+
         const shouldFold = isDefaultLowFreq
           ? !(entryKey && pinnedSet.has(entryKey))
           : Boolean(entryKey && foldedSet.has(entryKey));
@@ -1007,6 +1032,8 @@ export function createExtensionsTidy({
     observedCol1 = null;
     observedCol2 = null;
     observedWandEl = null;
+    col2RelocateStats.clear();
+    quarantinedCol2Keys.clear();
 
     const doc = root?.document;
     isMutating = true;

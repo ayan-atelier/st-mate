@@ -3581,10 +3581,15 @@ dialog.stm-dialog[open] {
   height: 13px;
 }
 
-.extensions_block.stm-ext-tidied > #extensions_settings {
+.extensions_block.stm-ext-tidied > #extensions_settings,
+.extensions_block.stm-ext-tidied > #extensions_settings2:not(:empty) {
   flex: 1 1 100% !important;
   width: 100% !important;
   max-width: 100% !important;
+}
+
+.extensions_block.stm-ext-tidied > #extensions_settings2:not(:empty) {
+  margin-top: 0 !important;
 }
 
 .extensions_block.stm-ext-tidied > #extensions_settings2:empty {
