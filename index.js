@@ -21,13 +21,13 @@ import {
   isExportFallbackDialogOpen,
 } from './src/core/file-saver.js?v=1.0.8';
 import { shouldKeepOtherDockOpen } from './src/core/desktop-dock-layout.js?v=1.0.35';
-import { STM_SCHEMA_VERSION, createSettingsStore } from './src/core/schema.js?v=1.0.90';
-import { CONTROL_REGISTRY_KEY, STM_RUNTIME_KEY, createModuleBridge, ensureControlRegistry } from './src/core/registry.js?v=1.0.90';
+import { STM_SCHEMA_VERSION, createSettingsStore } from './src/core/schema.js?v=1.0.94';
+import { CONTROL_REGISTRY_KEY, STM_RUNTIME_KEY, createModuleBridge, ensureControlRegistry } from './src/core/registry.js?v=1.0.94';
 import {
   createRuntimeErrorRecorder,
   createSuiteCoordinator,
   isSafeModeRequested,
-} from './src/core/suite-guard.js?v=1.0.90';
+} from './src/core/suite-guard.js?v=1.0.94';
 import {
   closeAllNativeDrawers,
   formatStartupToastText,
@@ -83,23 +83,23 @@ import {
   syncAppearanceForActiveChat,
   syncThemeCompanionsForActiveTheme,
 } from './src/modules/theme-binding.js?v=1.0.79';
-import { createPresetDock } from './src/modules/preset-dock.js?v=1.0.90';
+import { createPresetDock } from './src/modules/preset-dock.js?v=1.0.94';
 import {
   primeHostWorldInfoModule,
   refreshHostWorldInfoList,
   syncChatWorldBooksForActiveChat,
 } from './src/modules/char-world-backend.js?v=1.0.92';
-import { createCharWorldDock } from './src/modules/char-world-dock.js?v=1.0.92';
+import { createCharWorldDock } from './src/modules/char-world-dock.js?v=1.0.94';
 import { createCharLibraryModal } from './src/modules/char-library-modal.js?v=1.0.88';
 import { createChatArchiveModal } from './src/modules/chat-archive-modal.js?v=1.0.72';
 import { createThemeStudioModal } from './src/modules/theme-studio-modal.js?v=1.0.83';
 import { createSmartImporterController } from './src/modules/smart-importer.js?v=1.0.58';
 import { syncActiveCompanionThemeOnBoot } from './src/core/companion-kit.js?v=1.0.58';
-import { createSettingsDialog } from './src/shell/settings-dialog.js?v=1.0.93';
+import { createSettingsDialog } from './src/shell/settings-dialog.js?v=1.0.94';
 import { createWelcomeGuide } from './src/shell/welcome-guide.js?v=1.0.8';
 
-const STM_VERSION = '1.0.93';
-const STM_ASSET_REV = '1.0.93';
+const STM_VERSION = '1.0.94';
+const STM_ASSET_REV = '1.0.94';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，
@@ -1267,7 +1267,7 @@ function createStMateRuntime() {
         wandEntry.click();
         return true;
       }
-      toastMessage('「上下文透视」尚未加载，请在伴侣设置 → 配套组件中确认已安装并刷新页面', 'info');
+      toastMessage('「Token 查看器」尚未加载，请在伴侣设置 → 配套组件中确认已安装并刷新页面', 'info');
       return false;
     };
 

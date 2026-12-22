@@ -37,7 +37,7 @@ import {
   batchSetExtensionsEnabled,
   batchUpdateExtensions,
   discoverThirdPartyExtensions,
-} from '../core/extension-batch-manager.js?v=1.0.8';
+} from '../core/extension-batch-manager.js?v=1.0.94';
 import {
   TAVERN_HELPER_SCRIPT_SCOPES,
   batchDeleteTavernHelperScripts,
@@ -58,7 +58,7 @@ import {
 } from '../core/regex-batch-manager.js?v=1.0.36';
 import { getContextLimitChatKey, resolveEffectiveContextLimit } from './context-floor-limit.js?v=1.0.79';
 import { copyTextSafely, openDiagnosticCopyFallback } from '../core/suite-guard.js?v=1.0.23';
-import { createVersionManager } from '../core/version-manager.js?v=1.0.8';
+import { createVersionManager } from '../core/version-manager.js?v=1.0.94';
 import { discoverOptionsMenuEntries } from './atmosphere.js?v=1.0.79';
 import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=1.0.8';
 import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=1.0.8';
@@ -1460,7 +1460,7 @@ export function createSettingsDialog({
       wandEntry.click();
       return;
     }
-    toastMessage('请先打开右侧开关以启用「上下文透视」（首次自动补装后刷新页面即可生效）', 'info');
+    toastMessage('请先打开右侧开关以启用「Token 查看器」（首次自动补装后刷新页面即可生效）', 'info');
   }
 
   function isMiniGamesEnabled(current) {
@@ -3151,11 +3151,11 @@ export function createSettingsDialog({
           void toggleCompanionModule('memory', val);
         },
       }),
-      // 4. 上下文透视
+      // 4. Token 查看器
       makeSwitchRow({
         helpKey: 'mod_context_lens',
         icon: 'search',
-        title: '上下文透视',
+        title: 'Token 查看器',
         desc: '0 费用发前预检当前上下文构成（预设 / 角色卡 / 世界书 / 历史对话 / 人设与扩展）、实时排查前缀缓存断点，并支持对高占用条目一键关闭、世界书蓝转绿或跳转楼层；平时零存在感、零聊天屏占用。',
         actionLabel: contextLensOn && contextLensReady ? '打开' : '',
         onAction: contextLensOn && contextLensReady ? handleOpenContextLensFromSettings : null,

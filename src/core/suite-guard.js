@@ -61,7 +61,7 @@ export const COMPANION_PLUGINS = Object.freeze([
     moduleKey: 'contextLens',
     registryId: 'st-context-lens',
     folderName: 'st-context-lens',
-    displayName: 'SillyTavern 伴侣 · 上下文透视',
+    displayName: 'SillyTavern 伴侣 · Token 查看器',
     repoUrl: 'https://github.com/ayan-atelier/st-context-lens',
     minVersion: '1.0.0',
     defaultEnabled: true,

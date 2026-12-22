@@ -7104,7 +7104,7 @@ test('v0.8.0 settings overhaul: SillyTavern 伴侣权威命名 + 双卡顶栏选
       '界面整理与低频收纳',
       '角色卡展示首页',
       '记忆插件',
-      '上下文透视',
+      'Token 查看器',
       '替笔（AI 扮演 User）',
       '重Roll回看加强',
       '候场小游戏',
@@ -25760,7 +25760,7 @@ test('v0.9.93-0.9.94: 主题联动绑定酒馆原生背景图与自动还原 + �
           '界面整理与低频收纳',
           '角色卡展示首页',
           '记忆插件',
-          '上下文透视',
+          'Token 查看器',
           '替笔（AI 扮演 User）',
           '重Roll回看加强',
           '候场小游戏',
@@ -42122,11 +42122,11 @@ test('v1.0.90 收编上下文透视为默认配套组件（位于记忆下、替
     dialog.open('components');
     const titles = Array.from(doc.querySelectorAll('.stm-switch-title')).map(n => n.textContent);
     const uiMemIdx = titles.indexOf('记忆插件');
-    const uiLensIdx = titles.indexOf('上下文透视');
+    const uiLensIdx = titles.indexOf('Token 查看器');
     const uiGpIdx = titles.indexOf('替笔（AI 扮演 User）');
     assert.ok(uiMemIdx >= 0 && uiLensIdx === uiMemIdx + 1 && uiGpIdx === uiLensIdx + 1, `配套组件顺序错误: ${titles.join(' -> ')}`);
     const lensRow = Array.from(doc.querySelectorAll('.stm-switch-card')).find(
-      r => r.querySelector('.stm-switch-title')?.textContent === '上下文透视',
+      r => r.querySelector('.stm-switch-title')?.textContent === 'Token 查看器',
     );
     const lensOpenBtn = lensRow?.querySelector?.('.stm-row-inline-btn');
     assert.ok(lensOpenBtn && lensOpenBtn.textContent === '打开', '就绪状态下上下文透视行应提供「打开」按钮');

@@ -1401,8 +1401,8 @@ export function createCharWorldDock({
     ) {
       const lensBtn = el('button', 'stm-pill-btn stm-cw-context-lens-btn');
       lensBtn.type = 'button';
-      lensBtn.title = '打开上下文透视：0 费用预检世界书占用的 Token 与前缀缓存';
-      lensBtn.innerHTML = `<span class="stm-inline-svg" aria-hidden="true">${svgMarkup('search')}</span><span>透视</span>`;
+      lensBtn.title = '打开 Token 查看器：0 费用预检世界书占用的 Token 与前缀缓存';
+      lensBtn.innerHTML = `<span class="stm-inline-svg" aria-hidden="true">${svgMarkup('search')}</span><span>Token</span>`;
       lensBtn.addEventListener('click', () => {
         onOpenContextLens();
       });

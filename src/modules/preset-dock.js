@@ -5105,8 +5105,8 @@ export function createPresetDock({
     if (typeof onOpenContextLens === 'function' && store.get()?.modules?.contextLens !== false) {
       const lensBtn = el('button', 'stm-ghost-link stm-preset-context-lens-btn');
       lensBtn.type = 'button';
-      lensBtn.title = '打开上下文透视：0 费用发前预检当前上下文构成与前缀缓存健康度';
-      lensBtn.append(createIconNode(doc, 'search', 'stm-inline-svg'), el('span', '', '透视'));
+      lensBtn.title = '打开 Token 查看器：0 费用发前预检当前上下文构成与前缀缓存健康度';
+      lensBtn.append(createIconNode(doc, 'search', 'stm-inline-svg'), el('span', '', 'Token'));
       lensBtn.addEventListener('click', () => {
         onOpenContextLens();
       });

@@ -84,7 +84,7 @@ export function parseReleaseCatalog(value) {
     value.extension !== STM_EXTENSION_ID ||
     !Array.isArray(value.releases) ||
     value.releases.length === 0 ||
-    value.releases.length > 200
+    value.releases.length > 500
   ) {
     throw new Error('仓库中没有可识别的 SillyTavern 伴侣版本清单。');
   }

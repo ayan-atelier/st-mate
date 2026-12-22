@@ -80,7 +80,7 @@ export const MODULE_DESCRIPTORS = Object.freeze([
     key: 'contextLens',
     registryId: 'st-context-lens',
     settingsNamespace: 'st_context_lens',
-    label: '上下文透视',
+    label: 'Token 查看器',
     icon: 'search',
     summary: '0 费用发前预检当前上下文构成、前缀缓存健康度与大块头一键精简；平时零存在感、零聊天屏占用。',
   },
