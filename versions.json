@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.0.96",
+  "latest": "1.0.97",
   "releases": [
     {
-      "version": "1.0.96",
+      "version": "1.0.97",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "适配内置美化《观月札记》在手机端/TT 关闭「紧凑输入区」(#send_form:not(.compact)) 时底栏魔棒被透明输入框挡住按不到的问题：精准补齐 #leftSendForm / #rightSendForm 的 width:auto 与层级（仅在《观月札记》生效，切走主题自动清理，零波及其他美化）。"
+    },
+    {
+      "version": "1.0.96",
+      "branch": "release-1.0.96",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "修复 iOS Safari 浏览器在原生正则列表中未启用正则名与关态开关因 filter:grayscale(0.5) 滤镜合成 Bug 变成空白透明（只剩白色 ≡ 图标、点击后才显形）的问题，改用纯 opacity 柔和灰显彻底根治；并新增 openWorldBook(bookName) 伴侣桥接入口供「砚台 · 人设馆」一键直达人设绑定世界书。"

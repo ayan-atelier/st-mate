@@ -399,7 +399,7 @@ export function buildPageOverrideCss(
     quoteCustomFontFamilies = [],
   } = {},
 ) {
-  if (!readerActive && !globalFontActive) return '';
+  if (!readerActive && !globalFontActive && !isNotionTheme) return '';
   const rules = [];
 
   const bodyFontStack = resolveFontSlotStack(
@@ -443,6 +443,23 @@ html body :is(button, input, textarea, select, optgroup, option):not(:is(${iconE
 html body :is(#top-bar, #top-settings-holder, #form_sheld, #left-nav-panel, #right-nav-panel, .drawer-content, .popup, .popup_content, .list-group, .stm-topbar, .stm-dialog, .stm-dock, .stm-sheet, .stm-popover, .stm-float-popover, .stm-cfl-panel, .stm-cw-dock, .stm-preset-dock, .stm-api-dock, .stm-reader-dock, .jd-bookshelf-home, .yt-ps-root, .yt-ps-panel) :not(:is(${uiChildExclude})),
 html body #chat .mes:not(.smallSysMes) :is(.ch_name, .name_text, .timestamp, .mesIDDisplay, .tokenCounterDisplay, .mes_buttons, .extraMesButtons, .stm-floor-bar, .stm-floor-bar *):not(:is(${iconExclude})) {
   font-family: ${globalFontStack} !important;
+}`);
+  }
+
+  // 校准《观月札记》手机端关闭「紧凑输入区」(#send_form:not(.compact)) 时，
+  // 酒馆 mobile-styles.css 将 #leftSendForm/#rightSendForm 缩为 width:1.15em，与主题强设的
+  // flex-wrap:nowrap + Grid 三列碰撞导致魔棒溢出至第 2 列并被透明 #send_textarea 盖住点不到；
+  // 严格限定仅在检测到《观月札记》(--nt-serif) 时生效，切走主题自动清除，绝不波及其他美化。
+  if (isNotionTheme) {
+    rules.push(`
+@media screen and (max-width: 1000px) {
+  html body.stm-shell-active #send_form:not(.compact) #leftSendForm,
+  html body.stm-shell-active #send_form:not(.compact) #rightSendForm {
+    width: auto !important;
+    flex-wrap: nowrap !important;
+    position: relative;
+    z-index: 2;
+  }
 }`);
   }
 
@@ -2130,7 +2147,7 @@ export function createAtmosphere({
       allowGlobalCustom: readerActive,
       allowQuoteCustom: inChatReaderActive,
     });
-    const isNotionTheme = inChatReaderActive ? detectNotionTheme(doc) : false;
+    const isNotionTheme = current.shellEnabled ? detectNotionTheme(doc) : false;
     const isLightTheme = inChatReaderActive ? detectLightInkTheme(doc) : false;
     const isLightSurface =
       isLightTheme || Boolean(backdropLive && Number(vibe.backdropBrightness) >= 68);

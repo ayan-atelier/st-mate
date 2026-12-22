@@ -42654,3 +42654,17 @@ test('v1.0.96 iOS Safari 正则未启用项防 filter:grayscale 透明隐身 CSS
   const indexSrc = fs.readFileSync(new URL('../index.js', import.meta.url), 'utf8');
   assert.match(indexSrc, /openWorldBook\s*\(/, 'SillyTavern 伴侣应暴露 openWorldBook 桥接入口供人设馆直达世界书');
 });
+
+test('v1.0.97 内置《观月札记》手机端关闭紧凑模式防魔棒被输入框遮挡（仅在 isNotionTheme 生效，切走其他主题零泄漏）', async () => {
+  const { buildPageOverrideCss } = await import('../src/shell/atmosphere.js');
+  const notionCss = buildPageOverrideCss({}, { readerActive: true, isNotionTheme: true });
+  assert.match(
+    notionCss,
+    /#send_form:not\(\.compact\)\s+#leftSendForm,\s*html body\.stm-shell-active #send_form:not\(\.compact\)\s+#rightSendForm\s*\{[^}]*width:\s*auto\s*!important;[^}]*z-index:\s*2;/,
+    '观月札记启用时必须在移动端补齐非紧凑模式 #leftSendForm/#rightSendForm 的 width:auto 与 z-index:2',
+  );
+  const notionNoReaderCss = buildPageOverrideCss({}, { readerActive: false, globalFontActive: false, isNotionTheme: true });
+  assert.match(notionNoReaderCss, /#send_form:not\(\.compact\)\s+#leftSendForm/, '关闭阅读器模块时观月札记非紧凑护盾仍应生效');
+  const otherThemeCss = buildPageOverrideCss({}, { readerActive: true, isNotionTheme: false });
+  assert.equal(otherThemeCss.includes('#send_form:not(.compact)'), false, '切换至其他主题时绝不注入观月札记专属非紧凑修正');
+});
