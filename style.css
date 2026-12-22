@@ -10928,6 +10928,14 @@ body.stm-shell-active.stm-pure-reading .stm-char-world-dock {
   letter-spacing: 0.02em;
 }
 
+.stm-cw-tags-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+}
+
 .stm-cw-tags-row {
   display: flex;
   align-items: center;
@@ -10938,6 +10946,7 @@ body.stm-shell-active.stm-pure-reading .stm-char-world-dock {
 .stm-cw-tag-pill {
   display: inline-flex;
   align-items: center;
+  gap: 4px;
   padding: 1.5px 8px;
   border-radius: 999px;
   border: 1px solid color-mix(in srgb, var(--stm-accent) 28%, transparent);
@@ -10948,10 +10957,139 @@ body.stm-shell-active.stm-pure-reading .stm-char-world-dock {
   white-space: nowrap;
 }
 
+.stm-cw-tag-pill.is-clickable {
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.stm-cw-tag-pill.is-clickable:hover {
+  border-color: color-mix(in srgb, var(--stm-accent) 48%, transparent);
+  background: color-mix(in srgb, var(--stm-accent) 15%, transparent);
+}
+
 .stm-cw-tag-pill.is-more {
   border-color: var(--stm-border);
   background: transparent;
   color: var(--stm-muted);
+}
+
+.stm-cw-tag-pill.is-editable {
+  padding-right: 4px;
+}
+
+.stm-cw-tag-remove-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--stm-muted);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.stm-cw-tag-remove-btn:hover {
+  background: color-mix(in srgb, var(--stm-danger, #c45) 18%, transparent);
+  color: var(--stm-danger, #c45);
+}
+
+.stm-cw-tag-add-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 1.5px 8px;
+  border-radius: 999px;
+  border: 1px dashed color-mix(in srgb, var(--stm-border) 95%, transparent);
+  background: transparent;
+  color: var(--stm-muted);
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 0.14s ease, border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.stm-cw-tag-add-btn:hover,
+.stm-cw-tag-add-btn.is-active {
+  border-style: solid;
+  border-color: color-mix(in srgb, var(--stm-accent) 48%, transparent);
+  background: color-mix(in srgb, var(--stm-accent) 12%, transparent);
+  color: var(--stm-ink);
+}
+
+.stm-cw-tag-empty-hint {
+  font-size: 11.5px;
+  color: var(--stm-muted);
+}
+
+.stm-cw-tag-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 10px;
+  border: 1px solid var(--stm-border);
+  background: color-mix(in srgb, var(--stm-surface) 92%, var(--stm-sub-bg));
+  box-sizing: border-box;
+}
+
+.stm-cw-tag-input-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.stm-cw-tag-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 28px;
+  padding: 0 9px;
+  font-size: 12px;
+}
+
+.stm-cw-tag-submit-btn {
+  flex: 0 0 auto;
+  height: 28px;
+  padding: 0 10px;
+  font-size: 11.5px;
+}
+
+.stm-cw-tag-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  max-height: 88px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.stm-cw-tag-suggestions[hidden] {
+  display: none !important;
+}
+
+.stm-cw-tag-sugg-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--stm-border) 88%, transparent);
+  background: color-mix(in srgb, var(--stm-sub-bg) 70%, transparent);
+  color: var(--stm-ink);
+  font-size: 11px;
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.stm-cw-tag-sugg-chip:hover {
+  border-color: color-mix(in srgb, var(--stm-accent) 50%, transparent);
+  background: color-mix(in srgb, var(--stm-accent) 14%, transparent);
 }
 
 .stm-cw-export-choices {

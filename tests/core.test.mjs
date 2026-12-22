@@ -42278,3 +42278,118 @@ test('v1.0.91 伴侣自定义世界书分组优先于残留外部世界书分组
     globalThis.window = prevWin;
   }
 });
+
+test('v1.0.92 角色档案页支持原位增删酒馆原生标签（复用已有标签、新建标准标签、点 × 解绑不删全局库）', async () => {
+  const { addTagToEntity, readEntityTagState, removeTagFromEntity } = await import(
+    '../src/modules/char-world-backend.js'
+  );
+  const { createCharWorldDock } = await import('../src/modules/char-world-dock.js');
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const { doc } = createMiniDomHarness();
+  globalThis.document = doc;
+  globalThis.window = { document: doc };
+
+  try {
+    let saveCalls = 0;
+    let charChangedCalls = 0;
+    const ctx = {
+      characterId: 0,
+      chatId: 'chat-v1092',
+      characters: [{ avatar: 'noodle.png', name: '拉面馆老板', data: { description: '温和的老板' } }],
+      chat: [{ mes: '欢迎光临', is_user: false }],
+      chatMetadata: {},
+      tags: [
+        { id: 'tag-1', name: '日常治愈', color: '#456', color2: '#fff', sort_order: 1 },
+        { id: 'tag-2', name: '古风', color: '', color2: '', sort_order: 2 },
+      ],
+      tagMap: {
+        'noodle.png': ['tag-1'],
+        'other.png': ['tag-2'],
+      },
+      worldNames: [],
+      worldInfo: { globalSelect: [] },
+      extensionSettings: {
+        st_mate: {
+          shellEnabled: true,
+          modules: { charWorld: true, worldBook: true, charCard: true },
+        },
+      },
+      saveSettingsDebounced() {
+        saveCalls += 1;
+      },
+      getRequestHeaders: () => ({}),
+    };
+
+    // 1) 底层 helper：读取、复用已有标签、新建标签与解绑
+    const state0 = readEntityTagState(ctx, 'noodle.png');
+    assert.deepEqual(state0.assigned.map(t => t.name), ['日常治愈']);
+    assert.deepEqual(state0.available.map(t => t.name), ['古风']);
+
+    const reuseRes = addTagToEntity(ctx, 'noodle.png', '古风');
+    assert.equal(reuseRes.ok, true);
+    assert.equal(reuseRes.createdNew, false);
+    assert.deepEqual(ctx.tagMap['noodle.png'], ['tag-1', 'tag-2']);
+
+    const newRes = addTagToEntity(ctx, 'noodle.png', '深夜食堂');
+    assert.equal(newRes.ok, true);
+    assert.equal(newRes.createdNew, true);
+    assert.equal(ctx.tags.length, 3);
+    assert.equal(ctx.tags[2].name, '深夜食堂');
+    assert.equal(ctx.tags[2].folder_type, 'NONE');
+
+    const rmRes = removeTagFromEntity(ctx, 'noodle.png', 'tag-2');
+    assert.equal(rmRes.ok, true);
+    assert.equal(rmRes.changed, true);
+    assert.equal(ctx.tagMap['noodle.png'].includes('tag-2'), false);
+    assert.ok(ctx.tags.some(t => t.id === 'tag-2'), '移除角色标签绝不删除全局标签库中的定义');
+    assert.ok(saveCalls >= 3);
+
+    // 2) UI 端到端交互：点「+ 标签」展开、点候选芯片直接挂载、输入回车新建、点 × 解绑
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+    const cwDock = createCharWorldDock({
+      getContext: () => ctx,
+      store,
+      onCharacterChanged: () => {
+        charChangedCalls += 1;
+      },
+    });
+    cwDock.open('char');
+    await new Promise(r => setTimeout(r, 20));
+
+    const cwEl = doc.getElementById('stm-char-world-dock');
+    const openBtn = cwEl.querySelector('.stm-cw-tag-add-btn');
+    assert.ok(openBtn, '角色档案页标签行应显示「+ 标签」按钮');
+    openBtn.click();
+
+    // 点候选芯片「+ 古风」直接加回
+    const suggChip = cwEl.querySelector('.stm-cw-tag-sugg-chip');
+    assert.ok(suggChip && suggChip.dataset.tagName === '古风');
+    suggChip.click();
+    assert.equal(ctx.tagMap['noodle.png'].includes('tag-2'), true);
+
+    // 输入新标签名并点「添加」
+    const tagInput = cwEl.querySelector('.stm-cw-tag-input');
+    tagInput.value = '慢热';
+    tagInput.dispatchEvent({ type: 'input', target: tagInput });
+    cwEl.querySelector('.stm-cw-tag-submit-btn').click();
+    assert.ok(ctx.tags.some(t => t.name === '慢热'));
+    assert.equal(readEntityTagState(ctx, 'noodle.png').assigned.some(t => t.name === '慢热'), true);
+
+    // 点「×」移除「日常治愈」
+    const rmDailyBtn = Array.from(cwEl.querySelectorAll('.stm-cw-tag-pill.is-editable'))
+      .find(p => p.dataset.tagName === '日常治愈')
+      ?.querySelector('.stm-cw-tag-remove-btn');
+    assert.ok(rmDailyBtn);
+    rmDailyBtn.click();
+    assert.equal(ctx.tagMap['noodle.png'].includes('tag-1'), false);
+    assert.ok(charChangedCalls >= 3, '增删标签应触发 onCharacterChanged 同步卡库与书架');
+
+    cwDock.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});

@@ -137,10 +137,12 @@ import {
   normalizeRegexScriptEntry,
   parseCharacterAddedAt,
   primeHostWorldInfoModule,
+  addTagToEntity,
   readActiveCharacterProfile,
   readBoundPersonaForCharacter,
   readCharacterCoverGallery,
   readCharacterScopedRegexState,
+  readEntityTagState,
   readExternalWorldbookLibraryGroups,
   readGlobalRegexScripts,
   readWorldInfoEntries,
@@ -149,6 +151,7 @@ import {
   reconcileManualGlobalWorldBookToggle,
   refreshHostWorldInfoList,
   reimportEmbeddedCharacterBook,
+  removeTagFromEntity,
   renameHostWorldBook,
   renameWorldBookGroup,
   renameWorldInfoEntryGroup,
@@ -181,7 +184,7 @@ import {
   updateWorldInfoBookEntry,
   uploadCharacterGalleryFiles,
   writeCharacterCoverGallery,
-} from './char-world-backend.js?v=1.0.78';
+} from './char-world-backend.js?v=1.0.92';
 
 function appendGroupedBindOptions(doc, select, names, groupsState, { formatLabel, isSelected }) {
   const list = Array.isArray(names) ? names : [];
@@ -369,6 +372,8 @@ export function createCharWorldDock({
   // 世界书与角色/群聊名录快切局部交互状态
   const HOME_DIR_CHUNK_STEP = 60;
   let charSwitcherOpen = false;
+  let tagEditorOpen = false;
+  let tagDraft = '';
   let homeDirQuery = '';
   let homeDirScrollTop = 0;
   let homeDirVisibleLimit = HOME_DIR_CHUNK_STEP;
@@ -1736,6 +1741,211 @@ export function createCharWorldDock({
     return row;
   }
 
+  function buildEntityTagSection(ctx, profile) {
+    const doc = globalThis.document;
+    const isGroup = profile?.kind === 'group';
+    const entityTagKey = isGroup ? String(profile?.groupId || '').trim() : String(profile?.avatar || '').trim();
+    if (!entityTagKey) return null;
+
+    const tagState = readEntityTagState(ctx, entityTagKey);
+    const assigned = tagState.assigned;
+    const available = tagState.available;
+    const fallbackNames =
+      assigned.length === 0 && Array.isArray(profile.tags) && profile.tags.length > 0 && !ctx?.tagMap
+        ? profile.tags
+        : [];
+
+    const section = el('div', 'stm-cw-tags-section');
+    const tagsRow = el('div', 'stm-cw-tags-row');
+
+    const notifyTagMutated = () => {
+      onCharacterChanged?.();
+      renderBodyPreservingScroll();
+      if (tagEditorOpen) {
+        const focusInput = () => {
+          const inp = bodyEl?.querySelector?.('.stm-cw-tag-input');
+          inp?.focus?.();
+        };
+        if (typeof globalThis.requestAnimationFrame === 'function') {
+          globalThis.requestAnimationFrame(focusInput);
+        } else {
+          focusInput();
+        }
+      }
+    };
+
+    const handleAddTag = rawVal => {
+      const res = addTagToEntity(ctx, entityTagKey, rawVal, {
+        kind: isGroup ? 'group' : 'character',
+      });
+      if (!res.ok) {
+        if (res.message) toastMessage(res.message, 'warn');
+        return;
+      }
+      tagDraft = '';
+      if (res.alreadyAttached) {
+        toastMessage(`已带有标签「${res.tag.name}」`, 'info');
+      } else if (res.createdNew) {
+        toastMessage(`已新建并添加标签「${res.tag.name}」`, 'success');
+      } else {
+        toastMessage(`已添加标签「${res.tag.name}」`, 'success');
+      }
+      notifyTagMutated();
+    };
+
+    const handleRemoveTag = tagItem => {
+      const res = removeTagFromEntity(ctx, entityTagKey, tagItem.id || tagItem.name, {
+        kind: isGroup ? 'group' : 'character',
+      });
+      if (res.ok && res.changed) {
+        toastMessage(`已移除标签「${tagItem.name}」`, 'info');
+        notifyTagMutated();
+      }
+    };
+
+    if (tagEditorOpen) {
+      for (const item of assigned) {
+        const pill = el('span', 'stm-cw-tag-pill is-editable');
+        pill.dataset.tagId = item.id;
+        pill.dataset.tagName = item.name;
+        pill.append(el('span', 'stm-cw-tag-pill-text', item.name));
+        const rmBtn = el('button', 'stm-cw-tag-remove-btn', '×');
+        rmBtn.type = 'button';
+        rmBtn.title = `移除标签「${item.name}」`;
+        rmBtn.setAttribute('aria-label', `移除标签 ${item.name}`);
+        rmBtn.addEventListener('click', evt => {
+          evt.stopPropagation();
+          handleRemoveTag(item);
+        });
+        pill.append(rmBtn);
+        tagsRow.append(pill);
+      }
+      if (assigned.length === 0) {
+        tagsRow.append(el('span', 'stm-cw-tag-empty-hint', '暂无标签，在下方输入或点选添加'));
+      }
+      const doneBtn = el('button', 'stm-cw-tag-add-btn is-active', '完成');
+      doneBtn.type = 'button';
+      doneBtn.title = '收起标签编辑';
+      doneBtn.addEventListener('click', () => {
+        tagEditorOpen = false;
+        tagDraft = '';
+        renderBodyPreservingScroll();
+      });
+      tagsRow.append(doneBtn);
+      section.append(tagsRow);
+
+      const editorBox = el('div', 'stm-cw-tag-editor');
+      const inputRow = el('div', 'stm-cw-tag-input-row');
+      const input = el('input', 'stm-cw-input stm-cw-tag-input');
+      input.type = 'text';
+      input.maxLength = 60;
+      input.placeholder = '输入新标签名或筛选已有标签…';
+      input.value = tagDraft;
+      input.setAttribute('aria-label', '输入角色卡标签名称');
+
+      const submitBtn = el('button', 'stm-cw-mini-btn is-accent stm-cw-tag-submit-btn', '添加');
+      submitBtn.type = 'button';
+      submitBtn.disabled = !tagDraft.trim();
+      submitBtn.addEventListener('click', () => {
+        if (input.value.trim()) handleAddTag(input.value);
+      });
+
+      const suggWrap = el('div', 'stm-cw-tag-suggestions');
+      const renderSuggestions = () => {
+        const q = tagDraft.trim().toLowerCase();
+        submitBtn.disabled = !q;
+        suggWrap.replaceChildren();
+        const matches = (q
+          ? available.filter(item => item.name.toLowerCase().includes(q))
+          : available
+        ).slice(0, 24);
+        if (matches.length === 0) {
+          suggWrap.hidden = true;
+          return;
+        }
+        suggWrap.hidden = false;
+        for (const item of matches) {
+          const chip = el('button', 'stm-cw-tag-sugg-chip', `+ ${item.name}`);
+          chip.type = 'button';
+          chip.dataset.tagId = item.id;
+          chip.dataset.tagName = item.name;
+          chip.title = `点击添加已有标签「${item.name}」`;
+          chip.addEventListener('click', () => handleAddTag(item.id));
+          suggWrap.append(chip);
+        }
+      };
+
+      input.addEventListener('input', () => {
+        tagDraft = input.value || '';
+        renderSuggestions();
+      });
+      input.addEventListener('keydown', evt => {
+        if (evt.key === 'Enter') {
+          evt.preventDefault?.();
+          if (input.value.trim()) handleAddTag(input.value);
+        } else if (evt.key === 'Escape') {
+          evt.preventDefault?.();
+          evt.stopPropagation?.();
+          tagEditorOpen = false;
+          tagDraft = '';
+          renderBodyPreservingScroll();
+        }
+      });
+
+      renderSuggestions();
+      inputRow.append(input, submitBtn);
+      editorBox.append(inputRow, suggWrap);
+      section.append(editorBox);
+      return section;
+    }
+
+    const displayNames = assigned.length > 0 ? assigned.map(t => t.name) : fallbackNames;
+    for (const tagText of displayNames.slice(0, 8)) {
+      const pill = el('button', 'stm-cw-tag-pill is-clickable', tagText);
+      pill.type = 'button';
+      pill.title = '点击管理角色卡标签';
+      pill.addEventListener('click', () => {
+        tagEditorOpen = true;
+        renderBodyPreservingScroll();
+      });
+      tagsRow.append(pill);
+    }
+    if (displayNames.length > 8) {
+      const morePill = el('button', 'stm-cw-tag-pill is-more is-clickable', `+${displayNames.length - 8}`);
+      morePill.type = 'button';
+      morePill.title = '展开全部标签并编辑';
+      morePill.addEventListener('click', () => {
+        tagEditorOpen = true;
+        renderBodyPreservingScroll();
+      });
+      tagsRow.append(morePill);
+    }
+
+    const openEditBtn = el(
+      'button',
+      'stm-cw-tag-add-btn',
+      displayNames.length > 0 ? '+ 标签' : '+ 添加标签',
+    );
+    openEditBtn.type = 'button';
+    openEditBtn.title = '添加或移除酒馆原生角色卡标签';
+    openEditBtn.addEventListener('click', () => {
+      tagEditorOpen = true;
+      renderBodyPreservingScroll();
+      const focusInput = () => {
+        const inp = bodyEl?.querySelector?.('.stm-cw-tag-input');
+        inp?.focus?.();
+      };
+      if (typeof globalThis.requestAnimationFrame === 'function') {
+        globalThis.requestAnimationFrame(focusInput);
+      } else {
+        focusInput();
+      }
+    });
+    tagsRow.append(openEditBtn);
+    section.append(tagsRow);
+    return section;
+  }
+
   function renderGroupProfileView(container, ctx, profile, activation) {
     const doc = globalThis.document;
 
@@ -1791,7 +2001,12 @@ export function createCharWorldDock({
     });
 
     actionRow.append(jumpWorldBtn, nativeGroupBtn);
-    metaCol.append(titleRow, subText, actionRow);
+    const groupTagsSection = buildEntityTagSection(ctx, profile);
+    if (groupTagsSection) {
+      metaCol.append(titleRow, groupTagsSection, subText, actionRow);
+    } else {
+      metaCol.append(titleRow, subText, actionRow);
+    }
     hero.append(portraitBtn, metaCol);
     container.append(hero);
 
@@ -2225,16 +2440,10 @@ export function createCharWorldDock({
     }
     heroTopBlock.append(titleRow);
 
-    // 角色 Tag 标签行（紧随角色名正下方，素雅轻标签）
-    if (Array.isArray(profile.tags) && profile.tags.length > 0) {
-      const tagsRow = el('div', 'stm-cw-tags-row');
-      for (const tagText of profile.tags.slice(0, 8)) {
-        tagsRow.append(el('span', 'stm-cw-tag-pill', tagText));
-      }
-      if (profile.tags.length > 8) {
-        tagsRow.append(el('span', 'stm-cw-tag-pill is-more', `+${profile.tags.length - 8}`));
-      }
-      heroTopBlock.append(tagsRow);
+    // 角色 Tag 标签行（紧随角色名正下方，素雅轻标签，支持点开直接加删酒馆原生标签）
+    const charTagsSection = buildEntityTagSection(ctx, profile);
+    if (charTagsSection) {
+      heroTopBlock.append(charTagsSection);
     }
 
     const totalSettingChars =
@@ -11172,6 +11381,8 @@ export function createCharWorldDock({
     void flushAllPendingSaves();
     isOpen = false;
     renamingCharName = false;
+    tagEditorOpen = false;
+    tagDraft = '';
     charSwitcherOpen = false;
     homeDirQuery = '';
     homeDirScrollTop = 0;
@@ -11230,6 +11441,8 @@ export function createCharWorldDock({
     }
     closePortraitLightbox();
     renamingCharName = false;
+    tagEditorOpen = false;
+    tagDraft = '';
     charSwitcherOpen = false;
     homeDirQuery = '';
     homeDirScrollTop = 0;

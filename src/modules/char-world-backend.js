@@ -561,6 +561,8 @@ export function readActiveCharacterProfile(ctx, { doc = globalThis.document } = 
       };
     });
 
+    const groupTags = readEntityTagState(ctx, groupId).assigned.map(t => t.name);
+
     return {
       active: true,
       kind: 'group',
@@ -569,6 +571,7 @@ export function readActiveCharacterProfile(ctx, { doc = globalThis.document } = 
       name: String(group?.name || '群聊'),
       thumbUrl: avatarUrl,
       portraitUrl: avatarUrl,
+      tags: groupTags,
       members,
       canExport: false,
       canReplaceFirstFloor: false,
@@ -8747,4 +8750,231 @@ export function isYantaiMemoryWorldbookName(bookName) {
   const raw = String(bookName || '').trim();
   if (!raw) return false;
   return /^(?:砚台记忆|静读记忆)[-\s_：:]/.test(raw);
+}
+
+// =============================================================================
+// 角色卡 / 群聊酒馆原生标签（ctx.tags / ctx.tagMap）实时读写与宿主同步
+// =============================================================================
+
+let cachedHostTagsModulePromise = null;
+
+function generateNativeTagId() {
+  try {
+    if (typeof globalThis.crypto?.randomUUID === 'function') {
+      return globalThis.crypto.randomUUID();
+    }
+  } catch {
+    // fall through
+  }
+  return `tag_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function resolveNativeTagContainers(ctx, { createIfMissing = false } = {}) {
+  if (!ctx || typeof ctx !== 'object') {
+    return { tags: null, tagMap: null };
+  }
+  let tags = Array.isArray(ctx.tags)
+    ? ctx.tags
+    : Array.isArray(ctx.powerUserSettings?.tags)
+      ? ctx.powerUserSettings.tags
+      : null;
+  let tagMap =
+    ctx.tagMap && typeof ctx.tagMap === 'object'
+      ? ctx.tagMap
+      : ctx.powerUserSettings?.tag_map && typeof ctx.powerUserSettings.tag_map === 'object'
+        ? ctx.powerUserSettings.tag_map
+        : null;
+
+  if (createIfMissing) {
+    if (!tags) {
+      tags = [];
+      ctx.tags = tags;
+    }
+    if (!tagMap) {
+      tagMap = {};
+      ctx.tagMap = tagMap;
+    }
+  }
+  return { tags, tagMap };
+}
+
+async function syncNativeTagsUiBestEffort(kind = 'character') {
+  if (typeof globalThis.window === 'undefined' || !globalThis.SillyTavern) return;
+  try {
+    if (!cachedHostTagsModulePromise) {
+      cachedHostTagsModulePromise = import('../../../../tags.js').catch(() => null);
+    }
+    const mod = await cachedHostTagsModulePromise;
+    if (!mod) return;
+    if (kind === 'group') {
+      mod.applyTagsOnGroupSelect?.();
+    } else {
+      mod.applyTagsOnCharacterSelect?.();
+    }
+  } catch {
+    // 宿主精简环境或测试环境忽略原生重绘
+  }
+}
+
+/**
+ * 读取指定角色卡（avatar）或群聊（groupId）的酒馆原生标签状态：
+ * - assigned: 已挂载在该实体上的标签列表
+ * - available: 酒馆标签库中尚未挂载的候选标签（按全库使用频次降序、再按名称排序）
+ */
+export function readEntityTagState(ctx, entityTagKey) {
+  const key = String(entityTagKey ?? '').trim();
+  const { tags, tagMap } = resolveNativeTagContainers(ctx, { createIfMissing: false });
+  if (!key || !Array.isArray(tags) || !tagMap) {
+    return { entityKey: key, assigned: [], available: [] };
+  }
+
+  const tagById = new Map();
+  const normalizedTags = [];
+  for (const item of tags) {
+    if (!item || typeof item !== 'object') continue;
+    const id = String(item.id ?? '').trim();
+    const name = String(item.name ?? '').trim();
+    if (!id || !name || tagById.has(id)) continue;
+    const norm = {
+      id,
+      name,
+      color: typeof item.color === 'string' ? item.color : '',
+      color2: typeof item.color2 === 'string' ? item.color2 : '',
+    };
+    tagById.set(id, norm);
+    normalizedTags.push(norm);
+  }
+
+  const usageCount = new Map();
+  for (const rawIds of Object.values(tagMap)) {
+    if (!Array.isArray(rawIds)) continue;
+    for (const rawId of rawIds) {
+      const id = String(rawId ?? '').trim();
+      if (!id) continue;
+      usageCount.set(id, (usageCount.get(id) || 0) + 1);
+    }
+  }
+
+  const assigned = [];
+  const assignedIds = new Set();
+  const entityIds = Array.isArray(tagMap[key]) ? tagMap[key] : [];
+  for (const rawId of entityIds) {
+    const id = String(rawId ?? '').trim();
+    if (!id || assignedIds.has(id)) continue;
+    const found = tagById.get(id);
+    if (!found) continue;
+    assignedIds.add(id);
+    assigned.push(found);
+  }
+
+  const available = normalizedTags
+    .filter(item => !assignedIds.has(item.id))
+    .sort((a, b) => {
+      const diff = (usageCount.get(b.id) || 0) - (usageCount.get(a.id) || 0);
+      if (diff !== 0) return diff;
+      return a.name.localeCompare(b.name, 'zh-Hans-CN');
+    });
+
+  return { entityKey: key, assigned, available };
+}
+
+/**
+ * 给当前角色卡或群聊添加一个酒馆原生标签：
+ * - 若标签库中已存在同名标签（忽略大小写），直接复用原标签（保留颜色与排序）；
+ * - 若不存在，按酒馆标准 Tag 结构新建并入库；
+ * - 写入 ctx.tagMap[entityTagKey] 并调用 saveSettingsDebounced 落盘。
+ */
+export function addTagToEntity(ctx, entityTagKey, rawNameOrId, { kind = 'character' } = {}) {
+  const key = String(entityTagKey ?? '').trim();
+  const cleanInput = String(rawNameOrId ?? '').trim().slice(0, 60);
+  if (!key) return { ok: false, reason: 'missing_entity', message: '未识别到当前角色卡或群聊' };
+  if (!cleanInput) return { ok: false, reason: 'empty_name', message: '请输入标签名称' };
+
+  const { tags, tagMap } = resolveNativeTagContainers(ctx, { createIfMissing: true });
+  if (!Array.isArray(tags) || !tagMap) {
+    return { ok: false, reason: 'no_context', message: '当前环境暂不支持写入酒馆标签' };
+  }
+
+  const lowerInput = cleanInput.toLowerCase();
+  let targetTag =
+    tags.find(t => t && String(t.id ?? '').trim() === cleanInput) ||
+    tags.find(t => t && String(t.name ?? '').trim().toLowerCase() === lowerInput) ||
+    null;
+
+  let createdNew = false;
+  if (!targetTag) {
+    const maxSortOrder = tags.reduce((max, item) => {
+      const n = Number(item?.sort_order);
+      return Number.isFinite(n) && n > max ? n : max;
+    }, 0);
+    targetTag = {
+      id: generateNativeTagId(),
+      name: cleanInput,
+      folder_type: 'NONE',
+      filter_state: 'UNDEFINED',
+      sort_order: maxSortOrder + 1,
+      is_hidden_on_character_card: false,
+      color: '',
+      color2: '',
+      create_date: Date.now(),
+    };
+    tags.push(targetTag);
+    createdNew = true;
+  }
+
+  if (!Array.isArray(tagMap[key])) {
+    tagMap[key] = [];
+  }
+  const tagId = String(targetTag.id);
+  const alreadyAttached = tagMap[key].some(id => String(id) === tagId);
+  if (!alreadyAttached) {
+    tagMap[key].push(tagId);
+  }
+
+  ctx.saveSettingsDebounced?.();
+  void syncNativeTagsUiBestEffort(kind);
+
+  return {
+    ok: true,
+    changed: !alreadyAttached || createdNew,
+    alreadyAttached,
+    createdNew,
+    tag: {
+      id: tagId,
+      name: String(targetTag.name || cleanInput),
+    },
+  };
+}
+
+/**
+ * 从当前角色卡或群聊移除一个酒馆原生标签（仅解绑该实体，不删除全局标签库定义，与酒馆原生行为一致）。
+ */
+export function removeTagFromEntity(ctx, entityTagKey, tagIdOrName, { kind = 'character' } = {}) {
+  const key = String(entityTagKey ?? '').trim();
+  const needle = String(tagIdOrName ?? '').trim();
+  if (!key || !needle) return { ok: false, changed: false };
+
+  const { tags, tagMap } = resolveNativeTagContainers(ctx, { createIfMissing: false });
+  if (!tagMap || !Array.isArray(tagMap[key])) {
+    return { ok: true, changed: false };
+  }
+
+  let resolvedId = needle;
+  if (Array.isArray(tags)) {
+    const lowerNeedle = needle.toLowerCase();
+    const matched =
+      tags.find(t => t && String(t.id ?? '').trim() === needle) ||
+      tags.find(t => t && String(t.name ?? '').trim().toLowerCase() === lowerNeedle);
+    if (matched) resolvedId = String(matched.id);
+  }
+
+  const prevLen = tagMap[key].length;
+  tagMap[key] = tagMap[key].filter(id => String(id) !== resolvedId);
+  const changed = tagMap[key].length !== prevLen;
+
+  if (changed) {
+    ctx.saveSettingsDebounced?.();
+    void syncNativeTagsUiBestEffort(kind);
+  }
+  return { ok: true, changed, removedId: resolvedId };
 }
