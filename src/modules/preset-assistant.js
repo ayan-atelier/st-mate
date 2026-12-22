@@ -13,7 +13,7 @@ import { toastMessage } from '../shell/host-actions.js?v=1.0.8';
 import {
   createAssistantSession,
   resolveAssistantRuntimeChannel,
-} from './assistant-core.js?v=1.0.8';
+} from './assistant-core.js?v=1.0.89';
 import {
   PROMPT_ROLE_OPTIONS,
   UNLOCKED_MAX_CONTEXT,

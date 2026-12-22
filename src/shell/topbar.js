@@ -20,7 +20,7 @@ import {
 import {
   primeHostScriptModule,
   readHostOnlineStatus,
-} from '../modules/api-backend.js?v=1.0.83';
+} from '../modules/api-backend.js?v=1.0.89';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,

@@ -55,12 +55,12 @@ import { createPerfEngine } from './src/shell/perf-engine.js?v=1.0.75';
 import { createReaderDock } from './src/shell/reader-dock.js?v=1.0.79';
 import { createReadingTools } from './src/shell/reading-tools.js?v=1.0.13';
 import { createContextFloorLimitController } from './src/shell/context-floor-limit.js?v=1.0.79';
-import { readSecretsMap } from './src/modules/api-backend.js?v=1.0.83';
+import { readSecretsMap } from './src/modules/api-backend.js?v=1.0.89';
 import {
   requestAssistantCompletion,
   resolveAssistantRuntimeChannel,
-} from './src/modules/assistant-core.js?v=1.0.83';
-import { createApiDock } from './src/modules/api-dock.js?v=1.0.83';
+} from './src/modules/assistant-core.js?v=1.0.89';
+import { createApiDock } from './src/modules/api-dock.js?v=1.0.89';
 import {
   applyReasoningBindingForPreset,
   clearPresetPromptGroupGuard,
@@ -98,8 +98,8 @@ import { syncActiveCompanionThemeOnBoot } from './src/core/companion-kit.js?v=1.
 import { createSettingsDialog } from './src/shell/settings-dialog.js?v=1.0.79';
 import { createWelcomeGuide } from './src/shell/welcome-guide.js?v=1.0.8';
 
-const STM_VERSION = '1.0.88';
-const STM_ASSET_REV = '1.0.88';
+const STM_VERSION = '1.0.89';
+const STM_ASSET_REV = '1.0.89';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，

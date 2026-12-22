@@ -2333,6 +2333,19 @@ export function applyStationToHost(station, { getContext, doc = globalThis.docum
   if (oai && typeof oai === 'object') {
     if (meta.urlMode === 'custom_url') {
       oai.custom_url = targetUrl;
+      if (station.source === 'custom' && (isOpenCodeEndpoint(targetUrl) || openCodeLearnedUrls.has(normalizeOpenCodeUrlKey(targetUrl)))) {
+        const nextHeaders = resolveCustomIncludeHeaders(station, oai, {
+          sessionKey: `host:${station.id || targetUrl}`,
+        });
+        if (nextHeaders !== (oai.custom_include_headers || '')) {
+          oai.custom_include_headers = nextHeaders;
+          const headersInput = doc?.getElementById?.('custom_include_headers');
+          if (headersInput && headersInput.value !== nextHeaders) {
+            headersInput.value = nextHeaders;
+            dispatchDomEvent(headersInput, 'input', root);
+          }
+        }
+      }
     } else if (meta.urlMode === 'azure_base_url') {
       oai.azure_base_url = targetUrl;
     } else if (meta.urlMode === 'reverse_proxy') {
@@ -2540,10 +2553,108 @@ function populateHostModelSelectOptions(
   }
 }
 
+const openCodeSessionIds = new Map();
+const openCodeLearnedUrls = new Set();
+
+function normalizeOpenCodeUrlKey(rawUrl) {
+  const clean = sanitizeEndpointUrl(rawUrl);
+  if (!clean) return '';
+  try {
+    const u = new URL(clean);
+    return `${u.origin}${u.pathname.replace(/\/+$/, '')}`.toLowerCase();
+  } catch {
+    return clean.toLowerCase();
+  }
+}
+
+export function isOpenCodeEndpoint(rawUrl) {
+  const clean = sanitizeEndpointUrl(rawUrl);
+  if (!clean) return false;
+  try {
+    const host = new URL(clean).hostname.toLowerCase();
+    return host === 'opencode.ai' || host.endsWith('.opencode.ai');
+  } catch {
+    return /(?:^|\/|\.)opencode\.ai(?:\/|:|$)/i.test(clean);
+  }
+}
+
+export function isMissingOpenCodeSessionError(text) {
+  const s = String(text || '');
+  return /x-opencode-session|MissingSessionID/i.test(s);
+}
+
+export function markOpenCodeSessionRequired(rawUrl) {
+  const key = normalizeOpenCodeUrlKey(rawUrl);
+  if (key) openCodeLearnedUrls.add(key);
+}
+
+export function getOpenCodeSessionId(sessionKey = 'default') {
+  const key = String(sessionKey || 'default').trim() || 'default';
+  if (!openCodeSessionIds.has(key)) {
+    let id = '';
+    try {
+      if (typeof globalThis.crypto?.randomUUID === 'function') {
+        id = `ses_${globalThis.crypto.randomUUID().replace(/-/g, '')}`;
+      }
+    } catch {
+      // fall through
+    }
+    if (!id) {
+      id = `ses_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`;
+    }
+    openCodeSessionIds.set(key, id);
+  }
+  return openCodeSessionIds.get(key);
+}
+
+/**
+ * 合并 `custom_include_headers`：
+ * - 保留用户已填写的 YAML / JSON 附加请求头；
+ * - 命中 OpenCode Go (`*.opencode.ai`) 或运行时探测到需要 `x-opencode-session` 的代理站子时，
+ *   若用户未手动写该请求头，自动注入稳定的每会话唯一 `x-opencode-session`。
+ */
+export function resolveCustomIncludeHeaders(
+  station,
+  oaiSettings = {},
+  { substituteParams = null, sessionKey = '', forceOpenCodeSession = false } = {},
+) {
+  const raw = typeof oaiSettings?.custom_include_headers === 'string'
+    ? oaiSettings.custom_include_headers
+    : '';
+  const expanded =
+    raw && typeof substituteParams === 'function'
+      ? String(substituteParams(raw) || '')
+      : raw;
+
+  const urlKey = normalizeOpenCodeUrlKey(station?.url);
+  const needOpenCode =
+    station?.source === 'custom' &&
+    (Boolean(forceOpenCodeSession) || isOpenCodeEndpoint(station?.url) || (urlKey && openCodeLearnedUrls.has(urlKey)));
+
+  if (!needOpenCode) return expanded;
+  if (/(?:^|\n|\{|,)\s*["']?x-opencode-session["']?\s*:/i.test(expanded)) {
+    return expanded;
+  }
+
+  const sid = getOpenCodeSessionId(sessionKey || station?.id || urlKey || 'opencode');
+  const trimmed = expanded.trim();
+  if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return JSON.stringify({ ...parsed, 'x-opencode-session': sid });
+      }
+    } catch {
+      // fall back to YAML line append
+    }
+  }
+  return trimmed ? `${trimmed}\nx-opencode-session: ${sid}` : `x-opencode-session: ${sid}`;
+}
+
 /**
  * 构造 `/api/backends/chat-completions/status` 请求体（与酒馆 openai.js 保持一致）。
  */
-export function buildStatusRequestBody(station, oaiSettings = {}, { substituteParams = null } = {}) {
+export function buildStatusRequestBody(station, oaiSettings = {}, { substituteParams = null, sessionKey = '', forceOpenCodeSession = false } = {}) {
   const meta = getSourceMeta(station?.source);
   const matchedProxyPwd =
     meta.urlMode === 'reverse_proxy' && station?.url
@@ -2564,11 +2675,11 @@ export function buildStatusRequestBody(station, oaiSettings = {}, { substitutePa
     if (customFmt !== 'openai_compat' || typeof oaiSettings?.custom_api_format === 'string') {
       body.custom_api_format = customFmt;
     }
-    const rawHeaders = oaiSettings?.custom_include_headers || '';
-    body.custom_include_headers =
-      rawHeaders && typeof substituteParams === 'function'
-        ? substituteParams(rawHeaders)
-        : rawHeaders;
+    body.custom_include_headers = resolveCustomIncludeHeaders(station, oaiSettings, {
+      substituteParams,
+      sessionKey: sessionKey || `status:${station.id || station.url || 'custom'}`,
+      forceOpenCodeSession,
+    });
   } else if (station.source === 'azure_openai') {
     body.azure_base_url = station.url || oaiSettings?.azure_base_url || '';
     body.azure_deployment_name = oaiSettings?.azure_deployment_name || '';
@@ -2728,7 +2839,7 @@ export function isTemperatureUnsupportedModel(model = '') {
 /**
  * 构造真实最小对话测活请求体（对接 `/api/backends/chat-completions/generate`，零污染当前角色聊天记录）。
  */
-export function buildProbeGenerateBody(station, oaiSettings = {}) {
+export function buildProbeGenerateBody(station, oaiSettings = {}, { sessionKey = '', forceOpenCodeSession = false } = {}) {
   const meta = getSourceMeta(station?.source);
   const model = String(station?.model || '').trim();
   const body = {
@@ -2761,7 +2872,10 @@ export function buildProbeGenerateBody(station, oaiSettings = {}) {
     if (customFmt !== 'openai_compat' || typeof oaiSettings?.custom_api_format === 'string') {
       body.custom_api_format = customFmt;
     }
-    body.custom_include_headers = oaiSettings?.custom_include_headers || '';
+    body.custom_include_headers = resolveCustomIncludeHeaders(station, oaiSettings, {
+      sessionKey: sessionKey || `station:${station.id || station.url || 'custom'}`,
+      forceOpenCodeSession,
+    });
     body.custom_include_body = oaiSettings?.custom_include_body || '';
     body.custom_exclude_body = oaiSettings?.custom_exclude_body || '';
   } else if (station.source === 'vertexai') {
@@ -3012,28 +3126,45 @@ export async function testStationChatReply(
       typeof ctx?.getRequestHeaders === 'function'
         ? ctx.getRequestHeaders()
         : { 'Content-Type': 'application/json' };
-    const reqBody = buildProbeGenerateBody(station, ctx?.chatCompletionSettings);
+    const runProbe = async forceOpenCodeSession => {
+      const reqBody = buildProbeGenerateBody(station, ctx?.chatCompletionSettings, {
+        sessionKey: `probe:${station.id || station.url || 'custom'}`,
+        forceOpenCodeSession,
+      });
+      const res = await fetchImpl(resolveEndpointHref('api/backends/chat-completions/generate'), {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(reqBody),
+        ...(controller ? { signal: controller.signal } : {}),
+      });
+      let payload = null;
+      let rawText = '';
+      if (typeof res?.text === 'function') {
+        rawText = await res.text();
+        try {
+          payload = rawText ? JSON.parse(rawText) : null;
+        } catch {
+          payload = null;
+        }
+      } else if (typeof res?.json === 'function') {
+        payload = await res.json();
+      }
+      return { res, payload, rawText };
+    };
 
-    const res = await fetchImpl(resolveEndpointHref('api/backends/chat-completions/generate'), {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(reqBody),
-      ...(controller ? { signal: controller.signal } : {}),
-    });
+    let { res, payload, rawText } = await runProbe(false);
+    // 兼容经由自建反代转发的 OpenCode Go：若上游提示缺少 x-opencode-session，自动记忆并补头重试一次
+    if (station.source === 'custom') {
+      const probeDetail = !res?.ok || payload?.error
+        ? extractProbeErrorDetail(payload, rawText)
+        : extractCompletionPayload(payload).text;
+      if (isMissingOpenCodeSessionError(probeDetail)) {
+        markOpenCodeSessionRequired(station.url);
+        ({ res, payload, rawText } = await runProbe(true));
+      }
+    }
 
     const latencyMs = Math.max(1, Date.now() - startedAt);
-    let payload = null;
-    let rawText = '';
-    if (typeof res?.text === 'function') {
-      rawText = await res.text();
-      try {
-        payload = rawText ? JSON.parse(rawText) : null;
-      } catch {
-        payload = null;
-      }
-    } else if (typeof res?.json === 'function') {
-      payload = await res.json();
-    }
 
     if (!res?.ok || payload?.error) {
       const status = Number(res?.status || 0);

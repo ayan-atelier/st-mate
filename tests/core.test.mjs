@@ -89,16 +89,21 @@ import {
   filterModelsByQuery,
   formatStationCompactSummary,
   getHostModelForSource,
+  getOpenCodeSessionId,
   guessFriendlyStationName,
   inspectStationSecretStatus,
   isLegacySecretsMap,
+  isMissingOpenCodeSessionError,
+  isOpenCodeEndpoint,
   isTemperatureUnsupportedModel,
+  markOpenCodeSessionRequired,
   maskSecretValueDisplay,
   mergeImportedStations,
   needsV1Suffix,
   parseStationSourceSelectValue,
   readSecretsMap,
   resolveAuxApiChannel,
+  resolveCustomIncludeHeaders,
   resolveSecretKeyForStation,
   resolveStationSourceSelectValue,
   rotateStationSecret,
@@ -41862,4 +41867,156 @@ test('v1.0.88 角色卡库支持酒馆原生 chat_size 聊天最多 / 聊天最�
   const normAsc = normalizeSettings({ charLibrary: { sortMode: 'chat_size_asc' } });
   assert.equal(normDesc.charLibrary.sortMode, 'chat_size_desc');
   assert.equal(normAsc.charLibrary.sortMode, 'chat_size_asc');
+});
+
+test('v1.0.89 OpenCode Go 原生兼容：自动注入稳定 x-opencode-session 请求头且支持自建反代首次缺头自动重试', async () => {
+  // 1) 端点识别与会话 ID 稳定性
+  assert.equal(isOpenCodeEndpoint('https://opencode.ai/zen/go/v1'), true);
+  assert.equal(isOpenCodeEndpoint('https://api.opencode.ai/v1'), true);
+  assert.equal(isOpenCodeEndpoint('https://api.openai.com/v1'), false);
+  assert.equal(isMissingOpenCodeSessionError('[API 错误] Request is missing x-opencode-session and cannot be routed'), true);
+  assert.equal(isMissingOpenCodeSessionError('ordinary network error'), false);
+
+  const sidA = getOpenCodeSessionId('chat-opencode-a');
+  const sidA2 = getOpenCodeSessionId('chat-opencode-a');
+  const sidB = getOpenCodeSessionId('chat-opencode-b');
+  assert.match(sidA, /^ses_/);
+  assert.equal(sidA, sidA2);
+  assert.notEqual(sidA, sidB);
+
+  // 2) resolveCustomIncludeHeaders：直连 opencode.ai 自动注头、保留现有 JSON/YAML 头、尊重用户手写头、普通站子零侵入
+  const openCodeStation = {
+    id: 'st-oc-1',
+    source: 'custom',
+    url: 'https://opencode.ai/zen/go/v1',
+    model: 'glm-5',
+  };
+  const mergedEmpty = resolveCustomIncludeHeaders(openCodeStation, {}, { sessionKey: 'oc-empty' });
+  assert.match(mergedEmpty, /^x-opencode-session: ses_/);
+
+  const mergedYaml = resolveCustomIncludeHeaders(openCodeStation, { custom_include_headers: 'X-Trace: abc' }, { sessionKey: 'oc-yaml' });
+  assert.match(mergedYaml, /^X-Trace: abc\nx-opencode-session: ses_/);
+
+  const mergedJson = resolveCustomIncludeHeaders(
+    openCodeStation,
+    { custom_include_headers: '{"X-Custom":"1"}' },
+    { sessionKey: 'oc-json' },
+  );
+  const parsedJson = JSON.parse(mergedJson);
+  assert.equal(parsedJson['X-Custom'], '1');
+  assert.match(parsedJson['x-opencode-session'], /^ses_/);
+
+  const userProvided = resolveCustomIncludeHeaders(
+    openCodeStation,
+    { custom_include_headers: 'X-OpenCode-Session: my-fixed-session' },
+    { sessionKey: 'oc-user' },
+  );
+  assert.equal(userProvided, 'X-OpenCode-Session: my-fixed-session');
+
+  const normalStation = { id: 'st-norm', source: 'custom', url: 'https://plain-relay.example.com/v1', model: 'gpt-4o-mini' };
+  assert.equal(resolveCustomIncludeHeaders(normalStation, { custom_include_headers: 'X-Foo: bar' }), 'X-Foo: bar');
+
+  const statusBody = buildStatusRequestBody(openCodeStation, {});
+  assert.match(statusBody.custom_include_headers, /x-opencode-session:\s*ses_/);
+  const probeBody = buildProbeGenerateBody(openCodeStation, {});
+  assert.match(probeBody.custom_include_headers, /x-opencode-session:\s*ses_/);
+
+  // 3) testStationChatReply：自建反代域名首次返回缺少 x-opencode-session，自动记忆并补头重试一次
+  const proxyStation = {
+    id: 'st-oc-proxy-probe',
+    source: 'custom',
+    url: 'https://my-go-proxy-probe.example.com/v1',
+    model: 'kimi-k2.5',
+    secretId: 'sec_1',
+  };
+  const probeCalls = [];
+  const probeResult = await testStationChatReply(proxyStation, {
+    getContext: () => ({ chatCompletionSettings: { custom_include_headers: '' } }),
+    fetchImpl: async (_href, init) => {
+      const body = JSON.parse(init.body);
+      probeCalls.push(body);
+      if (!/x-opencode-session/i.test(String(body.custom_include_headers || ''))) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            choices: [{ message: { content: '[API 错误] Request is missing x-opencode-session and cannot be routed' } }],
+          }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({
+          choices: [{ message: { content: 'OK' } }],
+        }),
+      };
+    },
+  });
+  assert.equal(probeCalls.length, 2);
+  assert.equal(probeResult.ok, true);
+  assert.equal(probeResult.replyPreview, 'OK');
+  assert.match(probeCalls[1].custom_include_headers, /x-opencode-session:\s*ses_/);
+
+  // 4) requestAssistantCompletion：副 API 走自建反代 OpenCode Go，首轮 HTTP 400 缺头 -> 自动重试成功且后续调用直接携带
+  const auxProxyStation = {
+    id: 'st-oc-aux-proxy',
+    name: 'OpenCode Proxy',
+    source: 'custom',
+    url: 'https://my-go-proxy-aux.example.com/v1',
+    model: 'glm-5',
+    secretId: 'sec_oc',
+  };
+  const auxSettings = normalizeSettings({
+    apiStudio: { stations: [auxProxyStation] },
+    auxApi: { mode: 'station', stationId: auxProxyStation.id, model: 'glm-5' },
+  });
+  const auxCalls = [];
+  const auxFetch = async (_href, init) => {
+    const body = JSON.parse(init.body);
+    auxCalls.push(body);
+    if (!/x-opencode-session/i.test(String(body.custom_include_headers || ''))) {
+      return {
+        ok: false,
+        status: 400,
+        headers: { get: () => 'application/json' },
+        text: async () => JSON.stringify({ error: { message: 'Request is missing x-opencode-session and cannot be routed efficiently' } }),
+      };
+    }
+    return {
+      ok: true,
+      status: 200,
+      headers: { get: () => 'application/json' },
+      text: async () => JSON.stringify({ choices: [{ message: { content: 'OPEN_CODE_OK' } }] }),
+    };
+  };
+  const auxRes1 = await requestAssistantCompletion({
+    messages: [{ role: 'user', content: 'ping' }],
+    settings: auxSettings,
+    getContext: () => ({
+      chatCompletionSettings: { custom_include_headers: '' },
+      getCurrentChatId: () => 'chat-zaka-1',
+    }),
+    fetchImpl: auxFetch,
+    stream: false,
+  });
+  assert.equal(auxRes1.ok, true);
+  assert.equal(auxRes1.cleanText, 'OPEN_CODE_OK');
+  assert.equal(auxCalls.length, 2);
+  assert.match(auxCalls[1].custom_include_headers, /x-opencode-session:\s*ses_/);
+
+  // 二次调用同反代域名：已记住需注头，一次直达零重试
+  const auxRes2 = await requestAssistantCompletion({
+    messages: [{ role: 'user', content: 'ping again' }],
+    settings: auxSettings,
+    getContext: () => ({
+      chatCompletionSettings: { custom_include_headers: '' },
+      getCurrentChatId: () => 'chat-zaka-1',
+    }),
+    fetchImpl: auxFetch,
+    stream: false,
+  });
+  assert.equal(auxRes2.ok, true);
+  assert.equal(auxCalls.length, 3);
+  assert.equal(auxCalls[2].custom_include_headers, auxCalls[1].custom_include_headers);
 });

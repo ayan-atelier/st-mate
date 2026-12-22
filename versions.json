@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.0.88",
+  "latest": "1.0.89",
   "releases": [
     {
-      "version": "1.0.88",
+      "version": "1.0.89",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "API 工作台与副 API 通道新增 OpenCode Go 原生兼容：对接 OpenCode（含官方地址与各类自建反代域名）时自动生成并携带按对话隔离的 `x-opencode-session` 请求头；遇到自定义反代首次返回缺少 `x-opencode-session` 报错时会自动识别记忆并单次重试，无需手动填写自定义请求头，直接保存测试即可连通（支持直连副 API、连通测试、拉取模型与同步至酒馆原生自定义接口）。"
+    },
+    {
+      "version": "1.0.88",
+      "branch": "release-1.0.88",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "内置「角色卡库」筛选排序新增与酒馆原生一致的「聊天最多 / 聊天最少」排序方式：直接按角色卡原生 `chat_size`（总聊天记录量）即时排序，零额外接口请求，并自动持久化排序偏好。"

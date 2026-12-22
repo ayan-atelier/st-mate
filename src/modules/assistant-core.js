@@ -18,11 +18,13 @@ import {
   getHostModelForSource,
   getHostUrlForSource,
   getSourceMeta,
+  isMissingOpenCodeSessionError,
   isTemperatureUnsupportedModel,
+  markOpenCodeSessionRequired,
   needsV1Suffix,
   resolveAuxApiChannel,
   resolveSecretKeyForStation,
-} from './api-backend.js?v=1.0.83';
+} from './api-backend.js?v=1.0.89';
 
 export const DEFAULT_ASSISTANT_TIMEOUT_MS = 90000;
 export const DEFAULT_MAX_HISTORY_TURNS = 8;
@@ -281,7 +283,7 @@ export function normalizeAssistantMessages(rawMessages = []) {
 export function buildAssistantGenerateBody(
   channel,
   messages = [],
-  { oaiSettings = {}, maxTokens = 4096, temperature = 0.4, stream = true } = {},
+  { oaiSettings = {}, maxTokens = 4096, temperature = 0.4, stream = true, sessionKey = '', forceOpenCodeSession = false } = {},
 ) {
   const station = channel?.station || {};
   const model = String(channel?.model || station.model || '').trim();
@@ -298,7 +300,10 @@ export function buildAssistantGenerateBody(
       oaiSettings?.use_sysprompt !== undefined ? Boolean(oaiSettings.use_sysprompt) : true,
   };
 
-  const body = buildProbeGenerateBody(stationForCall, isolatedOai);
+  const body = buildProbeGenerateBody(stationForCall, isolatedOai, {
+    sessionKey,
+    forceOpenCodeSession,
+  });
   body.type = 'quiet';
   body.stream = Boolean(stream);
   body.messages = normalizeAssistantMessages(messages);
@@ -788,12 +793,19 @@ export async function requestAssistantCompletion({
     const effectiveSignal = internalController ? internalController.signal : signal;
     const endpointHref = resolveEndpointHref('api/backends/chat-completions/generate', doc);
 
+    const activeChatHint =
+      typeof ctx?.getCurrentChatId === 'function' ? String(ctx.getCurrentChatId() || '') : '';
+    const auxSessionKey = `aux:${station.id || station.url || 'custom'}:${activeChatHint || 'global'}`;
+    let forceOpenCodeSession = false;
+
     const runSingleAttempt = async useStream => {
       const reqBody = buildAssistantGenerateBody(channel, messages, {
         oaiSettings: ctx?.chatCompletionSettings,
         maxTokens,
         temperature,
         stream: useStream,
+        sessionKey: auxSessionKey,
+        forceOpenCodeSession,
       });
 
       const res = await fetchImpl(endpointHref, {
@@ -809,6 +821,19 @@ export async function requestAssistantCompletion({
 
     const initialStream = Boolean(stream);
     let { res, parsed } = await runSingleAttempt(initialStream);
+
+    // 兼容通过自定义反代转发的 OpenCode Go：若上游返回缺少 x-opencode-session，自动记忆并补头重试一次
+    if (station.source === 'custom' && !userAborted && !timedOut) {
+      const firstErr = parsed.streamError || extractErrorDetail(parsed.payload, parsed.rawBodyText);
+      const firstReply = parsed.mode === 'sse'
+        ? parsed.streamText
+        : extractCompletionPayload(parsed.payload).text;
+      if (isMissingOpenCodeSessionError(firstErr) || isMissingOpenCodeSessionError(firstReply)) {
+        markOpenCodeSessionRequired(station.url);
+        forceOpenCodeSession = true;
+        ({ res, parsed } = await runSingleAttempt(initialStream));
+      }
+    }
 
     // 若接口明确拒绝 stream 参数或流式返回了空内容（非取消/非超时），自动静默降级为非流式重试一次
     if (initialStream && !userAborted && !timedOut) {

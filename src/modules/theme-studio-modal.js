@@ -22,11 +22,11 @@ import { hasActiveChatSelection } from '../core/env.js?v=1.0.8';
 import { createIconNode, svgMarkup } from '../core/icons.js?v=1.0.8';
 import { MAX_THEME_GROUPS, normalizeAppearanceStudio } from '../core/schema.js?v=1.0.62';
 import { toastMessage } from '../shell/host-actions.js?v=1.0.8';
-import { readSecretsMap } from './api-backend.js?v=1.0.83';
+import { readSecretsMap } from './api-backend.js?v=1.0.89';
 import {
   requestAssistantCompletion,
   resolveAssistantRuntimeChannel,
-} from './assistant-core.js?v=1.0.8';
+} from './assistant-core.js?v=1.0.89';
 import { readSmartGroupsThemeGroups } from './preset-backend.js?v=1.0.71';
 import {
   createThemeGroup,
