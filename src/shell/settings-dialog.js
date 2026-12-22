@@ -8,7 +8,7 @@
  * 5. 全套 1.5px 纯色细线 SVG 图标（零彩色 Emoji），100% 跟随当前酒馆 SmartTheme 主题配色。
  */
 
-import { getActiveHostThemeName } from '../core/companion-kit.js?v=1.0.58';
+import { getActiveHostThemeName } from '../core/companion-kit.js?v=1.0.98';
 import {
   applyCompanionConfigBackup,
   buildCompanionConfigBackup,
@@ -59,7 +59,7 @@ import {
 import { getContextLimitChatKey, resolveEffectiveContextLimit } from './context-floor-limit.js?v=1.0.79';
 import { copyTextSafely, openDiagnosticCopyFallback } from '../core/suite-guard.js?v=1.0.23';
 import { createVersionManager } from '../core/version-manager.js?v=1.0.94';
-import { discoverOptionsMenuEntries } from './atmosphere.js?v=1.0.97';
+import { discoverOptionsMenuEntries } from './atmosphere.js?v=1.0.98';
 import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=1.0.8';
 import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=1.0.8';
 import { discoverExternalTopbarDrawers } from './topbar.js?v=1.0.57';

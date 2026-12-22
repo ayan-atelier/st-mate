@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.0.97",
+  "latest": "1.0.98",
   "releases": [
     {
-      "version": "1.0.97",
+      "version": "1.0.98",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "完整还原内置美化《观月札记》与伴侣双生主题在手机端/TT 关闭「紧凑输入区域」(#send_form:not(.compact)) 时的原生非紧凑大输入区体验：关闭紧凑后左右底栏按钮改为单列上下竖叠（零溢出不挡魔棒），中间输入框横向立刻宽出一大截且默认高度拉升至双行，开启紧凑则切回单行瘦身排布；同步兼容替笔满宽展开栏并保护用户紧凑开关不被主题热同步重置。"
+    },
+    {
+      "version": "1.0.97",
+      "branch": "release-1.0.97",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "适配内置美化《观月札记》在手机端/TT 关闭「紧凑输入区」(#send_form:not(.compact)) 时底栏魔棒被透明输入框挡住按不到的问题：精准补齐 #leftSendForm / #rightSendForm 的 width:auto 与层级（仅在《观月札记》生效，切走主题自动清理，零波及其他美化）。"

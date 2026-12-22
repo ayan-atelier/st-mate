@@ -1046,6 +1046,28 @@ body.hideChatAvatars #chat:not(.jd-bookshelf-home) .mes:not(.smallSysMes) > .mes
   #send_form { margin-bottom: 4px !important; border-radius: 13px !important; padding: 4px 6px !important; }
 }
 
+/* 移动端关闭「紧凑输入区」时恢复左右图标单列竖叠、为输入区让出双倍高度与更宽打字空间 */
+@media screen and (max-width: 1000px) {
+  #send_form:not(.compact) #nonQRFormItems:not(.stm-composer-expanded) {
+    align-items: stretch;
+  }
+  #send_form:not(.compact) #nonQRFormItems:not(.stm-composer-expanded) > #leftSendForm,
+  #send_form:not(.compact) #nonQRFormItems:not(.stm-composer-expanded) > #rightSendForm {
+    flex-direction: column !important;
+    flex-wrap: nowrap !important;
+    justify-content: center;
+    align-items: center;
+    width: auto !important;
+    height: auto !important;
+    position: relative;
+    z-index: 2;
+  }
+  #send_form:not(.compact) #nonQRFormItems:not(.stm-composer-expanded) > #send_textarea {
+    align-self: stretch;
+    min-height: 70px;
+  }
+}
+
 /* 尊重角色卡/正则内联状态栏预格式文本 */
 .mes_text pre[style*="color:"]:not([style*="background"]) {
   padding: 0 !important;
@@ -1870,7 +1892,14 @@ export function syncActiveCompanionThemeOnBoot({ getContext, doc = globalThis.do
       const outdated = ctx.powerUserSettings.custom_css !== matched.theme.custom_css;
       if (outdated) {
         const { name, ...restFields } = matched.theme;
+        const prevCompact =
+          typeof ctx.powerUserSettings.compact_input_area === 'boolean'
+            ? ctx.powerUserSettings.compact_input_area
+            : undefined;
         Object.assign(ctx.powerUserSettings, restFields, { theme: name });
+        if (typeof prevCompact === 'boolean') {
+          ctx.powerUserSettings.compact_input_area = prevCompact;
+        }
         ctx.saveSettingsDebounced?.();
       }
     }

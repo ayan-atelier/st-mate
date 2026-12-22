@@ -16,7 +16,7 @@ import {
   applySessionThemeObjectToHost,
   ensureNativeThemeSelectSessionBridge,
   registerSessionImportedTheme,
-} from '../core/companion-kit.js?v=1.0.58';
+} from '../core/companion-kit.js?v=1.0.98';
 import { hasActiveChatSelection } from '../core/env.js?v=1.0.8';
 import {
   cleanWorldBookName,

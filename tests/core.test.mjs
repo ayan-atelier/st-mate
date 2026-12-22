@@ -42655,16 +42655,48 @@ test('v1.0.96 iOS Safari 正则未启用项防 filter:grayscale 透明隐身 CSS
   assert.match(indexSrc, /openWorldBook\s*\(/, 'SillyTavern 伴侣应暴露 openWorldBook 桥接入口供人设馆直达世界书');
 });
 
-test('v1.0.97 内置《观月札记》手机端关闭紧凑模式防魔棒被输入框遮挡（仅在 isNotionTheme 生效，切走其他主题零泄漏）', async () => {
+test('v1.0.97 / v1.0.98 内置《观月札记》与伴侣主题手机端关闭紧凑模式还原真实双行竖叠大输入区且不挡魔棒', async () => {
   const { buildPageOverrideCss } = await import('../src/shell/atmosphere.js');
+  const { COMPANION_THEMES, syncActiveCompanionThemeOnBoot } = await import('../src/core/companion-kit.js');
   const notionCss = buildPageOverrideCss({}, { readerActive: true, isNotionTheme: true });
   assert.match(
     notionCss,
-    /#send_form:not\(\.compact\)\s+#leftSendForm,\s*html body\.stm-shell-active #send_form:not\(\.compact\)\s+#rightSendForm\s*\{[^}]*width:\s*auto\s*!important;[^}]*z-index:\s*2;/,
-    '观月札记启用时必须在移动端补齐非紧凑模式 #leftSendForm/#rightSendForm 的 width:auto 与 z-index:2',
+    /#send_form:not\(\.compact\)\s+#nonQRFormItems:not\(\.stm-composer-expanded\)\s*>\s*#leftSendForm,[\s\S]*?#rightSendForm\s*\{[^}]*flex-direction:\s*column\s*!important;[^}]*width:\s*auto\s*!important;[^}]*z-index:\s*2;/,
+    '观月札记启用时必须在移动端非紧凑模式将 #leftSendForm/#rightSendForm 转为单列竖叠且不遮挡魔棒',
+  );
+  assert.match(
+    notionCss,
+    /#send_form:not\(\.compact\)\s+#nonQRFormItems:not\(\.stm-composer-expanded\)\s*>\s*#send_textarea\s*\{[^}]*align-self:\s*stretch;[^}]*min-height:\s*calc\(var\(--nt-control,\s*32px\)\s*\*\s*2/,
+    '观月札记非紧凑模式必须将 #send_textarea 默认高度拉升至双行以撑开输入区',
   );
   const notionNoReaderCss = buildPageOverrideCss({}, { readerActive: false, globalFontActive: false, isNotionTheme: true });
-  assert.match(notionNoReaderCss, /#send_form:not\(\.compact\)\s+#leftSendForm/, '关闭阅读器模块时观月札记非紧凑护盾仍应生效');
+  assert.match(notionNoReaderCss, /#send_form:not\(\.compact\)/, '关闭阅读器模块时观月札记非紧凑护盾仍应生效');
   const otherThemeCss = buildPageOverrideCss({}, { readerActive: true, isNotionTheme: false });
   assert.equal(otherThemeCss.includes('#send_form:not(.compact)'), false, '切换至其他主题时绝不注入观月札记专属非紧凑修正');
+
+  // 伴侣双生主题（静夜/浅昼）同步具备移动端非紧凑双行竖叠规则，且热更新时不覆盖用户已关闭的 compact_input_area
+  assert.match(
+    COMPANION_THEMES.night.theme.custom_css,
+    /#send_form:not\(\.compact\)\s+#nonQRFormItems:not\(\.stm-composer-expanded\)\s*>\s*#leftSendForm[\s\S]*?flex-direction:\s*column\s*!important;/,
+    '伴侣主题在移动端非紧凑模式下也应恢复单列竖叠布局',
+  );
+  const fakePu = {
+    theme: COMPANION_THEMES.night.theme.name,
+    custom_css: '/* old */',
+    compact_input_area: false,
+  };
+  const synced = syncActiveCompanionThemeOnBoot({
+    getContext: () => ({ powerUserSettings: fakePu, saveSettingsDebounced: () => {} }),
+    doc: { documentElement: { style: { setProperty: () => {} } } },
+  });
+  assert.equal(synced, true);
+  assert.equal(fakePu.compact_input_area, false, '伴侣主题启动热同步样式时不得把用户已关闭的 compact_input_area 重置回 true');
+
+  // 替笔满宽展开态 (.stm-composer-expanded) 的下排工具条在非紧凑模式下仍应强制横向排布
+  const styleCss = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  assert.match(
+    styleCss,
+    /#nonQRFormItems\.stm-composer-expanded\s*>\s*#leftSendForm\s*\{[^}]*flex-direction:\s*row\s*!important;[^}]*flex-wrap:\s*nowrap\s*!important;[^}]*width:\s*auto\s*!important;/,
+    '满宽展开态下排左栏按钮必须保持水平不折行',
+  );
 });

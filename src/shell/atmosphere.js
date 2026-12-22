@@ -446,19 +446,31 @@ html body #chat .mes:not(.smallSysMes) :is(.ch_name, .name_text, .timestamp, .me
 }`);
   }
 
-  // 校准《观月札记》手机端关闭「紧凑输入区」(#send_form:not(.compact)) 时，
-  // 酒馆 mobile-styles.css 将 #leftSendForm/#rightSendForm 缩为 width:1.15em，与主题强设的
-  // flex-wrap:nowrap + Grid 三列碰撞导致魔棒溢出至第 2 列并被透明 #send_textarea 盖住点不到；
-  // 严格限定仅在检测到《观月札记》(--nt-serif) 时生效，切走主题自动清除，绝不波及其他美化。
+  // 校准《观月札记》手机端关闭「紧凑输入区」(#send_form:not(.compact)) 时的真实非紧凑布局：
+  // 主题原本无条件写了 flex-wrap:nowrap，导致关闭紧凑模式后不仅无法还原酒馆原生「左右双行竖叠 + 宽敞大输入区」，
+  // 还会被 mobile-styles.css 的 width:1.15em 挤出第 2 列遮挡魔棒。
+  // 严格限定仅在检测到《观月札记》(--nt-serif) 且未进入替笔满宽展开态 (.stm-composer-expanded) 时生效，
+  // 切走其他主题自动清除，零波及其他美化。
   if (isNotionTheme) {
     rules.push(`
 @media screen and (max-width: 1000px) {
-  html body.stm-shell-active #send_form:not(.compact) #leftSendForm,
-  html body.stm-shell-active #send_form:not(.compact) #rightSendForm {
-    width: auto !important;
+  html body.stm-shell-active #send_form:not(.compact) #nonQRFormItems:not(.stm-composer-expanded) {
+    align-items: stretch;
+  }
+  html body.stm-shell-active #send_form:not(.compact) #nonQRFormItems:not(.stm-composer-expanded) > #leftSendForm,
+  html body.stm-shell-active #send_form:not(.compact) #nonQRFormItems:not(.stm-composer-expanded) > #rightSendForm {
+    flex-direction: column !important;
     flex-wrap: nowrap !important;
+    justify-content: center;
+    align-items: center;
+    width: auto !important;
+    height: auto !important;
     position: relative;
     z-index: 2;
+  }
+  html body.stm-shell-active #send_form:not(.compact) #nonQRFormItems:not(.stm-composer-expanded) > #send_textarea {
+    align-self: stretch;
+    min-height: calc(var(--nt-control, 32px) * 2 + var(--nt-tool-gap, 2px));
   }
 }`);
   }

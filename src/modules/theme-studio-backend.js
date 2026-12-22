@@ -11,7 +11,7 @@ import {
   applySmartThemeVarsImmediate,
   isMoonNoteThemeName,
   unregisterSessionImportedTheme,
-} from '../core/companion-kit.js?v=1.0.58';
+} from '../core/companion-kit.js?v=1.0.98';
 import { detectPlatform, parseCssColorRgba } from '../core/env.js?v=1.0.8';
 import { saveExportBlob } from '../core/file-saver.js?v=1.0.8';
 import { normalizeAppearanceStudio } from '../core/schema.js?v=1.0.62';
