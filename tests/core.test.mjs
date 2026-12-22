@@ -232,6 +232,7 @@ import { createPresetDock } from '../src/modules/preset-dock.js';
 import { createCharWorldDock } from '../src/modules/char-world-dock.js';
 import {
   CHAR_LIBRARY_NO_TAGS,
+  CHAR_LIBRARY_SORT_OPTIONS,
   assignEntitiesToFolder,
   batchSetEntityFavorite,
   buildCharLibraryEntities,
@@ -41831,4 +41832,34 @@ test('v1.0.87 深度性能减负：常规主题未开首行缩进零 #chat 监�
   assert.doesNotMatch(cssText, /:has\(\.drawer-content\.open\)/);
   assert.doesNotMatch(cssText, /:has\(#character_popup\.open\)/);
   assert.match(cssText, /\.stm-native-drawer-elevated/);
+});
+
+test('v1.0.88 角色卡库支持酒馆原生 chat_size 聊天最多 / 聊天最少排序与偏好持久化', () => {
+  const ctx = {
+    characters: [
+      { avatar: 'a.png', name: '小聊', chat_size: 1200, date_last_chat: 3000 },
+      { avatar: 'b.png', name: '话痨', chat_size: 98000, date_last_chat: 1000 },
+      { avatar: 'c.png', name: '新卡', chat_size: 0, date_last_chat: 2000 },
+    ],
+    groups: [],
+    tags: [],
+    tagMap: {},
+    extensionSettings: {},
+  };
+  const entities = buildCharLibraryEntities(ctx);
+  const org = readSharedLibraryOrg(ctx);
+
+  assert.ok(CHAR_LIBRARY_SORT_OPTIONS.some(o => o.value === 'chat_size_desc'));
+  assert.ok(CHAR_LIBRARY_SORT_OPTIONS.some(o => o.value === 'chat_size_asc'));
+
+  const desc = filterAndSortLibraryEntities(entities, org, { sortMode: 'chat_size_desc' });
+  assert.deepEqual(desc.map(e => e.name), ['话痨', '小聊', '新卡']);
+
+  const asc = filterAndSortLibraryEntities(entities, org, { sortMode: 'chat_size_asc' });
+  assert.deepEqual(asc.map(e => e.name), ['新卡', '小聊', '话痨']);
+
+  const normDesc = normalizeSettings({ charLibrary: { sortMode: 'chat_size_desc' } });
+  const normAsc = normalizeSettings({ charLibrary: { sortMode: 'chat_size_asc' } });
+  assert.equal(normDesc.charLibrary.sortMode, 'chat_size_desc');
+  assert.equal(normAsc.charLibrary.sortMode, 'chat_size_asc');
 });

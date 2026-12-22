@@ -21,7 +21,7 @@ import {
   isExportFallbackDialogOpen,
 } from './src/core/file-saver.js?v=1.0.8';
 import { shouldKeepOtherDockOpen } from './src/core/desktop-dock-layout.js?v=1.0.35';
-import { STM_SCHEMA_VERSION, createSettingsStore } from './src/core/schema.js?v=1.0.79';
+import { STM_SCHEMA_VERSION, createSettingsStore } from './src/core/schema.js?v=1.0.88';
 import { CONTROL_REGISTRY_KEY, STM_RUNTIME_KEY, createModuleBridge, ensureControlRegistry } from './src/core/registry.js?v=1.0.8';
 import {
   createRuntimeErrorRecorder,
@@ -90,7 +90,7 @@ import {
   syncChatWorldBooksForActiveChat,
 } from './src/modules/char-world-backend.js?v=1.0.78';
 import { createCharWorldDock } from './src/modules/char-world-dock.js?v=1.0.86';
-import { createCharLibraryModal } from './src/modules/char-library-modal.js?v=1.0.72';
+import { createCharLibraryModal } from './src/modules/char-library-modal.js?v=1.0.88';
 import { createChatArchiveModal } from './src/modules/chat-archive-modal.js?v=1.0.72';
 import { createThemeStudioModal } from './src/modules/theme-studio-modal.js?v=1.0.83';
 import { createSmartImporterController } from './src/modules/smart-importer.js?v=1.0.58';
@@ -98,8 +98,8 @@ import { syncActiveCompanionThemeOnBoot } from './src/core/companion-kit.js?v=1.
 import { createSettingsDialog } from './src/shell/settings-dialog.js?v=1.0.79';
 import { createWelcomeGuide } from './src/shell/welcome-guide.js?v=1.0.8';
 
-const STM_VERSION = '1.0.87';
-const STM_ASSET_REV = '1.0.87';
+const STM_VERSION = '1.0.88';
+const STM_ASSET_REV = '1.0.88';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，

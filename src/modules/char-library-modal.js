@@ -39,7 +39,7 @@ import {
   renameSharedFolder,
   toggleEntityFavorite,
   toggleEntityPinned,
-} from './char-library-backend.js?v=1.0.72';
+} from './char-library-backend.js?v=1.0.88';
 
 function toastMessage(text, tone = 'info') {
   const toastr = globalThis.toastr;

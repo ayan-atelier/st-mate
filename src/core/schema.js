@@ -350,7 +350,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
     managedGlobalBooks: Object.freeze([]), // 运行态：当前由「本档绑定」自动挂入全局槽位的书名列表
   }),
   charLibrary: Object.freeze({
-    sortMode: 'recent', // recent | added_desc | added_asc | name_asc | fav_first
+    sortMode: 'recent', // recent | chat_size_desc | chat_size_asc | added_desc | added_asc | name_asc | fav_first
     viewMode: 'grid', // grid | list
   }),
   gamesConfig: Object.freeze({
@@ -914,6 +914,8 @@ export const WORLD_ENTRY_SORT_MODES = Object.freeze([
 
 export const CHAR_LIBRARY_SORT_MODES = Object.freeze([
   'recent',
+  'chat_size_desc',
+  'chat_size_asc',
   'added_desc',
   'added_asc',
   'name_asc',

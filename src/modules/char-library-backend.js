@@ -22,6 +22,8 @@ export const CHAR_LIBRARY_NO_TAGS = '__NO_TAGS__';
 
 export const CHAR_LIBRARY_SORT_OPTIONS = Object.freeze([
   { value: 'recent', label: '最近聊过' },
+  { value: 'chat_size_desc', label: '聊天最多' },
+  { value: 'chat_size_asc', label: '聊天最少' },
   { value: 'added_desc', label: '最近添加' },
   { value: 'added_asc', label: '最早添加' },
   { value: 'name_asc', label: '名称 A–Z' },
@@ -647,6 +649,9 @@ export function buildCharLibraryEntities(
       Date.parse(String(ch.date_last_chat || '')) ||
       0;
 
+    const rawChatSize = Number(ch.chat_size);
+    const chatSize = Number.isFinite(rawChatSize) && rawChatSize > 0 ? rawChatSize : 0;
+
     items.push({
       kind: 'char',
       chid: idx,
@@ -662,6 +667,7 @@ export function buildCharLibraryEntities(
       note,
       addedAt: Number.isFinite(addedAt) ? addedAt : 0,
       lastTs: Number.isFinite(parsedLast) ? parsedLast : 0,
+      chatSize,
       shallow: Boolean(ch.shallow),
     });
   }
@@ -680,6 +686,9 @@ export function buildCharLibraryEntities(
     const rawDesc = stripSimpleHtml(grp.description || '');
     const note = rawDesc.length > 120 ? `${rawDesc.slice(0, 120)}…` : rawDesc;
 
+    const rawGroupChatSize = Number(grp.chat_size);
+    const groupChatSize = Number.isFinite(rawGroupChatSize) && rawGroupChatSize > 0 ? rawGroupChatSize : 0;
+
     items.push({
       kind: 'group',
       groupId: grp.id,
@@ -696,6 +705,7 @@ export function buildCharLibraryEntities(
       memberCount,
       addedAt: Number.isFinite(parsedAdded) ? parsedAdded : 0,
       lastTs: Number.isFinite(parsedLast) ? parsedLast : 0,
+      chatSize: groupChatSize,
       shallow: false,
     });
   }
@@ -857,6 +867,17 @@ export function filterAndSortLibraryEntities(
   const recentTs = ent => ent.lastTs || ent.addedAt || 0;
 
   filtered.sort((a, b) => {
+    if (sortMode === 'chat_size_desc' || sortMode === 'chat_size_asc') {
+      const aSize = Number(a.chatSize) || 0;
+      const bSize = Number(b.chatSize) || 0;
+      if (aSize !== bSize) {
+        return sortMode === 'chat_size_desc' ? bSize - aSize : aSize - bSize;
+      }
+      const rDiff = recentTs(b) - recentTs(a);
+      if (rDiff !== 0) return rDiff;
+      const cmp = nameCmp(a, b);
+      return cmp !== 0 ? cmp : a.orderIdx - b.orderIdx;
+    }
     if (sortMode === 'added_desc') {
       if (b.addedAt !== a.addedAt) return b.addedAt - a.addedAt;
       return nameCmp(a, b);
