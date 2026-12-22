@@ -3335,7 +3335,7 @@ export function createSettingsDialog({
       el('span', 'stm-native-enter-hint', '进入原版 ›'),
     );
     if (badgeText) {
-      jumpZone.append(el('span', 'stm-row-badge', badgeText));
+      jumpZone.append(el('span', 'stm-chip stm-row-status-chip', badgeText));
     }
     if (extraActionBtn) {
       jumpZone.append(extraActionBtn);

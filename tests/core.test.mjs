@@ -42393,3 +42393,68 @@ test('v1.0.92 角色档案页支持原位增删酒馆原生标签（复用已有
     globalThis.window = prevWin;
   }
 });
+
+test('v1.0.93 移动端原生抽屉编辑防上顶黑屏（#bg1 fixed + 抽屉态根溢出锁定 + 归零 scrollY）与原生面板状态胶囊样式统一', async () => {
+  const cssText = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+
+  // 1) 移动端抗压扁 #bg1 / #bg_custom 必须为 position:fixed，防止软键盘弹起时撑高 html.scrollHeight
+  const bgMobileIdx = cssText.indexOf('body.stm-turbo-mobile #bg1:not(.tt-window-background)');
+  assert.ok(bgMobileIdx > 0);
+  const bgMobileBlock = cssText.slice(bgMobileIdx, bgMobileIdx + 320);
+  assert.match(bgMobileBlock, /position:\s*fixed\s*!important;/);
+  assert.match(bgMobileBlock, /top:\s*0\s*!important;/);
+
+  // 2) 原生抽屉与伴侣工作台展开态锁定根视口纵向溢出，杜绝长文本框编辑时整页与顶栏顶飞露黑底
+  assert.match(
+    cssText,
+    /html:has\(>\s*body\.stm-shell-active\.stm-native-drawer-open:not\(\.movingUI\)\)[\s\S]*?overflow:\s*hidden\s*!important;/,
+  );
+
+  // 3) 设置中心「原生面板」中配套状态徽章使用统一 .stm-chip 胶囊样式，彻底消除无样式的 .stm-row-badge
+  const settingsSrc = fs.readFileSync(new URL('../src/shell/settings-dialog.js', import.meta.url), 'utf8');
+  assert.equal(settingsSrc.includes('stm-row-badge'), false, '不再残留无样式的 stm-row-badge');
+  assert.ok(settingsSrc.includes('stm-chip stm-row-status-chip'));
+  const chipIdx = cssText.indexOf('.stm-chip {');
+  const chipBlock = cssText.slice(chipIdx, chipIdx + 360);
+  assert.match(chipBlock, /font-size:\s*10\.5px;/);
+  assert.match(chipBlock, /white-space:\s*nowrap;/);
+
+  // 4) perf-engine 在移动端抽屉展开态遇到 visualViewport resize 且 root.scrollY > 0 时自动归零防黑屏卡住
+  const { createPerfEngine } = await import('../src/shell/perf-engine.js');
+  const { doc } = createMiniDomHarness();
+  doc.body.classList.add('stm-native-drawer-open');
+  let vvListener = null;
+  let scrolledTo = null;
+  const mockRoot = {
+    document: doc,
+    innerWidth: 390,
+    innerHeight: 420,
+    scrollY: 140,
+    scrollTo: (x, y) => {
+      scrolledTo = [x, y];
+      mockRoot.scrollY = y;
+    },
+    navigator: { userAgent: 'Mozilla/5.0 (Linux; Android 14)', maxTouchPoints: 5 },
+    visualViewport: {
+      height: 420,
+      addEventListener: (_e, fn) => {
+        vvListener = fn;
+      },
+      removeEventListener: () => {},
+    },
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
+  const perfStore = createSettingsStore({
+    getContext: () => ({ extensionSettings: { st_mate: { shellEnabled: true, modules: { turbo: true } } } }),
+  });
+  perfStore.hydrate();
+  const engine = createPerfEngine({ store: perfStore, root: mockRoot });
+  engine.refresh();
+  assert.deepEqual(scrolledTo, [0, 0], '抽屉展开且根视口被顶偏时应自动归零 scrollY');
+  mockRoot.scrollY = 95;
+  scrolledTo = null;
+  vvListener?.();
+  assert.deepEqual(scrolledTo, [0, 0], 'visualViewport resize 期间应再次归零误滚偏移');
+  engine.destroy();
+});

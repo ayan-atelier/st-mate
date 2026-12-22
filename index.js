@@ -51,7 +51,7 @@ import { createTopbar } from './src/shell/topbar.js?v=1.0.87';
 import { createHomeCloak } from './src/shell/home-cloak.js?v=1.0.32';
 import { createTapImmersive } from './src/shell/tap-immersive.js?v=1.0.64';
 import { createAtmosphere } from './src/shell/atmosphere.js?v=1.0.87';
-import { createPerfEngine } from './src/shell/perf-engine.js?v=1.0.75';
+import { createPerfEngine } from './src/shell/perf-engine.js?v=1.0.93';
 import { createReaderDock } from './src/shell/reader-dock.js?v=1.0.79';
 import { createReadingTools } from './src/shell/reading-tools.js?v=1.0.13';
 import { createContextFloorLimitController } from './src/shell/context-floor-limit.js?v=1.0.79';
@@ -95,11 +95,11 @@ import { createChatArchiveModal } from './src/modules/chat-archive-modal.js?v=1.
 import { createThemeStudioModal } from './src/modules/theme-studio-modal.js?v=1.0.83';
 import { createSmartImporterController } from './src/modules/smart-importer.js?v=1.0.58';
 import { syncActiveCompanionThemeOnBoot } from './src/core/companion-kit.js?v=1.0.58';
-import { createSettingsDialog } from './src/shell/settings-dialog.js?v=1.0.90';
+import { createSettingsDialog } from './src/shell/settings-dialog.js?v=1.0.93';
 import { createWelcomeGuide } from './src/shell/welcome-guide.js?v=1.0.8';
 
-const STM_VERSION = '1.0.92';
-const STM_ASSET_REV = '1.0.92';
+const STM_VERSION = '1.0.93';
+const STM_ASSET_REV = '1.0.93';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，

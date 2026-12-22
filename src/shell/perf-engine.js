@@ -637,6 +637,25 @@ export function createPerfEngine({
         doc.documentElement.style.setProperty('--stm-stable-vh', `${stableViewportHeight}px`);
       }
     }
+
+    // 移动端在原生抽屉或伴侣工作台内弹起/收起软键盘时，归零可能被浏览器误滚出的根视口偏移，杜绝顶栏顶飞与底部黑屏
+    if (
+      platform.isMobile &&
+      (doc.body?.classList?.contains?.('stm-native-drawer-open') ||
+        doc.body?.classList?.contains?.('stm-dock-open'))
+    ) {
+      const rootScrollY = Number(root?.scrollY || doc.documentElement?.scrollTop || 0);
+      if (rootScrollY > 0) {
+        try {
+          root?.scrollTo?.(0, 0);
+        } catch {
+          // ignore
+        }
+        if (doc.documentElement && Number(doc.documentElement.scrollTop) > 0) {
+          doc.documentElement.scrollTop = 0;
+        }
+      }
+    }
   }
 
   function syncMobileTurboClass() {
