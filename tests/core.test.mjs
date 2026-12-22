@@ -32,6 +32,15 @@ import {
 } from '../src/core/compat-bridges.js';
 import { ICON_NAMES, svgMarkup } from '../src/core/icons.js';
 import {
+  applyPresetFindReplace,
+  applyWorldbookFindReplace,
+  createFindReplacePanel,
+  extractMatchSnippets,
+  replaceTextLiteral,
+  scanPresetMatches,
+  scanWorldbookMatches,
+} from '../src/modules/find-replace.js';
+import {
   CHAT_COMPLETION_SOURCE_IDS,
   DEFAULT_RP_TOPBAR_RIGHT_ICONS,
   DEFAULT_SETTINGS,
@@ -41581,4 +41590,172 @@ test('v1.0.85 全系伴侣按钮防污染基线（覆盖 Aa 排版与背景等�
   assert.match(shieldBlock, /min-width:\s*auto;/);
   assert.match(shieldBlock, /min-height:\s*auto;/);
   assert.doesNotMatch(shieldBlock, /!important/, '顶层基线不得加 !important，避免覆盖下方组件自身的 min-height');
+});
+
+test('v1.0.86 预设与世界书「一键全局查找并替换」引擎：纯字面量安全替换、占位槽与分组零破坏、关键词去重及高亮预览面板', () => {
+  // 1) 纯字面量替换：免疫正则元字符与 $& / $1 特殊替换符
+  const lit = replaceTextLiteral(
+    '欢迎 {{user}}，你的资产是 [100] 元，再次欢迎 {{user}}。',
+    '{{user}}',
+    '$&林清砚',
+    { matchCase: true },
+  );
+  assert.equal(lit.count, 2);
+  assert.equal(lit.text, '欢迎 $&林清砚，你的资产是 [100] 元，再次欢迎 $&林清砚。');
+
+  const snip = extractMatchSnippets('第一段提到沈淮安。\n第二段沈淮安走过长廊，沈淮安回头。', '沈淮安', {
+    maxSnippets: 2,
+    radius: 6,
+  });
+  assert.equal(snip.totalCount, 3);
+  assert.equal(snip.snippets.length, 2);
+  assert.equal(snip.overflowCount, 1);
+  assert.equal(snip.snippets[0].match, '沈淮安');
+
+  // 2) 预设扫描与替换：自动跳过 marker 占位槽、支持部分勾选、不破坏 prompt_order 与 extensions 分组
+  const oai = {
+    prompts: [
+      { identifier: 'chatHistory', name: '聊天记录 沈淮安', content: '沈淮安', marker: true },
+      { identifier: 'p1', name: '配角 沈淮安 设定', content: '沈淮安是北城医生，沈淮安性格克制。', marker: false, enabled: true },
+      { identifier: 'p2', name: '旁白规范', content: '提到 沈淮安 时使用敬语。', marker: false, enabled: false },
+    ],
+    prompt_order: [
+      {
+        character_id: 100001,
+        order: [
+          { identifier: 'chatHistory', enabled: true },
+          { identifier: 'p1', enabled: true },
+          { identifier: 'p2', enabled: false },
+        ],
+      },
+    ],
+    extensions: { st_mate_prompt_groups: { groups: [{ id: 'g1', name: '人物' }] } },
+  };
+
+  const pScanAll = scanPresetMatches(oai, { query: '沈淮安', includeDisabled: true });
+  assert.equal(pScanAll.totalEntries, 2, '必须自动跳过 marker 系统占位槽');
+  assert.equal(pScanAll.totalMatches, 4);
+
+  const pScanEnabledOnly = scanPresetMatches(oai, { query: '沈淮安', includeDisabled: false });
+  assert.equal(pScanEnabledOnly.totalEntries, 1);
+  assert.equal(pScanEnabledOnly.entries[0].id, 'p1');
+
+  const pRes = applyPresetFindReplace(oai, {
+    query: '沈淮安',
+    replacement: '沈怀安',
+    selectedIds: ['p1'],
+  });
+  assert.equal(pRes.ok, true);
+  assert.equal(pRes.modifiedEntries, 1);
+  assert.equal(pRes.totalReplacements, 3);
+  assert.equal(oai.prompts[0].name, '聊天记录 沈淮安', 'marker 占位槽严禁改动');
+  assert.equal(oai.prompts[1].name, '配角 沈怀安 设定');
+  assert.equal(oai.prompts[1].content, '沈怀安是北城医生，沈怀安性格克制。');
+  assert.equal(oai.prompts[2].content, '提到 沈淮安 时使用敬语。', '未勾选条目必须保持原样');
+  assert.deepEqual(oai.extensions.st_mate_prompt_groups.groups, [{ id: 'g1', name: '人物' }], '预设分组元数据零破坏');
+
+  // 3) 世界书扫描与替换：同时覆盖标题/备注、主次关键词（含去重）、正文，保留 UID/蓝绿灯/分组
+  const book = {
+    entries: {
+      '0': {
+        uid: 0,
+        comment: '配角·陆深',
+        key: ['陆深', '陆深医生', '陆晨'],
+        keysecondary: ['陆深的诊所'],
+        content: '陆深常年在城南行医，<div class="card">陆深档案</div>。',
+        constant: false,
+        disable: false,
+      },
+      '1': {
+        uid: 1,
+        comment: '旧废稿',
+        key: ['陆深'],
+        keysecondary: [],
+        content: '已停用的陆深旧设定',
+        constant: true,
+        disable: true,
+      },
+    },
+  };
+
+  const wScan = scanWorldbookMatches(book, { query: '陆深' });
+  assert.equal(wScan.totalEntries, 2);
+  assert.equal(wScan.entries[0].fields.map(f => f.key).join(','), 'comment,keys,content');
+
+  const wRes = applyWorldbookFindReplace(book, {
+    query: '陆深',
+    replacement: '陆晨',
+    includeDisabled: false,
+  });
+  assert.equal(wRes.ok, true);
+  assert.equal(wRes.modifiedEntries, 1);
+  assert.equal(book.entries['0'].comment, '配角·陆晨');
+  assert.deepEqual(book.entries['0'].key, ['陆晨', '陆晨医生'], '替换后重复关键词应自动去重');
+  assert.deepEqual(book.entries['0'].keysecondary, ['陆晨的诊所']);
+  assert.equal(book.entries['0'].content, '陆晨常年在城南行医，<div class="card">陆晨档案</div>。');
+  assert.equal(book.entries['1'].content, '已停用的陆深旧设定', '勾选排除停用条目时绝不误改');
+
+  // 4) 交互面板 DOM 测试：高亮 <mark>、空替换二次确认、执行替换与一键撤回
+  const prevDoc = globalThis.document;
+  const { doc } = createMiniDomHarness();
+  globalThis.document = doc;
+  try {
+    let snapshotBefore = null;
+    let undone = false;
+    let locatedItem = null;
+    const panel = createFindReplacePanel({
+      mode: 'worldbook',
+      getTargetName: () => '测试书',
+      scan: opts => scanWorldbookMatches(book, opts),
+      apply: opts => {
+        snapshotBefore = structuredClone(book);
+        return applyWorldbookFindReplace(book, opts);
+      },
+      onUndo: () => {
+        if (!snapshotBefore) return false;
+        book.entries = snapshotBefore.entries;
+        undone = true;
+        return true;
+      },
+      onLocate: item => {
+        locatedItem = item;
+      },
+    });
+    const slot = doc.createElement('div');
+    panel.setOpen(true);
+    panel.mountInto(slot);
+
+    const inputs = slot.querySelectorAll('.stm-fr-input');
+    const findInput = inputs[0];
+    const replaceInput = inputs[1];
+    findInput.value = '陆晨';
+    findInput.dispatchEvent({ type: 'input', target: findInput });
+
+    assert.ok(slot.querySelectorAll('.stm-fr-mark').length > 0, '命中词必须高亮渲染在 <mark class="stm-fr-mark"> 内');
+    const locBtn = slot.querySelector('.stm-fr-locate-btn');
+    assert.ok(locBtn, '每条命中结果应提供「定位」按钮');
+    locBtn.click();
+    assert.equal(locatedItem?.id, '0');
+
+    // 留空直接点替换 -> 必须弹出二次确认，不直接删光文字
+    const applyBtn = slot.querySelector('.stm-fr-apply-btn');
+    applyBtn.click();
+    assert.equal(slot.querySelector('.stm-fr-confirm-bar').hidden, false, '替换为留空时必须二次确认防误删');
+    assert.equal(book.entries['0'].comment, '配角·陆晨', '二次确认前不得提前修改数据');
+
+    // 填入新词直接替换 + 面板内一键撤回
+    replaceInput.value = '陆清晏';
+    replaceInput.dispatchEvent({ type: 'input', target: replaceInput });
+    assert.ok(slot.querySelectorAll('.stm-fr-new').length > 0, '填好新词后应实时显示「旧词 → 新词」绿色预览');
+    applyBtn.click();
+    assert.equal(book.entries['0'].comment, '配角·陆清晏');
+    assert.equal(slot.querySelector('.stm-fr-feedback-bar').hidden, false, '替换完成后应展示结果与一键撤回条');
+
+    const undoBtn = slot.querySelector('.stm-fr-feedback-undo');
+    undoBtn.click();
+    assert.equal(undone, true);
+    assert.equal(book.entries['0'].comment, '配角·陆晨', '点击面板内「撤回本次替换」应完整还原');
+  } finally {
+    globalThis.document = prevDoc;
+  }
 });

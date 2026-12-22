@@ -21,6 +21,11 @@ import {
 } from '../shell/host-actions.js?v=1.0.64';
 import { createPresetAssistantPanel } from './preset-assistant.js?v=1.0.55';
 import {
+  applyPresetFindReplace,
+  createFindReplacePanel,
+  scanPresetMatches,
+} from './find-replace.js?v=1.0.86';
+import {
   CONTEXT_QUICK_TIERS,
   MAX_TOKENS_QUICK_TIERS,
   PRESET_REASONING_AUTOPARSE_OPTIONS,
@@ -565,6 +570,7 @@ export function createPresetDock({
     stitchPanelOpen = false;
     paramsExpanded = false;
     advancedParamsExpanded = false;
+    presetFindReplacePanel.resetForTargetChange();
     if (recentImportNotice?.primaryName === clean) {
       recentImportNotice = null;
     }
@@ -587,6 +593,7 @@ export function createPresetDock({
     confirmDeletePromptId = '';
     promptOpenSnapshot = null;
     promptGroupManageOpen = false;
+    presetFindReplacePanel.resetForTargetChange();
     if (rerender && isOpen) {
       renderBody();
     }
@@ -794,7 +801,90 @@ export function createPresetDock({
     scheduleAutoPersist();
     toastMessage(`已撤回：${step.label}`, 'success');
     renderPromptListOnly();
+    presetFindReplacePanel.refresh();
   }
+
+  const presetFindReplacePanel = createFindReplacePanel({
+    mode: 'preset',
+    getTargetName: () => resolveActiveEditTarget(getContext?.(), globalThis.document).presetName || '',
+    scan: opts => {
+      const target = resolveActiveEditTarget(getContext?.(), globalThis.document);
+      if (!target.targetObj) return { entries: [], totalMatches: 0, totalEntries: 0 };
+      const { entries } = readOrderedPromptEntries(target.targetObj);
+      return scanPresetMatches(target.targetObj, { ...opts, orderedEntries: entries });
+    },
+    apply: opts => {
+      const doc = globalThis.document;
+      const target = resolveActiveEditTarget(getContext?.(), doc);
+      const oai = target.targetObj;
+      if (!oai) {
+        return { ok: false, modifiedEntries: 0, totalReplacements: 0, modifiedIds: [] };
+      }
+      flushTypingSync({ immediateRender: false });
+      const preSnap = captureOaiStructureSnapshot(oai);
+      const { entries } = readOrderedPromptEntries(oai);
+      const res = applyPresetFindReplace(oai, { ...opts, orderedEntries: entries });
+      if (res.ok) {
+        const labelQuery = String(opts.query || '').slice(0, 14);
+        pushPresetEditUndoStep(
+          oai,
+          target.presetName || '',
+          `查找替换「${labelQuery}」(${res.totalReplacements} 处)`,
+          {
+            structureSnap: preSnap,
+            expandedId: expandedPromptId,
+          },
+        );
+        promptOpenSnapshot = null;
+        void syncHostPromptsIfLive({ immediateRender: true });
+        scheduleAutoPersist();
+        toastMessage(
+          `已替换 ${res.modifiedEntries} 条预设条目中的 ${res.totalReplacements} 处（可随时撤回）`,
+          'success',
+        );
+        renderPromptListOnly();
+      }
+      return res;
+    },
+    onUndo: () => {
+      const target = resolveActiveEditTarget(getContext?.(), globalThis.document);
+      if (getPresetUndoStepsForName(target.presetName || '').length === 0) return false;
+      undoLastPresetEdit();
+      return true;
+    },
+    onLocate: item => {
+      const doc = globalThis.document;
+      const target = resolveActiveEditTarget(getContext?.(), doc);
+      const oai = target.targetObj;
+      if (!oai) return;
+      if (promptSearchQuery) {
+        promptSearchQuery = '';
+        const searchEl = dockEl?.querySelector?.('.stm-prompt-search-input');
+        if (searchEl) searchEl.value = '';
+      }
+      if (!item.enabled && promptFilterMode === 'enabled') {
+        promptFilterMode = 'all';
+      }
+      const groupState = readPresetPromptGroups(oai, { fallbackPreset: target.fallbackPreset });
+      const gid = groupState?.prompts?.[item.id]?.groupId || '';
+      if (gid) {
+        promptGroupCollapseOverrides.set(`${target.presetName || ''}::${gid}`, false);
+      }
+      expandedPromptId = item.id;
+      capturePromptOpenSnapshot(oai, target.presetName || '', item.id);
+      renderPromptListOnly();
+      const cards = Array.from(liveRefs.promptListWrap?.querySelectorAll?.('.stm-prompt-card') || []);
+      const card = cards.find(n => n.dataset?.promptId === item.id);
+      card?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+    },
+    onClose: () => {
+      if (liveRefs.findReplaceSlotEl) {
+        presetFindReplacePanel.mountInto(liveRefs.findReplaceSlotEl);
+      }
+      liveRefs.findReplaceBtnEl?.classList?.toggle?.('is-active', false);
+      liveRefs.findReplaceBtnEl?.setAttribute?.('aria-expanded', 'false');
+    },
+  });
 
   function syncBoundsToSheldNow() {
     boundsRaf = 0;
@@ -6226,6 +6316,28 @@ export function createPresetDock({
     liveRefs.promptGroupBtn = groupBtn;
     filterPills.append(groupBtn);
 
+    const findReplaceBtn = el(
+      'button',
+      `stm-mini-pill stm-fr-trigger-btn${presetFindReplacePanel.isOpen() ? ' is-active' : ''}`,
+    );
+    findReplaceBtn.type = 'button';
+    findReplaceBtn.setAttribute('aria-expanded', String(presetFindReplacePanel.isOpen()));
+    findReplaceBtn.title = '在当前预设的所有条目中一键查找、高亮预览并批量替换文字（支持一键撤回）';
+    findReplaceBtn.append(
+      createIconNode(doc, 'repeat', 'stm-inline-svg'),
+      el('span', '', '查找替换'),
+    );
+    findReplaceBtn.addEventListener('click', () => {
+      const nextOpen = presetFindReplacePanel.toggle();
+      findReplaceBtn.classList.toggle('is-active', nextOpen);
+      findReplaceBtn.setAttribute('aria-expanded', String(nextOpen));
+      if (liveRefs.findReplaceSlotEl) {
+        presetFindReplacePanel.mountInto(liveRefs.findReplaceSlotEl, { focusFind: nextOpen });
+      }
+    });
+    liveRefs.findReplaceBtnEl = findReplaceBtn;
+    filterPills.append(findReplaceBtn);
+
     const addPromptBtn = el('button', 'stm-mini-pill stm-prompt-add-pill stm-prompt-add-btn');
     addPromptBtn.type = 'button';
     addPromptBtn.title = '在当前预设末尾新增一条自定义提示词';
@@ -6294,6 +6406,11 @@ export function createPresetDock({
 
     promptFilterBar.append(pSearchBox, filterPills);
     secPrompts.append(promptFilterBar);
+
+    const findReplaceSlot = el('div', 'stm-fr-slot');
+    liveRefs.findReplaceSlotEl = findReplaceSlot;
+    secPrompts.append(findReplaceSlot);
+    presetFindReplacePanel.mountInto(findReplaceSlot);
 
     const promptListWrap = el('div', 'stm-prompt-list');
     liveRefs.promptListWrap = promptListWrap;

@@ -76,6 +76,11 @@ import {
 } from './entry-library-backend.js?v=1.0.8';
 import { createEntryLibraryPanel } from './entry-library-panel.js?v=1.0.8';
 import {
+  applyWorldbookFindReplace,
+  createFindReplacePanel,
+  scanWorldbookMatches,
+} from './find-replace.js?v=1.0.86';
+import {
   CHAR_PROFILE_AUTO_SAVE_MS,
   REGEX_PLACEMENT_OPTIONS,
   WI_DEPTH_ROLE_OPTIONS,
@@ -570,6 +575,125 @@ export function createCharWorldDock({
     refreshWorldUndoUiLive(bookName);
     return id;
   }
+
+  function undoLastWorldEdit(bookName, listContainer, filterBarContainer) {
+    if (!bookName) return false;
+    const idx = wiEditUndoStack.map(s => s.bookName).lastIndexOf(bookName);
+    if (idx < 0) return false;
+    const [step] = wiEditUndoStack.splice(idx, 1);
+    loadedBookData = safeDeepClone(step.bookClone);
+    confirmDeleteEntryUid = null;
+    wiEntryOpenSnapshot = null;
+    if (
+      step.expandedUid !== null &&
+      step.expandedUid !== undefined &&
+      findRawWorldEntryKey(loadedBookData, step.expandedUid) !== null
+    ) {
+      expandedEntryUid = step.expandedUid;
+      captureWorldEntryOpenSnapshot(bookName, step.expandedUid);
+    } else {
+      expandedEntryUid = null;
+    }
+    worldAutoSaver.schedule(bookName, loadedBookData);
+    toastMessage(`已撤回：${step.label}`, 'success');
+    if (listContainer && filterBarContainer) {
+      renderWorldEntriesInto(listContainer, filterBarContainer, bookName, {
+        anchorUid: expandedEntryUid,
+      });
+    }
+    worldFindReplacePanel.refresh();
+    return true;
+  }
+
+  const worldFindReplacePanel = createFindReplacePanel({
+    mode: 'worldbook',
+    getTargetName: () => selectedWorldBook || loadedBookName || '',
+    scan: opts => {
+      if (!loadedBookData || loadedBookName !== selectedWorldBook) {
+        return { entries: [], totalMatches: 0, totalEntries: 0 };
+      }
+      return scanWorldbookMatches(loadedBookData, opts);
+    },
+    apply: opts => {
+      const bookName = selectedWorldBook;
+      if (!bookName || !loadedBookData || loadedBookName !== bookName) {
+        return { ok: false, modifiedEntries: 0, totalReplacements: 0, modifiedUids: [] };
+      }
+      const preSnap = safeDeepClone(loadedBookData);
+      const res = applyWorldbookFindReplace(loadedBookData, opts);
+      if (res.ok) {
+        const labelQuery = String(opts.query || '').slice(0, 14);
+        pushWorldEditUndoStep(
+          bookName,
+          `查找替换「${labelQuery}」(${res.totalReplacements} 处)`,
+          {
+            bookSnapshot: preSnap,
+            expandedUid: expandedEntryUid,
+          },
+        );
+        wiEntryOpenSnapshot = null;
+        worldAutoSaver.schedule(bookName, loadedBookData);
+        toastMessage(
+          `已替换「${bookName}」${res.modifiedEntries} 条世界书条目中的 ${res.totalReplacements} 处（可随时撤回）`,
+          'success',
+        );
+        if (liveRefs.wiEntryListWrap && liveRefs.wiFilterBarWrap) {
+          renderWorldEntriesInto(liveRefs.wiEntryListWrap, liveRefs.wiFilterBarWrap, bookName);
+        }
+      }
+      return res;
+    },
+    onUndo: () => {
+      const bookName = selectedWorldBook;
+      if (!bookName) return false;
+      return undoLastWorldEdit(bookName, liveRefs.wiEntryListWrap, liveRefs.wiFilterBarWrap);
+    },
+    onLocate: item => {
+      const bookName = selectedWorldBook;
+      if (!bookName || !liveRefs.wiEntryListWrap || !liveRefs.wiFilterBarWrap) return;
+      if (!item.enabled && wiFilterMode !== 'all' && wiFilterMode !== 'disabled') {
+        wiFilterMode = 'all';
+      } else if (item.enabled && wiFilterMode === 'disabled') {
+        wiFilterMode = 'all';
+      }
+      if (wiSearchQuery) {
+        wiSearchQuery = '';
+        const searchInput = dockEl?.querySelector?.('.stm-wi-search-input');
+        if (searchInput) searchInput.value = '';
+      }
+      if (loadedBookData) {
+        const wiGroupState = readWorldInfoEntryGroups(loadedBookData, bookName);
+        const gid = wiGroupState?.entries?.[String(item.uid)]?.groupId || '';
+        if (gid) {
+          if (wiGroupState.source === 'presetTransfer' || wiGroupState.source === 'worldbookOrganizer') {
+            ptWiEntryCollapseState.set(`${bookName}::${gid}`, false);
+          } else {
+            setWorldInfoEntryGroupCollapsed(loadedBookData, gid, false);
+          }
+        } else {
+          ungroupedWiCollapsed = false;
+        }
+      }
+      expandedEntryUid = item.uid;
+      captureWorldEntryOpenSnapshot(bookName, item.uid);
+      renderWorldEntriesInto(liveRefs.wiEntryListWrap, liveRefs.wiFilterBarWrap, bookName, {
+        preserveScroll: false,
+        anchorUid: item.uid,
+      });
+      const cards = Array.from(
+        liveRefs.wiEntryListWrap.querySelectorAll?.('.stm-wi-entry-card') || [],
+      );
+      const card = cards.find(n => String(n.dataset?.entryUid || '') === String(item.uid));
+      card?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+    },
+    onClose: () => {
+      if (liveRefs.wiFindReplaceSlotEl) {
+        worldFindReplacePanel.mountInto(liveRefs.wiFindReplaceSlotEl);
+      }
+      liveRefs.wiFindReplaceBtnEl?.classList?.toggle?.('is-active', false);
+      liveRefs.wiFindReplaceBtnEl?.setAttribute?.('aria-expanded', 'false');
+    },
+  });
 
   function markWorldEntryDirty(bookName, item) {
     if (!bookName || !item || !loadedBookData) return;
@@ -5543,6 +5667,28 @@ export function createCharWorldDock({
         });
         filterBarContainer.append(transferQuickPill);
 
+        const findReplacePill = el(
+          'button',
+          `stm-cw-filter-pill stm-fr-trigger-btn${worldFindReplacePanel.isOpen() ? ' is-active' : ''}`,
+        );
+        findReplacePill.type = 'button';
+        findReplacePill.setAttribute('aria-expanded', String(worldFindReplacePanel.isOpen()));
+        findReplacePill.title = '在当前世界书全部条目的正文、标题与关键词中一键查找、高亮预览并批量替换（支持一键撤回）';
+        findReplacePill.append(
+          createIconNode(doc, 'repeat', 'stm-inline-svg'),
+          el('span', '', '查找替换'),
+        );
+        findReplacePill.addEventListener('click', () => {
+          const nextOpen = worldFindReplacePanel.toggle();
+          findReplacePill.classList.toggle('is-active', nextOpen);
+          findReplacePill.setAttribute('aria-expanded', String(nextOpen));
+          if (liveRefs.wiFindReplaceSlotEl) {
+            worldFindReplacePanel.mountInto(liveRefs.wiFindReplaceSlotEl, { focusFind: nextOpen });
+          }
+        });
+        liveRefs.wiFindReplaceBtnEl = findReplacePill;
+        filterBarContainer.append(findReplacePill);
+
         if (wiLastDoubleRecUndo && wiLastDoubleRecUndo.bookName === bookName) {
           const undoDoubleRecPill = el(
             'button',
@@ -5662,31 +5808,15 @@ export function createCharWorldDock({
         ? `点击撤回上一步：${latestWiStep.label}（最多保留最近 ${MAX_WI_EDIT_UNDO_STEPS} 步修改）`
         : '暂无可撤回修改';
       wiEditUndoPill.addEventListener('click', () => {
-        const idx = wiEditUndoStack.map(s => s.bookName).lastIndexOf(bookName);
-        if (idx < 0) return;
-        const [step] = wiEditUndoStack.splice(idx, 1);
-        loadedBookData = safeDeepClone(step.bookClone);
-        confirmDeleteEntryUid = null;
-        wiEntryOpenSnapshot = null;
-        if (
-          step.expandedUid !== null &&
-          step.expandedUid !== undefined &&
-          findRawWorldEntryKey(loadedBookData, step.expandedUid) !== null
-        ) {
-          expandedEntryUid = step.expandedUid;
-          captureWorldEntryOpenSnapshot(bookName, step.expandedUid);
-        } else {
-          expandedEntryUid = null;
-        }
-        worldAutoSaver.schedule(bookName, loadedBookData);
-        toastMessage(`已撤回：${step.label}`, 'success');
-        renderWorldEntriesInto(listContainer, filterBarContainer, bookName, {
-          anchorUid: expandedEntryUid,
-        });
+        undoLastWorldEdit(bookName, listContainer, filterBarContainer);
       });
       liveRefs.wiEditUndoPillEl = wiEditUndoPill;
       liveRefs.wiEditUndoLabelEl = wiUndoLabel;
       filterBarContainer.append(wiEditUndoPill);
+    }
+
+    if (worldFindReplacePanel.isOpen() && liveRefs.wiFindReplaceSlotEl) {
+      worldFindReplacePanel.mountInto(liveRefs.wiFindReplaceSlotEl);
     }
 
     // 轻量世界书条目分组管理条（按需展开）
@@ -10389,8 +10519,12 @@ export function createCharWorldDock({
       }
     });
 
-    entriesWorkspace.append(wsToolbar, filterBar, entriesList);
+    entriesWorkspace.append(wsToolbar, filterBar);
+    const wiFindReplaceSlot = el('div', 'stm-fr-slot');
+    liveRefs.wiFindReplaceSlotEl = wiFindReplaceSlot;
+    entriesWorkspace.append(wiFindReplaceSlot, entriesList);
     container.append(entriesWorkspace);
+    worldFindReplacePanel.mountInto(wiFindReplaceSlot);
 
     renderWorldEntriesInto(entriesList, filterBar, selectedWorldBook, {
       preserveScroll: false,
