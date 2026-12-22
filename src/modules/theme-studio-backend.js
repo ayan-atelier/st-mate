@@ -14,7 +14,7 @@ import {
 } from '../core/companion-kit.js?v=1.0.98';
 import { detectPlatform, parseCssColorRgba } from '../core/env.js?v=1.0.8';
 import { saveExportBlob } from '../core/file-saver.js?v=1.0.8';
-import { normalizeAppearanceStudio } from '../core/schema.js?v=1.0.62';
+import { normalizeAppearanceStudio } from '../core/schema.js?v=1.0.99';
 import {
   normalizeAssistantMessages,
   removeJsonTrailingCommas,
@@ -26,7 +26,7 @@ import {
   getHostThemeState,
   selectHostThemeByName,
   setBoundThemeForEntity,
-} from './theme-binding.js?v=1.0.62';
+} from './theme-binding.js?v=1.0.99';
 
 export const THEME_COLOR_KEYS = Object.freeze([
   'main_text_color',

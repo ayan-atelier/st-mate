@@ -342,6 +342,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
     themeCompanions: Object.freeze({}),
     companionAutoSync: true,
     hideMoonNoteFeatured: false,
+    colorSchemeLock: 'auto', // auto (跟随系统) | light (固定白天) | dark (固定夜间)
   }),
   worldStudio: Object.freeze({
     favoriteBooks: Object.freeze([]),
@@ -1283,6 +1284,8 @@ export function normalizeAppearanceStudio(raw = {}) {
 
   const companionAutoSync = pickBool(src.companionAutoSync, true);
   const hideMoonNoteFeatured = pickBool(src.hideMoonNoteFeatured, false);
+  const colorSchemeLock =
+    src.colorSchemeLock === 'light' || src.colorSchemeLock === 'dark' ? src.colorSchemeLock : 'auto';
 
   return {
     defaultTheme,
@@ -1295,6 +1298,7 @@ export function normalizeAppearanceStudio(raw = {}) {
     themeCompanions,
     companionAutoSync,
     hideMoonNoteFeatured,
+    colorSchemeLock,
   };
 }
 

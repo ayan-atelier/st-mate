@@ -18,7 +18,7 @@ import {
   hexLuminance,
   sanitizeHexColor,
   sanitizeSystemFontName,
-} from '../core/schema.js?v=1.0.79';
+} from '../core/schema.js?v=1.0.99';
 import { getCurrentEntityMeta, resolveAssetHref } from './host-actions.js?v=1.0.63';
 
 export const LOW_FREQ_OPTION_IDS = Object.freeze([
@@ -386,6 +386,27 @@ function resolveFontSlotStack(
   return FONT_STACKS[choice] || '';
 }
 
+/**
+ * 运行态无损改写酒馆主题 CSS 中的 `(prefers-color-scheme: dark|light)` 媒体查询：
+ * - 跳过注释与引号字符串，仅替换媒体特征表达式；
+ * - 匹配目标模式改写为恒真 `(min-width: 0px)`，相反模式改写为恒假 `(min-width: 999999px)`，
+ *   完整兼容 `and` 组合查询、无空格写法 `@media(prefers-color-scheme:dark)` 以及 `not (...)`；
+ * - 绝不改动用户磁盘保存的 `power_user.custom_css` 源文本，切回 `auto` 或停用伴侣即刻原样还原。
+ */
+export function rewriteColorSchemeMediaQueries(rawCss = '', mode = 'auto') {
+  const css = typeof rawCss === 'string' ? rawCss : '';
+  if (!css || (mode !== 'light' && mode !== 'dark')) return css;
+  if (!/prefers-color-scheme/i.test(css)) return css;
+  return css.replace(
+    /(\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|\(\s*prefers-color-scheme\s*:\s*(dark|light)\s*\)/gi,
+    (full, passthrough, scheme) => {
+      if (passthrough) return passthrough;
+      const target = String(scheme || '').toLowerCase();
+      return target === mode ? '(min-width: 0px)' : '(min-width: 999999px)';
+    },
+  );
+}
+
 export function buildPageOverrideCss(
   vibe,
   {
@@ -394,12 +415,14 @@ export function buildPageOverrideCss(
     backdropLive = false,
     isNotionTheme = false,
     isLightSurface = false,
+    colorSchemeLock = 'auto',
     customFontFamilies = [],
     globalCustomFontFamilies = [],
     quoteCustomFontFamilies = [],
   } = {},
 ) {
-  if (!readerActive && !globalFontActive && !isNotionTheme) return '';
+  const hasSchemeLock = colorSchemeLock === 'light' || colorSchemeLock === 'dark';
+  if (!readerActive && !globalFontActive && !isNotionTheme && !hasSchemeLock) return '';
   const rules = [];
 
   const bodyFontStack = resolveFontSlotStack(
@@ -472,6 +495,14 @@ html body #chat .mes:not(.smallSysMes) :is(.ch_name, .name_text, .timestamp, .me
     align-self: stretch;
     min-height: calc(var(--nt-control, 32px) * 2 + var(--nt-tool-gap, 2px));
   }
+}`);
+  }
+
+  // 固定日夜外观：同步接管 :root color-scheme，使采用 CSS light-dark() 的现代主题与原生控件一并跟随锁定
+  if (hasSchemeLock) {
+    rules.push(`
+:root {
+  color-scheme: ${colorSchemeLock} !important;
 }`);
   }
 
@@ -1342,6 +1373,8 @@ export function createAtmosphere({
   };
   const builtinFontLinks = new Map();
 
+  let lastRawCustomCss = null;
+  let lastAppliedCustomCss = null;
   let brIndentObserver = null;
   let brIndentObservedChat = null;
   let brIndentTimer = null;
@@ -2099,11 +2132,68 @@ export function createAtmosphere({
     scheduleBrIndentFlush(doc);
   }
 
+  function syncCustomStyleColorSchemeLock(doc, mode = 'auto', { shellEnabled = true } = {}) {
+    const styleEl = doc?.getElementById?.('custom-style') || null;
+    if (!styleEl) return;
+    const ctx = getContext?.();
+    const pu = ctx?.powerUserSettings;
+    const hasHostSource = Boolean(pu && typeof pu.custom_css === 'string');
+    const currentText = String(styleEl.textContent || '');
+    let rawCss = '';
+    if (hasHostSource) {
+      rawCss = pu.custom_css_enabled === false ? '' : pu.custom_css;
+    } else if (lastAppliedCustomCss !== null && currentText === lastAppliedCustomCss) {
+      rawCss = lastRawCustomCss ?? currentText;
+    } else {
+      rawCss = currentText;
+    }
+    lastRawCustomCss = rawCss;
+
+    const effectiveMode = shellEnabled && (mode === 'light' || mode === 'dark') ? mode : 'auto';
+    if (effectiveMode === 'auto') {
+      if (styleEl.dataset?.stmSchemeLocked) {
+        if (styleEl.textContent !== rawCss) {
+          styleEl.textContent = rawCss;
+        }
+        delete styleEl.dataset.stmSchemeLocked;
+      }
+      lastAppliedCustomCss = null;
+      return;
+    }
+
+    const rewritten = rewriteColorSchemeMediaQueries(rawCss, effectiveMode);
+    if (rewritten !== rawCss) {
+      if (styleEl.textContent !== rewritten) {
+        styleEl.textContent = rewritten;
+      }
+      if (styleEl.dataset) styleEl.dataset.stmSchemeLocked = effectiveMode;
+      lastAppliedCustomCss = rewritten;
+    } else {
+      if (styleEl.dataset?.stmSchemeLocked) {
+        if (styleEl.textContent !== rawCss) {
+          styleEl.textContent = rawCss;
+        }
+        delete styleEl.dataset.stmSchemeLocked;
+      }
+      lastAppliedCustomCss = null;
+    }
+  }
+
   function applyBackdropAndTypography() {
     const doc = globalThis.document;
     if (!doc) return;
 
     const current = store.get();
+    const rawSchemeLock = current.appearanceStudio?.colorSchemeLock;
+    const colorSchemeLock =
+      current.shellEnabled && (rawSchemeLock === 'light' || rawSchemeLock === 'dark')
+        ? rawSchemeLock
+        : 'auto';
+    // 先于主题亮度采样执行日夜锁定，确保随后 detectLightInkTheme / 伴侣面板自适应立即读到锁定后的真实配色
+    syncCustomStyleColorSchemeLock(doc, colorSchemeLock, {
+      shellEnabled: Boolean(current.shellEnabled),
+    });
+
     const readerActive = Boolean(current.shellEnabled && current.modules.reader);
     const vibe = current.vibe;
     const ctx = getContext?.();
@@ -2169,6 +2259,7 @@ export function createAtmosphere({
       backdropLive,
       isNotionTheme,
       isLightSurface,
+      colorSchemeLock,
     };
     const overrideCss = buildPageOverrideCss(vibe, {
       ...lastOverrideCtx,
@@ -2729,6 +2820,9 @@ export function createAtmosphere({
     pageOverrideStyleEl?.remove();
     pageOverrideStyleEl = null;
     lastOverrideCtx = null;
+    syncCustomStyleColorSchemeLock(globalThis.document, 'auto', { shellEnabled: false });
+    lastRawCustomCss = null;
+    lastAppliedCustomCss = null;
 
     restoreOptionsMenu();
     removeCatalogOptionItem(globalThis.document);

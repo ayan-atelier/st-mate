@@ -20,7 +20,7 @@ import {
 } from '../core/companion-kit.js?v=1.0.98';
 import { hasActiveChatSelection } from '../core/env.js?v=1.0.8';
 import { createIconNode, svgMarkup } from '../core/icons.js?v=1.0.8';
-import { MAX_THEME_GROUPS, normalizeAppearanceStudio } from '../core/schema.js?v=1.0.62';
+import { MAX_THEME_GROUPS, normalizeAppearanceStudio } from '../core/schema.js?v=1.0.99';
 import { toastMessage } from '../shell/host-actions.js?v=1.0.8';
 import { readSecretsMap } from './api-backend.js?v=1.0.89';
 import {
@@ -52,7 +52,7 @@ import {
   toggleThemeCompanionRegex,
   toggleThemeCompanionScript,
   toggleThemeInGroup,
-} from './theme-binding.js?v=1.0.62';
+} from './theme-binding.js?v=1.0.99';
 import {
   CHARACTER_THEME_QUICK_PROMPTS,
   DEFAULT_THEME_LAYOUT_ID,
@@ -81,7 +81,7 @@ import {
   saveThemeToHost,
   scanThemeConflicts,
   unbindThemeFromEntityKey,
-} from './theme-studio-backend.js?v=1.0.62';
+} from './theme-studio-backend.js?v=1.0.99';
 
 function formatByteLabel(bytes = 0) {
   const n = Number(bytes) || 0;

@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.0.98",
+  "latest": "1.0.99",
   "releases": [
     {
-      "version": "1.0.98",
+      "version": "1.0.99",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "Aa 排版与背景 →「主题管理」双项顺手升级：①【新增「日夜外观」锁定（跟随系统 / 固定白天 / 固定夜间）】运行态无损接管酒馆 #custom-style 中的 prefers-color-scheme 媒体查询并同步 :root color-scheme（兼容 light-dark() 与观月札记等自适应日夜美化），绝不修改用户主题原文件，切回「跟随系统」或关闭伴侣立即原样还原，并自动联动伴侣面板深浅色；②【主题管理直达导入 / 导出 / 删除】工具栏新增「导入」按钮（支持单选与多选批量导入 .json，iOS/TT 原生零拦截），每套主题行尾新增「⋯」原位展开「导出 .json」与带二次确认的「删除美化」，无需再跳转二级弹窗。"
+    },
+    {
+      "version": "1.0.98",
+      "branch": "release-1.0.98",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "完整还原内置美化《观月札记》与伴侣双生主题在手机端/TT 关闭「紧凑输入区域」(#send_form:not(.compact)) 时的原生非紧凑大输入区体验：关闭紧凑后左右底栏按钮改为单列上下竖叠（零溢出不挡魔棒），中间输入框横向立刻宽出一大截且默认高度拉升至双行，开启紧凑则切回单行瘦身排布；同步兼容替笔满宽展开栏并保护用户紧凑开关不被主题热同步重置。"

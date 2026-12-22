@@ -23,7 +23,7 @@ import {
   MAX_THEME_GROUPS,
   normalizeAppearanceStudio,
   normalizeVibeSnapshot,
-} from '../core/schema.js?v=1.0.79';
+} from '../core/schema.js?v=1.0.99';
 
 export { MAX_THEME_GROUPS };
 

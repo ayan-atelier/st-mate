@@ -22,8 +22,8 @@ import {
   parseHexColorInput,
   sanitizeAssetUrl,
   sanitizeHexColor,
-} from '../core/schema.js?v=1.0.79';
-import { warmBuiltinFontPreconnect } from './atmosphere.js?v=1.0.98';
+} from '../core/schema.js?v=1.0.99';
+import { warmBuiltinFontPreconnect } from './atmosphere.js?v=1.0.99';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,
@@ -63,7 +63,15 @@ import {
   toggleThemeCompanionScript,
   toggleThemeInGroup,
   unbindAppearanceForEntity,
-} from '../modules/theme-binding.js?v=1.0.62';
+} from '../modules/theme-binding.js?v=1.0.99';
+import {
+  buildActiveThemeSnapshotFromContext,
+  deleteThemeFromHost,
+  exportThemeToFile,
+  fetchHostThemeCatalog,
+  parseThemeJsonFileText,
+  saveThemeToHost,
+} from '../modules/theme-studio-backend.js?v=1.0.99';
 import { readSmartGroupsThemeGroups } from '../modules/preset-backend.js?v=1.0.95';
 
 const FONT_OPTIONS = Object.freeze([
@@ -525,6 +533,10 @@ export function createReaderDock({
   let expandedGroupTheme = '';
   let quickNewGroupDraft = '';
   let expandedCompanionTheme = '';
+  let expandedMoreTheme = '';
+  let confirmDeleteTheme = '';
+  let themeImporting = false;
+  let cachedThemeCatalogMap = new Map();
   let companionScriptFilter = '';
   let companionRegexFilter = '';
   let cachedHostBgFiles = [];
@@ -898,6 +910,7 @@ export function createReaderDock({
       const companion = getThemeCompanionBinding(studio, themeName);
       const isGroupOpen = !batchGroup && expandedGroupTheme === themeName;
       const isCompOpen = !batchGroup && expandedCompanionTheme === themeName;
+      const isMoreOpen = !batchGroup && expandedMoreTheme === themeName;
       const isBatchPicked = Boolean(batchMemberSet?.has(themeName));
 
       const card = el(
@@ -1038,7 +1051,11 @@ export function createReaderDock({
       grpBtn.addEventListener('click', evt => {
         evt.stopPropagation();
         expandedGroupTheme = isGroupOpen ? '' : themeName;
-        if (expandedGroupTheme) expandedCompanionTheme = '';
+        if (expandedGroupTheme) {
+          expandedCompanionTheme = '';
+          expandedMoreTheme = '';
+          confirmDeleteTheme = '';
+        }
         quickNewGroupDraft = '';
         renderBodyPreservingScroll();
       });
@@ -1058,7 +1075,11 @@ export function createReaderDock({
       linkBtn.addEventListener('click', evt => {
         evt.stopPropagation();
         expandedCompanionTheme = isCompOpen ? '' : themeName;
-        if (expandedCompanionTheme) expandedGroupTheme = '';
+        if (expandedCompanionTheme) {
+          expandedGroupTheme = '';
+          expandedMoreTheme = '';
+          confirmDeleteTheme = '';
+        }
         companionScriptFilter = '';
         companionRegexFilter = '';
         if (expandedCompanionTheme && !hostBgFetchAttempted) {
@@ -1076,7 +1097,27 @@ export function createReaderDock({
         renderBodyPreservingScroll();
       });
 
-      actions.append(favBtn, grpBtn, linkBtn);
+      // 更多操作按钮（导出 .json / 删除此美化）
+      const moreBtn = el(
+        'button',
+        `stm-theme-icon-btn${isMoreOpen ? ' is-active' : ''}`,
+      );
+      moreBtn.type = 'button';
+      moreBtn.title = '导出或删除此美化';
+      moreBtn.setAttribute('aria-expanded', String(isMoreOpen));
+      moreBtn.innerHTML = svgMarkup('more');
+      moreBtn.addEventListener('click', evt => {
+        evt.stopPropagation();
+        expandedMoreTheme = isMoreOpen ? '' : themeName;
+        if (expandedMoreTheme) {
+          expandedGroupTheme = '';
+          expandedCompanionTheme = '';
+        }
+        confirmDeleteTheme = '';
+        renderBodyPreservingScroll();
+      });
+
+      actions.append(favBtn, grpBtn, linkBtn, moreBtn);
       mainRow.append(selectBtn, actions);
       card.append(mainRow);
 
@@ -1603,6 +1644,133 @@ export function createReaderDock({
         card.append(sub);
       }
 
+      // 展开抽屉 3：导出 .json 与安全删除美化
+      if (isMoreOpen) {
+        const sub = el('div', 'stm-theme-subdrawer is-more');
+        const subHead = el('div', 'stm-theme-subdrawer-head');
+        subHead.append(el('span', 'stm-theme-subdrawer-title', '美化文件操作'));
+        const closeSubBtn = el('button', 'stm-theme-sub-close', '收起');
+        closeSubBtn.type = 'button';
+        closeSubBtn.addEventListener('click', () => {
+          expandedMoreTheme = '';
+          confirmDeleteTheme = '';
+          renderBodyPreservingScroll();
+        });
+        subHead.append(closeSubBtn);
+        sub.append(subHead);
+
+        const moreRow = el('div', 'stm-theme-more-actions');
+
+        const expBtn = el('button', 'stm-theme-mini-btn');
+        expBtn.type = 'button';
+        expBtn.title = `将「${themeName}」导出为 .json 备份文件`;
+        const expIcon = el('span', 'stm-theme-btn-icon');
+        expIcon.innerHTML = svgMarkup('download');
+        expBtn.append(expIcon, el('span', '', '导出 .json'));
+        expBtn.addEventListener('click', async () => {
+          if (expBtn.disabled) return;
+          expBtn.disabled = true;
+          try {
+            let themeObj =
+              cachedThemeCatalogMap.get(themeName) ||
+              (isActive ? buildActiveThemeSnapshotFromContext({ getContext, doc }) : null);
+            if (!themeObj) {
+              const catalog = await fetchHostThemeCatalog({ getContext, doc });
+              if (catalog?.themesByName instanceof Map) {
+                cachedThemeCatalogMap = catalog.themesByName;
+              }
+              themeObj = cachedThemeCatalogMap.get(themeName) || null;
+            }
+            if (!themeObj) {
+              toastMessage('尚未读取到该美化的完整数据，请刷新后重试', 'warning');
+              return;
+            }
+            const res = await exportThemeToFile(themeObj, { doc });
+            if (res?.ok !== false) {
+              toastMessage(`已导出「${themeName}.json」`, 'success');
+            }
+          } catch (err) {
+            toastMessage(err?.message || '导出美化失败', 'error');
+          } finally {
+            expBtn.disabled = false;
+          }
+        });
+
+        const delBtn = el('button', 'stm-theme-mini-btn is-danger');
+        delBtn.type = 'button';
+        delBtn.disabled = hostTheme.themeNames.length <= 1;
+        delBtn.title =
+          hostTheme.themeNames.length <= 1
+            ? '至少保留一套酒馆主题，无法删除最后一套'
+            : `从酒馆删除美化「${themeName}」`;
+        const delIcon = el('span', 'stm-theme-btn-icon');
+        delIcon.innerHTML = svgMarkup('trash');
+        delBtn.append(delIcon, el('span', '', '删除美化'));
+        delBtn.addEventListener('click', () => {
+          confirmDeleteTheme = confirmDeleteTheme === themeName ? '' : themeName;
+          renderBodyPreservingScroll();
+        });
+
+        moreRow.append(expBtn, delBtn);
+        sub.append(moreRow);
+
+        if (confirmDeleteTheme === themeName) {
+          const confirmBox = el('div', 'stm-theme-del-confirm');
+          confirmBox.append(
+            el(
+              'span',
+              'stm-theme-del-confirm-text',
+              `确认从酒馆永久删除「${themeName}」？此操作不可撤回。`,
+            ),
+          );
+          const confirmBtns = el('div', 'stm-theme-del-confirm-btns');
+          const okDelBtn = el('button', 'stm-theme-mini-btn is-danger-solid', '确认删除');
+          okDelBtn.type = 'button';
+          okDelBtn.addEventListener('click', async () => {
+            if (okDelBtn.disabled) return;
+            okDelBtn.disabled = true;
+            try {
+              const res = await deleteThemeFromHost(themeName, {
+                fallbackThemes: hostTheme.themeNames,
+                getContext,
+                store,
+                doc,
+              });
+              if (!res?.ok) {
+                toastMessage(res?.error || '删除美化失败', 'error');
+                return;
+              }
+              cachedThemeCatalogMap.delete(themeName);
+              confirmDeleteTheme = '';
+              expandedMoreTheme = '';
+              onAppearanceChanged?.();
+              renderBodyPreservingScroll();
+              toastMessage(
+                res.switchedTo
+                  ? `已删除「${themeName}」，并切回「${res.switchedTo}」`
+                  : `已删除「${themeName}」`,
+                'success',
+              );
+            } catch (err) {
+              toastMessage(err?.message || '删除美化失败', 'error');
+            } finally {
+              okDelBtn.disabled = false;
+            }
+          });
+          const cancelDelBtn = el('button', 'stm-theme-mini-btn', '取消');
+          cancelDelBtn.type = 'button';
+          cancelDelBtn.addEventListener('click', () => {
+            confirmDeleteTheme = '';
+            renderBodyPreservingScroll();
+          });
+          confirmBtns.append(okDelBtn, cancelDelBtn);
+          confirmBox.append(confirmBtns);
+          sub.append(confirmBox);
+        }
+
+        card.append(sub);
+      }
+
       wrap.append(card);
     }
   }
@@ -1709,7 +1877,54 @@ export function createReaderDock({
     statusBar.append(statusRight);
     secThemes.append(statusBar);
 
-    // 2. 搜索 + 管理分组栏
+    // 1.5 日夜外观锁定条（无损改写随系统切换日夜的美化媒体查询 + :root color-scheme，不修改主题原文件）
+    const activeSchemeLock =
+      studio.colorSchemeLock === 'light' || studio.colorSchemeLock === 'dark'
+        ? studio.colorSchemeLock
+        : 'auto';
+    const schemeBar = el('div', 'stm-theme-scheme-bar');
+    const schemeLabel = el('span', 'stm-theme-scheme-label', '日夜外观');
+    schemeLabel.title =
+      '固定随浏览器自动切换日夜的美化主题（仅作用于自适应日夜美化，绝不修改主题原文件；固定单色主题不受影响）';
+    const schemeSeg = el('div', 'stm-theme-scheme-seg');
+    schemeSeg.setAttribute('role', 'radiogroup');
+    schemeSeg.setAttribute('aria-label', '美化日夜锁定');
+    const schemeOptions = [
+      { id: 'auto', label: '跟随系统', icon: '' },
+      { id: 'light', label: '固定白天', icon: 'sun' },
+      { id: 'dark', label: '固定夜间', icon: 'moon' },
+    ];
+    for (const opt of schemeOptions) {
+      const checked = activeSchemeLock === opt.id;
+      const btn = el('button', `stm-theme-scheme-btn${checked ? ' is-active' : ''}`);
+      btn.type = 'button';
+      btn.setAttribute('role', 'radio');
+      btn.setAttribute('aria-checked', String(checked));
+      if (opt.icon) {
+        const ico = el('span', 'stm-theme-btn-icon');
+        ico.innerHTML = svgMarkup(opt.icon);
+        btn.append(ico);
+      }
+      btn.append(el('span', '', opt.label));
+      btn.addEventListener('click', () => {
+        if (activeSchemeLock === opt.id) return;
+        const nextStudio = { ...store.get().appearanceStudio, colorSchemeLock: opt.id };
+        updateAppearanceStudio(nextStudio);
+        toastMessage(
+          opt.id === 'light'
+            ? '已固定白天外观（仅对随系统切换日夜的美化生效）'
+            : opt.id === 'dark'
+              ? '已固定夜间外观（仅对随系统切换日夜的美化生效）'
+              : '已恢复跟随系统日夜外观',
+          'info',
+        );
+      });
+      schemeSeg.append(btn);
+    }
+    schemeBar.append(schemeLabel, schemeSeg);
+    secThemes.append(schemeBar);
+
+    // 2. 搜索 + 导入美化 + 管理分组栏
     const toolbar = el('div', 'stm-theme-toolbar');
     const searchBox = el('div', 'stm-theme-search-box');
     const sIcon = el('span', 'stm-theme-search-icon');
@@ -1723,6 +1938,75 @@ export function createReaderDock({
       renderThemeListOnly();
     });
     searchBox.append(sIcon, searchInput);
+
+    // 原生 label 包裹 file input（桌面 / 安卓 / iOS Safari / iOS TT 全平台 0 手势拦截，支持单选或批量多选 .json）
+    const importLabel = el(
+      'label',
+      `stm-theme-import-btn${themeImporting ? ' is-busy' : ''}`,
+    );
+    importLabel.title = '直接导入一套或多套酒馆美化主题（.json）';
+    const impIcon = el('span', 'stm-theme-btn-icon');
+    impIcon.innerHTML = svgMarkup('upload');
+    const importTextSpan = el('span', '', themeImporting ? '导入中…' : '导入');
+    const importInput = el('input', 'stm-theme-file-input');
+    importInput.type = 'file';
+    importInput.accept = '.json,application/json';
+    importInput.multiple = true;
+    importInput.disabled = themeImporting;
+    importInput.addEventListener('change', async () => {
+      const files = Array.from(importInput.files || []);
+      importInput.value = '';
+      if (files.length === 0 || themeImporting) return;
+      themeImporting = true;
+      renderBodyPreservingScroll();
+      let importedCount = 0;
+      let lastImportedName = '';
+      const failedNames = [];
+      try {
+        const activateEach = files.length === 1;
+        for (const file of files) {
+          const fileName = String(file?.name || 'theme.json');
+          try {
+            const text = await file.text();
+            const parsedRes = parseThemeJsonFileText(text, fileName);
+            if (!parsedRes?.ok || !parsedRes.theme) {
+              failedNames.push(fileName);
+              continue;
+            }
+            const saveRes = await saveThemeToHost(parsedRes.theme, {
+              getContext,
+              doc,
+              activate: activateEach,
+            });
+            const savedName = saveRes?.name || parsedRes.theme.name;
+            cachedThemeCatalogMap.set(savedName, { ...parsedRes.theme, name: savedName });
+            lastImportedName = savedName;
+            importedCount += 1;
+          } catch {
+            failedNames.push(fileName);
+          }
+        }
+      } finally {
+        themeImporting = false;
+      }
+      if (importedCount > 0) {
+        onAppearanceChanged?.();
+        if (importedCount === 1 && failedNames.length === 0) {
+          toastMessage(`已导入并应用美化「${lastImportedName}」`, 'success');
+        } else if (failedNames.length > 0) {
+          toastMessage(
+            `已导入 ${importedCount} 套美化，跳过 ${failedNames.length} 个无效文件`,
+            'warning',
+          );
+        } else {
+          toastMessage(`已批量导入 ${importedCount} 套美化主题`, 'success');
+        }
+      } else if (failedNames.length > 0) {
+        toastMessage('未能识别为有效的酒馆美化主题（.json）', 'warning');
+      }
+      renderBodyPreservingScroll();
+    });
+    importLabel.append(impIcon, importTextSpan, importInput);
 
     const manageGrpBtn = el(
       'button',
@@ -1741,7 +2025,7 @@ export function createReaderDock({
       renderBodyPreservingScroll();
     });
 
-    toolbar.append(searchBox, manageGrpBtn);
+    toolbar.append(searchBox, importLabel, manageGrpBtn);
     secThemes.append(toolbar);
 
     // 2.1 分组管理轻量展开栏
@@ -3846,12 +4130,16 @@ export function createReaderDock({
       JSON.stringify(appStudio.favoriteThemes || []),
       JSON.stringify(appStudio.themeCompanions || {}),
       appStudio.companionAutoSync === false ? '0' : '1',
+      appStudio.colorSchemeLock || 'auto',
       activeThemeGroupFilter,
       themeGroupManageOpen ? '1' : '0',
       renamingThemeGroupId,
       batchAssignGroupId,
       expandedGroupTheme,
       expandedCompanionTheme,
+      expandedMoreTheme,
+      confirmDeleteTheme,
+      themeImporting ? '1' : '0',
       entity?.active ? `${entity.name || ''}|${entity.thumbUrl || ''}` : '',
       bindIncludeTheme ? '1' : '0',
       bindIncludeVibe ? '1' : '0',
@@ -4029,6 +4317,8 @@ export function createReaderDock({
     fontDrawerOpen = false;
     renamingThemeGroupId = '';
     batchAssignGroupId = '';
+    expandedMoreTheme = '';
+    confirmDeleteTheme = '';
     if (dockEl) dockEl.hidden = true;
     onOpenStateChange?.(false);
   }

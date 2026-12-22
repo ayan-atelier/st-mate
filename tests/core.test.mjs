@@ -42700,3 +42700,149 @@ test('v1.0.97 / v1.0.98 内置《观月札记》与伴侣主题手机端关闭�
     '满宽展开态下排左栏按钮必须保持水平不折行',
   );
 });
+
+test('v1.0.99 美化固定日夜锁定（无损改写 #custom-style 媒体查询 + :root color-scheme + 原样还原）与主题管理导入导出删除', async () => {
+  const { normalizeAppearanceStudio } = await import('../src/core/schema.js');
+  const {
+    rewriteColorSchemeMediaQueries,
+    buildPageOverrideCss,
+    createAtmosphere,
+  } = await import('../src/shell/atmosphere.js');
+
+  // 1. schema 归一化严格校验
+  assert.equal(normalizeAppearanceStudio({}).colorSchemeLock, 'auto');
+  assert.equal(normalizeAppearanceStudio({ colorSchemeLock: 'light' }).colorSchemeLock, 'light');
+  assert.equal(normalizeAppearanceStudio({ colorSchemeLock: 'dark' }).colorSchemeLock, 'dark');
+  assert.equal(normalizeAppearanceStudio({ colorSchemeLock: 'invalid' }).colorSchemeLock, 'auto');
+
+  // 2. 纯函数改写：支持压缩写法、组合查询、跳过注释与字符串
+  const sampleCss = [
+    '/* (prefers-color-scheme: dark) comment kept */',
+    ':root { --bg: #faf9f6; --hint: "(prefers-color-scheme: dark)"; }',
+    '@media(prefers-color-scheme:dark) { :root { --bg: #15161a; } }',
+    '@media screen and (prefers-color-scheme: light) and (max-width: 768px) { body { color: #222; } }',
+  ].join('\n');
+
+  const forcedLight = rewriteColorSchemeMediaQueries(sampleCss, 'light');
+  assert.ok(forcedLight.includes('/* (prefers-color-scheme: dark) comment kept */'), '注释内文本不得误改');
+  assert.ok(forcedLight.includes('--hint: "(prefers-color-scheme: dark)"'), '引号字符串内文本不得误改');
+  assert.ok(forcedLight.includes('@media(min-width: 999999px) { :root { --bg: #15161a; } }'), '固定白天时 dark 媒体查询应转为恒假');
+  assert.ok(
+    forcedLight.includes('@media screen and (min-width: 0px) and (max-width: 768px)'),
+    '固定白天时 light 组合查询应转为恒真且保留其余断点',
+  );
+
+  const forcedDark = rewriteColorSchemeMediaQueries(sampleCss, 'dark');
+  assert.ok(forcedDark.includes('@media(min-width: 0px) { :root { --bg: #15161a; } }'), '固定夜间时 dark 媒体查询应转为恒真');
+  assert.ok(
+    forcedDark.includes('@media screen and (min-width: 999999px) and (max-width: 768px)'),
+    '固定夜间时 light 组合查询应转为恒假',
+  );
+  assert.equal(rewriteColorSchemeMediaQueries(sampleCss, 'auto'), sampleCss, '跟随系统时原样返回不改动');
+
+  // 3. buildPageOverrideCss 在非阅读器态下也应输出 :root color-scheme 接管 light-dark()
+  const lightOverride = buildPageOverrideCss({}, { readerActive: false, globalFontActive: false, colorSchemeLock: 'light' });
+  assert.match(lightOverride, /:root\s*\{\s*color-scheme:\s*light\s*!important;\s*\}/);
+  const darkOverride = buildPageOverrideCss({}, { readerActive: false, globalFontActive: false, colorSchemeLock: 'dark' });
+  assert.match(darkOverride, /:root\s*\{\s*color-scheme:\s*dark\s*!important;\s*\}/);
+  const autoOverride = buildPageOverrideCss({}, { readerActive: false, globalFontActive: false, colorSchemeLock: 'auto' });
+  assert.equal(autoOverride, '');
+
+  // 4. createAtmosphere 运行态无损改写 #custom-style，绝不污染 powerUserSettings.custom_css，退出/恢复自动还原
+  const customStyleEl = {
+    id: 'custom-style',
+    textContent: sampleCss,
+    dataset: {},
+  };
+  const headChildren = [];
+  const fakeDoc = {
+    head: {
+      appendChild(node) {
+        headChildren.push(node);
+        return node;
+      },
+      append(node) {
+        headChildren.push(node);
+      },
+    },
+    body: {
+      classList: { toggle() {}, add() {}, remove() {} },
+    },
+    documentElement: { style: { setProperty() {}, removeProperty() {} } },
+    getElementById(id) {
+      if (id === 'custom-style') return customStyleEl;
+      return headChildren.find(n => n.id === id) || null;
+    },
+    createElement(tag) {
+      return {
+        tagName: tag.toUpperCase(),
+        id: '',
+        textContent: '',
+        dataset: {},
+        style: {},
+        classList: { toggle() {}, add() {}, remove() {} },
+        setAttribute() {},
+        remove() {
+          const idx = headChildren.indexOf(this);
+          if (idx >= 0) headChildren.splice(idx, 1);
+        },
+      };
+    },
+    querySelectorAll() {
+      return [];
+    },
+  };
+  const prevDocument = globalThis.document;
+  globalThis.document = fakeDoc;
+  try {
+    const fakeCtx = {
+      powerUserSettings: { custom_css: sampleCss, custom_css_enabled: true },
+    };
+    const fakeState = {
+      shellEnabled: true,
+      modules: { reader: false, turbo: false },
+      vibe: {},
+      tidy: {},
+      appearanceStudio: normalizeAppearanceStudio({ colorSchemeLock: 'light' }),
+    };
+    const atmos = createAtmosphere({
+      getContext: () => fakeCtx,
+      store: { get: () => fakeState },
+      isHomeCloaked: () => true,
+    });
+
+    atmos.refresh();
+    assert.equal(fakeCtx.powerUserSettings.custom_css, sampleCss, 'powerUserSettings.custom_css 源文本绝不可被篡改');
+    assert.equal(customStyleEl.dataset.stmSchemeLocked, 'light');
+    assert.ok(customStyleEl.textContent.includes('@media(min-width: 999999px)'));
+
+    fakeState.appearanceStudio = normalizeAppearanceStudio({ colorSchemeLock: 'dark' });
+    atmos.refresh();
+    assert.equal(customStyleEl.dataset.stmSchemeLocked, 'dark');
+    assert.ok(customStyleEl.textContent.includes('@media(min-width: 0px)'));
+
+    fakeState.appearanceStudio = normalizeAppearanceStudio({ colorSchemeLock: 'auto' });
+    atmos.refresh();
+    assert.equal(customStyleEl.textContent, sampleCss, '切回跟随系统后必须字节级还原 #custom-style');
+    assert.equal(customStyleEl.dataset.stmSchemeLocked, undefined);
+
+    // 再次锁定后调用 destroy() 也必须无痕还原
+    fakeState.appearanceStudio = normalizeAppearanceStudio({ colorSchemeLock: 'light' });
+    atmos.refresh();
+    assert.equal(customStyleEl.dataset.stmSchemeLocked, 'light');
+    atmos.destroy();
+    assert.equal(customStyleEl.textContent, sampleCss, '关闭伴侣 destroy() 时必须无痕还原 #custom-style');
+    assert.equal(customStyleEl.dataset.stmSchemeLocked, undefined);
+  } finally {
+    globalThis.document = prevDocument;
+  }
+
+  // 5. Aa 主题管理与 index.js 关键接线校验
+  const readerDockSrc = fs.readFileSync(new URL('../src/shell/reader-dock.js', import.meta.url), 'utf8');
+  assert.match(readerDockSrc, /stm-theme-scheme-bar/, '主题管理应渲染日夜外观锁定条');
+  assert.match(readerDockSrc, /stm-theme-import-btn/, '主题管理工具栏应内置导入美化按钮');
+  assert.match(readerDockSrc, /exportThemeToFile\(/, '主题管理行内更多抽屉应支持直接导出 .json');
+  assert.match(readerDockSrc, /deleteThemeFromHost\(/, '主题管理行内更多抽屉应支持二次确认删除美化');
+  const indexSrc = fs.readFileSync(new URL('../index.js', import.meta.url), 'utf8');
+  assert.match(indexSrc, /THEME_UPDATED/, 'index.js 应监听酒馆 THEME_UPDATED 以即时同步日夜锁定');
+});
