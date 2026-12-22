@@ -8562,8 +8562,10 @@ export function createCharWorldDock({
       const favJumpSet = new Set(wsStateForJump.favoriteBooks || []);
       const groupNameByBook = new Map();
       const customGroupsForJump = Array.isArray(wsStateForJump.bookGroups) ? wsStateForJump.bookGroups : [];
+      // 玩家已在伴侣中建立自定义分组时，优先遵循伴侣分组，避免被已清空/停用的外部世界书分组插件残留（如自动「角色世界书」）反客为主
+      const useExtGroupsForJump = Boolean(extWorldGroups.available && customGroupsForJump.length === 0);
 
-      if (extWorldGroups.available) {
+      if (useExtGroupsForJump) {
         for (const item of extWorldGroups.items) {
           if (item.type === 'group') {
             for (const wName of item.books) {
@@ -8653,7 +8655,7 @@ export function createCharWorldDock({
       });
 
       const hasJumpGroups = Boolean(
-        extWorldGroups.available ||
+        useExtGroupsForJump ||
           customGroupsForJump.length > 0 ||
           favJumpSet.size > 0 ||
           activation.worldNames.some(isYantaiMemoryWorldbookName),
@@ -8742,7 +8744,7 @@ export function createCharWorldDock({
 
         const bookItemByName = new Map(searchableBooks.map(item => [item.name, item]));
         const groupedSections = [];
-        if (extWorldGroups.available) {
+        if (useExtGroupsForJump) {
           const emitted = new Set();
           for (const entry of extWorldGroups.items) {
             if (entry.type === 'group') {
@@ -10132,13 +10134,52 @@ export function createCharWorldDock({
           libList.append(memWrap);
         };
 
+        const hasRealFreshExtCustomGroups = Boolean(
+          freshExtGroups.available &&
+            Array.isArray(freshExtGroups.groups) &&
+            freshExtGroups.groups.some(g => !g.isAuto),
+        );
+        const libGroupViewItems = (() => {
+          if (!ptLibGroupViewEnabled || activeLibGroupId !== 'all') return null;
+          // 外部插件已无有效自定义分组（仅剩自动「角色世界书/未分组」残留）且玩家已建立伴侣分组时，改用伴侣分组视图
+          if (customBookGroups.length > 0 && freshExtGroups.available && !hasRealFreshExtCustomGroups) {
+            const emittedInLib = new Set();
+            const items = [];
+            for (const grp of customBookGroups) {
+              const members = (grp.books || []).filter(n => visibleRegularNames.includes(n) && !emittedInLib.has(n));
+              if (members.length === 0) continue;
+              members.forEach(n => emittedInLib.add(n));
+              items.push({
+                type: 'group',
+                key: `stm_grp:${grp.id || grp.name}`,
+                name: grp.name,
+                books: members,
+              });
+            }
+            const rest = visibleRegularNames.filter(n => !emittedInLib.has(n));
+            if (rest.length > 0) {
+              items.push({
+                type: 'group',
+                key: 'stm_grp:__ungrouped__',
+                name: '未分组',
+                books: rest,
+              });
+            }
+            return { items, sourceLabel: '伴侣分组' };
+          }
+          if (freshExtGroups.available) {
+            return { items: freshExtGroups.items, sourceLabel: freshExtGroups.sourceLabel || '分组视图' };
+          }
+          return null;
+        })();
+
         if (filteredNames.length === 0 && activeCustomGroup && !isPickingMembers) {
           const emptyGrpBox = el('div', 'stm-cw-muted-note stm-cw-lib-group-empty');
           emptyGrpBox.textContent = q
             ? `分组「${activeCustomGroup.name}」中没有匹配「${libraryQuery.trim()}」的世界书。`
             : `分组「${activeCustomGroup.name}」暂时为空，点击上方「勾选书目入组」即可快速挑书归类。`;
           libList.append(emptyGrpBox);
-        } else if (freshExtGroups.available && ptLibGroupViewEnabled && activeLibGroupId === 'all') {
+        } else if (libGroupViewItems) {
           if (!q && activeFiltered.length > 0) {
             libList.append(el('div', 'stm-cw-lib-section-head', `当前生效中 (${activeFiltered.length})`));
             for (const wName of activeFiltered) appendBookRow(wName, libList);
@@ -10152,13 +10193,13 @@ export function createCharWorldDock({
               el(
                 'div',
                 'stm-cw-lib-section-head',
-                `全部书库 · ${freshExtGroups.sourceLabel || '分组视图'}`,
+                `全部书库 · ${libGroupViewItems.sourceLabel}`,
               ),
             );
           }
 
           const filteredSet = new Set(visibleRegularNames);
-          for (const item of freshExtGroups.items) {
+          for (const item of libGroupViewItems.items) {
             if (item.type === 'group') {
               const matchedBooks = item.books.filter(n => filteredSet.has(n));
               if (matchedBooks.length === 0) continue;

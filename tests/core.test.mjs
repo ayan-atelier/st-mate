@@ -42203,3 +42203,78 @@ test('v1.0.90 收编上下文透视为默认配套组件（位于记忆下、替
     globalThis.window = prevWin;
   }
 });
+
+test('v1.0.91 伴侣自定义世界书分组优先于残留外部世界书分组插件（当前查看下拉 / 分组搜书 / 全部书库分组视图全同步）', async () => {
+  const { createCharWorldDock } = await import('../src/modules/char-world-dock.js');
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const { doc } = createMiniDomHarness();
+  globalThis.document = doc;
+  globalThis.window = { document: doc };
+
+  try {
+    const ctx = {
+      characterId: 0,
+      chatId: 'chat-v1091',
+      characters: [{ avatar: 'liuyun.png', name: '流云角色', data: { extensions: { world: '古风文风书' } } }],
+      chat: [{ mes: '开场白', is_user: false }],
+      chatMetadata: {},
+      worldNames: ['古风文风书', '功能插件书', '杂项散书'],
+      worldInfo: { globalSelect: [] },
+      extensionSettings: {
+        // 模拟外部 worldbook-organizer 已清空自定义分组、但仍残留 cachedCharBindings 导致自动生成「角色世界书」
+        worldbook_organizer: {
+          groups: [],
+          assignments: {},
+          cachedCharBindings: { 'liuyun.png': { primary: '古风文风书' } },
+        },
+        st_mate: {
+          shellEnabled: true,
+          modules: { charWorld: true, worldBook: true, charCard: true },
+          worldStudio: {
+            favoriteBooks: [],
+            bookGroups: [
+              { id: 'g-style', name: '文风', books: ['古风文风书'] },
+              { id: 'g-func', name: '功能', books: ['功能插件书'] },
+            ],
+          },
+        },
+      },
+      saveSettingsDebounced() {},
+      getRequestHeaders: () => ({}),
+      loadWorldInfo: async () => ({ entries: {} }),
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+
+    const cwDock = createCharWorldDock({ getContext: () => ctx, store });
+    cwDock.open('world');
+    await new Promise(r => setTimeout(r, 30));
+
+    const cwEl = doc.getElementById('stm-char-world-dock');
+    // 1) 「当前查看」原生下拉框按伴侣自定义分组（功能），绝不出现残留的「角色世界书」
+    const jumpSelectEl = cwEl.querySelector('.stm-cw-book-jump-select');
+    const optGroupLabels = Array.from(jumpSelectEl?.children || [])
+      .filter(c => String(c.tagName || '').toLowerCase() === 'optgroup')
+      .map(g => g.label);
+    assert.ok(optGroupLabels.some(l => l.startsWith('功能')), `当前查看下拉框应按伴侣分组排列，实际: ${optGroupLabels.join(', ')}`);
+    assert.equal(optGroupLabels.some(l => l.includes('角色世界书')), false, '不得被残留外部分组「角色世界书」覆盖');
+
+    // 2) 「分组/搜书」折叠面板严格按伴侣自定义分组（文风 / 功能 / 未分组）
+    cwEl.querySelector('.stm-cw-book-jump-search-btn').click();
+    const jumpTitles = Array.from(cwEl.querySelectorAll('.stm-cw-book-jump-group-title')).map(n => n.textContent);
+    assert.deepEqual(jumpTitles, ['文风', '功能', '未分组']);
+
+    // 3) 「全部」书库分组视图同样按伴侣分组渲染，不再显示「角色世界书」
+    const allLibBtn = cwEl.querySelector('.stm-cw-lib-btn');
+    assert.ok(allLibBtn, '应能定位「全部」书库按钮');
+    allLibBtn.click();
+    const libGroupTitles = Array.from(cwEl.querySelectorAll('.stm-cw-pt-lib-group-title')).map(n => n.textContent);
+    assert.deepEqual(libGroupTitles, ['文风', '功能', '未分组']);
+
+    cwDock.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});
