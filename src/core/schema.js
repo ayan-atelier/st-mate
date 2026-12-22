@@ -236,6 +236,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
     charWorld: true, // 兼容聚合态：charCard || worldBook
     echoes: false, // 默认关闭，玩家需要查看楼上重Roll或平行分支时按需开启
     memory: false, // 默认关闭，完全不注册拦截器，避免与其他记忆插件冲突
+    contextLens: true, // 默认开启：上下文透视（0 费用发前预检、前缀缓存健康度与条目精简；平时零存在感）
     ghostpen: false, // 可选配套插件：替笔（点开按需安装，已装用户以替笔自身配置为准）
     charLibrary: true, // 默认开启：伴侣内置角色卡库浮窗（在魔法棒与角色档案页挂载入口，可随时关闭让位给其他卡库插件）
     chatArchive: true, // 默认开启：伴侣内置存档管理浮窗（置顶、备注标签、跨角色切档、导出与安全删除）
@@ -1643,6 +1644,7 @@ export function normalizeSettings(raw = {}) {
       charWorld: Boolean(resolvedCharCard || resolvedWorldBook),
       echoes: pickBool(rawModules.echoes, DEFAULT_SETTINGS.modules.echoes),
       memory: pickBool(rawModules.memory, DEFAULT_SETTINGS.modules.memory),
+      contextLens: pickBool(rawModules.contextLens, DEFAULT_SETTINGS.modules.contextLens),
       ghostpen: pickBool(rawModules.ghostpen, DEFAULT_SETTINGS.modules.ghostpen),
       charLibrary: pickBool(rawModules.charLibrary, DEFAULT_SETTINGS.modules.charLibrary),
       chatArchive: pickBool(rawModules.chatArchive, DEFAULT_SETTINGS.modules.chatArchive),

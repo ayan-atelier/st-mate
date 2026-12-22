@@ -21,13 +21,13 @@ import {
   isExportFallbackDialogOpen,
 } from './src/core/file-saver.js?v=1.0.8';
 import { shouldKeepOtherDockOpen } from './src/core/desktop-dock-layout.js?v=1.0.35';
-import { STM_SCHEMA_VERSION, createSettingsStore } from './src/core/schema.js?v=1.0.88';
-import { CONTROL_REGISTRY_KEY, STM_RUNTIME_KEY, createModuleBridge, ensureControlRegistry } from './src/core/registry.js?v=1.0.8';
+import { STM_SCHEMA_VERSION, createSettingsStore } from './src/core/schema.js?v=1.0.90';
+import { CONTROL_REGISTRY_KEY, STM_RUNTIME_KEY, createModuleBridge, ensureControlRegistry } from './src/core/registry.js?v=1.0.90';
 import {
   createRuntimeErrorRecorder,
   createSuiteCoordinator,
   isSafeModeRequested,
-} from './src/core/suite-guard.js?v=1.0.76';
+} from './src/core/suite-guard.js?v=1.0.90';
 import {
   closeAllNativeDrawers,
   formatStartupToastText,
@@ -83,23 +83,23 @@ import {
   syncAppearanceForActiveChat,
   syncThemeCompanionsForActiveTheme,
 } from './src/modules/theme-binding.js?v=1.0.79';
-import { createPresetDock } from './src/modules/preset-dock.js?v=1.0.86';
+import { createPresetDock } from './src/modules/preset-dock.js?v=1.0.90';
 import {
   primeHostWorldInfoModule,
   refreshHostWorldInfoList,
   syncChatWorldBooksForActiveChat,
 } from './src/modules/char-world-backend.js?v=1.0.78';
-import { createCharWorldDock } from './src/modules/char-world-dock.js?v=1.0.86';
+import { createCharWorldDock } from './src/modules/char-world-dock.js?v=1.0.90';
 import { createCharLibraryModal } from './src/modules/char-library-modal.js?v=1.0.88';
 import { createChatArchiveModal } from './src/modules/chat-archive-modal.js?v=1.0.72';
 import { createThemeStudioModal } from './src/modules/theme-studio-modal.js?v=1.0.83';
 import { createSmartImporterController } from './src/modules/smart-importer.js?v=1.0.58';
 import { syncActiveCompanionThemeOnBoot } from './src/core/companion-kit.js?v=1.0.58';
-import { createSettingsDialog } from './src/shell/settings-dialog.js?v=1.0.79';
+import { createSettingsDialog } from './src/shell/settings-dialog.js?v=1.0.90';
 import { createWelcomeGuide } from './src/shell/welcome-guide.js?v=1.0.8';
 
-const STM_VERSION = '1.0.89';
-const STM_ASSET_REV = '1.0.89';
+const STM_VERSION = '1.0.90';
+const STM_ASSET_REV = '1.0.90';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，
@@ -1256,6 +1256,21 @@ function createStMateRuntime() {
       },
     });
 
+    const openContextLens = (options = {}) => {
+      const handle = moduleBridge?.getRegisteredHandle?.('st-context-lens');
+      if (handle && typeof handle.open === 'function') {
+        handle.open(options);
+        return true;
+      }
+      const wandEntry = globalThis.document?.getElementById?.('scl-wand-entry');
+      if (wandEntry && typeof wandEntry.click === 'function') {
+        wandEntry.click();
+        return true;
+      }
+      toastMessage('「上下文透视」尚未加载，请在伴侣设置 → 配套组件中确认已安装并刷新页面', 'info');
+      return false;
+    };
+
     presetDock = createPresetDock({
       getContext,
       store,
@@ -1288,6 +1303,7 @@ function createStMateRuntime() {
         charWorldDock?.close();
         apiDock?.open();
       },
+      onOpenContextLens: openContextLens,
     });
 
     charLibraryModal = createCharLibraryModal({
@@ -1427,6 +1443,7 @@ function createStMateRuntime() {
       },
       onOpenCharLibrary: () => charLibraryModal?.open(),
       onImportCharacter: () => smartImporter?.openPicker?.(),
+      onOpenContextLens: openContextLens,
       onOpenStateChange: opened => {
         if (!opened) {
           lastDockDismissedAt = Date.now();
@@ -2075,6 +2092,19 @@ function createStMateRuntime() {
     openThemeStudio: options => themeStudioModal?.open(options),
     openCatalog: () => readingTools?.openCatalog(),
     openContextLimit: options => contextFloorLimit?.open(options),
+    openContextLens: options => {
+      const handle = moduleBridge?.getRegisteredHandle?.('st-context-lens');
+      if (handle && typeof handle.open === 'function') {
+        handle.open(options);
+        return true;
+      }
+      const wandEntry = globalThis.document?.getElementById?.('scl-wand-entry');
+      if (wandEntry && typeof wandEntry.click === 'function') {
+        wandEntry.click();
+        return true;
+      }
+      return false;
+    },
     toggleAutoScroll: () => readingTools?.toggleAutoScroll(),
     toggleGamesFloat: () => gamesFloat?.toggle(),
     toggleMusicFloat: () => musicFloat?.toggle(),

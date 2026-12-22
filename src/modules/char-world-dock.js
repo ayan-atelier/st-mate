@@ -281,6 +281,7 @@ export function createCharWorldDock({
   onCharacterChanged,
   onOpenCharLibrary = null,
   onImportCharacter = null,
+  onOpenContextLens = null,
   onDesktopLayoutChange = null,
 }) {
   let dockEl = null;
@@ -391,6 +392,8 @@ export function createCharWorldDock({
   let libraryScrollTop = 0;
   let quickJumpSearchOpen = false;
   let quickJumpSearchQuery = '';
+  const quickJumpExpandedGroups = new Set();
+  let quickJumpGroupsSeeded = false;
   let libraryBatchMode = false;
   const librarySelectedBooks = new Set();
   let confirmDeleteBookName = '';
@@ -1385,6 +1388,21 @@ export function createCharWorldDock({
     closeBtn.addEventListener('click', () => close());
 
     rightWrap.append(saveBadge);
+
+    if (
+      activeTab === 'world' &&
+      typeof onOpenContextLens === 'function' &&
+      store.get()?.modules?.contextLens !== false
+    ) {
+      const lensBtn = el('button', 'stm-pill-btn stm-cw-context-lens-btn');
+      lensBtn.type = 'button';
+      lensBtn.title = '打开上下文透视：0 费用预检世界书占用的 Token 与前缀缓存';
+      lensBtn.innerHTML = `<span class="stm-inline-svg" aria-hidden="true">${svgMarkup('search')}</span><span>透视</span>`;
+      lensBtn.addEventListener('click', () => {
+        onOpenContextLens();
+      });
+      rightWrap.append(lensBtn);
+    }
 
     if (store.get().topbarMode === 'native' && hasActiveChatSelection(ctx)) {
       const homeBtn = el('button', 'stm-pill-btn stm-cw-home-btn');
@@ -8634,6 +8652,12 @@ export function createCharWorldDock({
         }
       });
 
+      const hasJumpGroups = Boolean(
+        extWorldGroups.available ||
+          customGroupsForJump.length > 0 ||
+          favJumpSet.size > 0 ||
+          activation.worldNames.some(isYantaiMemoryWorldbookName),
+      );
       const jumpRow = el('div', 'stm-cw-book-jump-row');
       const jumpSearchBtn = el(
         'button',
@@ -8641,16 +8665,21 @@ export function createCharWorldDock({
       );
       jumpSearchBtn.type = 'button';
       jumpSearchBtn.title = quickJumpSearchOpen
-        ? '收起世界书快捷搜索'
-        : `搜索全部 ${activation.worldNames.length} 本世界书并一键切换查看`;
+        ? '收起世界书分组选书与搜索'
+        : hasJumpGroups
+          ? `按分组折叠选书或搜索全部 ${activation.worldNames.length} 本世界书`
+          : `搜索全部 ${activation.worldNames.length} 本世界书并一键切换查看`;
       jumpSearchBtn.setAttribute('aria-expanded', String(quickJumpSearchOpen));
       jumpSearchBtn.append(
-        createIconNode(doc, 'search', 'stm-inline-svg'),
-        el('span', 'stm-cw-book-jump-search-label', '搜书'),
+        createIconNode(doc, hasJumpGroups ? 'folder' : 'search', 'stm-inline-svg'),
+        el('span', 'stm-cw-book-jump-search-label', hasJumpGroups ? '分组/搜书' : '搜书'),
       );
       jumpSearchBtn.addEventListener('click', () => {
         quickJumpSearchOpen = !quickJumpSearchOpen;
-        if (!quickJumpSearchOpen) quickJumpSearchQuery = '';
+        if (!quickJumpSearchOpen) {
+          quickJumpSearchQuery = '';
+          quickJumpGroupsSeeded = false;
+        }
         renderBodyPreservingScroll();
         if (quickJumpSearchOpen) {
           const focusSearch = () => {
@@ -8711,6 +8740,71 @@ export function createCharWorldDock({
         });
         searchableBooks.sort((a, b) => a.priority - b.priority || a.idx - b.idx);
 
+        const bookItemByName = new Map(searchableBooks.map(item => [item.name, item]));
+        const groupedSections = [];
+        if (extWorldGroups.available) {
+          const emitted = new Set();
+          for (const entry of extWorldGroups.items) {
+            if (entry.type === 'group') {
+              const items = [];
+              for (const wName of entry.books || []) {
+                if (emitted.has(wName)) continue;
+                const found = bookItemByName.get(wName);
+                if (!found) continue;
+                emitted.add(wName);
+                items.push(found);
+              }
+              if (items.length > 0) {
+                items.sort((a, b) => a.priority - b.priority || a.idx - b.idx);
+                groupedSections.push({ id: `ext:${entry.name}`, label: entry.name, items });
+              }
+            }
+          }
+          const rest = searchableBooks.filter(item => !emitted.has(item.name));
+          if (rest.length > 0) {
+            groupedSections.push({ id: '__ungrouped__', label: '未分组', items: rest });
+          }
+        } else if (hasJumpGroups) {
+          const emitted = new Set();
+          const favItems = searchableBooks.filter(item => item.isFavBook);
+          if (favItems.length > 0) {
+            favItems.forEach(item => emitted.add(item.name));
+            groupedSections.push({ id: '__fav__', label: '★ 已收藏', items: favItems });
+          }
+          for (const grp of customGroupsForJump) {
+            const items = [];
+            for (const wName of grp.books || []) {
+              if (emitted.has(wName)) continue;
+              const found = bookItemByName.get(wName);
+              if (!found) continue;
+              emitted.add(wName);
+              items.push(found);
+            }
+            if (items.length > 0) {
+              items.sort((a, b) => a.priority - b.priority || a.idx - b.idx);
+              groupedSections.push({ id: `grp:${grp.id || grp.name}`, label: grp.name, items });
+            }
+          }
+          const ungroupedRegular = searchableBooks.filter(item => !emitted.has(item.name) && !item.isMemoryBook);
+          if (ungroupedRegular.length > 0) {
+            ungroupedRegular.forEach(item => emitted.add(item.name));
+            groupedSections.push({ id: '__ungrouped__', label: '未分组', items: ungroupedRegular });
+          }
+          const memoryItems = searchableBooks.filter(item => !emitted.has(item.name) && item.isMemoryBook);
+          if (memoryItems.length > 0) {
+            groupedSections.push({ id: '__memory__', label: '记忆世界书', items: memoryItems });
+          }
+        }
+
+        const useCollapsibleGroups = groupedSections.length > 1;
+        if (useCollapsibleGroups && !quickJumpGroupsSeeded) {
+          quickJumpGroupsSeeded = true;
+          quickJumpExpandedGroups.clear();
+          const ownerSection = groupedSections.find(sec => sec.items.some(item => item.isSelectedBook));
+          const initialSec = ownerSection || groupedSections[0];
+          if (initialSec) quickJumpExpandedGroups.add(initialSec.id);
+        }
+
         const searchPanel = el('div', 'stm-cw-book-jump-search-panel');
         const searchBar = el('div', 'stm-cw-book-jump-search-bar');
         const searchInput = el('input', 'stm-cw-input stm-cw-book-jump-search-input');
@@ -8723,6 +8817,10 @@ export function createCharWorldDock({
         clearBtn.type = 'button';
         clearBtn.hidden = !quickJumpSearchQuery.trim();
 
+        const foldAllBtn = el('button', 'stm-cw-mini-btn stm-cw-book-jump-fold-all', '全展开');
+        foldAllBtn.type = 'button';
+        foldAllBtn.hidden = true;
+
         const countTag = el('span', 'stm-cw-book-jump-search-count');
         const resultsList = el('div', 'stm-cw-book-jump-search-list');
         resultsList.setAttribute('role', 'listbox');
@@ -8731,11 +8829,61 @@ export function createCharWorldDock({
         const pickBookFromSearch = bookName => {
           quickJumpSearchOpen = false;
           quickJumpSearchQuery = '';
+          quickJumpGroupsSeeded = false;
           if (bookName && bookName !== selectedWorldBook) {
             void selectWorldBookAndLoad(bookName);
           } else {
             renderBodyPreservingScroll();
           }
+        };
+
+        const buildJumpItemBtn = (item, { hideGroupTag = false } = {}) => {
+          const rowBtn = el(
+            'button',
+            `stm-cw-book-jump-item${item.isSelectedBook ? ' is-selected' : ''}${item.isActiveBook ? ' is-active' : ''}`,
+          );
+          rowBtn.type = 'button';
+          rowBtn.setAttribute('role', 'option');
+          rowBtn.setAttribute('aria-selected', String(item.isSelectedBook));
+          rowBtn.dataset.bookName = item.name;
+
+          const nameBox = el('span', 'stm-cw-book-jump-item-main');
+          const displayName =
+            item.alias && item.alias !== item.name ? `${item.alias} (${item.name})` : item.name;
+          nameBox.append(el('span', 'stm-cw-book-jump-item-name', displayName));
+
+          const tagBox = el('span', 'stm-cw-book-jump-item-tags');
+          if (item.isSelectedBook) {
+            tagBox.append(el('span', 'stm-cw-book-jump-tag is-current', '当前'));
+          }
+          if (item.isActiveBook) {
+            tagBox.append(el('span', 'stm-cw-book-jump-tag is-active', '生效中'));
+          }
+          if (item.isFavBook && !hideGroupTag) {
+            tagBox.append(el('span', 'stm-cw-book-jump-tag is-fav', '★'));
+          }
+          if (!hideGroupTag) {
+            if (item.groupLabel) {
+              tagBox.append(el('span', 'stm-cw-book-jump-tag', item.groupLabel));
+            } else if (item.isMemoryBook) {
+              tagBox.append(el('span', 'stm-cw-book-jump-tag is-memory', '记忆书'));
+            }
+          }
+
+          rowBtn.append(nameBox, tagBox);
+          rowBtn.addEventListener('click', () => pickBookFromSearch(item.name));
+          return rowBtn;
+        };
+
+        const syncFoldAllBtnLabel = () => {
+          if (!useCollapsibleGroups || quickJumpSearchQuery.trim()) {
+            foldAllBtn.hidden = true;
+            return;
+          }
+          foldAllBtn.hidden = false;
+          const allExpanded = groupedSections.every(sec => quickJumpExpandedGroups.has(sec.id));
+          foldAllBtn.textContent = allExpanded ? '全折叠' : '全展开';
+          foldAllBtn.title = allExpanded ? '一键折叠全部分组' : '一键展开全部分组';
         };
 
         const renderQuickJumpMatches = () => {
@@ -8749,6 +8897,7 @@ export function createCharWorldDock({
           countTag.textContent = rawQ
             ? `命中 ${latestMatches.length} / ${searchableBooks.length}`
             : `共 ${searchableBooks.length} 本`;
+          syncFoldAllBtnLabel();
 
           resultsList.replaceChildren();
           if (latestMatches.length === 0) {
@@ -8757,42 +8906,64 @@ export function createCharWorldDock({
             );
             return;
           }
+
+          if (tokens.length === 0 && useCollapsibleGroups) {
+            for (const sec of groupedSections) {
+              const isExpanded = quickJumpExpandedGroups.has(sec.id);
+              const groupWrap = el('div', `stm-cw-book-jump-group${isExpanded ? ' is-open' : ''}`);
+              groupWrap.dataset.groupId = sec.id;
+
+              const activeInSec = sec.items.filter(item => item.isActiveBook).length;
+              const headBtn = el('button', 'stm-cw-book-jump-group-head');
+              headBtn.type = 'button';
+              headBtn.setAttribute('aria-expanded', String(isExpanded));
+              const headLeft = el('span', 'stm-cw-book-jump-group-left');
+              const caret = createIconNode(doc, 'chevronright', 'stm-cw-book-jump-group-caret');
+              headLeft.append(caret, el('span', 'stm-cw-book-jump-group-title', sec.label));
+
+              const headRight = el('span', 'stm-cw-book-jump-group-meta');
+              if (activeInSec > 0) {
+                headRight.append(el('span', 'stm-cw-book-jump-tag is-active', `${activeInSec} 生效`));
+              }
+              headRight.append(el('span', 'stm-cw-book-jump-group-count', `${sec.items.length}`));
+              headBtn.append(headLeft, headRight);
+
+              const bodyWrap = el('div', 'stm-cw-book-jump-group-body');
+              bodyWrap.hidden = !isExpanded;
+              for (const item of sec.items) {
+                bodyWrap.append(buildJumpItemBtn(item, { hideGroupTag: true }));
+              }
+
+              headBtn.addEventListener('click', () => {
+                const nextOpen = !quickJumpExpandedGroups.has(sec.id);
+                if (nextOpen) quickJumpExpandedGroups.add(sec.id);
+                else quickJumpExpandedGroups.delete(sec.id);
+                groupWrap.classList.toggle('is-open', nextOpen);
+                headBtn.setAttribute('aria-expanded', String(nextOpen));
+                bodyWrap.hidden = !nextOpen;
+                syncFoldAllBtnLabel();
+              });
+
+              groupWrap.append(headBtn, bodyWrap);
+              resultsList.append(groupWrap);
+            }
+            return;
+          }
+
           for (const item of latestMatches) {
-            const rowBtn = el(
-              'button',
-              `stm-cw-book-jump-item${item.isSelectedBook ? ' is-selected' : ''}${item.isActiveBook ? ' is-active' : ''}`,
-            );
-            rowBtn.type = 'button';
-            rowBtn.setAttribute('role', 'option');
-            rowBtn.setAttribute('aria-selected', String(item.isSelectedBook));
-            rowBtn.dataset.bookName = item.name;
-
-            const nameBox = el('span', 'stm-cw-book-jump-item-main');
-            const displayName =
-              item.alias && item.alias !== item.name ? `${item.alias} (${item.name})` : item.name;
-            nameBox.append(el('span', 'stm-cw-book-jump-item-name', displayName));
-
-            const tagBox = el('span', 'stm-cw-book-jump-item-tags');
-            if (item.isSelectedBook) {
-              tagBox.append(el('span', 'stm-cw-book-jump-tag is-current', '当前'));
-            }
-            if (item.isActiveBook) {
-              tagBox.append(el('span', 'stm-cw-book-jump-tag is-active', '生效中'));
-            }
-            if (item.isFavBook) {
-              tagBox.append(el('span', 'stm-cw-book-jump-tag is-fav', '★'));
-            }
-            if (item.groupLabel) {
-              tagBox.append(el('span', 'stm-cw-book-jump-tag', item.groupLabel));
-            } else if (item.isMemoryBook) {
-              tagBox.append(el('span', 'stm-cw-book-jump-tag is-memory', '记忆书'));
-            }
-
-            rowBtn.append(nameBox, tagBox);
-            rowBtn.addEventListener('click', () => pickBookFromSearch(item.name));
-            resultsList.append(rowBtn);
+            resultsList.append(buildJumpItemBtn(item));
           }
         };
+
+        foldAllBtn.addEventListener('click', () => {
+          const allExpanded = groupedSections.every(sec => quickJumpExpandedGroups.has(sec.id));
+          if (allExpanded) {
+            quickJumpExpandedGroups.clear();
+          } else {
+            groupedSections.forEach(sec => quickJumpExpandedGroups.add(sec.id));
+          }
+          renderQuickJumpMatches();
+        });
 
         searchInput.addEventListener('input', () => {
           quickJumpSearchQuery = searchInput.value || '';
@@ -8804,6 +8975,7 @@ export function createCharWorldDock({
             evt.stopPropagation?.();
             quickJumpSearchOpen = false;
             quickJumpSearchQuery = '';
+            quickJumpGroupsSeeded = false;
             renderBodyPreservingScroll();
           } else if (evt.key === 'Enter' && latestMatches.length > 0) {
             evt.preventDefault?.();
@@ -8820,7 +8992,7 @@ export function createCharWorldDock({
         });
 
         renderQuickJumpMatches();
-        searchBar.append(searchInput, clearBtn, countTag);
+        searchBar.append(searchInput, clearBtn, foldAllBtn, countTag);
         searchPanel.append(searchBar, resultsList);
         capsuleRow.append(searchPanel);
       }
@@ -10966,6 +11138,8 @@ export function createCharWorldDock({
     reimportBookOpen = false;
     quickJumpSearchOpen = false;
     quickJumpSearchQuery = '';
+    quickJumpExpandedGroups.clear();
+    quickJumpGroupsSeeded = false;
     renamingBookTarget = '';
     renameBookDraft = '';
     creatingLibGroupOpen = false;
@@ -11022,6 +11196,8 @@ export function createCharWorldDock({
     reimportBookOpen = false;
     quickJumpSearchOpen = false;
     quickJumpSearchQuery = '';
+    quickJumpExpandedGroups.clear();
+    quickJumpGroupsSeeded = false;
     renamingBookTarget = '';
     renameBookDraft = '';
     creatingLibGroupOpen = false;

@@ -6313,20 +6313,21 @@ test('v0.7.7 suite-guard: 新用户零基础一键配齐四件套（预写待命
       notify: (msg, type) => toasts.push({ msg, type }),
     });
 
-    // 3. 新用户首次自动配齐：4 个配套插件全部按序安装，且默认关闭的 echoes/memory 装前已被预写为 false 待命！
+    // 3. 新用户首次自动配齐：5 个默认配套插件全部按序安装，且默认关闭的 echoes/memory 装前已被预写为 false 待命！
     const firstProvision = await coordinator.autoProvisionIfNeeded();
-    assert.equal(firstProvision.installed.length, 4, '新用户首次启动应自动补齐全部 4 项砚台配套插件');
-    assert.equal(installCalls.length, 4);
+    assert.equal(firstProvision.installed.length, 5, '新用户首次启动应自动补齐全部 5 项默认配套插件');
+    assert.equal(installCalls.length, 5);
     assert.equal(installCalls.every(c => c.global === false && c.branch === 'main'), true);
     assert.equal(reloadCount, 1, '批量安装完成后集中触发一次宿主动态挂载');
     assert.equal(extSettings.jingdu_bookshelf.enabled, true, '角色书架默认预写为开启');
     assert.equal(extSettings['yantai-persona-studio'].enabled, true, '人设馆默认预写为开启');
     assert.equal(extSettings.yantai_echoes.enabled, false, '重Roll助手默认预写为关闭待命（零拦截）');
     assert.equal(extSettings.yantai.controlEnabled, false, '叙事记忆默认预写为关闭待命（零拦截）');
+    assert.equal(extSettings.st_context_lens.enabled, true, '上下文透视默认预写为开启');
     assert.deepEqual(
       store.get().suiteProvisioned.slice().sort(),
-      ['yantai-bookshelf', 'yantai-echoes', 'yantai-memory', 'yantai-persona-studio'],
-      'suiteProvisioned 已记录全部 4 个子插件目录',
+      ['st-context-lens', 'yantai-bookshelf', 'yantai-echoes', 'yantai-memory', 'yantai-persona-studio'],
+      'suiteProvisioned 已记录全部 5 个默认子插件目录',
     );
 
     // 验证旧版独立《界面整理》已被同步休眠并清理危险 DOM/CSS
@@ -6944,6 +6945,7 @@ test('v0.8.0 settings overhaul: SillyTavern 伴侣权威命名 + 双卡顶栏选
       ['third-party/yantai-persona-studio', { type: 'local', version: '1.2.5', isUpToDate: true }],
       ['third-party/yantai-echoes', { type: 'local', version: '1.1.0', isUpToDate: true }],
       ['third-party/yantai-memory', { type: 'local', version: '0.4.4', isUpToDate: true }],
+      ['third-party/st-context-lens', { type: 'local', version: '1.0.1', isUpToDate: true }],
     ]);
     const installCalls = [];
     const versionCalls = [];
@@ -7040,7 +7042,7 @@ test('v0.8.0 settings overhaul: SillyTavern 伴侣权威命名 + 双卡顶栏选
 
     // 1. 伴侣从 v0.7.10 升级至 v0.8.0 时：自动静默巡检远端 git 并把落后的 yantai-bookshelf 拉到最新！
     const prov = await coordinator.autoProvisionIfNeeded();
-    assert.equal(versionCalls.length, 4, '伴侣版本升级后自动巡检全部已装子插件远端状态');
+    assert.equal(versionCalls.length, 5, '伴侣版本升级后自动巡检全部已装子插件远端状态');
     assert.deepEqual(prov.updated, ['砚台 · 角色书架'], '自动将远端有更新的角色书架静默拉到最新');
     assert.deepEqual(updateCalls, ['yantai-bookshelf']);
     assert.equal(store.get().suiteSync.lastCheckedVersion, '0.8.0');
@@ -7102,6 +7104,7 @@ test('v0.8.0 settings overhaul: SillyTavern 伴侣权威命名 + 双卡顶栏选
       '界面整理与低频收纳',
       '角色卡展示首页',
       '记忆插件',
+      '上下文透视',
       '替笔（AI 扮演 User）',
       '重Roll回看加强',
       '候场小游戏',
@@ -25757,6 +25760,7 @@ test('v0.9.93-0.9.94: 主题联动绑定酒馆原生背景图与自动还原 + �
           '界面整理与低频收纳',
           '角色卡展示首页',
           '记忆插件',
+          '上下文透视',
           '替笔（AI 扮演 User）',
           '重Roll回看加强',
           '候场小游戏',
@@ -40345,6 +40349,7 @@ test('v1.0.76 suite-guard: 平稳常态开机零 /api/extensions/discover 请求
           'yantai-persona-studio',
           'yantai-echoes',
           'yantai-memory',
+          'st-context-lens',
         ],
         suiteSync: { lastCheckedVersion: '1.0.76', lastCheckedAt: now - 30 * 60 * 1000 },
       },
@@ -42019,4 +42024,182 @@ test('v1.0.89 OpenCode Go 原生兼容：自动注入稳定 x-opencode-session �
   assert.equal(auxRes2.ok, true);
   assert.equal(auxCalls.length, 3);
   assert.equal(auxCalls[2].custom_include_headers, auxCalls[1].custom_include_headers);
+});
+
+test('v1.0.90 收编上下文透视为默认配套组件（位于记忆下、替笔上）+ 预设/世界书快捷入口 + 世界书「当前查看」按分组折叠选书', async () => {
+  const { createCharWorldDock } = await import('../src/modules/char-world-dock.js');
+  const { createSettingsDialog } = await import('../src/shell/settings-dialog.js');
+
+  // 1) 配套组件清单顺序与默认开启配置校验
+  const memIdx = COMPANION_PLUGINS.findIndex(c => c.moduleKey === 'memory');
+  const lensIdx = COMPANION_PLUGINS.findIndex(c => c.moduleKey === 'contextLens');
+  const gpIdx = COMPANION_PLUGINS.findIndex(c => c.moduleKey === 'ghostpen');
+  assert.ok(memIdx >= 0 && lensIdx === memIdx + 1 && gpIdx === lensIdx + 1, 'COMPANION_PLUGINS 中上下文透视应位于记忆之后、替笔之前');
+  assert.equal(Boolean(COMPANION_PLUGINS[lensIdx].optional), false, '上下文透视为默认自动安装配套组件，不标 optional');
+  assert.equal(COMPANION_PLUGINS[lensIdx].defaultEnabled, true);
+  assert.equal(DEFAULT_SETTINGS.modules.contextLens, true);
+  assert.equal(normalizeSettings({ modules: { contextLens: false } }).modules.contextLens, false);
+  assert.equal(normalizeSettings({ modules: {} }).modules.contextLens, true);
+
+  // 2) moduleBridge 支持「原生酒馆」挂起与恢复上下文透视
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const { doc } = createMiniDomHarness();
+  globalThis.document = doc;
+  globalThis.window = { document: doc };
+
+  try {
+    let lensRuntimeEnabled = true;
+    let lensOpenCalls = 0;
+    const mockRoot = {
+      document: doc,
+      [CONTROL_REGISTRY_KEY]: {
+        version: 1,
+        modules: new Map([
+          [
+            'st-context-lens',
+            {
+              id: 'st-context-lens',
+              version: '1.0.1',
+              open: () => {
+                lensOpenCalls += 1;
+              },
+              setEnabled: next => {
+                lensRuntimeEnabled = Boolean(next);
+              },
+              inspect: () => ({ installed: true, enabled: lensRuntimeEnabled, health: 'ok' }),
+            },
+          ],
+        ]),
+      },
+    };
+    const ctx = {
+      characterId: 0,
+      chatId: 'chat-v1090',
+      characters: [{ avatar: 'alice.png', name: '爱丽丝', data: { extensions: { world: '主线世界书' } } }],
+      chat: [{ mes: '开场白', is_user: false }],
+      chatMetadata: {},
+      worldNames: ['主线世界书', '设定补充', '战力体系', '闲置杂记', '砚台记忆-爱丽丝-001'],
+      worldInfo: {
+        globalSelect: ['主线世界书'],
+      },
+      extensionSettings: {
+        st_mate: {
+          shellEnabled: true,
+          modules: { charWorld: true, worldBook: true, charCard: true, contextLens: true },
+          worldStudio: {
+            favoriteBooks: ['设定补充'],
+            bookGroups: [
+              { id: 'grp-main', name: '核心剧情', books: ['主线世界书', '战力体系'] },
+            ],
+          },
+        },
+      },
+      saveSettingsDebounced() {},
+      getRequestHeaders: () => ({}),
+      loadWorldInfo: async () => ({ entries: {} }),
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+
+    const bridge = createModuleBridge({ root: mockRoot, getContext: () => ctx, store });
+    await bridge.suspendAllForNative();
+    assert.equal(lensRuntimeEnabled, false, '切回原生酒馆时应同步挂起上下文透视');
+    await bridge.applyAllFromStore();
+    assert.equal(lensRuntimeEnabled, true, '回到伴侣后应按原样恢复上下文透视');
+
+    // 3) 设置中心 → 配套组件：上下文透视位于记忆插件下方、替笔上方，且「打开」可直达透视窗
+    const dialog = createSettingsDialog({
+      getContext: () => ctx,
+      store,
+      moduleBridge: bridge,
+      suiteCoordinator: {
+        getCompanionStatus: key => (key === 'contextLens' ? { status: 'ready', version: '1.0.1' } : { status: 'ready' }),
+        isBusy: () => false,
+      },
+      stmVersion: '1.0.90',
+    });
+    dialog.open('components');
+    const titles = Array.from(doc.querySelectorAll('.stm-switch-title')).map(n => n.textContent);
+    const uiMemIdx = titles.indexOf('记忆插件');
+    const uiLensIdx = titles.indexOf('上下文透视');
+    const uiGpIdx = titles.indexOf('替笔（AI 扮演 User）');
+    assert.ok(uiMemIdx >= 0 && uiLensIdx === uiMemIdx + 1 && uiGpIdx === uiLensIdx + 1, `配套组件顺序错误: ${titles.join(' -> ')}`);
+    const lensRow = Array.from(doc.querySelectorAll('.stm-switch-card')).find(
+      r => r.querySelector('.stm-switch-title')?.textContent === '上下文透视',
+    );
+    const lensOpenBtn = lensRow?.querySelector?.('.stm-row-inline-btn');
+    assert.ok(lensOpenBtn && lensOpenBtn.textContent === '打开', '就绪状态下上下文透视行应提供「打开」按钮');
+    lensOpenBtn.click();
+    assert.equal(lensOpenCalls, 1, '点设置行「打开」应呼出上下文透视');
+    dialog.destroy();
+
+    // 4) 世界书「当前查看」按分组折叠选书 + 顶部「透视」入口
+    let dockLensClicks = 0;
+    const cwDock = createCharWorldDock({
+      getContext: () => ctx,
+      store,
+      onOpenContextLens: () => {
+        dockLensClicks += 1;
+      },
+    });
+    cwDock.open('world');
+    await new Promise(r => setTimeout(r, 30));
+
+    const cwEl = doc.getElementById('stm-char-world-dock');
+    const cwLensBtn = cwEl.querySelector('.stm-cw-context-lens-btn');
+    assert.ok(cwLensBtn, '世界书页顶栏应显示「透视」快捷按钮');
+    cwLensBtn.click();
+    assert.equal(dockLensClicks, 1);
+
+    const searchBtn = cwEl.querySelector('.stm-cw-book-jump-search-btn');
+    assert.equal(
+      searchBtn.querySelector('.stm-cw-book-jump-search-label')?.textContent,
+      '分组/搜书',
+      '存在分组时按钮应提示「分组/搜书」',
+    );
+    searchBtn.click();
+
+    const groups = cwEl.querySelectorAll('.stm-cw-book-jump-group');
+    assert.equal(groups.length, 4, '应渲染 4 个可折叠分组：已收藏 / 核心剧情 / 未分组 / 记忆世界书');
+    const coreGroup = Array.from(groups).find(g => g.dataset.groupId === 'grp:grp-main');
+    const memGroup = Array.from(groups).find(g => g.dataset.groupId === '__memory__');
+    assert.equal(coreGroup.querySelector('.stm-cw-book-jump-group-body').hidden, false, '当前查看书所在分组默认展开');
+    assert.equal(memGroup.querySelector('.stm-cw-book-jump-group-body').hidden, true, '其余分组默认折叠');
+
+    // 点击折叠分组标题应即时展开
+    memGroup.querySelector('.stm-cw-book-jump-group-head').click();
+    assert.equal(memGroup.querySelector('.stm-cw-book-jump-group-body').hidden, false, '点分组标题应展开该组世界书');
+
+    // 点击「全展开」-> 全部展开，再点「全折叠」-> 全部折叠
+    const foldAllBtn = cwEl.querySelector('.stm-cw-book-jump-fold-all');
+    assert.equal(foldAllBtn.textContent, '全展开');
+    foldAllBtn.click();
+    assert.equal(
+      Array.from(cwEl.querySelectorAll('.stm-cw-book-jump-group-body')).every(b => b.hidden === false),
+      true,
+      '点「全展开」应展开全部分组',
+    );
+    assert.equal(foldAllBtn.textContent, '全折叠');
+    foldAllBtn.click();
+    assert.equal(
+      Array.from(cwEl.querySelectorAll('.stm-cw-book-jump-group-body')).every(b => b.hidden === true),
+      true,
+      '点「全折叠」应折叠全部分组',
+    );
+
+    // 输入关键词应自动切回平铺实时搜索
+    const searchInput = cwEl.querySelector('.stm-cw-book-jump-search-input');
+    searchInput.value = '战力';
+    searchInput.dispatchEvent({ type: 'input', target: searchInput });
+    assert.equal(cwEl.querySelectorAll('.stm-cw-book-jump-group').length, 0, '输入关键词时应平铺展示命中书目');
+    const hits = cwEl.querySelectorAll('.stm-cw-book-jump-item');
+    assert.equal(hits.length, 1);
+    assert.equal(hits[0].dataset.bookName, '战力体系');
+
+    cwDock.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
 });

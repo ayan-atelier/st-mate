@@ -58,6 +58,16 @@ export const COMPANION_PLUGINS = Object.freeze([
     legacyDomSelector: '#yt-memory-dialog, #yt-memory-settings',
   },
   {
+    moduleKey: 'contextLens',
+    registryId: 'st-context-lens',
+    folderName: 'st-context-lens',
+    displayName: 'SillyTavern 伴侣 · 上下文透视',
+    repoUrl: 'https://github.com/ayan-atelier/st-context-lens',
+    minVersion: '1.0.0',
+    defaultEnabled: true,
+    legacyDomSelector: '#scl-wand-entry, #scl-extension-settings',
+  },
+  {
     moduleKey: 'ghostpen',
     registryId: 'yantai-ghostpen',
     folderName: 'yantai-ghostpen',
@@ -193,6 +203,7 @@ export function preSeedCompanionSettings({ getContext, store, forceSyncKeys = nu
   syncField('yantai-persona-studio', 'enabled', 'persona');
   syncField('yantai_echoes', 'enabled', 'echoes');
   syncField('yantai', 'controlEnabled', 'memory');
+  syncField('st_context_lens', 'enabled', 'contextLens');
   if (forceSet?.has('ghostpen')) {
     syncField('yantai_ghostpen', 'enabled', 'ghostpen');
   }

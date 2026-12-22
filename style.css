@@ -12258,6 +12258,115 @@ body.stm-shell-active.stm-pure-reading .stm-char-world-dock {
   color: var(--stm-muted);
 }
 
+.stm-cw-book-jump-fold-all {
+  flex: 0 0 auto;
+  height: 28px;
+  padding: 0 8px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.stm-cw-book-jump-group {
+  display: flex;
+  flex-direction: column;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--stm-border) 72%, transparent);
+  background: color-mix(in srgb, var(--stm-sub-bg) 52%, transparent);
+  overflow: hidden;
+}
+
+.stm-cw-book-jump-group + .stm-cw-book-jump-group {
+  margin-top: 4px;
+}
+
+.stm-cw-book-jump-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  background: transparent;
+  color: var(--stm-ink);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.14s ease;
+}
+
+.stm-cw-book-jump-group-head:hover {
+  background: color-mix(in srgb, var(--stm-accent) 9%, transparent);
+}
+
+.stm-cw-book-jump-group-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.stm-cw-book-jump-group-caret {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  color: var(--stm-muted);
+  transition: transform 0.16s ease;
+  flex: 0 0 auto;
+}
+
+.stm-cw-book-jump-group.is-open .stm-cw-book-jump-group-caret {
+  transform: rotate(90deg);
+  color: var(--stm-ink);
+}
+
+.stm-cw-book-jump-group-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stm-cw-book-jump-group-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+}
+
+.stm-cw-book-jump-group-count {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--stm-muted);
+  min-width: 18px;
+  text-align: right;
+}
+
+.stm-cw-book-jump-group-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 2px 4px 4px 12px;
+  border-top: 1px solid color-mix(in srgb, var(--stm-border) 55%, transparent);
+}
+
+.stm-cw-book-jump-group-body[hidden] {
+  display: none !important;
+}
+
+.stm-cw-context-lens-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 9px;
+  height: 26px;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
 .stm-cw-aux-bind-row {
   display: flex;
   align-items: center;

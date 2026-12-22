@@ -77,6 +77,14 @@ export const MODULE_DESCRIPTORS = Object.freeze([
     summary: '平时无感、默认关闭且零拦截；开启后每 3 轮自动总结剧情生成独立世界书，长对话不忘细节且随时可查。',
   },
   {
+    key: 'contextLens',
+    registryId: 'st-context-lens',
+    settingsNamespace: 'st_context_lens',
+    label: '上下文透视',
+    icon: 'search',
+    summary: '0 费用发前预检当前上下文构成、前缀缓存健康度与大块头一键精简；平时零存在感、零聊天屏占用。',
+  },
+  {
     key: 'ghostpen',
     registryId: 'yantai-ghostpen',
     settingsNamespace: 'yantai_ghostpen',
@@ -99,12 +107,13 @@ export function ensureControlRegistry(root = globalThis) {
   return registry;
 }
 
-const MANAGED_SUBMODULE_KEYS = Object.freeze(['bookshelf', 'persona', 'echoes', 'memory']);
+const MANAGED_SUBMODULE_KEYS = Object.freeze(['bookshelf', 'persona', 'echoes', 'memory', 'contextLens']);
 const REGISTRY_ID_TO_MODULE_KEY = Object.freeze({
   'yantai-bookshelf': 'bookshelf',
   'yantai-persona-studio': 'persona',
   'yantai-echoes': 'echoes',
   'yantai-memory': 'memory',
+  'st-context-lens': 'contextLens',
   'yantai-ghostpen': 'ghostpen',
 });
 
@@ -204,6 +213,20 @@ export function createModuleBridge({ root = globalThis, getContext, store }) {
       }
       return true;
     }
+    if (moduleKey === 'contextLens' && extSettings && typeof extSettings === 'object') {
+      if (!extSettings.st_context_lens || typeof extSettings.st_context_lens !== 'object') {
+        extSettings.st_context_lens = {};
+      }
+      if (extSettings.st_context_lens.enabled !== targetState) {
+        extSettings.st_context_lens.enabled = targetState;
+        ctx.saveSettingsDebounced?.();
+      }
+      const doc = root?.document;
+      if (doc && !targetState) {
+        doc.getElementById('scl-wand-entry')?.remove?.();
+      }
+      return true;
+    }
     if (moduleKey === 'ghostpen' && extSettings && typeof extSettings === 'object') {
       if (!extSettings.yantai_ghostpen || typeof extSettings.yantai_ghostpen !== 'object') {
         extSettings.yantai_ghostpen = {};
@@ -273,7 +296,7 @@ export function createModuleBridge({ root = globalThis, getContext, store }) {
    * 等玩家点「回到 ST伴侣」时，applyAllFromStore() 会按原样瞬间恢复！
    */
   async function suspendAllForNative() {
-    for (const key of ['bookshelf', 'persona', 'echoes', 'memory']) {
+    for (const key of ['bookshelf', 'persona', 'echoes', 'memory', 'contextLens']) {
       await syncModuleEnabled(key, false);
     }
   }

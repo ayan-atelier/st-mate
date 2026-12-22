@@ -1447,6 +1447,22 @@ export function createSettingsDialog({
     toastMessage('请先打开右侧开关以启用「替笔」（新安装后刷新页面即可生效）', 'info');
   }
 
+  function handleOpenContextLensFromSettings() {
+    const handle = moduleBridge?.getRegisteredHandle?.('st-context-lens');
+    if (handle && typeof handle.open === 'function') {
+      close();
+      handle.open();
+      return;
+    }
+    const wandEntry = globalThis.document?.getElementById?.('scl-wand-entry');
+    if (wandEntry && typeof wandEntry.click === 'function') {
+      close();
+      wandEntry.click();
+      return;
+    }
+    toastMessage('请先打开右侧开关以启用「上下文透视」（首次自动补装后刷新页面即可生效）', 'info');
+  }
+
   function isMiniGamesEnabled(current) {
     if (current.topbarMode === 'rp') {
       const rpIcons = Array.isArray(current.rpTopbarRightIcons)
@@ -2948,6 +2964,12 @@ export function createSettingsDialog({
       globalThis.__yantaiGhostpen?.open ||
         ['ready', 'outdated'].includes(suiteCoordinator?.getCompanionStatus?.('ghostpen')?.status),
     );
+    const contextLensOn = current.modules.contextLens !== false;
+    const contextLensReady = Boolean(
+      moduleBridge?.getRegisteredHandle?.('st-context-lens')?.open ||
+        doc?.getElementById?.('scl-wand-entry') ||
+        ['ready', 'outdated'].includes(suiteCoordinator?.getCompanionStatus?.('contextLens')?.status),
+    );
     const gamesOn = isMiniGamesEnabled(current);
 
     // 顶部视觉重点：左右双主卡「角色卡库 ｜ 存档管理」
@@ -3127,6 +3149,20 @@ export function createSettingsDialog({
         checked: Boolean(current.modules.memory),
         onChange: val => {
           void toggleCompanionModule('memory', val);
+        },
+      }),
+      // 4. 上下文透视
+      makeSwitchRow({
+        helpKey: 'mod_context_lens',
+        icon: 'search',
+        title: '上下文透视',
+        desc: '0 费用发前预检当前上下文构成（预设 / 角色卡 / 世界书 / 历史对话 / 人设与扩展）、实时排查前缀缓存断点，并支持对高占用条目一键关闭、世界书蓝转绿或跳转楼层；平时零存在感、零聊天屏占用。',
+        actionLabel: contextLensOn && contextLensReady ? '打开' : '',
+        onAction: contextLensOn && contextLensReady ? handleOpenContextLensFromSettings : null,
+        badgeText: resolveCompanionBadge('contextLens', current, suiteBusy),
+        checked: contextLensOn,
+        onChange: val => {
+          void toggleCompanionModule('contextLens', val);
         },
       }),
       // 5. 替笔（AI 扮演 User）
