@@ -26973,3 +26973,390 @@ input[type="checkbox"].stm-param-stream-input:checked {
   font-size: 11px;
   color: var(--stm-muted);
 }
+
+/* ==========================================================================
+   角色卡更新对比与自选局部合并弹窗 (.stm-card-diff-dialog / .stm-cdiff-*)
+   ========================================================================== */
+.stm-card-diff-dialog {
+  width: min(560px, calc(100vw - 24px));
+  max-height: min(86dvh, calc(100dvh - 32px));
+}
+
+.stm-cdiff-head {
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.stm-cdiff-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.stm-cdiff-sub {
+  font-size: 11.5px;
+  color: var(--stm-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stm-cdiff-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 12px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.stm-cdiff-summary-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--stm-border) 82%, transparent);
+  background: color-mix(in srgb, var(--stm-sub-bg) 72%, transparent);
+}
+
+.stm-cdiff-summary-text {
+  font-size: 12px;
+  color: var(--stm-ink);
+  line-height: 1.4;
+}
+
+.stm-cdiff-quick-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex: 0 0 auto;
+}
+
+.stm-cdiff-card {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--stm-border);
+  background: color-mix(in srgb, var(--stm-card-bg) 82%, transparent);
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.stm-cdiff-card.is-selected {
+  border-color: color-mix(in srgb, var(--stm-accent) 48%, var(--stm-border));
+}
+
+.stm-cdiff-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.stm-cdiff-mod-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.stm-cdiff-checkbox {
+  flex: 0 0 auto;
+  width: 15px !important;
+  height: 15px !important;
+  min-width: 15px !important;
+  min-height: 15px !important;
+  margin: 2px 0 0 !important;
+  accent-color: var(--stm-accent);
+  cursor: pointer;
+}
+
+.stm-cdiff-mod-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.stm-cdiff-mod-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--stm-ink);
+  line-height: 1.3;
+  word-break: break-word;
+}
+
+.stm-cdiff-mod-summary {
+  font-size: 11.5px;
+  color: var(--stm-muted);
+  line-height: 1.35;
+}
+
+.stm-cdiff-expand-btn {
+  appearance: none;
+  flex: 0 0 auto;
+  min-height: 24px !important;
+  padding: 3px 8px !important;
+  border-radius: 7px;
+  border: 1px solid var(--stm-border) !important;
+  background: transparent !important;
+  color: var(--stm-muted) !important;
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.stm-cdiff-expand-btn:hover,
+.stm-cdiff-expand-btn.is-open {
+  border-color: color-mix(in srgb, var(--stm-accent) 48%, var(--stm-border)) !important;
+  color: var(--stm-ink) !important;
+}
+
+.stm-cdiff-cover-compare {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 4px 4px 2px 23px;
+}
+
+.stm-cdiff-thumb-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.stm-cdiff-thumb {
+  width: 48px;
+  height: 64px;
+  object-fit: cover;
+  border-radius: 7px;
+  border: 1px solid var(--stm-border);
+  background: var(--stm-sub-bg);
+}
+
+.stm-cdiff-thumb-cap {
+  font-size: 10.5px;
+  color: var(--stm-muted);
+}
+
+.stm-cdiff-thumb-arrow {
+  font-size: 14px;
+  color: var(--stm-muted);
+  margin-bottom: 14px;
+}
+
+.stm-cdiff-item-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid color-mix(in srgb, var(--stm-border) 68%, transparent);
+}
+
+.stm-cdiff-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--stm-border) 65%, transparent);
+  background: color-mix(in srgb, var(--stm-sub-bg) 52%, transparent);
+}
+
+.stm-cdiff-item.is-checked {
+  border-color: color-mix(in srgb, var(--stm-accent) 36%, var(--stm-border));
+}
+
+.stm-cdiff-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+
+.stm-cdiff-item-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 160px;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.stm-cdiff-item-name {
+  font-size: 12.5px;
+  color: var(--stm-ink);
+  word-break: break-word;
+}
+
+.stm-cdiff-badge {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.stm-cdiff-badge.is-added {
+  background: color-mix(in srgb, #22c55e 22%, transparent);
+  color: color-mix(in srgb, #22c55e 75%, var(--stm-ink));
+}
+
+.stm-cdiff-badge.is-modified {
+  background: color-mix(in srgb, var(--stm-accent) 22%, transparent);
+  color: var(--stm-ink);
+}
+
+.stm-cdiff-badge.is-removed {
+  background: color-mix(in srgb, #e2705d 22%, transparent);
+  color: color-mix(in srgb, #e2705d 78%, var(--stm-ink));
+}
+
+.stm-cdiff-badge.is-localOnly {
+  background: color-mix(in srgb, var(--stm-ink) 11%, transparent);
+  color: var(--stm-muted);
+}
+
+.stm-cdiff-item-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.stm-cdiff-item-meta {
+  font-size: 11px;
+  color: var(--stm-muted);
+  max-width: 170px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stm-cdiff-preview-btn {
+  appearance: none;
+  min-height: 22px !important;
+  padding: 2px 7px !important;
+  border-radius: 6px;
+  border: 1px solid var(--stm-border) !important;
+  background: transparent !important;
+  color: var(--stm-muted) !important;
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.stm-cdiff-preview-btn:hover,
+.stm-cdiff-preview-btn.is-active {
+  border-color: var(--stm-accent) !important;
+  color: var(--stm-ink) !important;
+}
+
+.stm-cdiff-code {
+  max-height: 180px;
+  overflow-y: auto;
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--stm-border) 72%, transparent);
+  background: color-mix(in srgb, var(--stm-surface) 90%, transparent);
+  font-size: 11.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.stm-cdiff-line {
+  padding: 1px 4px;
+  border-radius: 3px;
+}
+
+.stm-cdiff-line.is-add {
+  background: color-mix(in srgb, #22c55e 18%, transparent);
+  color: var(--stm-ink);
+}
+
+.stm-cdiff-line.is-del {
+  background: color-mix(in srgb, #e2705d 18%, transparent);
+  color: var(--stm-ink);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, #e2705d 55%, transparent);
+}
+
+.stm-cdiff-line.is-ctx,
+.stm-cdiff-line.is-sep {
+  color: var(--stm-muted);
+}
+
+.stm-cdiff-unchanged-note {
+  font-size: 11px;
+  color: var(--stm-muted);
+  padding: 2px 4px 0;
+}
+
+.stm-cdiff-quiet-row {
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--stm-sub-bg) 42%, transparent);
+}
+
+.stm-cdiff-quiet-text {
+  font-size: 11.5px;
+  color: var(--stm-muted);
+}
+
+.stm-cdiff-fallback-box {
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--stm-border);
+  background: color-mix(in srgb, var(--stm-sub-bg) 60%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.stm-cdiff-fallback-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--stm-ink);
+}
+
+.stm-cdiff-fallback-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--stm-muted);
+}
+
+.stm-cdiff-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--stm-border);
+}
+
+@media (max-width: 520px) {
+  .stm-card-diff-dialog {
+    width: calc(100vw - 16px);
+    max-height: calc(100dvh - 20px);
+  }
+  .stm-cdiff-foot {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+}

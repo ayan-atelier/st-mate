@@ -43751,3 +43751,252 @@ test('v1.1.3 高频修复与升级：主题导出修复、完整美化保滚动�
   assert.equal(bak.stMate.floatFavoriteKeys.length, 1);
   capCtrl.destroy();
 });
+
+test('v1.1.4 角色卡更新对比与自选局部合并：PNG/JSON 解析、6 模块智能差分、默认保留本地私设条目与无损局部写回', async () => {
+  const {
+    applySelectiveCharacterCardUpdate,
+    buildCompactTextDiff,
+    computeCharacterCardDiff,
+    extractCharacterJsonFromPngBytes,
+    normalizeCardSnapshot,
+    openCardUpdateDiffModal,
+    parseCharacterCardFile,
+  } = await import('../src/modules/card-update-diff.js');
+
+  // 辅助：构造带真实 tEXt chunk（chara / ccv3）的合法 PNG 二进制
+  const buildFakeCardPng = chunks => {
+    const sig = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10]);
+    const parts = [sig];
+    const enc = new TextEncoder();
+    for (const [kw, payload] of chunks) {
+      const kwBytes = enc.encode(kw);
+      const valBytes = enc.encode(payload);
+      const data = new Uint8Array(kwBytes.length + 1 + valBytes.length);
+      data.set(kwBytes, 0);
+      data[kwBytes.length] = 0;
+      data.set(valBytes, kwBytes.length + 1);
+      const header = new Uint8Array(8);
+      const dv = new DataView(header.buffer);
+      dv.setUint32(0, data.length, false);
+      header.set(enc.encode('tEXt'), 4);
+      const crc = new Uint8Array(4);
+      parts.push(header, data, crc);
+    }
+    const iend = Uint8Array.from([0, 0, 0, 0, 73, 69, 78, 68, 0, 0, 0, 0]);
+    parts.push(iend);
+    const total = parts.reduce((sum, p) => sum + p.length, 0);
+    const out = new Uint8Array(total);
+    let pos = 0;
+    for (const p of parts) {
+      out.set(p, pos);
+      pos += p.length;
+    }
+    return out;
+  };
+
+  // 1) PNG 解析：同时含 chara 与 ccv3 时优先取 ccv3，UTF-8 中文零乱码
+  const v2Card = { spec: 'chara_card_v2', data: { name: '旧版名', description: '旧描述' } };
+  const v3Card = {
+    spec: 'chara_card_v3',
+    data: {
+      name: '清砚',
+      description: '新版设定正文\n第二行改动',
+      personality: '温润克制',
+      scenario: '江南雨夜',
+      first_mes: '旧开场白',
+      alternate_greetings: ['备选一', '新增DLC开场白'],
+      character_version: '1.5',
+      creator_notes: '修复了状态栏和世界书条目',
+      tags: ['古风', '长篇'],
+      character_book: {
+        name: '清砚世界书',
+        entries: [
+          { id: 0, comment: '核心设定', keys: ['核心'], content: '未改动内容', enabled: true, constant: true, insertion_order: 10 },
+          { id: 1, comment: '人物关系', keys: ['关系'], content: '新版人物关系设定', enabled: true, constant: false, insertion_order: 20 },
+          { id: 2, comment: '新增番外地点', keys: ['番外'], content: '茶馆小院', enabled: true, constant: false, insertion_order: 30 },
+        ],
+      },
+      extensions: {
+        regex_scripts: [
+          { id: 'rx-1', scriptName: '状态栏渲染', findRegex: '<bar>(.*)</bar>', replaceString: '<div>$1</div>', disabled: false },
+          { id: 'rx-new', scriptName: '新装饰正则', findRegex: 'foo', replaceString: 'bar', disabled: false },
+        ],
+        tavern_helper: {
+          scripts: [
+            { id: 'sc-1', name: '状态栏面板', enabled: true, content: 'console.log("v2");' },
+          ],
+          variables: { mood: 10 },
+        },
+      },
+    },
+  };
+  const pngBytes = buildFakeCardPng([
+    ['chara', Buffer.from(JSON.stringify(v2Card), 'utf8').toString('base64')],
+    ['ccv3', Buffer.from(JSON.stringify(v3Card), 'utf8').toString('base64')],
+  ]);
+  const extracted = await extractCharacterJsonFromPngBytes(pngBytes);
+  assert.equal(extracted.data.name, '清砚');
+  assert.equal(extracted.data.character_version, '1.5');
+
+  const fakePngFile = {
+    name: '清砚_v1.5.png',
+    type: 'image/png',
+    arrayBuffer: async () => pngBytes.buffer.slice(pngBytes.byteOffset, pngBytes.byteOffset + pngBytes.byteLength),
+  };
+  const parsedPng = await parseCharacterCardFile(fakePngFile);
+  assert.equal(parsedPng.ok, true);
+  assert.equal(parsedPng.parseable, true);
+  assert.equal(parsedPng.hasCoverImage, true);
+
+  // .charx 优雅降级为「直接整包替换」
+  const parsedCharx = await parseCharacterCardFile({ name: 'pack.charx', type: '' });
+  assert.equal(parsedCharx.ok, true);
+  assert.equal(parsedCharx.parseable, false);
+
+  // 2) 紧凑行级文本 Diff
+  const diffLines = buildCompactTextDiff('第一行\n旧第二行\n第三行', '第一行\n新第二行\n第三行');
+  assert.ok(diffLines.some(l => l.kind === 'del' && l.text === '旧第二行'));
+  assert.ok(diffLines.some(l => l.kind === 'add' && l.text === '新第二行'));
+
+  // 3) 6 模块差分：识别新增/修改，且玩家本地独有私设世界书/正则/脚本默认不勾选（保护私设！）
+  const liveChar = {
+    name: '清砚',
+    avatar: 'qingyan.png',
+    description: '玩家自己魔改过的描述',
+    personality: '温润克制',
+    scenario: '江南雨夜',
+    first_mes: '旧开场白',
+    mes_example: '',
+    creatorcomment: '旧备注',
+    data: {
+      name: '清砚',
+      description: '玩家自己魔改过的描述',
+      personality: '温润克制',
+      scenario: '江南雨夜',
+      first_mes: '旧开场白',
+      mes_example: '',
+      creator_notes: '旧备注',
+      character_version: '1.2',
+      alternate_greetings: ['备选一'],
+      tags: ['古风'],
+      extensions: {
+        world: '清砚世界书',
+        regex_scripts: [
+          { id: 'rx-1', scriptName: '状态栏渲染', findRegex: '<bar>(.*)</bar>', replaceString: '<span>$1</span>', disabled: false },
+          { id: 'rx-local', scriptName: '玩家自写美化正则', findRegex: 'x', replaceString: 'y', disabled: false },
+        ],
+        tavern_helper: {
+          scripts: [
+            { id: 'sc-1', name: '状态栏面板', enabled: true, content: 'console.log("v1");' },
+            { id: 'sc-local', name: '玩家自装小挂件', enabled: true, content: 'console.log("mine");' },
+          ],
+          variables: { mood: 5 },
+        },
+      },
+    },
+  };
+  const liveWorldBookData = {
+    entries: {
+      '0': { uid: 0, comment: '核心设定', key: ['核心'], keysecondary: [], content: '未改动内容', disable: false, constant: true, order: 10, position: 0 },
+      '1': { uid: 1, comment: '人物关系', key: ['关系'], keysecondary: [], content: '旧人物关系', disable: false, constant: false, order: 20, position: 0 },
+      '9': { uid: 9, comment: '我的私设条目', key: ['私设'], keysecondary: [], content: '绝不能被误删的私设', disable: false, constant: true, order: 99, position: 0 },
+    },
+  };
+
+  const curSnap = normalizeCardSnapshot(liveChar, { currentTagNames: ['古风'] });
+  const diffModel = computeCharacterCardDiff(curSnap, parsedPng.snapshot, {
+    hasCoverImage: true,
+    currentWorldBookData: liveWorldBookData,
+    currentWorldBookName: '清砚世界书',
+  });
+  const byMod = Object.fromEntries(diffModel.modules.map(m => [m.id, m]));
+  assert.equal(byMod.cover.changed, true);
+  assert.ok(byMod.profile.items.some(it => it.fieldKey === 'description'));
+  assert.ok(byMod.greetings.items.some(it => it.status === 'added' && it.newText === '新增DLC开场白'));
+  const localWbItem = byMod.worldbook.items.find(it => it.label === '我的私设条目');
+  assert.ok(localWbItem && localWbItem.status === 'localOnly' && localWbItem.defaultChecked === false, '本地独有私设世界书条目必须默认不勾选以防误删');
+  const localRxItem = byMod.regex.items.find(it => it.label === '玩家自写美化正则');
+  assert.ok(localRxItem && localRxItem.status === 'localOnly' && localRxItem.defaultChecked === false);
+  const localScItem = byMod.scripts.items.find(it => it.label === '玩家自装小挂件');
+  assert.ok(localScItem && localScItem.status === 'localOnly' && localScItem.defaultChecked === false);
+
+  // 4) 局部自选合并：取消勾选封面与描述（保留玩家自定义封面与魔改描述），只更新新增开场白 + 世界书变动 + 脚本变动
+  const selectedIds = new Set(diffModel.defaultSelectedIds);
+  selectedIds.delete('cover:image');
+  selectedIds.delete('profile:description');
+
+  const fetchCalls = [];
+  let savedWorldPayload = null;
+  let savedMergePayload = null;
+  let writtenRegex = null;
+  let writtenTh = null;
+  const fakeCtx = {
+    characterId: 0,
+    characters: [liveChar],
+    tags: [],
+    tagMap: {},
+    getRequestHeaders: () => ({ 'Content-Type': 'application/json' }),
+    saveSettingsDebounced() {},
+    async writeExtensionField(chid, key, val) {
+      if (key === 'regex_scripts') writtenRegex = val;
+      if (key === 'tavern_helper') writtenTh = val;
+    },
+  };
+  const fakeFetch = async (url, init = {}) => {
+    const href = String(url);
+    fetchCalls.push(href);
+    if (href.includes('api/worldinfo/edit')) {
+      savedWorldPayload = JSON.parse(init.body);
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    }
+    if (href.includes('api/characters/merge-attributes')) {
+      savedMergePayload = JSON.parse(init.body);
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    }
+    return { ok: true, status: 200, json: async () => ({ ok: true }) };
+  };
+
+  const applyRes = await applySelectiveCharacterCardUpdate({
+    file: fakePngFile,
+    diffModel,
+    selectedIds,
+    incomingSnap: parsedPng.snapshot,
+    currentWorldBookData: liveWorldBookData,
+    getContext: () => fakeCtx,
+    avatar: 'qingyan.png',
+    fetchImpl: fakeFetch,
+    doc: createMiniDomHarness().doc,
+  });
+  assert.equal(applyRes.ok, true);
+  assert.ok(!fetchCalls.some(u => u.includes('edit-avatar')), '取消勾选封面图后绝不调用 edit-avatar');
+  assert.equal(savedMergePayload.description, undefined, '取消勾选角色描述后绝不覆盖玩家魔改的描述');
+  assert.equal(liveChar.description, '玩家自己魔改过的描述');
+  assert.deepEqual(liveChar.data.alternate_greetings, ['备选一', '新增DLC开场白'], '勾选的新增备选开场白应无损追加');
+  // 世界书：保留本地私设条目 + 更新修改项 + 追加新增项
+  const mergedEntries = Object.values(savedWorldPayload?.data?.entries || {});
+  assert.ok(mergedEntries.some(e => e.comment === '我的私设条目' && e.content === '绝不能被误删的私设'), '本地独有私设条目必须完整保留');
+  assert.ok(mergedEntries.some(e => e.comment === '人物关系' && e.content === '新版人物关系设定'), '修改条目应更新为新版');
+  assert.ok(mergedEntries.some(e => e.comment === '新增番外地点' && e.content === '茶馆小院'), '新增条目应合并入书');
+  // 局部正则 & 局部脚本：保留玩家本地项并合并更新
+  assert.ok(Array.isArray(writtenRegex) && writtenRegex.some(r => r.scriptName === '玩家自写美化正则') && writtenRegex.some(r => r.scriptName === '新装饰正则'));
+  assert.ok(writtenTh && Array.isArray(writtenTh.scripts) && writtenTh.scripts.some(s => s.name === '玩家自装小挂件') && writtenTh.scripts.some(s => s.name === '状态栏面板' && s.content.includes('v2')));
+
+  // 5) 弹窗打开渲染冒烟验证
+  const modalHarness = createMiniDomHarness();
+  const opened = await openCardUpdateDiffModal({
+    file: fakePngFile,
+    getContext: () => fakeCtx,
+    avatar: 'qingyan.png',
+    doc: modalHarness.doc,
+    fetchImpl: async url => {
+      if (String(url).includes('api/worldinfo/get')) {
+        return { ok: true, status: 200, json: async () => liveWorldBookData };
+      }
+      return { ok: true, status: 200, json: async () => ({}) };
+    },
+  });
+  assert.ok(opened && opened.dialog && modalHarness.doc.getElementById('stm-card-diff-dialog'));
+  assert.ok(opened.dialog.querySelector('.stm-cdiff-apply-btn'), '弹窗底部应提供「仅更新已勾选」按钮');
+  assert.ok(opened.dialog.querySelector('.stm-cdiff-full-btn'), '弹窗底部应保留「直接整包替换」一键退路');
+  opened.close();
+});

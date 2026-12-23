@@ -185,6 +185,7 @@ import {
   uploadCharacterGalleryFiles,
   writeCharacterCoverGallery,
 } from './char-world-backend.js?v=1.0.92';
+import { openCardUpdateDiffModal } from './card-update-diff.js?v=1.1.4';
 
 function appendGroupedBindOptions(doc, select, names, groupsState, { formatLabel, isSelected }) {
   const list = Array.isArray(names) ? names : [];
@@ -2993,7 +2994,7 @@ export function createCharWorldDock({
         el(
           'p',
           'stm-cw-replace-desc',
-          '所有聊天存档、资源与群聊关系都会保留，仅用新卡覆盖角色设定与立绘（本地未导出的修改会被覆盖）。支持 PNG / JSON / YAML / CharX / BYAF。',
+          '选好新卡后可先预览改动并自由勾选要更新的模块（封面 / 设定 / 开场白 / 内嵌世界书 / 局部正则 / 局部脚本），未勾选的本地修改与全部聊天存档都会完整保留；也支持直接整包替换。支持 PNG / JSON / YAML / CharX / BYAF。',
         ),
       );
 
@@ -3020,16 +3021,22 @@ export function createCharWorldDock({
         try {
           charAutoSaver.cancel();
           await worldAutoSaver.flush();
-          await replaceCharacterCardFromFile(picked, {
+          await openCardUpdateDiffModal({
+            file: picked,
             getContext,
             avatar: profile.avatar,
             doc,
+            toastMessage,
+            onCompleted: () => {
+              replaceCardPanelOpen = false;
+              loadedBookData = null;
+              loadedBookName = '';
+              onCharacterChanged?.();
+              if (isOpen) renderBodyPreservingScroll();
+            },
           });
-          replaceCardPanelOpen = false;
-          onCharacterChanged?.();
-          toastMessage('已原地替换角色卡（聊天存档与群聊已完整保留）', 'success');
         } catch (err) {
-          toastMessage(err?.message || '替换角色卡失败，请确认文件未损坏', 'error');
+          toastMessage(err?.message || '解析角色卡文件失败，请确认文件未损坏', 'error');
         } finally {
           replacingCardBusy = false;
           if (isOpen) renderBodyPreservingScroll();
@@ -3037,7 +3044,7 @@ export function createCharWorldDock({
       });
       fileLabel.append(
         createIconNode(doc, 'upload', 'stm-row-icon'),
-        el('span', '', replacingCardBusy ? '替换中…' : '从文件替换'),
+        el('span', '', replacingCardBusy ? '解析中…' : '选择新卡对比更新'),
         fileInput,
       );
 
