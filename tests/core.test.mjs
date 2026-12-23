@@ -43478,3 +43478,119 @@ test('v1.1.1 日夜自动切换（主题 + Aa 排版配色）：时段解析、�
     globalThis.window = prevWin;
   }
 });
+
+test('v1.1.2 TauriTavern 流式思维链兼容加固：TT 让位 streaming_fps、豁免 .mes_reasoning_details 与重复标题 id 精准清理护盾', async () => {
+  const {
+    MOBILE_STREAMING_FPS_CAP,
+    createPerfEngine,
+    sanitizeStreamingReasoningHeadingIds,
+  } = await import('../src/shell/perf-engine.js');
+
+  const styleCss = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  assert.match(
+    styleCss,
+    /body\.stm-turbo-active #chat > \.mes details:not\(\[open\]\):not\(\.mes_reasoning_details\) > :not\(summary\)/,
+    '闭合 details 的 content-visibility: hidden 必须豁免 .mes_reasoning_details 思维链容器',
+  );
+
+  // 1. TauriTavern 移动端下绝不改写 power_user.streaming_fps（交由 TT 原生 streaming-render-policy 控制）
+  const { doc } = createMiniDomHarness();
+  const fakeRoot = {
+    document: doc,
+    innerWidth: 393,
+    innerHeight: 852,
+    navigator: {
+      userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15',
+      maxTouchPoints: 5,
+    },
+    __TAURI__: {},
+    addEventListener() {},
+    removeEventListener() {},
+    requestAnimationFrame: fn => setTimeout(fn, 0),
+    cancelAnimationFrame: id => clearTimeout(id),
+  };
+  const chatEl = doc.createElement('div');
+  chatEl.id = 'chat';
+  doc.body.append(chatEl);
+  const ttCtx = {
+    powerUserSettings: { chat_truncation: 50, streaming_fps: 30, stream_fade_in: true },
+    chat: [],
+  };
+  const ttEngine = createPerfEngine({
+    root: fakeRoot,
+    getContext: () => ttCtx,
+    store: { get: () => ({ shellEnabled: true, modules: { turbo: true }, turboConfig: { floorWindowEnabled: true } }) },
+  });
+  ttEngine.refresh();
+  assert.equal(
+    ttCtx.powerUserSettings.streaming_fps,
+    30,
+    'TauriTavern 下必须让位给 TT 原生流式调度器，不得把 streaming_fps 压到 15',
+  );
+  ttEngine.destroy();
+
+  // 对比普通手机浏览器（非 Tauri）仍照常保护性降帧至 15fps
+  delete fakeRoot.__TAURI__;
+  const webEngine = createPerfEngine({
+    root: fakeRoot,
+    getContext: () => ttCtx,
+    store: { get: () => ({ shellEnabled: true, modules: { turbo: true }, turboConfig: { floorWindowEnabled: true } }) },
+  });
+  webEngine.refresh();
+  assert.equal(ttCtx.powerUserSettings.streaming_fps, MOBILE_STREAMING_FPS_CAP);
+  webEngine.destroy();
+  assert.equal(ttCtx.powerUserSettings.streaming_fps, 30);
+
+  // 2. sanitizeStreamingReasoningHeadingIds 精准识别重复 Showdown 标题 id 并清理，唯一标题零触碰
+  const mesUnique = doc.createElement('div');
+  mesUnique.className = 'mes';
+  mesUnique.setAttribute('mesid', '1');
+  const rUnique = doc.createElement('div');
+  rUnique.className = 'mes_reasoning';
+  const uh1 = doc.createElement('h2');
+  uh1.setAttribute('id', 'intro');
+  uh1.textContent = 'Intro';
+  const uh2 = doc.createElement('h2');
+  uh2.setAttribute('id', 'conclusion');
+  uh2.textContent = 'Conclusion';
+  rUnique.append(uh1, uh2);
+  mesUnique.append(rUnique);
+  chatEl.append(mesUnique);
+
+  assert.equal(
+    sanitizeStreamingReasoningHeadingIds(doc, 1),
+    0,
+    '标题 id 互不重复时绝不触碰任何节点，完整保留原生淡入 morph',
+  );
+  assert.equal(uh1.getAttribute('id'), 'intro');
+  assert.equal(uh2.getAttribute('id'), 'conclusion');
+
+  const mesDup = doc.createElement('div');
+  mesDup.className = 'mes last_mes';
+  mesDup.setAttribute('mesid', '2');
+  const rDup = doc.createElement('div');
+  rDup.className = 'mes_reasoning';
+  const dupHeadings = [];
+  for (const [tag, id, text] of [
+    ['h2', 'phase', 'Phase 【背景】'],
+    ['h2', 'phase', 'Phase 【去坏东西】'],
+    ['h3', 'step', 'Step 注意'],
+    ['h2', 'phase', 'Phase 【与狗对谈】'],
+    ['h3', 'step1', 'Step 1. 开口'],
+    ['h3', 'step1', 'Step 1. 人称'],
+  ]) {
+    const h = doc.createElement(tag);
+    h.setAttribute('id', id);
+    h.textContent = text;
+    dupHeadings.push(h);
+    rDup.append(h);
+  }
+  mesDup.append(rDup);
+  chatEl.append(mesDup);
+
+  const removed = sanitizeStreamingReasoningHeadingIds(doc, 2);
+  assert.equal(removed, 6, '检测到重复标题 id 时应一次性剥除该思维链块内全部标题临时 id 防 morphdom 孤立堆叠');
+  for (const h of dupHeadings) {
+    assert.ok(!h.getAttribute('id') && !h.id);
+  }
+});

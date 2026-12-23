@@ -51,7 +51,7 @@ import { createTopbar } from './src/shell/topbar.js?v=1.0.87';
 import { createHomeCloak } from './src/shell/home-cloak.js?v=1.0.32';
 import { createTapImmersive } from './src/shell/tap-immersive.js?v=1.0.64';
 import { createAtmosphere } from './src/shell/atmosphere.js?v=1.1.1';
-import { createPerfEngine } from './src/shell/perf-engine.js?v=1.1.0';
+import { createPerfEngine, sanitizeStreamingReasoningHeadingIds } from './src/shell/perf-engine.js?v=1.1.2';
 import { createReaderDock } from './src/shell/reader-dock.js?v=1.1.1';
 import { createReadingTools } from './src/shell/reading-tools.js?v=1.0.13';
 import { createContextFloorLimitController } from './src/shell/context-floor-limit.js?v=1.0.79';
@@ -99,8 +99,8 @@ import { syncActiveCompanionThemeOnBoot } from './src/core/companion-kit.js?v=1.
 import { createSettingsDialog } from './src/shell/settings-dialog.js?v=1.1.1';
 import { createWelcomeGuide } from './src/shell/welcome-guide.js?v=1.0.8';
 
-const STM_VERSION = '1.1.1';
-const STM_ASSET_REV = '1.1.1';
+const STM_VERSION = '1.1.2';
+const STM_ASSET_REV = '1.1.2';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，
@@ -993,6 +993,21 @@ function createStMateRuntime() {
       generationKeepAlive?.setGenerating?.(false);
       chatVision?.setGenerating?.(false);
       gamesFloat?.setGenerating?.(false);
+    });
+
+    // TauriTavern 思维链流式结束兜底护盾：在 TT 调用 updateDom({ final: true }) -> applyStreamFadeIn(morphdom)
+    // 之前，若检测到按块 Showdown 产生的重复标题 id（如多个中文后缀 Phase/Step 撞 id="phase"），先行清理临时 id 防顶部堆叠重复空标题
+    subscribe(types.STREAM_REASONING_DONE || 'stream_reasoning_done', (_reasoning, _duration, messageId) => {
+      if (!enabled || !store.get()?.shellEnabled) return;
+      if (!detectPlatform(globalThis).isTauri) return;
+      const liveCtx = getContext?.();
+      const doc = globalThis.document;
+      const fadeInActive = Boolean(
+        liveCtx?.powerUserSettings?.stream_fade_in === true ||
+          doc?.getElementById?.('stream_fade_in')?.checked,
+      );
+      if (!fadeInActive) return;
+      sanitizeStreamingReasoningHeadingIds(doc, messageId);
     });
 
     subscribe(types.GENERATION_ENDED, () => {

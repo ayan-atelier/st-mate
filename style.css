@@ -1498,7 +1498,7 @@ body.stm-turbo-active #chat > .mes.stm-mes-hibernate:not(.last_mes):not(.selecte
   contain-intrinsic-size: auto var(--stm-floor-h, 280px);
 }
 
-body.stm-turbo-active #chat > .mes details:not([open]) > :not(summary) {
+body.stm-turbo-active #chat > .mes details:not([open]):not(.mes_reasoning_details) > :not(summary) {
   content-visibility: hidden;
 }
 

@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.1.1",
+  "latest": "1.1.2",
   "releases": [
     {
-      "version": "1.1.1",
+      "version": "1.1.2",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "TauriTavern 流式思维链兼容加固与防重标题护盾：①【TT 端完整让位流式帧率调度】流畅渲染引擎在 TauriTavern 下不再改写 `power_user.streaming_fps`（交由 TT 原生 `streaming-render-policy` 自主控频），避免改变假流式渲染节奏；②【思维链折叠块 CSS 豁免】`details:not([open])` 的 `content-visibility: hidden` 自动豁免 `.mes_reasoning_details`；③【兜底拦截 TT `stream-fadein.js` 重复标题 Bug】在 TauriTavern 且开启「流式淡入 (`stream_fade_in`)」时，监听 `STREAM_REASONING_DONE` 在 `final: true` 前精准清理流式分块 Showdown 产生的重复中文标题 `id`（如多个 `## Phase 【...】` 同撞 `id=\"phase\"`），根除流式结束后顶部堆叠重复空标题现象。"
+    },
+    {
+      "version": "1.1.1",
+      "branch": "release-1.1.1",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "Aa 排版与背景两项高呼声顺手功能上线：①【我的自定义字体收藏库】在 Aa → 字体 → 自定义 内支持保存最多 20 款常用自定义字体（完整支持在线字体链接、本机系统字体名与本地 .ttf/.otf/.woff2 离线文件），导入本地字体自动收录至常用库（IndexedDB 零膨胀 settings.json），正文 / 全局 / 对话三槽通用，点选秒切、点 × 删除同步清理缓存；②【日夜自动切换（主题 + Aa 排版配色成套切）】在 Aa → 主题管理 内新增默认折叠的「日夜自动切换」卡片，支持「跟随系统深浅」与「按小时定时（如 07:00–19:00）」双模式，一键把当前「酒馆主题 + Aa 排版与文字配色」分别存为白天/夜间方案并支持试看，且智能礼让已绑定角色专属美化的卡不被覆盖。"

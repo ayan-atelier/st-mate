@@ -155,6 +155,79 @@ export function shouldYieldChatDomToHost(root = globalThis, doc = root?.document
   return Boolean(detectPlatform(root).isTauri || detectHostChatVirtualization(root, doc, ctx));
 }
 
+/**
+ * 兜底修复 TauriTavern 在流式思维链结束（`STREAM_REASONING_DONE` → `updateDom({ final: true })`）时，
+ * 当开启「流式淡入 (`stream_fade_in`)」且思维链包含多个中文后缀 Markdown 标题（如 `## Phase 【...】`、`### Step 1. ...`）
+ * 因按块 Showdown 生成重复 ASCII id（如 `id="phase"`、`id="step1"`）与全量 Showdown（`id="phase-1"`）碰撞、
+ * 叠加 `stream-fadein.js` 未向 `morphdom` 传递 `{ getNodeKey: () => undefined }` 导致的顶部重复空标题堆叠：
+ * - 仅在 `.mes_reasoning` 内确实存在重复标题 `id` 时，才在 `final: true` 前移除该思维链块内 `h1..h6` 的临时 `id`；
+ * - 随后的 `updateDom({ final: true })` 会立即写入最终全量 Showdown 的唯一标题 `id`，零副作用、零闪烁。
+ */
+export function sanitizeStreamingReasoningHeadingIds(doc = globalThis.document, messageId = null) {
+  if (!doc || typeof doc.querySelector !== 'function') return 0;
+  const chatEl = doc.getElementById?.('chat') || doc;
+  const safeId =
+    messageId !== null && messageId !== undefined && String(messageId).trim() !== ''
+      ? String(messageId).trim().replace(/[^0-9a-zA-Z_-]/g, '')
+      : '';
+  let mesEl = null;
+  if (safeId) {
+    mesEl = chatEl.querySelector?.(`.mes[mesid="${safeId}"]`) || null;
+  }
+  if (!mesEl && typeof chatEl.querySelectorAll === 'function') {
+    const allMes = Array.from(chatEl.querySelectorAll('.mes'));
+    if (safeId) {
+      mesEl = allMes.find(n => String(n?.getAttribute?.('mesid') ?? '') === safeId) || null;
+    }
+    if (!mesEl) {
+      mesEl = allMes.find(n => n?.classList?.contains?.('last_mes')) || null;
+    }
+  }
+  if (!mesEl) {
+    mesEl = chatEl.querySelector?.('.mes.last_mes') || null;
+  }
+  const reasoningEl = mesEl?.querySelector?.('.mes_reasoning') || null;
+  if (!reasoningEl) return 0;
+
+  let headings =
+    typeof reasoningEl.querySelectorAll === 'function'
+      ? Array.from(reasoningEl.querySelectorAll('h1, h2, h3, h4, h5, h6'))
+      : [];
+  if (headings.length === 0 && reasoningEl.children?.length > 0) {
+    headings = Array.from(reasoningEl.children).filter(n =>
+      /^H[1-6]$/.test(String(n?.tagName || '').toUpperCase()),
+    );
+  }
+  if (headings.length < 2) return 0;
+
+  const seenIds = new Set();
+  let hasDuplicateId = false;
+  for (const h of headings) {
+    const id = String(h?.getAttribute?.('id') || '').trim();
+    if (!id) continue;
+    if (seenIds.has(id)) {
+      hasDuplicateId = true;
+      break;
+    }
+    seenIds.add(id);
+  }
+  if (!hasDuplicateId) return 0;
+
+  let removed = 0;
+  for (const h of headings) {
+    if (h?.getAttribute?.('id') || h?.id) {
+      if (typeof h.removeAttribute === 'function') {
+        h.removeAttribute('id');
+      }
+      if (h.id) {
+        h.id = '';
+      }
+      removed += 1;
+    }
+  }
+  return removed;
+}
+
 export function partitionChatMessages(messages, awakeTail = AWAKE_TAIL_COUNT) {
   const list = Array.from(messages || []);
   if (list.length < HIBERNATE_MIN_TOTAL) {
@@ -361,7 +434,7 @@ export function createPerfEngine({
     const pu = ctx?.powerUserSettings;
     if (!pu || typeof pu !== 'object') return;
 
-    const { enabled, keepFloors } = getTurboWindowSettings();
+    const { enabled, keepFloors, yieldedToHost } = getTurboWindowSettings();
     if (enabled) {
       if (savedHostTruncation === null) {
         savedHostTruncation = pu.chat_truncation;
@@ -374,9 +447,10 @@ export function createPerfEngine({
       savedHostTruncation = null;
     }
 
-    // 仅在手机端温和节流过高流式重排帧率（30fps -> 15fps），电脑端 100% 零改动！
+    // 仅在普通手机浏览器温和节流过高流式重排帧率（30fps -> 15fps）；
+    // 电脑端与 TauriTavern（TT 已自带原生 streaming-render-policy 调度器）100% 零改动！
     const isMobile = Boolean(detectPlatform(root).isMobile);
-    if (active && isMobile) {
+    if (active && isMobile && !yieldedToHost) {
       const curFps = Number(pu.streaming_fps);
       if (Number.isFinite(curFps) && curFps > MOBILE_STREAMING_FPS_CAP) {
         if (savedHostStreamingFps === null) {
