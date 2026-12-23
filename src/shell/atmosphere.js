@@ -19,7 +19,7 @@ import {
   hexLuminance,
   sanitizeHexColor,
   sanitizeSystemFontName,
-} from '../core/schema.js?v=1.1.1';
+} from '../core/schema.js?v=1.1.3';
 import { getCurrentEntityMeta, resolveAssetHref } from './host-actions.js?v=1.0.63';
 
 export const LOW_FREQ_OPTION_IDS = Object.freeze([
@@ -526,6 +526,34 @@ html body.stm-shell-active.stm-backdrop-live:not(.stm-home-cloak) #form_sheld#fo
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }`);
+  } else if ((vibe?.backdropMode || 'theme') === 'theme') {
+    const rawThemeBright = Number(vibe?.themeBackdropBrightness);
+    const themeBright = Number.isFinite(rawThemeBright)
+      ? Math.min(130, Math.max(15, Math.round(rawThemeBright)))
+      : 100;
+    const rawThemeClarity = Number(vibe?.themeBackdropClarity);
+    const themeClarity = Number.isFinite(rawThemeClarity)
+      ? Math.min(100, Math.max(0, Math.round(rawThemeClarity)))
+      : 100;
+    const themeBlurPx = clarityToBlurPx(themeClarity);
+    if (themeBright !== 100 || themeBlurPx > 0.05) {
+      const filters = [];
+      if (themeBright !== 100) {
+        filters.push(`brightness(${(themeBright / 100).toFixed(2)})`);
+      }
+      if (themeBlurPx > 0.05) {
+        filters.push(`blur(${themeBlurPx}px)`);
+      }
+      rules.push(`
+html body.stm-shell-active:not(.stm-home-cloak):not(.stm-backdrop-live) #bg1,
+html body.stm-shell-active:not(.stm-home-cloak):not(.stm-backdrop-live) #bg_custom {
+  filter: ${filters.join(' ')} !important;${
+    themeBlurPx > 0.05
+      ? '\n  transform: scale(1.04);\n  transform-origin: center center;'
+      : ''
+  }
+}`);
+    }
   }
 
   // 校准《观月札记》电脑端 .mes_block 左侧硬编码 42px 偏移导致的整栏版心偏右问题（仅让标题行避让左上角圆头像）；

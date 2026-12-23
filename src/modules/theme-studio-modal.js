@@ -20,7 +20,7 @@ import {
 } from '../core/companion-kit.js?v=1.0.98';
 import { hasActiveChatSelection } from '../core/env.js?v=1.0.8';
 import { createIconNode, svgMarkup } from '../core/icons.js?v=1.0.8';
-import { MAX_THEME_GROUPS, normalizeAppearanceStudio } from '../core/schema.js?v=1.1.1';
+import { MAX_THEME_GROUPS, normalizeAppearanceStudio } from '../core/schema.js?v=1.1.3';
 import { toastMessage } from '../shell/host-actions.js?v=1.0.8';
 import { readSecretsMap } from './api-backend.js?v=1.0.89';
 import {
@@ -81,7 +81,7 @@ import {
   saveThemeToHost,
   scanThemeConflicts,
   unbindThemeFromEntityKey,
-} from './theme-studio-backend.js?v=1.1.1';
+} from './theme-studio-backend.js?v=1.1.3';
 
 function formatByteLabel(bytes = 0) {
   const n = Number(bytes) || 0;
@@ -1647,9 +1647,20 @@ export function createThemeStudioModal({
     return panel;
   }
 
-  function renderLibraryListOnly() {
+  function renderLibraryListOnly({ preserveScroll = true } = {}) {
     if (!listSlotEl) return;
     const doc = globalThis.document;
+    const savedScrollTop = preserveScroll ? Math.max(0, Number(listSlotEl.scrollTop) || 0) : 0;
+    const restoreListScroll = () => {
+      if (!preserveScroll || !listSlotEl || savedScrollTop <= 0) return;
+      listSlotEl.scrollTop = savedScrollTop;
+      const req = globalThis.requestAnimationFrame;
+      if (typeof req === 'function') {
+        req(() => {
+          if (listSlotEl) listSlotEl.scrollTop = savedScrollTop;
+        });
+      }
+    };
     listSlotEl.replaceChildren();
 
     if (loadingCatalog && themeNames.length === 0) {
@@ -2100,18 +2111,24 @@ export function createThemeStudioModal({
           const expBtn = el('button', 'stm-ts-chip-btn', '导出 .json');
           expBtn.type = 'button';
           expBtn.addEventListener('click', async () => {
-            const obj =
-              themesByName.get(themeName) ||
-              (themeName === activeThemeName
-                ? buildActiveThemeSnapshotFromContext({ getContext })
-                : null);
-            if (!obj) {
-              toastMessage('尚未加载到该主题内容，请稍后再试', 'warning');
-              return;
-            }
-            const res = await exportThemeToFile(obj);
-            if (res?.ok !== false) {
-              toastMessage(`已导出「${themeName}.json」`, 'success');
+            try {
+              const obj =
+                themesByName.get(themeName) ||
+                (themeName === activeThemeName
+                  ? buildActiveThemeSnapshotFromContext({ getContext })
+                  : null);
+              if (!obj) {
+                toastMessage('尚未加载到该主题内容，请稍后再试', 'warning');
+                return;
+              }
+              const res = await exportThemeToFile(obj);
+              if (res?.ok !== false) {
+                toastMessage(`已导出「${themeName}.json」`, 'success');
+              } else if (res?.error) {
+                toastMessage(res.error, 'warning');
+              }
+            } catch (err) {
+              toastMessage(err?.message || '导出美化主题失败，请重试', 'error');
             }
           });
           row.append(expBtn);
@@ -2254,6 +2271,7 @@ export function createThemeStudioModal({
 
       listSlotEl.append(card);
     }
+    restoreListScroll();
   }
 
   // ===========================================================================

@@ -5852,10 +5852,13 @@ export function createCharWorldDock({
         const batchTogglePill = el(
           'button',
           `stm-cw-filter-pill stm-wi-batch-btn${wiBatchMode ? ' is-active' : ''}`,
-          wiBatchMode ? '退出多选' : '多选',
+          wiBatchMode ? '完成' : '多选',
         );
         batchTogglePill.type = 'button';
-        batchTogglePill.title = '多选世界书条目进行批量启用、批量禁用、批量变绿灯/蓝灯、批量开/关双递归、批量分组、跨书搬运、缝进预设或批量删除';
+        batchTogglePill.setAttribute('aria-label', wiBatchMode ? '退出多选' : '多选');
+        batchTogglePill.title = wiBatchMode
+          ? '点击退出多选模式'
+          : '多选世界书条目进行批量启用、批量禁用、批量变绿灯/蓝灯、批量开/关双递归、批量分组、跨书搬运、缝进预设或批量删除';
         batchTogglePill.addEventListener('click', () => {
           wiBatchMode = !wiBatchMode;
           confirmBatchDeleteWiEntries = false;

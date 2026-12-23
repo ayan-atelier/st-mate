@@ -39375,13 +39375,13 @@ test('v1.0.71: 柏宝箱分组空壳自动回退与非分组保存护盾、世�
   assert.equal(healWipe.restored, true, '柏宝箱洗空 prompts 成 0 成员空壳时护盾必须自愈还原');
   assert.equal(guardedOai.extensions.baibaiToolkit.presetPromptGroups.prompts.p1?.groupId, 'g1');
 
-  // 2) 世界书多选栏 CSS 紧凑单行横滑契约校验
+  // 2) 世界书多选栏 CSS 换行全览契约校验（v1.1.3 告别窄屏横向左右滑）
   const cssText = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
   const wiBatchStart = cssText.indexOf('.stm-wi-batch-bar {');
   const wiBatchEnd = cssText.indexOf('.stm-wi-batch-check {', wiBatchStart);
   const wiBatchCss = cssText.slice(wiBatchStart, wiBatchEnd);
-  assert.ok(wiBatchCss.includes('flex-wrap: nowrap'), '世界书多选栏必须采用单行不折行布局');
-  assert.ok(wiBatchCss.includes('.stm-wi-batch-actions') && wiBatchCss.includes('overflow-x: auto'), '世界书多选操作区应支持单行横向平滑滚动');
+  assert.ok(wiBatchCss.includes('flex-direction: column'), '世界书多选栏应采用上计数下操作区两层布局');
+  assert.ok(wiBatchCss.includes('flex-wrap: wrap'), '世界书多选操作区应支持自然换行全览，避免手机端横向翻滑');
 
   // 3) 楼底操作条动态贴底：第三方生图/语音节点追加到 .mes_block 末尾后，.stm-floor-bar 应自动挪回最底端
   const harness = createMiniDomHarness();
@@ -41568,7 +41568,7 @@ test('v1.0.84 侧边悬浮快捷栏与收纳仓按钮全量锁定 min-width/min-
     ['.stm-float-slot {', /width:\s*28px\s*!important;[\s\S]*?min-width:\s*28px\s*!important;[\s\S]*?height:\s*28px\s*!important;[\s\S]*?min-height:\s*28px\s*!important;/],
     ['.stm-float-capsule.is-style-pill .stm-float-slot {', /width:\s*26px\s*!important;[\s\S]*?min-width:\s*26px\s*!important;[\s\S]*?height:\s*26px\s*!important;[\s\S]*?min-height:\s*26px\s*!important;/],
     ['.stm-float-capsule.is-style-dot .stm-float-slot {', /width:\s*22px\s*!important;[\s\S]*?min-width:\s*22px\s*!important;[\s\S]*?height:\s*22px\s*!important;[\s\S]*?min-height:\s*22px\s*!important;/],
-    ['.stm-float-rescan-btn,\n.stm-float-rename-btn {', /width:\s*22px\s*!important;[\s\S]*?min-width:\s*22px\s*!important;[\s\S]*?height:\s*22px\s*!important;[\s\S]*?min-height:\s*22px\s*!important;/],
+    ['.stm-float-rescan-btn,\n.stm-float-rename-btn,\n.stm-float-fav-btn {', /width:\s*22px\s*!important;[\s\S]*?min-width:\s*22px\s*!important;[\s\S]*?height:\s*22px\s*!important;[\s\S]*?min-height:\s*22px\s*!important;/],
     ['.stm-float-pick-btn {', /min-width:\s*0\s*!important;[\s\S]*?min-height:\s*22px\s*!important;/],
     ['.stm-float-raw-toggle {', /min-width:\s*0\s*!important;[\s\S]*?min-height:\s*22px\s*!important;/],
     ['.stm-float-pop-item {', /min-width:\s*0\s*!important;[\s\S]*?min-height:\s*30px\s*!important;/],
@@ -43593,4 +43593,161 @@ test('v1.1.2 TauriTavern 流式思维链兼容加固：TT 让位 streaming_fps�
   for (const h of dupHeadings) {
     assert.ok(!h.getAttribute('id') && !h.id);
   }
+});
+
+test('v1.1.3 高频修复与升级：主题导出修复、完整美化保滚动、世界书分组防压扁与等宽完成、悬浮仓二级收纳、原版背景亮度清晰度', async () => {
+  const { exportThemeToFile } = await import('../src/modules/theme-studio-backend.js');
+  const { createFloatCapsule } = await import('../src/shell/float-capsule.js');
+  const { buildCompanionConfigBackup } = await import('../src/core/config-backup.js');
+  // 1) exportThemeToFile 必须按位置参数传真实 Blob 与文件名，绝不再触发 createObjectURL Overload resolution failed
+  let capturedBlob = null;
+  let capturedDownload = '';
+  const harness = createMiniDomHarness();
+  const fakeUrl = {
+    createObjectURL(arg) {
+      assert.ok(arg instanceof Blob, 'createObjectURL 第一参数必须是真实 Blob 实例');
+      capturedBlob = arg;
+      return 'blob:fake-theme-json';
+    },
+    revokeObjectURL() {},
+  };
+  const origCreateEl = harness.doc.createElement.bind(harness.doc);
+  harness.doc.createElement = tag => {
+    const node = origCreateEl(tag);
+    if (String(tag).toLowerCase() === 'a') {
+      node.click = () => {
+        capturedDownload = node.download || '';
+      };
+    }
+    return node;
+  };
+  const expRes = await exportThemeToFile(
+    { name: '蝶_穹顶窗扉_362px', custom_css: 'body{}' },
+    { root: { ...harness.win, URL: fakeUrl }, doc: harness.doc },
+  );
+  assert.equal(expRes.ok, true);
+  assert.ok(capturedBlob instanceof Blob, '应生成标准 JSON Blob');
+  assert.equal(capturedDownload, '蝶_穹顶窗扉_362px.json');
+
+  // 2) 完整美化管理列表重绘应保留 scrollTop（避免操作一步跳回第一条）+ 分组/搜书分组防压扁 CSS 契约 + 多选切换等宽「完成」
+  const modalSrc = fs.readFileSync(new URL('../src/modules/theme-studio-modal.js', import.meta.url), 'utf8');
+  assert.ok(
+    modalSrc.includes('const savedScrollTop = preserveScroll ? Math.max(0, Number(listSlotEl.scrollTop) || 0) : 0;') &&
+      modalSrc.includes('restoreListScroll();'),
+    '完整美化管理列表重绘前后必须保存并恢复 scrollTop',
+  );
+  const cwSrc = fs.readFileSync(new URL('../src/modules/char-world-dock.js', import.meta.url), 'utf8');
+  assert.ok(cwSrc.includes("wiBatchMode ? '完成' : '多选'"), '世界书多选激活后文案应等宽显示「完成」防手机端跳行');
+
+  const cssText = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  const jumpGroupStart = cssText.indexOf('.stm-cw-book-jump-group {');
+  const jumpGroupCss = cssText.slice(jumpGroupStart, jumpGroupStart + 260);
+  assert.ok(jumpGroupCss.includes('flex: 0 0 auto;'), '世界书分组/搜书分组容器必须声明 flex: 0 0 auto 防止被压成细线');
+
+  // 3) 原版背景亮度与清晰度：默认 100/100 零 CSS 输出；调节后精准作用于 #bg1 / #bg_custom
+  const defaultVibe = normalizeSettings({}).vibe;
+  assert.equal(defaultVibe.themeBackdropBrightness, 100);
+  assert.equal(defaultVibe.themeBackdropClarity, 100);
+  const untouchedCss = buildPageOverrideCss(defaultVibe, { readerActive: true, backdropLive: false });
+  assert.ok(!untouchedCss.includes('#bg1'), '原版背景未调亮度和清晰度时绝不向 #bg1 输出滤镜覆盖');
+
+  const tunedVibe = normalizeSettings({
+    vibe: { backdropMode: 'theme', themeBackdropBrightness: 72, themeBackdropClarity: 55 },
+  }).vibe;
+  assert.equal(tunedVibe.themeBackdropBrightness, 72);
+  assert.equal(tunedVibe.themeBackdropClarity, 55);
+  const tunedCss = buildPageOverrideCss(tunedVibe, { readerActive: true, backdropLive: false });
+  assert.ok(tunedCss.includes('#bg1') && tunedCss.includes('brightness(0.72)') && tunedCss.includes('blur('), '原版背景调节后应对 #bg1 / #bg_custom 生效亮度与柔焦滤镜');
+
+  // 4) 悬浮收纳仓二级收纳：floatFavoriteKeys 归一化持久化 + 挑常用星标 + 第一层/次级收纳折叠抽屉
+  const sCtx = {
+    characterId: 0,
+    groupId: null,
+    extensionSettings: {
+      st_mate: {
+        shellEnabled: true,
+        floatCapsuleEnabled: true,
+        floatCapsuleAbsorbBottom: true,
+        floatFavoriteKeys: [],
+      },
+    },
+    saveSettingsDebounced() {},
+  };
+  const sStore = createSettingsStore({ getContext: () => sCtx });
+  sStore.hydrate();
+  assert.deepEqual(sStore.get().floatFavoriteKeys, []);
+
+  const chatBox = harness.doc.createElement('div');
+  chatBox.id = 'chat';
+  const formSheld = harness.doc.createElement('div');
+  formSheld.id = 'form_sheld';
+  const qrBar = harness.doc.createElement('div');
+  qrBar.id = 'qr--bar';
+  const sendForm = harness.doc.createElement('form');
+  sendForm.id = 'send_form';
+  const btnA = harness.doc.createElement('button');
+  btnA.className = 'qr--button menu_button';
+  btnA.textContent = '常用面板A';
+  const btnB = harness.doc.createElement('button');
+  btnB.className = 'qr--button menu_button';
+  btnB.textContent = '低频面板B';
+  const btnC = harness.doc.createElement('button');
+  btnC.className = 'qr--button menu_button';
+  btnC.textContent = '低频面板C';
+  qrBar.append(btnA, btnB, btnC);
+  sendForm.append(qrBar);
+  formSheld.append(sendForm);
+  harness.doc.body.append(chatBox, formSheld);
+
+  const capCtrl = createFloatCapsule({
+    store: sStore,
+    getContext: () => sCtx,
+    root: {
+      document: harness.doc,
+      innerWidth: 400,
+      innerHeight: 800,
+      addEventListener() {},
+      removeEventListener() {},
+    },
+  });
+  capCtrl.refresh();
+  const capNode = harness.doc.getElementById('stm-float-capsule');
+  assert.ok(capNode);
+  const bagBtn = capNode.querySelector('.stm-float-bag');
+  assert.ok(bagBtn);
+  bagBtn.click();
+
+  // 未标星前为平铺列表，不显示次级收纳折栏
+  assert.equal(capNode.querySelector('.stm-float-secondary-toggle'), null);
+  const favModeBtn = capNode.querySelector('.stm-float-fav-btn');
+  assert.ok(favModeBtn, '已收纳 >= 2 项时头部应展示星标二级收纳按钮');
+  favModeBtn.click();
+
+  // 挑中「常用面板A」设为第一层常用，点完成退出挑选
+  const firstChipMain = capNode.querySelector('.stm-float-pop-item.is-bottom-main');
+  assert.ok(firstChipMain);
+  firstChipMain.click();
+  assert.equal(sStore.get().floatFavoriteKeys.length, 1);
+
+  const doneFavBtn = capNode.querySelector('.stm-float-fav-done-btn');
+  assert.ok(doneFavBtn);
+  doneFavBtn.click();
+
+  // 退出挑选后：第一层仅留 1 项，其余 2 项折进「次级收纳 (2)」
+  const primaryGrid = capNode.querySelector('.stm-float-pop-grid.is-primary-tier');
+  const secToggle = capNode.querySelector('.stm-float-secondary-toggle');
+  const secLabel = capNode.querySelector('.stm-float-secondary-label');
+  assert.ok(primaryGrid && primaryGrid.children.length === 1, '第一层应只保留已标星的常用项');
+  assert.ok(secToggle && secLabel && secLabel.textContent.includes('次级收纳 (2)'), '其余未标星项应折进次级收纳折栏');
+  assert.equal(capNode.querySelector('.stm-float-pop-grid.is-secondary-tier'), null, '次级收纳默认应处于折叠态');
+
+  // 点击次级收纳展开查看其余 2 项
+  secToggle.click();
+  const secGrid = capNode.querySelector('.stm-float-pop-grid.is-secondary-tier');
+  assert.ok(secGrid && secGrid.children.length === 2, '展开次级收纳后应完整显示其余 2 项');
+
+  // 备份还原完整保留 floatFavoriteKeys
+  const bak = buildCompanionConfigBackup({ store: sStore, getContext: () => sCtx, stmVersion: '1.1.3' });
+  assert.equal(bak.stMate.floatFavoriteKeys.length, 1);
+  capCtrl.destroy();
 });

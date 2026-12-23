@@ -26,8 +26,8 @@ import {
   parseHexColorInput,
   sanitizeAssetUrl,
   sanitizeHexColor,
-} from '../core/schema.js?v=1.1.1';
-import { warmBuiltinFontPreconnect } from './atmosphere.js?v=1.1.1';
+} from '../core/schema.js?v=1.1.3';
+import { warmBuiltinFontPreconnect } from './atmosphere.js?v=1.1.3';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,
@@ -79,7 +79,7 @@ import {
   fetchHostThemeCatalog,
   parseThemeJsonFileText,
   saveThemeToHost,
-} from '../modules/theme-studio-backend.js?v=1.1.1';
+} from '../modules/theme-studio-backend.js?v=1.1.3';
 import { readSmartGroupsThemeGroups } from '../modules/preset-backend.js?v=1.0.95';
 
 const FONT_OPTIONS = Object.freeze([
@@ -2811,6 +2811,8 @@ export function createReaderDock({
         backdropMode: 'theme',
         backdropBrightness: 42,
         backdropClarity: 100,
+        themeBackdropBrightness: 100,
+        themeBackdropClarity: 100,
         fontSizePx: 0,
         fontScale: 100,
         paddingX: 0,
@@ -3110,8 +3112,34 @@ export function createReaderDock({
       }
     }
 
-    if (vibe.backdropMode !== 'theme') {
-      const slidersRow = el('div', 'stm-mufy-grid');
+    const isThemeBackdrop = vibe.backdropMode === 'theme';
+    const slidersRow = el('div', 'stm-mufy-grid');
+    if (isThemeBackdrop) {
+      const themeBrightVal = Number.isFinite(Number(vibe.themeBackdropBrightness))
+        ? Number(vibe.themeBackdropBrightness)
+        : 100;
+      const themeClarityVal = Number.isFinite(Number(vibe.themeBackdropClarity))
+        ? Number(vibe.themeBackdropClarity)
+        : 100;
+      slidersRow.append(
+        makePercentSlider({
+          label: '亮度',
+          min: 15,
+          max: 130,
+          value: themeBrightVal,
+          onInput: val => scheduleLiveVibe({ themeBackdropBrightness: val }),
+          onChange: val => commitVibe({ themeBackdropBrightness: val }, { reRender: false }),
+        }),
+        makePercentSlider({
+          label: '清晰度',
+          min: 0,
+          max: 100,
+          value: themeClarityVal,
+          onInput: val => scheduleLiveVibe({ themeBackdropClarity: val }),
+          onChange: val => commitVibe({ themeBackdropClarity: val }, { reRender: false }),
+        }),
+      );
+    } else {
       slidersRow.append(
         makePercentSlider({
           label: '亮度',
@@ -3136,8 +3164,8 @@ export function createReaderDock({
           onChange: val => commitVibe({ backdropClarity: val }, { reRender: false }),
         }),
       );
-      secBg.append(slidersRow);
     }
+    secBg.append(slidersRow);
 
     bodyEl.append(secBg);
 

@@ -211,6 +211,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   presetOrderLocked: false, // 锁定预设条目排序（隐藏拖拽把手与上下移按钮，防手机误触打乱顺序）
   floatTuckedSelectors: Object.freeze({}), // 全局记忆被玩家拖入/点选收纳的野生悬浮挂件标识（跨角色卡生效）
   floatPinnedBottomKeys: Object.freeze([]), // 全局记忆被玩家从底栏收纳仓单独放出、保留在输入框原位的外挂按钮标识
+  floatFavoriteKeys: Object.freeze([]), // 全局记忆收纳仓第一层「常用置顶」项标识（其余已收纳项折进次级收纳抽屉）
   floatCustomLabels: Object.freeze({}), // 全局记忆玩家在收纳仓内为已收纳悬浮球 / 底栏按钮设置的自定义名称
   desktopDockLayouts: Object.freeze({}), // 电脑端宽屏工作台停靠布局记忆（左/中/右/自由浮窗、钉住常驻、宽度与坐标）
   uiTheme: Object.freeze({
@@ -258,6 +259,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
     backdropMode: 'theme', // theme (原版) | character (角色图) | custom (自定义)
     backdropBrightness: 42,
     backdropClarity: 100, // 默认 100% 满清晰度原画质感，需柔焦虚化时再往左拉
+    themeBackdropBrightness: 100, // 原版背景亮度调节（15~130，默认 100%=原样零干预）
+    themeBackdropClarity: 100, // 原版背景清晰度调节（0~100，默认 100%=原样零模糊）
     backdropBlur: 18,
     backdropDim: 55,
     customBackdropUrl: '',
@@ -863,6 +866,19 @@ export function normalizeVibeSnapshot(rawVibe = {}, { omitLargeDataUrl = false }
         ? clampInt(Math.round(100 - backdropBlur * 2.1), 0, 100, DEFAULT_SETTINGS.vibe.backdropClarity)
         : DEFAULT_SETTINGS.vibe.backdropClarity;
 
+  const derivedThemeBrightness = clampInt(
+    rv.themeBackdropBrightness,
+    15,
+    130,
+    DEFAULT_SETTINGS.vibe.themeBackdropBrightness,
+  );
+  const derivedThemeClarity = clampInt(
+    rv.themeBackdropClarity,
+    0,
+    100,
+    DEFAULT_SETTINGS.vibe.themeBackdropClarity,
+  );
+
   const fontScale = clampInt(rv.fontScale, 85, 140, DEFAULT_SETTINGS.vibe.fontScale);
   const derivedFontSizePx =
     rv.fontSizePx !== undefined
@@ -899,6 +915,8 @@ export function normalizeVibeSnapshot(rawVibe = {}, { omitLargeDataUrl = false }
     backdropMode: pickEnum(rv.backdropMode, BACKDROP_MODES, DEFAULT_SETTINGS.vibe.backdropMode),
     backdropBrightness: derivedBrightness,
     backdropClarity: derivedClarity,
+    themeBackdropBrightness: derivedThemeBrightness,
+    themeBackdropClarity: derivedThemeClarity,
     backdropBlur,
     backdropDim,
     customBackdropUrl,
@@ -1644,6 +1662,7 @@ export function normalizeSettings(raw = {}) {
   }
 
   const floatPinnedBottomKeys = cleanStringList(src.floatPinnedBottomKeys, 120, 220);
+  const floatFavoriteKeys = cleanStringList(src.floatFavoriteKeys, 120, 220);
 
   const floatCustomLabels = {};
   if (
@@ -1756,6 +1775,7 @@ export function normalizeSettings(raw = {}) {
     presetOrderLocked: pickBool(src.presetOrderLocked, DEFAULT_SETTINGS.presetOrderLocked),
     floatTuckedSelectors,
     floatPinnedBottomKeys,
+    floatFavoriteKeys,
     floatCustomLabels,
     desktopDockLayouts,
     uiTheme,

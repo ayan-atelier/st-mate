@@ -14,7 +14,7 @@ import {
 } from '../core/companion-kit.js?v=1.0.98';
 import { detectPlatform, parseCssColorRgba } from '../core/env.js?v=1.0.8';
 import { saveExportBlob } from '../core/file-saver.js?v=1.0.8';
-import { normalizeAppearanceStudio } from '../core/schema.js?v=1.1.1';
+import { normalizeAppearanceStudio } from '../core/schema.js?v=1.1.3';
 import {
   normalizeAssistantMessages,
   removeJsonTrailingCommas,
@@ -1306,13 +1306,10 @@ export async function exportThemeToFile(themeObj, { root = globalThis, doc = glo
   const cleanName = cleanThemeFileName(themeObj.name, 'theme');
   const jsonText = JSON.stringify({ ...themeObj, name: cleanName }, null, 2);
   const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8' });
-  return saveExportBlob({
-    blob,
-    fileName: `${cleanName}.json`,
-    textPreview: jsonText,
-    title: `导出美化主题 · ${cleanName}`,
+  return saveExportBlob(blob, `${cleanName}.json`, {
     root,
     doc,
+    textContent: jsonText,
   });
 }
 

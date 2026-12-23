@@ -1979,6 +1979,8 @@ export function createFloatCapsule({
   let renameModeActive = false;
   let editingRenameKey = '';
   let editingRenameDraft = '';
+  let favoriteModeActive = false;
+  let secondaryOpen = false;
 
   let dragState = null;
   let wildDragState = null;
@@ -2066,6 +2068,38 @@ export function createFloatCapsule({
     if (!key) return;
     const next = Array.from(getPinnedBottomKeysSet()).filter(k => k !== key);
     store.update({ floatPinnedBottomKeys: next }, { silent: true });
+  }
+
+  function getFavoriteKeysSet() {
+    const raw = store.get().floatFavoriteKeys;
+    const out = new Set();
+    if (Array.isArray(raw)) {
+      for (const key of raw) {
+        if (typeof key === 'string' && key.trim()) out.add(key.trim());
+      }
+    }
+    return out;
+  }
+
+  function getClutterFavoriteKey(item) {
+    return String(item?.renameKey || item?.widgetKey || item?.bottomKey || item?.id || '').trim();
+  }
+
+  function toggleFavoriteKey(rawKey) {
+    const key = typeof rawKey === 'string' ? rawKey.trim().slice(0, 220) : '';
+    if (!key) return false;
+    const current = Array.from(getFavoriteKeysSet());
+    const idx = current.indexOf(key);
+    let nextFav = false;
+    if (idx >= 0) {
+      current.splice(idx, 1);
+      nextFav = false;
+    } else {
+      current.push(key);
+      nextFav = true;
+    }
+    store.update({ floatFavoriteKeys: current.slice(-120) }, { silent: true });
+    return nextFav;
   }
 
   function getCustomLabelsMap() {
@@ -3194,7 +3228,8 @@ export function createFloatCapsule({
           `${item.id}|${item.bottomKey || ''}|${item.label || ''}|${item.glyphText || ''}`,
       )
       .join(';;');
-    return `${scaleTag}:${pickModeActive ? 1 : 0}:${bypassClutterHide ? 1 : 0}:${renameModeActive ? 1 : 0}:${editingRenameKey}:${tuckedSig}::${untuckedSig}::${pinnedSig}`;
+    const favSig = Array.from(getFavoriteKeysSet()).join(',');
+    return `${scaleTag}:${pickModeActive ? 1 : 0}:${bypassClutterHide ? 1 : 0}:${renameModeActive ? 1 : 0}:${editingRenameKey}:${favoriteModeActive ? 1 : 0}:${secondaryOpen ? 1 : 0}:${favSig}:${tuckedSig}::${untuckedSig}::${pinnedSig}`;
   }
 
   const FORM_ATTR_NOISY_IDS = new Set([
@@ -3846,6 +3881,16 @@ export function createFloatCapsule({
         evt.stopPropagation?.();
         return;
       }
+      if (favoriteModeActive) {
+        evt.preventDefault?.();
+        evt.stopPropagation?.();
+        const favKey = getClutterFavoriteKey(item);
+        if (favKey) {
+          toggleFavoriteKey(favKey);
+          renderPopoverContent();
+        }
+        return;
+      }
       if (renameModeActive) {
         evt.preventDefault?.();
         evt.stopPropagation?.();
@@ -3871,9 +3916,15 @@ export function createFloatCapsule({
     if (!hasRenameableTucked && renameModeActive) {
       renameModeActive = false;
     }
+    const hasTierableTucked = cachedClutterItems.length >= 2;
+    if (!hasTierableTucked && favoriteModeActive) {
+      favoriteModeActive = false;
+    }
+    const favoriteKeysSet = getFavoriteKeysSet();
 
     lastPopoverSignature = signatureOverride ?? buildPopoverSignature();
     popoverEl.classList?.toggle?.('is-rename-mode', Boolean(renameModeActive));
+    popoverEl.classList?.toggle?.('is-fav-mode', Boolean(favoriteModeActive));
     popoverEl.replaceChildren();
 
     const head = el('div', 'stm-float-pop-head');
@@ -3899,6 +3950,31 @@ export function createFloatCapsule({
     });
     headActions.append(pickBtn);
 
+    if (hasTierableTucked) {
+      const favBtn = el(
+        'button',
+        `stm-float-fav-btn${favoriteModeActive ? ' is-active' : ''}`,
+      );
+      favBtn.type = 'button';
+      favBtn.title = favoriteModeActive
+        ? '完成挑选常用项'
+        : '二级收纳：挑出常用按钮留在第一层，其余自动折进次级抽屉';
+      favBtn.setAttribute('aria-label', favBtn.title);
+      favBtn.setAttribute('aria-pressed', String(Boolean(favoriteModeActive)));
+      favBtn.innerHTML = svgMarkup('star');
+      favBtn.addEventListener('click', evt => {
+        evt.stopPropagation?.();
+        favoriteModeActive = !favoriteModeActive;
+        if (favoriteModeActive) {
+          renameModeActive = false;
+          editingRenameKey = '';
+          editingRenameDraft = '';
+        }
+        renderPopoverContent();
+      });
+      headActions.append(favBtn);
+    }
+
     if (hasRenameableTucked) {
       const renameBtn = el(
         'button',
@@ -3919,6 +3995,7 @@ export function createFloatCapsule({
           editingRenameKey = '';
           editingRenameDraft = '';
         } else {
+          favoriteModeActive = false;
           renameModeActive = true;
         }
         renderPopoverContent();
@@ -4019,11 +4096,163 @@ export function createFloatCapsule({
         editingRenameKey = '';
         editingRenameDraft = '';
       }
+    } else if (favoriteModeActive) {
+      const favHintBar = el('div', 'stm-float-fav-hint-bar');
+      favHintBar.append(
+        el('span', 'stm-float-rename-hint', '点选常用按钮留在第一层，其余折进次级收纳'),
+      );
+      const doneFavBtn = el('button', 'stm-float-fav-done-btn', '完成');
+      doneFavBtn.type = 'button';
+      doneFavBtn.addEventListener('click', evt => {
+        evt.stopPropagation?.();
+        favoriteModeActive = false;
+        renderPopoverContent();
+      });
+      favHintBar.append(doneFavBtn);
+      popBody.append(favHintBar);
     } else if (renameModeActive) {
       popBody.append(
         el('div', 'stm-float-rename-hint', '点任意已收纳项改名，留空保存可恢复原名'),
       );
     }
+
+    const buildTuckedItemNode = item => {
+      const favKey = getClutterFavoriteKey(item);
+      const isFav = Boolean(favKey && favoriteKeysSet.has(favKey));
+      const itemTooltip = favoriteModeActive
+        ? isFav
+          ? `点击将「${item.label}」移回次级收纳`
+          : `点击将「${item.label}」设为第一层常用`
+        : renameModeActive
+          ? `点击重命名「${item.label}」`
+          : item.customLabel
+            ? `${item.label}（原名：${item.rawLabel}，点击打开）`
+            : `${item.title}（点击打开）`;
+
+      const appendFavStar = btnEl => {
+        if (!favoriteModeActive) return;
+        const starSpan = el('span', `stm-float-item-star${isFav ? ' is-active' : ''}`);
+        starSpan.innerHTML = svgMarkup('star');
+        btnEl.append(starSpan);
+      };
+
+      if (item.zone === 'wild' && item.widgetKey) {
+        const group = el(
+          'div',
+          `stm-float-tucked-chip${editingRenameKey === item.renameKey ? ' is-editing' : ''}${favoriteModeActive && isFav ? ' is-favorite' : ''}`,
+        );
+        const mainBtn = el('button', 'stm-float-pop-item is-wild-main');
+        mainBtn.type = 'button';
+        mainBtn.title = itemTooltip;
+        appendFavStar(mainBtn);
+        if (item.glyphText) {
+          mainBtn.append(el('span', 'stm-float-item-glyph', item.glyphText));
+        } else if (item.iconName) {
+          mainBtn.append(createIconNode(doc, item.iconName, 'stm-float-item-svg'));
+        }
+        mainBtn.append(el('span', 'stm-float-item-label', item.label));
+        bindChipRenameShortcuts(mainBtn, item);
+
+        const releaseBtn = el('button', 'stm-float-item-release');
+        releaseBtn.type = 'button';
+        releaseBtn.title = `放出「${item.label}」回到页面原位`;
+        releaseBtn.innerHTML = svgMarkup('close');
+        releaseBtn.addEventListener('click', evt => {
+          evt.stopPropagation?.();
+          if (editingRenameKey === item.renameKey) {
+            editingRenameKey = '';
+            editingRenameDraft = '';
+          }
+          removeTuckedWidgetKey(item.widgetKey);
+          pickedWildMap.delete(item.widgetKey);
+          unhideClutterNode(item.hideHostEl);
+          toastMessage(`已放出悬浮挂件：${item.label}`, 'info');
+          syncClutterNow();
+          if (cachedClutterItems.length === 0 && cachedUntuckedWildItems.length === 0 && !bypassClutterHide) {
+            closePopover();
+          }
+        });
+
+        group.append(mainBtn, releaseBtn);
+        return group;
+      }
+
+      if (item.bottomKey) {
+        const group = el(
+          'div',
+          `stm-float-bottom-chip${editingRenameKey === item.renameKey ? ' is-editing' : ''}${favoriteModeActive && isFav ? ' is-favorite' : ''}`,
+        );
+        const mainBtn = el('button', 'stm-float-pop-item is-bottom-main');
+        mainBtn.type = 'button';
+        mainBtn.title = itemTooltip;
+        appendFavStar(mainBtn);
+        if (item.glyphText) {
+          mainBtn.append(el('span', 'stm-float-item-glyph', item.glyphText));
+        } else if (item.iconName) {
+          mainBtn.append(createIconNode(doc, item.iconName, 'stm-float-item-svg'));
+        }
+        mainBtn.append(el('span', 'stm-float-item-label', item.label));
+        bindChipRenameShortcuts(mainBtn, item);
+
+        const releaseBtn = el('button', 'stm-float-bottom-release');
+        releaseBtn.type = 'button';
+        releaseBtn.title = `放出「${item.label}」回到输入框原位（下次也会保留在原位）`;
+        releaseBtn.setAttribute('aria-label', `放出 ${item.label} 回到输入框原位`);
+        releaseBtn.innerHTML = svgMarkup('close');
+        releaseBtn.addEventListener('click', evt => {
+          evt.stopPropagation?.();
+          if (editingRenameKey === item.renameKey) {
+            editingRenameKey = '';
+            editingRenameDraft = '';
+          }
+          addPinnedBottomKey(item.bottomKey);
+          unhideClutterNode(item.hideHostEl);
+          if (item.targetEl && item.targetEl !== item.hideHostEl) {
+            unhideClutterNode(item.targetEl);
+          }
+          toastMessage(`已将「${item.label}」放回输入框原位`, 'info');
+          syncClutterNow();
+          if (
+            cachedClutterItems.length === 0 &&
+            cachedUntuckedWildItems.length === 0 &&
+            cachedPinnedBottomItems.length === 0 &&
+            !bypassClutterHide
+          ) {
+            closePopover();
+          }
+        });
+
+        group.append(mainBtn, releaseBtn);
+        return group;
+      }
+
+      const pill = el(
+        'button',
+        `stm-float-pop-item${favoriteModeActive && isFav ? ' is-favorite' : ''}`,
+      );
+      pill.type = 'button';
+      pill.title = itemTooltip;
+      appendFavStar(pill);
+      if (item.glyphText) {
+        pill.append(el('span', 'stm-float-item-glyph', item.glyphText));
+      } else if (item.iconName) {
+        pill.append(createIconNode(doc, item.iconName, 'stm-float-item-svg'));
+      }
+      pill.append(el('span', 'stm-float-item-label', item.label));
+      pill.addEventListener('click', evt => {
+        if (favoriteModeActive) {
+          evt.preventDefault?.();
+          evt.stopPropagation?.();
+          if (favKey) {
+            toggleFavoriteKey(favKey);
+            renderPopoverContent();
+          }
+          return;
+        }
+        triggerClutterItem(item);
+      });
+      return pill;
+    };
 
     if (cachedClutterItems.length === 0) {
       popBody.append(
@@ -4035,113 +4264,61 @@ export function createFloatCapsule({
             : '已关闭拖动吸附；可点下方悬浮挂件直接收起，或点上方「点选收纳」',
         ),
       );
-    } else {
+    } else if (favoriteModeActive) {
       const grid = el('div', 'stm-float-pop-grid');
       for (const item of cachedClutterItems) {
-        const itemTooltip = renameModeActive
-          ? `点击重命名「${item.label}」`
-          : item.customLabel
-            ? `${item.label}（原名：${item.rawLabel}，点击打开）`
-            : `${item.title}（点击打开）`;
-        if (item.zone === 'wild' && item.widgetKey) {
-          const group = el(
-            'div',
-            `stm-float-tucked-chip${editingRenameKey === item.renameKey ? ' is-editing' : ''}`,
-          );
-          const mainBtn = el('button', 'stm-float-pop-item is-wild-main');
-          mainBtn.type = 'button';
-          mainBtn.title = itemTooltip;
-          if (item.glyphText) {
-            mainBtn.append(el('span', 'stm-float-item-glyph', item.glyphText));
-          } else if (item.iconName) {
-            mainBtn.append(createIconNode(doc, item.iconName, 'stm-float-item-svg'));
-          }
-          mainBtn.append(el('span', 'stm-float-item-label', item.label));
-          bindChipRenameShortcuts(mainBtn, item);
-
-          const releaseBtn = el('button', 'stm-float-item-release');
-          releaseBtn.type = 'button';
-          releaseBtn.title = `放出「${item.label}」回到页面原位`;
-          releaseBtn.innerHTML = svgMarkup('close');
-          releaseBtn.addEventListener('click', evt => {
-            evt.stopPropagation?.();
-            if (editingRenameKey === item.renameKey) {
-              editingRenameKey = '';
-              editingRenameDraft = '';
-            }
-            removeTuckedWidgetKey(item.widgetKey);
-            pickedWildMap.delete(item.widgetKey);
-            unhideClutterNode(item.hideHostEl);
-            toastMessage(`已放出悬浮挂件：${item.label}`, 'info');
-            syncClutterNow();
-            if (cachedClutterItems.length === 0 && cachedUntuckedWildItems.length === 0 && !bypassClutterHide) {
-              closePopover();
-            }
-          });
-
-          group.append(mainBtn, releaseBtn);
-          grid.append(group);
-        } else if (item.bottomKey) {
-          const group = el(
-            'div',
-            `stm-float-bottom-chip${editingRenameKey === item.renameKey ? ' is-editing' : ''}`,
-          );
-          const mainBtn = el('button', 'stm-float-pop-item is-bottom-main');
-          mainBtn.type = 'button';
-          mainBtn.title = itemTooltip;
-          if (item.glyphText) {
-            mainBtn.append(el('span', 'stm-float-item-glyph', item.glyphText));
-          } else if (item.iconName) {
-            mainBtn.append(createIconNode(doc, item.iconName, 'stm-float-item-svg'));
-          }
-          mainBtn.append(el('span', 'stm-float-item-label', item.label));
-          bindChipRenameShortcuts(mainBtn, item);
-
-          const releaseBtn = el('button', 'stm-float-bottom-release');
-          releaseBtn.type = 'button';
-          releaseBtn.title = `放出「${item.label}」回到输入框原位（下次也会保留在原位）`;
-          releaseBtn.setAttribute('aria-label', `放出 ${item.label} 回到输入框原位`);
-          releaseBtn.innerHTML = svgMarkup('close');
-          releaseBtn.addEventListener('click', evt => {
-            evt.stopPropagation?.();
-            if (editingRenameKey === item.renameKey) {
-              editingRenameKey = '';
-              editingRenameDraft = '';
-            }
-            addPinnedBottomKey(item.bottomKey);
-            unhideClutterNode(item.hideHostEl);
-            if (item.targetEl && item.targetEl !== item.hideHostEl) {
-              unhideClutterNode(item.targetEl);
-            }
-            toastMessage(`已将「${item.label}」放回输入框原位`, 'info');
-            syncClutterNow();
-            if (
-              cachedClutterItems.length === 0 &&
-              cachedUntuckedWildItems.length === 0 &&
-              cachedPinnedBottomItems.length === 0 &&
-              !bypassClutterHide
-            ) {
-              closePopover();
-            }
-          });
-
-          group.append(mainBtn, releaseBtn);
-          grid.append(group);
-        } else {
-          const pill = el('button', 'stm-float-pop-item');
-          pill.type = 'button';
-          pill.title = item.title;
-          if (item.glyphText) {
-            pill.append(el('span', 'stm-float-item-glyph', item.glyphText));
-          } else if (item.iconName) {
-            pill.append(createIconNode(doc, item.iconName, 'stm-float-item-svg'));
-          }
-          pill.append(el('span', 'stm-float-item-label', item.label));
-          pill.addEventListener('click', () => triggerClutterItem(item));
-          grid.append(pill);
-        }
+        grid.append(buildTuckedItemNode(item));
       }
       popBody.append(grid);
+    } else {
+      const primaryItems = [];
+      const secondaryItems = [];
+      for (const item of cachedClutterItems) {
+        const favKey = getClutterFavoriteKey(item);
+        if (favKey && favoriteKeysSet.has(favKey)) {
+          primaryItems.push(item);
+        } else {
+          secondaryItems.push(item);
+        }
+      }
+
+      if (primaryItems.length > 0 && secondaryItems.length > 0) {
+        const primaryGrid = el('div', 'stm-float-pop-grid is-primary-tier');
+        for (const item of primaryItems) {
+          primaryGrid.append(buildTuckedItemNode(item));
+        }
+        popBody.append(primaryGrid);
+
+        const secWrap = el('div', `stm-float-secondary-wrap${secondaryOpen ? ' is-open' : ''}`);
+        const secToggle = el('button', 'stm-float-secondary-toggle');
+        secToggle.type = 'button';
+        secToggle.setAttribute('aria-expanded', String(Boolean(secondaryOpen)));
+        secToggle.append(
+          createIconNode(doc, 'chevronright', 'stm-float-secondary-caret'),
+          el('span', 'stm-float-secondary-label', `次级收纳 (${secondaryItems.length})`),
+        );
+        secToggle.addEventListener('click', evt => {
+          evt.stopPropagation?.();
+          secondaryOpen = !secondaryOpen;
+          renderPopoverContent();
+        });
+        secWrap.append(secToggle);
+
+        if (secondaryOpen) {
+          const secGrid = el('div', 'stm-float-pop-grid is-secondary-tier');
+          for (const item of secondaryItems) {
+            secGrid.append(buildTuckedItemNode(item));
+          }
+          secWrap.append(secGrid);
+        }
+        popBody.append(secWrap);
+      } else {
+        const grid = el('div', 'stm-float-pop-grid');
+        for (const item of cachedClutterItems) {
+          grid.append(buildTuckedItemNode(item));
+        }
+        popBody.append(grid);
+      }
     }
 
     // 针对不可拖动的死位置野生悬浮块：自动列出供一键收进来
@@ -4273,12 +4450,14 @@ export function createFloatCapsule({
     renameModeActive = false;
     editingRenameKey = '';
     editingRenameDraft = '';
+    favoriteModeActive = false;
+    secondaryOpen = false;
     lastPopoverSignature = '';
     lastPopoverScrollTop = 0;
     if (popoverEl) {
       popoverEl.hidden = true;
       popoverEl.style.marginTop = '';
-      popoverEl.classList?.remove?.('is-rename-mode');
+      popoverEl.classList?.remove?.('is-rename-mode', 'is-fav-mode');
     }
     capsuleEl?.classList?.remove?.('is-open');
     bagBtn?.classList?.remove?.('is-active');

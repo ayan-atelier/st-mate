@@ -21,7 +21,7 @@ import {
   isExportFallbackDialogOpen,
 } from './src/core/file-saver.js?v=1.0.8';
 import { shouldKeepOtherDockOpen } from './src/core/desktop-dock-layout.js?v=1.0.35';
-import { STM_SCHEMA_VERSION, createSettingsStore } from './src/core/schema.js?v=1.1.1';
+import { STM_SCHEMA_VERSION, createSettingsStore } from './src/core/schema.js?v=1.1.3';
 import { CONTROL_REGISTRY_KEY, STM_RUNTIME_KEY, createModuleBridge, ensureControlRegistry } from './src/core/registry.js?v=1.0.94';
 import {
   createRuntimeErrorRecorder,
@@ -42,7 +42,7 @@ import { createChatVision } from './src/shell/chat-vision.js?v=1.0.8';
 import { createComposerExpand } from './src/shell/composer-expand.js?v=1.0.8';
 import { createMobileKeyboardGuard } from './src/shell/mobile-keyboard-guard.js?v=1.0.42';
 import { createFloorActions } from './src/shell/floor-actions.js?v=1.0.80';
-import { createFloatCapsule, scrollToLatestReplyTop } from './src/shell/float-capsule.js?v=1.0.80';
+import { createFloatCapsule, scrollToLatestReplyTop } from './src/shell/float-capsule.js?v=1.1.3';
 import { createGamesFloat } from './src/shell/games-float.js?v=1.0.53';
 import { createMusicEngine } from './src/core/music-engine.js?v=1.0.8';
 import { createGenerationKeepAlive } from './src/core/keep-alive.js?v=1.0.72';
@@ -50,9 +50,9 @@ import { createMusicFloat } from './src/shell/music-float.js?v=1.0.8';
 import { createTopbar } from './src/shell/topbar.js?v=1.0.87';
 import { createHomeCloak } from './src/shell/home-cloak.js?v=1.0.32';
 import { createTapImmersive } from './src/shell/tap-immersive.js?v=1.0.64';
-import { createAtmosphere } from './src/shell/atmosphere.js?v=1.1.1';
+import { createAtmosphere } from './src/shell/atmosphere.js?v=1.1.3';
 import { createPerfEngine, sanitizeStreamingReasoningHeadingIds } from './src/shell/perf-engine.js?v=1.1.2';
-import { createReaderDock } from './src/shell/reader-dock.js?v=1.1.1';
+import { createReaderDock } from './src/shell/reader-dock.js?v=1.1.3';
 import { createReadingTools } from './src/shell/reading-tools.js?v=1.0.13';
 import { createContextFloorLimitController } from './src/shell/context-floor-limit.js?v=1.0.79';
 import { readSecretsMap } from './src/modules/api-backend.js?v=1.0.89';
@@ -90,17 +90,17 @@ import {
   refreshHostWorldInfoList,
   syncChatWorldBooksForActiveChat,
 } from './src/modules/char-world-backend.js?v=1.0.92';
-import { createCharWorldDock } from './src/modules/char-world-dock.js?v=1.0.94';
+import { createCharWorldDock } from './src/modules/char-world-dock.js?v=1.1.3';
 import { createCharLibraryModal } from './src/modules/char-library-modal.js?v=1.0.88';
 import { createChatArchiveModal } from './src/modules/chat-archive-modal.js?v=1.0.72';
-import { createThemeStudioModal } from './src/modules/theme-studio-modal.js?v=1.1.1';
+import { createThemeStudioModal } from './src/modules/theme-studio-modal.js?v=1.1.3';
 import { createSmartImporterController } from './src/modules/smart-importer.js?v=1.0.98';
 import { syncActiveCompanionThemeOnBoot } from './src/core/companion-kit.js?v=1.0.98';
 import { createSettingsDialog } from './src/shell/settings-dialog.js?v=1.1.1';
 import { createWelcomeGuide } from './src/shell/welcome-guide.js?v=1.0.8';
 
-const STM_VERSION = '1.1.2';
-const STM_ASSET_REV = '1.1.2';
+const STM_VERSION = '1.1.3';
+const STM_ASSET_REV = '1.1.3';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，
