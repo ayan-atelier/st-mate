@@ -27,7 +27,7 @@ import {
   sanitizeAssetUrl,
   sanitizeHexColor,
 } from '../core/schema.js?v=1.1.5';
-import { warmBuiltinFontPreconnect } from './atmosphere.js?v=1.1.5';
+import { warmBuiltinFontPreconnect } from './atmosphere.js?v=1.1.6';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,

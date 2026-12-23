@@ -44073,3 +44073,128 @@ test('v1.1.5 原版背景 200% 提亮淡幕布 & 移动端聊天楼层编辑防�
   assert.equal(fakeWin.scrollY, 0, 'visualViewport.scroll 触发时同样应归零根偏移防输入栏飞离键盘');
   eng.destroy();
 });
+
+test('v1.1.6 首行缩进自动豁免插图与生图插件按钮（智绘姬等不再被缩进偏右）', async () => {
+  const { syncSoftBreakIndentsInRoot } = await import('../src/shell/atmosphere.js');
+  const indentVibe = normalizeSettings({
+    vibe: { paragraphIndent: 'indent', paragraphIndentEm: 2 },
+  }).vibe;
+  const css = buildPageOverrideCss(indentVibe, { readerActive: true });
+  assert.ok(
+    css.includes(':not(:has(img, picture, video, audio, canvas, iframe, button,'),
+    '首行缩进 CSS 必须自动豁免含图片/媒体/按钮的段落',
+  );
+  assert.ok(
+    css.includes(':is(img, picture, video, audio, canvas, iframe, figure, button,') &&
+      css.includes('text-indent: 0 !important;'),
+    '图片与交互按钮节点必须显式归零 text-indent',
+  );
+
+  // <br> 软分段缩进：含图片/按钮的段落不插入 .stm-br-indent，纯文字段仍正常补齐
+  const makeNode = (nodeType, tagName = '', text = '') => {
+    const cls = new Set();
+    const n = {
+      nodeType,
+      tagName: tagName.toUpperCase(),
+      textContent: text,
+      style: {},
+      parentNode: null,
+      childNodes: [],
+      classList: {
+        add: c => cls.add(c),
+        contains: c => cls.has(c),
+      },
+      set className(v) {
+        cls.clear();
+        String(v || '').split(/\s+/).filter(Boolean).forEach(c => cls.add(c));
+      },
+      get className() {
+        return [...cls].join(' ');
+      },
+      setAttribute() {},
+      getAttribute() {
+        return '';
+      },
+      hasAttribute() {
+        return false;
+      },
+      get nextSibling() {
+        if (!this.parentNode) return null;
+        const i = this.parentNode.childNodes.indexOf(this);
+        return i >= 0 ? this.parentNode.childNodes[i + 1] || null : null;
+      },
+      get previousSibling() {
+        if (!this.parentNode) return null;
+        const i = this.parentNode.childNodes.indexOf(this);
+        return i > 0 ? this.parentNode.childNodes[i - 1] || null : null;
+      },
+      append(...items) {
+        for (const it of items) {
+          it.parentNode = this;
+          this.childNodes.push(it);
+        }
+      },
+      insertBefore(newNode, refNode) {
+        newNode.parentNode = this;
+        const idx = refNode ? this.childNodes.indexOf(refNode) : -1;
+        if (idx >= 0) this.childNodes.splice(idx, 0, newNode);
+        else this.childNodes.push(newNode);
+      },
+      remove() {
+        if (!this.parentNode) return;
+        const idx = this.parentNode.childNodes.indexOf(this);
+        if (idx >= 0) this.parentNode.childNodes.splice(idx, 1);
+        this.parentNode = null;
+      },
+      querySelectorAll(sel) {
+        const parts = sel.split(',').map(s => s.trim()).filter(Boolean);
+        const out = [];
+        const walk = cur => {
+          for (const c of cur.childNodes || []) {
+            if (c.nodeType === 1) {
+              const hit = parts.some(p => {
+                if (p.startsWith('.')) return c.classList.contains(p.slice(1));
+                if (/^[a-z]+$/i.test(p)) return c.tagName === p.toUpperCase();
+                return false;
+              });
+              if (hit) out.push(c);
+              walk(c);
+            }
+          }
+        };
+        walk(this);
+        return out;
+      },
+      querySelector(sel) {
+        return this.querySelectorAll(sel)[0] || null;
+      },
+    };
+    return n;
+  };
+  const fakeDoc = { createElement: tag => makeNode(1, tag) };
+  const mes = makeNode(1, 'div');
+  mes.className = 'mes';
+  const mesText = makeNode(1, 'div');
+  mesText.className = 'mes_text';
+
+  const imgP = makeNode(1, 'p');
+  imgP.append(
+    makeNode(3, '', '[图片1：游轮舱房海景]'),
+    makeNode(1, 'br'),
+    makeNode(1, 'button'),
+    makeNode(1, 'img'),
+  );
+  const storyP = makeNode(1, 'p');
+  storyP.append(
+    makeNode(3, '', '第一段正文。'),
+    makeNode(1, 'br'),
+    makeNode(3, '', '第二段正文。'),
+  );
+  mesText.append(imgP, storyP);
+  mes.append(mesText);
+
+  const inserted = syncSoftBreakIndentsInRoot(mes, { active: true, doc: fakeDoc });
+  assert.equal(inserted, 1, '只应对纯文字软分段补齐缩进，跳过含生图按钮与图片的段落');
+  assert.equal(imgP.querySelectorAll('.stm-br-indent').length, 0);
+  assert.equal(storyP.querySelectorAll('.stm-br-indent').length, 1);
+});

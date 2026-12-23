@@ -743,8 +743,11 @@ ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text p {
       ? Math.min(4, Math.max(1, Math.round(rawIndentEm * 2) / 2))
       : 2;
     rules.push(`
-${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text p:not(:is(blockquote p, details p, li p, td p, th p)) {
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text p:not(:is(blockquote p, details p, li p, td p, th p, figure p)):not(:has(img, picture, video, audio, canvas, iframe, button, input, select, textarea, [role="button"], .mes_img, .mes_img_container)) {
   text-indent: ${indentEm}em !important;
+}
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text :is(img, picture, video, audio, canvas, iframe, figure, button, [role="button"], .mes_img, .mes_img_container) {
+  text-indent: 0 !important;
 }
 ${CHAT_OVERRIDE_SCOPE}.stm-has-q-bubbles .mes:not(.smallSysMes) .mes_text p.stm-q-solo {
   text-indent: 0 !important;
@@ -1047,6 +1050,7 @@ const BR_INDENT_BLOCK_NEXT_TAGS = new Set([
   'H5',
   'H6',
   'IMG',
+  'PICTURE',
   'FIGURE',
   'IFRAME',
   'STYLE',
@@ -1055,7 +1059,25 @@ const BR_INDENT_BLOCK_NEXT_TAGS = new Set([
   'CANVAS',
   'VIDEO',
   'AUDIO',
+  'BUTTON',
+  'INPUT',
+  'SELECT',
+  'TEXTAREA',
 ]);
+
+const MEDIA_WIDGET_SELECTOR =
+  'img, picture, video, audio, canvas, iframe, button, input, select, textarea, [role="button"], .mes_img, .mes_img_container';
+
+function isMediaOrWidgetNode(node) {
+  if (!node || node.nodeType !== 1) return false;
+  const tag = String(node.tagName || '').toUpperCase();
+  if (BR_INDENT_BLOCK_NEXT_TAGS.has(tag)) return true;
+  if (String(node.getAttribute?.('role') || '').toLowerCase() === 'button') return true;
+  if (node.classList?.contains?.('mes_img') || node.classList?.contains?.('mes_img_container')) {
+    return true;
+  }
+  return Boolean(typeof node.querySelector === 'function' && node.querySelector(MEDIA_WIDGET_SELECTOR));
+}
 
 function hasSkippedBrIndentAncestor(node, boundaryEl) {
   let cur = node?.parentNode || null;
@@ -1143,6 +1165,10 @@ export function syncSoftBreakIndentsInRoot(
       if (p.hasAttribute?.('align')) continue;
       const inlineAlign = String(p.style?.textAlign || '').trim().toLowerCase();
       if (inlineAlign === 'center' || inlineAlign === 'right') continue;
+      if (typeof p.querySelector === 'function' && p.querySelector(MEDIA_WIDGET_SELECTOR)) {
+        stripSoftBreakIndents(p);
+        continue;
+      }
 
       const brs = typeof p.querySelectorAll === 'function' ? [...p.querySelectorAll('br')] : [];
       if (brs.length === 0) continue;
@@ -1157,8 +1183,7 @@ export function syncSoftBreakIndentsInRoot(
         }
         if (!next) continue;
         if (next.nodeType === 1) {
-          const nextTag = String(next.tagName || '').toUpperCase();
-          if (BR_INDENT_BLOCK_NEXT_TAGS.has(nextTag) || isBrIndentElement(next)) continue;
+          if (isMediaOrWidgetNode(next) || isBrIndentElement(next)) continue;
         }
         if (shouldSkipIndentForNextText(next.textContent || '')) continue;
 

@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.1.5",
+  "latest": "1.1.6",
   "releases": [
     {
-      "version": "1.1.5",
+      "version": "1.1.6",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "修复开启「首行缩进」时把生图插件（如智绘姬、SD 插图等）的图片、生成按钮与图注一并向右缩进错位的问题：CSS 首行缩进规则与 `<br>` 软分段缩进同步自动豁免含图片 / 媒体 / 交互按钮（`img` / `picture` / `video` / `iframe` / `button` / `.mes_img` 等）的段落，并显式归零媒体与按钮节点 `text-indent: 0`，正文段落仍保持完整优雅的中文首行缩进。"
+    },
+    {
+      "version": "1.1.5",
+      "branch": "release-1.1.5",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "两项精细兼容升级：①【原版背景亮度上限升至 200% 并平滑淡化暗色主题幕布】在「排版与背景 → 背景图 → 原版」下将亮度滑杆上限放宽至 200%（默认 100% 零干预），拉过 100% 时一边轻提底图亮度、一边渐进淡化夜间主题盖在壁纸上的暗色色调幕布（--SmartThemeChatTintColor，不碰主题底图与气泡），彻底解决深色主题下原版壁纸调亮仍偏暗的问题；②【移动端编辑楼层防输入栏飞离键盘】为 #sheld 补齐 min-height:0 并在聊天内编辑消息 (.edit_textarea) 聚焦期间锁定根视口溢出与归零 scrollY，兼容《蝶_线条小狗手账日记》等带 min-height / 大边距编辑框的老美化模板在安卓浏览器弹出软键盘时输入栏被抬离键盘的现象。"
