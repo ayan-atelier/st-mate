@@ -4067,6 +4067,17 @@ body.stm-shell-active.stm-pure-reading .stm-reader-dock {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  flex-shrink: 0;
+}
+
+/* 防止 iOS Safari / TauriTavern (WKWebView) 在软键盘弹出压缩 100dvh 时，
+   把滚动容器 (.stm-dock-body) 内的分区与配置表单强行 flex-shrink 压扁至 0px~8px 或截断跳动 */
+.stm-dock-body > *,
+.stm-api-dock-body > *,
+.stm-station-summary-bar,
+.stm-station-config-panel,
+.stm-api-form-grid {
+  flex-shrink: 0;
 }
 
 .stm-dock-section + .stm-dock-section {

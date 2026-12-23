@@ -1896,6 +1896,10 @@ export function createApiDock({
       nameField.append(el('label', 'stm-cell-label', '站子名称'));
       const nameInput = el('input', 'stm-api-input');
       nameInput.type = 'text';
+      nameInput.autocomplete = 'off';
+      nameInput.spellcheck = false;
+      nameInput.setAttribute('autocorrect', 'off');
+      nameInput.setAttribute('autocapitalize', 'off');
       nameInput.value = station.name;
       nameInput.placeholder = '例如：主力站 / DeepSeek直连';
       liveRefs.nameInput = nameInput;
@@ -2041,6 +2045,11 @@ export function createApiDock({
         const urlInputWrap = el('div', 'stm-api-inline-row');
         const urlInput = el('input', 'stm-api-input');
         urlInput.type = 'url';
+        urlInput.autocomplete = 'off';
+        urlInput.spellcheck = false;
+        urlInput.setAttribute('autocorrect', 'off');
+        urlInput.setAttribute('autocapitalize', 'off');
+        urlInput.setAttribute('data-lpignore', 'true');
         urlInput.value = station.url;
         urlInput.placeholder = customFmtSpec?.urlPlaceholder || meta.urlPlaceholder || 'https://...';
         liveRefs.urlInput = urlInput;
@@ -2190,8 +2199,11 @@ export function createApiDock({
       const keyWrap = el('div', 'stm-secret-input-wrap');
       const keyInput = el('input', 'stm-api-input stm-secret-input');
       keyInput.type = showPlainSecret ? 'text' : 'password';
-      keyInput.autocomplete = 'off';
+      keyInput.autocomplete = 'new-password';
       keyInput.spellcheck = false;
+      keyInput.setAttribute('autocorrect', 'off');
+      keyInput.setAttribute('autocapitalize', 'off');
+      keyInput.setAttribute('data-lpignore', 'true');
       keyInput.value = curPendingSecret;
       keyInput.placeholder =
         station.source === 'vertexai' && station.vertexAuthMode === 'full'

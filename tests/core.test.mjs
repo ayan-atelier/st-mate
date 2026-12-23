@@ -42978,3 +42978,101 @@ test('v1.0.100 扩展面板防拔河熔断：第三方扩展反复迁回 #extens
 
   tidy.destroy();
 });
+
+test('v1.1.0 iOS TT 软键盘视口校准：防 .stm-dock-body 表单 flex-shrink 塌缩 + 失焦/visualViewport.scroll 归零防工作台下坠', async () => {
+  const { createPerfEngine } = await import('../src/shell/perf-engine.js');
+  const styleCss = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  assert.match(
+    styleCss,
+    /\.stm-dock-body\s*>\s*\*,\s*\.stm-api-dock-body\s*>\s*\*,\s*\.stm-station-summary-bar,\s*\.stm-station-config-panel,\s*\.stm-api-form-grid\s*\{[^}]*flex-shrink:\s*0;/,
+    '工作台分区与 API 配置卡片必须锁定 flex-shrink:0 防止 iOS 软键盘压缩 100dvh 时塌缩截断',
+  );
+
+  // 模拟 iOS WKWebView 在打开 API 工作台并聚焦/失焦输入框后出现 visualViewport.offsetTop 偏移
+  const docListeners = new Map();
+  const vvListeners = new Map();
+  const openApiDock = { style: { transform: '' } };
+  let scrolledTo = null;
+  let rafCallback = null;
+  const fakeInput = {
+    matches: sel => sel.includes('input'),
+  };
+  const fakeDoc = {
+    activeElement: fakeInput,
+    documentElement: {
+      clientHeight: 759,
+      scrollTop: 180,
+      style: { setProperty() {}, removeProperty() {} },
+    },
+    body: {
+      scrollTop: 180,
+      classList: {
+        _set: new Set(['stm-shell-active', 'stm-dock-open']),
+        add(c) { this._set.add(c); },
+        remove(c) { this._set.delete(c); },
+        toggle(c, f) { f ? this._set.add(c) : this._set.delete(c); },
+        contains(c) { return this._set.has(c); },
+      },
+    },
+    getElementById() { return null; },
+    querySelectorAll(sel) {
+      if (sel.includes('.stm-api-dock')) return [openApiDock];
+      return [];
+    },
+    addEventListener(type, fn) { docListeners.set(type, fn); },
+    removeEventListener(type) { docListeners.delete(type); },
+  };
+  const fakeRoot = {
+    document: fakeDoc,
+    innerWidth: 393,
+    innerHeight: 759,
+    scrollY: 180,
+    navigator: { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15', maxTouchPoints: 5 },
+    visualViewport: {
+      height: 759,
+      offsetTop: 180,
+      addEventListener(type, fn) { vvListeners.set(type, fn); },
+      removeEventListener(type) { vvListeners.delete(type); },
+    },
+    scrollTo(x, y) {
+      scrolledTo = [x, y];
+      fakeRoot.scrollY = y;
+    },
+    requestAnimationFrame(fn) {
+      rafCallback = fn;
+      return 1;
+    },
+    cancelAnimationFrame() {
+      rafCallback = null;
+    },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const engine = createPerfEngine({
+    root: fakeRoot,
+    store: {
+      get: () => ({ shellEnabled: true, modules: { turbo: true } }),
+    },
+  });
+  engine.refresh();
+
+  // 失焦后 visualViewport.scroll 触发：应立即归零 root/documentElement/body 滚动并轻触 openApiDock 重绘归位
+  fakeDoc.activeElement = fakeDoc.body;
+  vvListeners.get('scroll')?.();
+  assert.deepEqual(scrolledTo, [0, 0], 'iOS 失焦后 visualViewport.scroll 必须归零窗口滚动');
+  assert.equal(fakeDoc.documentElement.scrollTop, 0);
+  assert.equal(fakeDoc.body.scrollTop, 0);
+  assert.equal(openApiDock.style.transform, 'translate3d(0, 0, 0)', '应触发合成层重绘以纠正 iOS fixed 下坠');
+  rafCallback?.();
+  assert.equal(openApiDock.style.transform, '', '下一帧必须清空临时 transform 避免残留层叠上下文');
+
+  // 验证 focusout 在 80ms 后同样能主动拉回偏移
+  scrolledTo = null;
+  fakeRoot.scrollY = 120;
+  fakeDoc.body.scrollTop = 120;
+  docListeners.get('focusout')?.({ target: fakeInput });
+  await new Promise(r => setTimeout(r, 110));
+  assert.deepEqual(scrolledTo, [0, 0], 'focusout 80ms 稳定期后必须兜底归零 iOS 残留偏移');
+
+  engine.destroy();
+});

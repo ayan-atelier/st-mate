@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.0.100",
+  "latest": "1.1.0",
   "releases": [
     {
-      "version": "1.0.100",
+      "version": "1.1.0",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "修复 iOS TauriTavern (WKWebView) 在 API / 预设 / 排版 / 世界书下拉工作台内点击输入框弹起与收起软键盘时的两项跳动错位问题：①【防卡片压扁跳动】为 .stm-dock-body 全部子分区及 API 配置表单补齐 flex-shrink:0，彻底杜绝 iOS 软键盘压缩 100dvh 时配置卡片被挤扁截断至 0~8px 反复闪跳；②【防固定定位下坠与顶栏飞出】在流畅渲染引擎中补齐对 visualViewport.scroll、body.scrollTop、visualViewport.offsetTop 与失焦回落（focusout）的零偏移校准与合成层重绘，彻底解决收起键盘后工作台滞留在屏幕中段露出正文、底部留白的问题；同步关闭 API 表单触发 iOS 密码自动填充栏干扰。"
+    },
+    {
+      "version": "1.0.100",
+      "branch": "release-1.0.100",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "修复拼图「扩展面板」整理与自带定时/监听重插机制的第三方扩展（如「点击特效管理器」）之间因争抢 #extensions_settings / #extensions_settings2 归属导致条目反复上下跳动的问题：新增 5 秒防拔河熔断保护，检测到扩展自发迁回第二栏即刻原位放行并保持满宽贴齐，彻底消除抖动与空转。"

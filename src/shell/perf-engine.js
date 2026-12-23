@@ -284,6 +284,8 @@ export function createPerfEngine({
   let contentVisibilityHibernationEnabled = false;
   let syncRaf = 0;
   let scrollSettleTimer = 0;
+  let keyboardSettleTimers = [];
+  let dockRepaintRaf = 0;
   let stableViewportHeight = 0;
   let mutatingInternal = false;
   let expandingBusy = false;
@@ -617,6 +619,89 @@ export function createPerfEngine({
     return el.matches('input, textarea, [contenteditable="true"], [role="textbox"]');
   }
 
+  function clearKeyboardSettleTimers() {
+    while (keyboardSettleTimers.length > 0) {
+      const tid = keyboardSettleTimers.pop();
+      clearTimeout(tid);
+    }
+    if (dockRepaintRaf) {
+      if (typeof root?.cancelAnimationFrame === 'function') {
+        root.cancelAnimationFrame(dockRepaintRaf);
+      } else {
+        clearTimeout(dockRepaintRaf);
+      }
+      dockRepaintRaf = 0;
+    }
+  }
+
+  function hasOpenMobileOverlay(doc) {
+    return Boolean(
+      doc?.body?.classList?.contains?.('stm-native-drawer-open') ||
+        doc?.body?.classList?.contains?.('stm-dock-open'),
+    );
+  }
+
+  function nudgeOpenFixedDocksRepaint(doc) {
+    if (!doc || typeof doc.querySelectorAll !== 'function') return;
+    const docks = Array.from(
+      doc.querySelectorAll(
+        '.stm-api-dock:not([hidden]), .stm-preset-dock:not([hidden]), .stm-reader-dock:not([hidden]), .stm-char-world-dock:not([hidden])',
+      ),
+    );
+    if (docks.length === 0) return;
+    const touched = [];
+    for (const d of docks) {
+      if (!d?.style) continue;
+      if (!d.style.transform) {
+        d.style.transform = 'translate3d(0, 0, 0)';
+        touched.push(d);
+      }
+    }
+    if (touched.length === 0) return;
+    const req = root?.requestAnimationFrame || (fn => setTimeout(fn, 16));
+    if (dockRepaintRaf) {
+      if (typeof root?.cancelAnimationFrame === 'function') root.cancelAnimationFrame(dockRepaintRaf);
+      else clearTimeout(dockRepaintRaf);
+    }
+    dockRepaintRaf = req(() => {
+      dockRepaintRaf = 0;
+      for (const d of touched) {
+        if (d?.style && d.style.transform === 'translate3d(0, 0, 0)') {
+          d.style.transform = '';
+        }
+      }
+    });
+  }
+
+  function resetMobileOverlayRootScroll({ forceDockRepaint = false } = {}) {
+    const doc = root?.document;
+    if (!doc || !active) return false;
+    const platform = detectPlatform(root);
+    if (!platform.isMobile || !hasOpenMobileOverlay(doc)) return false;
+
+    const rootScrollY = Number(root?.scrollY || doc.documentElement?.scrollTop || doc.body?.scrollTop || 0);
+    const vvOffsetTop = Number(root?.visualViewport?.offsetTop || 0);
+    const hasDrift = rootScrollY > 0 || vvOffsetTop > 0;
+    if (hasDrift || forceDockRepaint) {
+      try {
+        root?.scrollTo?.(0, 0);
+      } catch {
+        // ignore
+      }
+      if (doc.documentElement && Number(doc.documentElement.scrollTop) > 0) {
+        doc.documentElement.scrollTop = 0;
+      }
+      if (doc.body && Number(doc.body.scrollTop) > 0) {
+        doc.body.scrollTop = 0;
+      }
+      if (platform.isIOS || hasDrift) {
+        nudgeOpenFixedDocksRepaint(doc);
+      }
+      return true;
+    }
+    return false;
+  }
+
   function syncStableViewportHeight() {
     const doc = root?.document;
     if (!doc || !active) return;
@@ -638,23 +723,10 @@ export function createPerfEngine({
       }
     }
 
-    // 移动端在原生抽屉或伴侣工作台内弹起/收起软键盘时，归零可能被浏览器误滚出的根视口偏移，杜绝顶栏顶飞与底部黑屏
-    if (
-      platform.isMobile &&
-      (doc.body?.classList?.contains?.('stm-native-drawer-open') ||
-        doc.body?.classList?.contains?.('stm-dock-open'))
-    ) {
-      const rootScrollY = Number(root?.scrollY || doc.documentElement?.scrollTop || 0);
-      if (rootScrollY > 0) {
-        try {
-          root?.scrollTo?.(0, 0);
-        } catch {
-          // ignore
-        }
-        if (doc.documentElement && Number(doc.documentElement.scrollTop) > 0) {
-          doc.documentElement.scrollTop = 0;
-        }
-      }
+    // 移动端在原生抽屉或伴侣工作台内弹起/收起软键盘时，归零被浏览器/iOS WKWebView 误滚出的根视口偏移，
+    // 杜绝顶栏顶飞、工作台滞留屏幕中段与底部白屏/黑屏
+    if (platform.isMobile && hasOpenMobileOverlay(doc)) {
+      resetMobileOverlayRootScroll({ forceDockRepaint: !typing && platform.isIOS });
     }
   }
 
@@ -1004,8 +1076,40 @@ export function createPerfEngine({
     cleanups.push(() => root?.removeEventListener?.('resize', onResize));
 
     if (root?.visualViewport) {
+      const onVvScroll = () => {
+        const d = root?.document;
+        if (!d || !active || isTypingElement(d.activeElement)) return;
+        resetMobileOverlayRootScroll({ forceDockRepaint: false });
+      };
       root.visualViewport.addEventListener('resize', syncStableViewportHeight, { passive: true });
+      root.visualViewport.addEventListener('scroll', onVvScroll, { passive: true });
       cleanups.push(() => root.visualViewport.removeEventListener('resize', syncStableViewportHeight));
+      cleanups.push(() => root.visualViewport.removeEventListener('scroll', onVvScroll));
+    }
+
+    const doc = root?.document;
+    if (doc && typeof doc.addEventListener === 'function') {
+      const onOverlayFocusIn = () => {
+        clearKeyboardSettleTimers();
+      };
+      const onOverlayFocusOut = evt => {
+        if (!active || !isTypingElement(evt?.target)) return;
+        const platform = detectPlatform(root);
+        if (!platform.isMobile || !hasOpenMobileOverlay(doc)) return;
+        clearKeyboardSettleTimers();
+        for (const delayMs of [80, 260]) {
+          const tid = setTimeout(() => {
+            keyboardSettleTimers = keyboardSettleTimers.filter(id => id !== tid);
+            if (!active || isTypingElement(doc.activeElement)) return;
+            resetMobileOverlayRootScroll({ forceDockRepaint: true });
+          }, delayMs);
+          keyboardSettleTimers.push(tid);
+        }
+      };
+      doc.addEventListener('focusin', onOverlayFocusIn, true);
+      doc.addEventListener('focusout', onOverlayFocusOut, true);
+      cleanups.push(() => doc.removeEventListener('focusin', onOverlayFocusIn, true));
+      cleanups.push(() => doc.removeEventListener('focusout', onOverlayFocusOut, true));
     }
   }
 
@@ -1031,6 +1135,7 @@ export function createPerfEngine({
       clearTimeout(scrollSettleTimer);
       scrollSettleTimer = 0;
     }
+    clearKeyboardSettleTimers();
 
     chatBoundCleanup?.();
     chatBoundCleanup = null;
