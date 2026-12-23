@@ -747,16 +747,29 @@ export function createPerfEngine({
     });
   }
 
-  function resetMobileOverlayRootScroll({ forceDockRepaint = false } = {}) {
+  function isEditingChatMessage(doc) {
+    const activeEl = doc?.activeElement;
+    if (!activeEl) return false;
+    if (activeEl.classList?.contains?.('edit_textarea')) return true;
+    try {
+      return Boolean(activeEl.closest?.('#chat .edit_textarea'));
+    } catch {
+      return false;
+    }
+  }
+
+  function resetMobileOverlayRootScroll({ forceDockRepaint = false, allowChatEdit = false } = {}) {
     const doc = root?.document;
     if (!doc || !active) return false;
     const platform = detectPlatform(root);
-    if (!platform.isMobile || !hasOpenMobileOverlay(doc)) return false;
+    const inOverlay = hasOpenMobileOverlay(doc);
+    const inChatEdit = allowChatEdit && isEditingChatMessage(doc);
+    if (!platform.isMobile || (!inOverlay && !inChatEdit)) return false;
 
     const rootScrollY = Number(root?.scrollY || doc.documentElement?.scrollTop || doc.body?.scrollTop || 0);
     const vvOffsetTop = Number(root?.visualViewport?.offsetTop || 0);
     const hasDrift = rootScrollY > 0 || vvOffsetTop > 0;
-    if (hasDrift || forceDockRepaint) {
+    if (hasDrift || (forceDockRepaint && inOverlay)) {
       try {
         root?.scrollTo?.(0, 0);
       } catch {
@@ -768,7 +781,7 @@ export function createPerfEngine({
       if (doc.body && Number(doc.body.scrollTop) > 0) {
         doc.body.scrollTop = 0;
       }
-      if (platform.isIOS || hasDrift) {
+      if (inOverlay && (platform.isIOS || hasDrift)) {
         nudgeOpenFixedDocksRepaint(doc);
       }
       return true;
@@ -797,10 +810,13 @@ export function createPerfEngine({
       }
     }
 
-    // 移动端在原生抽屉或伴侣工作台内弹起/收起软键盘时，归零被浏览器/iOS WKWebView 误滚出的根视口偏移，
-    // 杜绝顶栏顶飞、工作台滞留屏幕中段与底部白屏/黑屏
-    if (platform.isMobile && hasOpenMobileOverlay(doc)) {
-      resetMobileOverlayRootScroll({ forceDockRepaint: !typing && platform.isIOS });
+    // 移动端在原生抽屉、伴侣工作台或聊天楼层编辑框 (.edit_textarea) 内弹起/收起软键盘时，
+    // 归零被浏览器/iOS WKWebView 误滚出的根视口偏移，杜绝输入栏飞离键盘、顶栏顶飞与底部黑屏
+    if (platform.isMobile && (hasOpenMobileOverlay(doc) || isEditingChatMessage(doc))) {
+      resetMobileOverlayRootScroll({
+        forceDockRepaint: !typing && platform.isIOS,
+        allowChatEdit: true,
+      });
     }
   }
 
@@ -1152,7 +1168,12 @@ export function createPerfEngine({
     if (root?.visualViewport) {
       const onVvScroll = () => {
         const d = root?.document;
-        if (!d || !active || isTypingElement(d.activeElement)) return;
+        if (!d || !active) return;
+        if (isEditingChatMessage(d)) {
+          resetMobileOverlayRootScroll({ forceDockRepaint: false, allowChatEdit: true });
+          return;
+        }
+        if (isTypingElement(d.activeElement)) return;
         resetMobileOverlayRootScroll({ forceDockRepaint: false });
       };
       root.visualViewport.addEventListener('resize', syncStableViewportHeight, { passive: true });

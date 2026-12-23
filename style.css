@@ -58,13 +58,15 @@ html body.stm-shell-active {
   display: block !important;
 }
 
-/* 展开酒馆原生抽屉（如原生世界书/预设/人设编辑）或伴侣下拉工作台期间，锁定根视口纵向溢出：
-   防止安卓软键盘弹出编辑长文本框时浏览器把整页与顶栏顶出可视区、在键盘上方与收起瞬间露出大面积黑底；
-   关闭抽屉回到聊天流后立即解除，100% 保留安卓浏览器上滑全屏地址栏联动 */
+/* 展开酒馆原生抽屉（如原生世界书/预设/人设编辑）、伴侣下拉工作台，或在聊天内编辑楼层 (.edit_textarea) 期间，锁定根视口纵向溢出：
+   防止安卓软键盘弹出编辑长文本框时浏览器把整页与 #sheld 顶出可视区，导致输入栏飞离键盘或底部露黑底；
+   退出编辑/关闭抽屉回到聊天流后立即解除，100% 保留安卓浏览器上滑全屏地址栏联动 */
 html:has(> body.stm-shell-active.stm-native-drawer-open:not(.movingUI)),
 html body.stm-shell-active.stm-native-drawer-open:not(.movingUI),
 html:has(> body.stm-shell-active.stm-dock-open:not(.movingUI)),
-html body.stm-shell-active.stm-dock-open:not(.movingUI) {
+html body.stm-shell-active.stm-dock-open:not(.movingUI),
+html:has(> body.stm-shell-active:not(.movingUI) #chat .edit_textarea:focus),
+html body.stm-shell-active:not(.movingUI):has(#chat .edit_textarea:focus) {
   overflow: hidden !important;
 }
 
@@ -368,6 +370,7 @@ html body.stm-shell-active:not(.movingUI):not(.waifuMode):not(.stm-home-cloak):n
   top: 0 !important;
   height: 100vh !important;
   height: 100dvh !important;
+  min-height: 0 !important;
   max-height: 100dvh !important;
   overflow: hidden !important;
   transition: none !important;
@@ -464,6 +467,7 @@ html body.stm-shell-active.stm-tap-pure-enabled:not(.movingUI):not(.waifuMode):n
     top: 0 !important;
     height: 100vh !important;
     height: 100dvh !important;
+    min-height: 0 !important;
     max-height: 100dvh !important;
     overflow: hidden !important;
   }

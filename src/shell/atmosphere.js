@@ -19,7 +19,7 @@ import {
   hexLuminance,
   sanitizeHexColor,
   sanitizeSystemFontName,
-} from '../core/schema.js?v=1.1.3';
+} from '../core/schema.js?v=1.1.5';
 import { getCurrentEntityMeta, resolveAssetHref } from './host-actions.js?v=1.0.63';
 
 export const LOW_FREQ_OPTION_IDS = Object.freeze([
@@ -529,7 +529,7 @@ html body.stm-shell-active.stm-backdrop-live:not(.stm-home-cloak) #form_sheld#fo
   } else if ((vibe?.backdropMode || 'theme') === 'theme') {
     const rawThemeBright = Number(vibe?.themeBackdropBrightness);
     const themeBright = Number.isFinite(rawThemeBright)
-      ? Math.min(130, Math.max(15, Math.round(rawThemeBright)))
+      ? Math.min(200, Math.max(15, Math.round(rawThemeBright)))
       : 100;
     const rawThemeClarity = Number(vibe?.themeBackdropClarity);
     const themeClarity = Number.isFinite(rawThemeClarity)
@@ -538,8 +538,11 @@ html body.stm-shell-active.stm-backdrop-live:not(.stm-home-cloak) #form_sheld#fo
     const themeBlurPx = clarityToBlurPx(themeClarity);
     if (themeBright !== 100 || themeBlurPx > 0.05) {
       const filters = [];
-      if (themeBright !== 100) {
+      if (themeBright < 100) {
         filters.push(`brightness(${(themeBright / 100).toFixed(2)})`);
+      } else if (themeBright > 100) {
+        const boost = 1 + ((themeBright - 100) / 100) * 0.5;
+        filters.push(`brightness(${boost.toFixed(2)})`);
       }
       if (themeBlurPx > 0.05) {
         filters.push(`blur(${themeBlurPx}px)`);
@@ -553,6 +556,16 @@ html body.stm-shell-active:not(.stm-home-cloak):not(.stm-backdrop-live) #bg_cust
       : ''
   }
 }`);
+      // 超过 100% 提亮时同步渐进淡化夜间主题压在壁纸上的深色色调幕布 (--SmartThemeChatTintColor)，
+      // 不触碰任何主题的 background-image 或气泡框，100% 时零输出
+      if (themeBright > 100) {
+        const veilPct = Math.max(0, Math.round((1 - (themeBright - 100) / 100) * 100));
+        rules.push(`
+html body.stm-shell-active:not(.stm-home-cloak):not(.stm-backdrop-live) #sheld#sheld,
+html body.stm-shell-active:not(.stm-home-cloak):not(.stm-backdrop-live) #chat#chat:not(.jd-bookshelf-home) {
+  background-color: color-mix(in srgb, var(--SmartThemeChatTintColor, transparent) ${veilPct}%, transparent) !important;
+}`);
+      }
     }
   }
 

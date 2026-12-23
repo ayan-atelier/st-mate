@@ -26,8 +26,8 @@ import {
   parseHexColorInput,
   sanitizeAssetUrl,
   sanitizeHexColor,
-} from '../core/schema.js?v=1.1.3';
-import { warmBuiltinFontPreconnect } from './atmosphere.js?v=1.1.3';
+} from '../core/schema.js?v=1.1.5';
+import { warmBuiltinFontPreconnect } from './atmosphere.js?v=1.1.5';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,
@@ -3125,7 +3125,7 @@ export function createReaderDock({
         makePercentSlider({
           label: '亮度',
           min: 15,
-          max: 130,
+          max: 200,
           value: themeBrightVal,
           onInput: val => scheduleLiveVibe({ themeBackdropBrightness: val }),
           onChange: val => commitVibe({ themeBackdropBrightness: val }, { reRender: false }),

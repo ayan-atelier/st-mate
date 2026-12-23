@@ -44000,3 +44000,76 @@ test('v1.1.4 角色卡更新对比与自选局部合并：PNG/JSON 解析、6 �
   assert.ok(opened.dialog.querySelector('.stm-cdiff-full-btn'), '弹窗底部应保留「直接整包替换」一键退路');
   opened.close();
 });
+
+test('v1.1.5 原版背景 200% 提亮淡幕布 & 移动端聊天楼层编辑防输入栏飞离键盘', async () => {
+  const { createPerfEngine } = await import('../src/shell/perf-engine.js');
+  // 1) 原版背景亮度支持至 200%，>100% 时一边提亮底图一边渐进淡化 --SmartThemeChatTintColor 暗幕，默认 100% 仍零输出
+  const baseVibe = normalizeSettings({ vibe: { backdropMode: 'theme' } }).vibe;
+  assert.equal(baseVibe.themeBackdropBrightness, 100);
+  const baseCss = buildPageOverrideCss(baseVibe, { readerActive: true, backdropLive: false });
+  assert.ok(!baseCss.includes('#bg1') && !baseCss.includes('--SmartThemeChatTintColor'));
+
+  const brightVibe = normalizeSettings({
+    vibe: { backdropMode: 'theme', themeBackdropBrightness: 200, themeBackdropClarity: 100 },
+  }).vibe;
+  assert.equal(brightVibe.themeBackdropBrightness, 200);
+  const brightCss = buildPageOverrideCss(brightVibe, { readerActive: true, backdropLive: false });
+  assert.ok(brightCss.includes('brightness(1.50)'), '200% 时应对 #bg1 温和提亮至 1.50 防过曝');
+  assert.ok(
+    brightCss.includes('color-mix(in srgb, var(--SmartThemeChatTintColor, transparent) 0%, transparent)'),
+    '200% 时应完全淡去夜间主题压在壁纸上的暗色色调幕布',
+  );
+
+  // 2) #sheld 补齐 min-height: 0 与 .edit_textarea:focus 根视口锁定 CSS 契约
+  const cssText = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  assert.ok(cssText.includes('#chat .edit_textarea:focus'), '编辑楼层期间应锁定根视口溢出防安卓浏览器将 #sheld 顶离键盘');
+  const sheldIdx = cssText.indexOf('#sheld#sheld {');
+  const sheldBlock = cssText.slice(sheldIdx, cssText.indexOf('}', sheldIdx) + 1);
+  assert.ok(sheldBlock.includes('min-height: 0 !important;'), '#sheld 必须重置 min-height:0 防止老美化 min-height:calc(...) 顶破 100dvh');
+
+  // 3) perf-engine 在移动端编辑 .edit_textarea 发生根视口偏移时立即归零 scrollY
+  const harness = createMiniDomHarness();
+  const doc = harness.doc;
+  const chat = doc.createElement('div');
+  chat.id = 'chat';
+  const ta = doc.createElement('textarea');
+  ta.className = 'edit_textarea';
+  chat.appendChild(ta);
+  doc.body.appendChild(chat);
+  doc.activeElement = ta;
+  let scrollZeroed = 0;
+  let vvScrollHandler = null;
+  const fakeWin = {
+    ...harness.win,
+    document: doc,
+    innerWidth: 373,
+    innerHeight: 520,
+    scrollY: 220,
+    scrollTo(x, y) {
+      if (x === 0 && y === 0) {
+        this.scrollY = 0;
+        scrollZeroed += 1;
+      }
+    },
+    visualViewport: {
+      height: 520,
+      offsetTop: 180,
+      addEventListener(evt, fn) {
+        if (evt === 'scroll') vvScrollHandler = fn;
+      },
+      removeEventListener() {},
+    },
+    navigator: { userAgent: 'Mozilla/5.0 (Linux; Android 14)' },
+  };
+  const eng = createPerfEngine({
+    root: fakeWin,
+    getContext: () => ({}),
+    store: { get: () => ({ shellEnabled: true, modules: { turbo: true }, turboConfig: { floorWindowEnabled: false } }) },
+  });
+  eng.refresh();
+  assert.ok(scrollZeroed >= 1, '编辑楼层聚焦时应自动归零安卓根视口偏移');
+  fakeWin.scrollY = 140;
+  vvScrollHandler?.();
+  assert.equal(fakeWin.scrollY, 0, 'visualViewport.scroll 触发时同样应归零根偏移防输入栏飞离键盘');
+  eng.destroy();
+});

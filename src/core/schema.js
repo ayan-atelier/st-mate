@@ -259,7 +259,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
     backdropMode: 'theme', // theme (原版) | character (角色图) | custom (自定义)
     backdropBrightness: 42,
     backdropClarity: 100, // 默认 100% 满清晰度原画质感，需柔焦虚化时再往左拉
-    themeBackdropBrightness: 100, // 原版背景亮度调节（15~130，默认 100%=原样零干预）
+    themeBackdropBrightness: 100, // 原版背景亮度调节（15~200，默认 100%=原样零干预；超过 100% 同步淡化聊天区暗色幕布）
     themeBackdropClarity: 100, // 原版背景清晰度调节（0~100，默认 100%=原样零模糊）
     backdropBlur: 18,
     backdropDim: 55,
@@ -869,7 +869,7 @@ export function normalizeVibeSnapshot(rawVibe = {}, { omitLargeDataUrl = false }
   const derivedThemeBrightness = clampInt(
     rv.themeBackdropBrightness,
     15,
-    130,
+    200,
     DEFAULT_SETTINGS.vibe.themeBackdropBrightness,
   );
   const derivedThemeClarity = clampInt(
