@@ -22,8 +22,9 @@ import { hasActiveChatSelection } from '../core/env.js?v=1.0.8';
 import {
   MAX_THEME_GROUPS,
   normalizeAppearanceStudio,
+  normalizeDayNightAuto,
   normalizeVibeSnapshot,
-} from '../core/schema.js?v=1.0.99';
+} from '../core/schema.js?v=1.1.1';
 
 export { MAX_THEME_GROUPS };
 
@@ -2019,4 +2020,243 @@ export function formatCompanionSyncToastNote(syncRes) {
   }
 
   return parts.join('，');
+}
+
+/**
+ * 解析当前应生效的日夜时段（'' 表示关闭，'day' 表示白天，'night' 表示夜间）。
+ * 兼容常规白昼区间（如 07:00~19:00）与跨午夜区间（如夜间 02:00~14:00）。
+ */
+export function resolveDayNightPeriod(dayNightAuto, { now = new Date(), prefersDark = false } = {}) {
+  const cfg = normalizeDayNightAuto(dayNightAuto);
+  if (cfg.mode === 'off') return '';
+  if (cfg.mode === 'system') return prefersDark ? 'night' : 'day';
+  const dt = now instanceof Date && Number.isFinite(now.getTime()) ? now : new Date();
+  const hour = dt.getHours();
+  const { dayStartHour, nightStartHour } = cfg;
+  if (dayStartHour === nightStartHour) return 'day';
+  if (dayStartHour < nightStartHour) {
+    return hour >= dayStartHour && hour < nightStartHour ? 'day' : 'night';
+  }
+  return hour >= nightStartHour && hour < dayStartHour ? 'night' : 'day';
+}
+
+/**
+ * 将当前正在使用的「酒馆主题 + Aa 排版配色 + 日夜外观锁」存为白天或夜间方案。
+ */
+export function captureDayNightProfile({
+  period = 'day',
+  getContext,
+  store,
+  doc = globalThis.document,
+} = {}) {
+  const slot = period === 'night' ? 'night' : period === 'day' ? 'day' : '';
+  if (!slot || !store) return { ok: false, reason: 'invalid_period' };
+
+  const current = store.get();
+  const studio = normalizeAppearanceStudio(current.appearanceStudio);
+  const hostState = getHostThemeState({ getContext, doc });
+  const profile = {
+    theme: hostState.activeTheme || '',
+    vibe: normalizeVibeSnapshot(current.vibe, { omitLargeDataUrl: true }),
+    colorSchemeLock: studio.colorSchemeLock || 'auto',
+  };
+  const field = slot === 'night' ? 'nightProfile' : 'dayProfile';
+  const nextStudio = normalizeAppearanceStudio({
+    ...studio,
+    dayNightAuto: {
+      ...studio.dayNightAuto,
+      [field]: profile,
+    },
+  });
+  store.update({ appearanceStudio: nextStudio }, { silent: true });
+  return {
+    ok: true,
+    period: slot,
+    profile: nextStudio.dayNightAuto[field],
+    appearanceStudio: nextStudio,
+  };
+}
+
+/**
+ * 清空已录入的白天或夜间方案。
+ */
+export function clearDayNightProfile({ period = 'day', store } = {}) {
+  const slot = period === 'night' ? 'night' : period === 'day' ? 'day' : '';
+  if (!slot || !store) return { ok: false, reason: 'invalid_period' };
+
+  const current = store.get();
+  const studio = normalizeAppearanceStudio(current.appearanceStudio);
+  const field = slot === 'night' ? 'nightProfile' : 'dayProfile';
+  const nextStudio = normalizeAppearanceStudio({
+    ...studio,
+    dayNightAuto: {
+      ...studio.dayNightAuto,
+      [field]: null,
+    },
+  });
+  store.update({ appearanceStudio: nextStudio }, { silent: true });
+  return { ok: true, period: slot, appearanceStudio: nextStudio };
+}
+
+/**
+ * 立即应用已录入的白天或夜间方案：
+ * - 当 `respectCharBinding` 为 true（自动切换态）且当前角色卡已绑定专属主题或专属 Aa 排版时，
+ *   对应维度尊重角色专属不被覆盖，但会静默刷新全局默认基线（切回未绑卡时即刻衔接最新日夜方案）；
+ * - 若两套方案中任一套保存了显式「日夜外观锁」(light/dark)，切换时一并同步；否则不触碰用户手动日夜锁。
+ */
+export function applyDayNightProfileNow({
+  period = 'day',
+  getContext,
+  store,
+  doc = globalThis.document,
+  baselineTracker = null,
+  respectCharBinding = true,
+} = {}) {
+  const slot = period === 'night' ? 'night' : period === 'day' ? 'day' : '';
+  if (!slot || !store) {
+    return { ok: false, applied: false, period: '', reason: 'invalid_period' };
+  }
+
+  const current = store.get();
+  const studio = normalizeAppearanceStudio(current.appearanceStudio);
+  const cfg = studio.dayNightAuto;
+  const profile = slot === 'night' ? cfg.nightProfile : cfg.dayProfile;
+  if (!profile) {
+    return { ok: false, applied: false, period: slot, reason: 'profile_missing' };
+  }
+
+  const ctx = typeof getContext === 'function' ? getContext() : null;
+  const inChat = hasActiveChatSelection(ctx);
+  const entityKey = inChat ? buildAppearanceEntityKey(ctx) : '';
+  const charBinding = entityKey ? studio.charBindings[entityKey] || null : null;
+  const skipTheme = Boolean(respectCharBinding && charBinding?.theme);
+  const skipVibe = Boolean(respectCharBinding && charBinding?.vibe);
+
+  const dayLock = cfg.dayProfile?.colorSchemeLock || 'auto';
+  const nightLock = cfg.nightProfile?.colorSchemeLock || 'auto';
+  const managesSchemeLock = dayLock !== 'auto' || nightLock !== 'auto';
+  const desiredLock = profile.colorSchemeLock || 'auto';
+  const nextColorSchemeLock =
+    managesSchemeLock && !skipTheme ? desiredLock : studio.colorSchemeLock;
+  const schemeChanged = nextColorSchemeLock !== studio.colorSchemeLock;
+
+  const hostState = getHostThemeState({ getContext, doc });
+  let themeChanged = false;
+  let themeMissing = false;
+  let retryNeeded = false;
+  let companionSyncRes = null;
+
+  if (!skipTheme && profile.theme) {
+    const selectDrifted = Boolean(hostState.selectTheme && hostState.selectTheme !== profile.theme);
+    if (profile.theme !== hostState.activeTheme || selectDrifted) {
+      const res = selectHostThemeByName(profile.theme, {
+        getContext,
+        doc,
+        force: selectDrifted,
+      });
+      if (res.ok && !res.skipped) themeChanged = true;
+      else if (res.reason === 'theme_not_found') themeMissing = true;
+      else if (res.retryNeeded) retryNeeded = true;
+    }
+    if (!themeMissing && !retryNeeded) {
+      companionSyncRes = syncThemeCompanionsForActiveTheme({
+        getContext,
+        store,
+        doc,
+        activeThemeOverride: profile.theme,
+      });
+    }
+  }
+
+  const nextStudio = normalizeAppearanceStudio({
+    ...studio,
+    defaultTheme: profile.theme || studio.defaultTheme,
+    defaultVibe: profile.vibe
+      ? normalizeVibeSnapshot(profile.vibe, { omitLargeDataUrl: true })
+      : studio.defaultVibe,
+    colorSchemeLock: nextColorSchemeLock,
+  });
+
+  const patch = { appearanceStudio: nextStudio };
+  let vibeChanged = false;
+  if (!skipVibe && profile.vibe) {
+    const desiredVibe = normalizeVibeSnapshot(profile.vibe);
+    if (JSON.stringify(desiredVibe) !== JSON.stringify(current.vibe)) {
+      patch.vibe = desiredVibe;
+      vibeChanged = true;
+    }
+  }
+
+  store.update(patch, { silent: !(vibeChanged || schemeChanged) });
+
+  if (!skipTheme && !skipVibe) {
+    const latestHost = getHostThemeState({ getContext, doc });
+    baselineTracker?.capture?.({
+      themeName: profile.theme || latestHost.activeTheme,
+      vibeSnapshot: store.get().vibe,
+      key: entityKey,
+    });
+  }
+
+  return {
+    ok: true,
+    applied: Boolean(themeChanged || vibeChanged || schemeChanged),
+    period: slot,
+    themeChanged,
+    vibeChanged,
+    schemeChanged,
+    themeMissing,
+    retryNeeded,
+    skippedByCharBinding: Boolean(skipTheme || skipVibe),
+    companionSyncRes,
+    profile,
+  };
+}
+
+/**
+ * 按当前时间或系统深浅色检测是否需要触发日夜自动切换（幂等且不干扰同一时段内的手动切主题）。
+ */
+export function syncDayNightAppearanceIfNeeded({
+  getContext,
+  store,
+  doc = globalThis.document,
+  root = globalThis,
+  baselineTracker = null,
+  now = new Date(),
+  force = false,
+  lastAppliedPeriod = '',
+} = {}) {
+  const current = store?.get?.();
+  if (!current?.shellEnabled) {
+    return { ok: false, applied: false, period: '', reason: 'disabled' };
+  }
+  const studio = normalizeAppearanceStudio(current.appearanceStudio);
+  const cfg = studio.dayNightAuto;
+  if (cfg.mode === 'off') {
+    return { ok: false, applied: false, period: '', reason: 'mode_off' };
+  }
+
+  let prefersDark = false;
+  try {
+    prefersDark = Boolean(root?.matchMedia?.('(prefers-color-scheme: dark)')?.matches);
+  } catch {
+    prefersDark = false;
+  }
+
+  const period = resolveDayNightPeriod(cfg, { now, prefersDark });
+  if (!period) {
+    return { ok: false, applied: false, period: '', reason: 'mode_off' };
+  }
+  if (!force && lastAppliedPeriod && lastAppliedPeriod === period) {
+    return { ok: true, applied: false, period, reason: 'already_in_period' };
+  }
+
+  return applyDayNightProfileNow({
+    period,
+    getContext,
+    store,
+    doc,
+    baselineTracker,
+    respectCharBinding: true,
+  });
 }

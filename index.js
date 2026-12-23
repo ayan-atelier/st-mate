@@ -21,7 +21,7 @@ import {
   isExportFallbackDialogOpen,
 } from './src/core/file-saver.js?v=1.0.8';
 import { shouldKeepOtherDockOpen } from './src/core/desktop-dock-layout.js?v=1.0.35';
-import { STM_SCHEMA_VERSION, createSettingsStore } from './src/core/schema.js?v=1.0.99';
+import { STM_SCHEMA_VERSION, createSettingsStore } from './src/core/schema.js?v=1.1.1';
 import { CONTROL_REGISTRY_KEY, STM_RUNTIME_KEY, createModuleBridge, ensureControlRegistry } from './src/core/registry.js?v=1.0.94';
 import {
   createRuntimeErrorRecorder,
@@ -50,9 +50,9 @@ import { createMusicFloat } from './src/shell/music-float.js?v=1.0.8';
 import { createTopbar } from './src/shell/topbar.js?v=1.0.87';
 import { createHomeCloak } from './src/shell/home-cloak.js?v=1.0.32';
 import { createTapImmersive } from './src/shell/tap-immersive.js?v=1.0.64';
-import { createAtmosphere } from './src/shell/atmosphere.js?v=1.0.99';
+import { createAtmosphere } from './src/shell/atmosphere.js?v=1.1.1';
 import { createPerfEngine } from './src/shell/perf-engine.js?v=1.1.0';
-import { createReaderDock } from './src/shell/reader-dock.js?v=1.0.99';
+import { createReaderDock } from './src/shell/reader-dock.js?v=1.1.1';
 import { createReadingTools } from './src/shell/reading-tools.js?v=1.0.13';
 import { createContextFloorLimitController } from './src/shell/context-floor-limit.js?v=1.0.79';
 import { readSecretsMap } from './src/modules/api-backend.js?v=1.0.89';
@@ -81,8 +81,9 @@ import {
   formatCompanionSyncToastNote,
   getHostThemeState,
   syncAppearanceForActiveChat,
+  syncDayNightAppearanceIfNeeded,
   syncThemeCompanionsForActiveTheme,
-} from './src/modules/theme-binding.js?v=1.0.99';
+} from './src/modules/theme-binding.js?v=1.1.1';
 import { createPresetDock } from './src/modules/preset-dock.js?v=1.0.95';
 import {
   primeHostWorldInfoModule,
@@ -92,14 +93,14 @@ import {
 import { createCharWorldDock } from './src/modules/char-world-dock.js?v=1.0.94';
 import { createCharLibraryModal } from './src/modules/char-library-modal.js?v=1.0.88';
 import { createChatArchiveModal } from './src/modules/chat-archive-modal.js?v=1.0.72';
-import { createThemeStudioModal } from './src/modules/theme-studio-modal.js?v=1.0.99';
+import { createThemeStudioModal } from './src/modules/theme-studio-modal.js?v=1.1.1';
 import { createSmartImporterController } from './src/modules/smart-importer.js?v=1.0.98';
 import { syncActiveCompanionThemeOnBoot } from './src/core/companion-kit.js?v=1.0.98';
-import { createSettingsDialog } from './src/shell/settings-dialog.js?v=1.0.100';
+import { createSettingsDialog } from './src/shell/settings-dialog.js?v=1.1.1';
 import { createWelcomeGuide } from './src/shell/welcome-guide.js?v=1.0.8';
 
-const STM_VERSION = '1.1.0';
-const STM_ASSET_REV = '1.1.0';
+const STM_VERSION = '1.1.1';
+const STM_ASSET_REV = '1.1.1';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，
@@ -174,6 +175,12 @@ function createStMateRuntime() {
   let lastDockDismissedAt = 0;
   let appearanceFollowupTimer = 0;
   let appearanceRetryUsed = false;
+  let dayNightTimer = 0;
+  let dayNightRetryTimer = 0;
+  let dayNightMql = null;
+  let dayNightMqlListener = null;
+  let activeDayNightWatcherKey = '';
+  let lastDayNightPeriod = '';
   let refreshAllRaf = 0;
   let pendingRefreshOpts = null;
   let nativeThemeChangeTimer = 0;
@@ -316,6 +323,108 @@ function createStMateRuntime() {
 
   function scheduleActiveChatAppearanceSync(delayMs = 45) {
     appearanceSyncScheduler.schedule(delayMs);
+  }
+
+  function clearDayNightWatchers() {
+    if (dayNightTimer) {
+      globalThis.clearInterval(dayNightTimer);
+      dayNightTimer = 0;
+    }
+    if (dayNightRetryTimer) {
+      globalThis.clearTimeout(dayNightRetryTimer);
+      dayNightRetryTimer = 0;
+    }
+    if (dayNightMql && dayNightMqlListener) {
+      try {
+        if (typeof dayNightMql.removeEventListener === 'function') {
+          dayNightMql.removeEventListener('change', dayNightMqlListener);
+        } else if (typeof dayNightMql.removeListener === 'function') {
+          dayNightMql.removeListener(dayNightMqlListener);
+        }
+      } catch {
+        // ignore media listener cleanup error
+      }
+    }
+    dayNightMql = null;
+    dayNightMqlListener = null;
+    activeDayNightWatcherKey = '';
+  }
+
+  function runDayNightSync({ force = false, silentToast = true, allowRetry = true } = {}) {
+    if (!enabled) return null;
+    const res = syncDayNightAppearanceIfNeeded({
+      getContext,
+      store,
+      doc: globalThis.document,
+      root: globalThis,
+      baselineTracker: appearanceBaselineTracker,
+      force,
+      lastAppliedPeriod: lastDayNightPeriod,
+    });
+    if (res?.retryNeeded && allowRetry) {
+      if (dayNightRetryTimer) globalThis.clearTimeout(dayNightRetryTimer);
+      dayNightRetryTimer = globalThis.setTimeout(() => {
+        dayNightRetryTimer = 0;
+        runDayNightSync({ force: true, silentToast, allowRetry: false });
+      }, 450);
+      return res;
+    }
+    if (res?.period && (res.ok || res.reason === 'profile_missing')) {
+      lastDayNightPeriod = res.period;
+    }
+    if (res?.applied) {
+      handleAppearanceChanged();
+      if (!silentToast) {
+        toastMessage(
+          res.period === 'night' ? '已自动切换至夜间方案' : '已自动切换至白天方案',
+          'info',
+        );
+      }
+    }
+    return res;
+  }
+
+  function syncDayNightWatchers() {
+    if (!enabled) {
+      clearDayNightWatchers();
+      lastDayNightPeriod = '';
+      return;
+    }
+    const settings = store.get();
+    const mode = settings?.appearanceStudio?.dayNightAuto?.mode || 'off';
+    const nextKey = !settings?.shellEnabled || mode === 'off' ? 'off' : mode;
+    if (nextKey === activeDayNightWatcherKey) return;
+    clearDayNightWatchers();
+    activeDayNightWatcherKey = nextKey;
+    if (nextKey === 'off') {
+      lastDayNightPeriod = '';
+      return;
+    }
+    if (nextKey === 'system') {
+      try {
+        const mql = globalThis.matchMedia?.('(prefers-color-scheme: dark)');
+        if (mql) {
+          const onSchemeChange = () => {
+            if (!enabled) return;
+            runDayNightSync({ force: false, silentToast: false });
+          };
+          if (typeof mql.addEventListener === 'function') {
+            mql.addEventListener('change', onSchemeChange);
+          } else if (typeof mql.addListener === 'function') {
+            mql.addListener(onSchemeChange);
+          }
+          dayNightMql = mql;
+          dayNightMqlListener = onSchemeChange;
+        }
+      } catch {
+        // ignore matchMedia error
+      }
+    } else if (nextKey === 'schedule') {
+      dayNightTimer = globalThis.setInterval(() => {
+        if (!enabled) return;
+        runDayNightSync({ force: false, silentToast: false });
+      }, 60_000);
+    }
   }
 
   let lastSyncedPresetEntityKey = '';
@@ -1220,6 +1329,13 @@ function createStMateRuntime() {
       onPreviewAtmosphere: () => atmosphere?.refresh(),
       onApplyCustomFont: (url, slot = 'body') => atmosphere?.applyCustomFontNow?.(slot),
       onAppearanceChanged: handleAppearanceChanged,
+      onDayNightConfigChanged: ({ force = false } = {}) => {
+        syncDayNightWatchers();
+        if (force) {
+          lastDayNightPeriod = '';
+          runDayNightSync({ force: true, silentToast: true });
+        }
+      },
       onOpenThemeStudio: options => themeStudioModal?.open(options),
       onToggleAutoScroll: () => readingTools?.toggleAutoScroll(),
       isAutoScrollActive: () => Boolean(readingTools?.isAutoScrollActive?.()),
@@ -1728,7 +1844,20 @@ function createStMateRuntime() {
     });
 
     unsubscribeStore = store.subscribe(() => {
+      syncDayNightWatchers();
       refreshAll();
+    });
+
+    const onDayNightVisibility = () => {
+      if (!enabled || globalThis.document?.hidden) return;
+      const mode = store.get()?.appearanceStudio?.dayNightAuto?.mode || 'off';
+      if (mode !== 'off') {
+        runDayNightSync({ force: false, silentToast: true });
+      }
+    };
+    globalThis.document?.addEventListener?.('visibilitychange', onDayNightVisibility);
+    eventCleanups.push(() => {
+      globalThis.document?.removeEventListener?.('visibilitychange', onDayNightVisibility);
     });
 
     // 仅在 isTauri 下挂载安卓 TT 侧滑返回手势守卫（普通浏览器 100% 零监听、零调用 history.pushState）
@@ -1929,6 +2058,12 @@ function createStMateRuntime() {
         worldBookRetryUsed = false;
         scheduleActiveChatWorldBookSync(65);
         scheduleActiveChatAppearanceSync(60);
+        syncDayNightWatchers();
+        const dnBootTid = globalThis.setTimeout(() => {
+          if (!enabled) return;
+          runDayNightSync({ force: false, silentToast: true });
+        }, 120);
+        lateGuardTimers.push(dnBootTid);
         scheduleSuiteAutoProvision(4500);
         welcomeGuide?.maybeOpenOnFirstBoot(1100);
         return bound;
@@ -1969,6 +2104,8 @@ function createStMateRuntime() {
       globalThis.clearTimeout(appearanceFollowupTimer);
       appearanceFollowupTimer = 0;
     }
+    clearDayNightWatchers();
+    lastDayNightPeriod = '';
     if (nativeThemeChangeTimer) {
       globalThis.clearTimeout(nativeThemeChangeTimer);
       nativeThemeChangeTimer = 0;

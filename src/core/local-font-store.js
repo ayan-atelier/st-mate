@@ -15,10 +15,23 @@ const LOCAL_FONT_SLOT_KEYS = Object.freeze({
 });
 export const MAX_LOCAL_FONT_BYTES = 45 * 1024 * 1024; // 45 MB 上限（足够容纳几乎全部中文字库）
 
-const memFallbackRecords = new Map();
+const MEM_FALLBACK_KEY = Symbol.for('stm.localFontMemFallback');
+const memFallbackRecords =
+  globalThis[MEM_FALLBACK_KEY] || (globalThis[MEM_FALLBACK_KEY] = new Map());
+
+const LOCAL_SAVED_SLOT_PREFIX = 'saved:';
+const LOCAL_SAVED_KEY_PREFIX = 'saved_font_';
 
 function resolveFontStoreKey(slot = 'reader') {
-  const clean = typeof slot === 'string' ? slot.trim().toLowerCase() : 'reader';
+  const raw = typeof slot === 'string' ? slot.trim() : 'reader';
+  if (raw.toLowerCase().startsWith(LOCAL_SAVED_SLOT_PREFIX)) {
+    const cleanId = raw
+      .slice(LOCAL_SAVED_SLOT_PREFIX.length)
+      .replace(/[^a-zA-Z0-9_-]/g, '')
+      .slice(0, 64);
+    if (cleanId) return `${LOCAL_SAVED_KEY_PREFIX}${cleanId}`;
+  }
+  const clean = raw.toLowerCase();
   return LOCAL_FONT_SLOT_KEYS[clean] || READER_FONT_KEY;
 }
 

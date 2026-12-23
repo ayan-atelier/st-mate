@@ -7,18 +7,19 @@
  */
 
 import { clarityToBlurPx, createBackdropCache } from '../core/backdrop-cache.js?v=1.0.8';
-import { loadLocalFontFile } from '../core/local-font-store.js?v=1.0.79';
+import { loadLocalFontFile } from '../core/local-font-store.js?v=1.1.1';
 import {
   EM_ITALIC_MODES,
   LOCAL_FONT_SENTINEL,
   LOCAL_GLOBAL_FONT_SENTINEL,
   LOCAL_QUOTE_FONT_SENTINEL,
+  LOCAL_SAVED_FONT_PREFIX,
   SYSTEM_FONT_PREFIX,
   TEXT_DECO_STYLES,
   hexLuminance,
   sanitizeHexColor,
   sanitizeSystemFontName,
-} from '../core/schema.js?v=1.0.99';
+} from '../core/schema.js?v=1.1.1';
 import { getCurrentEntityMeta, resolveAssetHref } from './host-actions.js?v=1.0.63';
 
 export const LOW_FREQ_OPTION_IDS = Object.freeze([
@@ -1690,15 +1691,19 @@ export function createAtmosphere({
       return { ok: true, kind: 'system', name: sysName };
     }
 
-    // 2) 导入的本地字体文件（local-font://reader|global|quote -> IndexedDB Blob ObjectURL）
-    if (rawRef === slot.localSentinel) {
+    // 2) 导入的本地字体文件（local-font://reader|global|quote 或 local-font://saved/<id> -> IndexedDB Blob ObjectURL）
+    const isSavedLocalRef = rawRef.startsWith(LOCAL_SAVED_FONT_PREFIX);
+    if (rawRef === slot.localSentinel || isSavedLocalRef) {
       if (!forceReload && slot.loadedUrl === rawRef && slot.styleEl?.isConnected && slot.styleEl.textContent) {
         return { ok: true, kind: 'local_cached' };
       }
       slot.abort?.abort?.();
       slot.abort = null;
       slot.loadedUrl = rawRef;
-      const rec = await loadLocalFont(slot.localSlot);
+      const localStoreSlot = isSavedLocalRef
+        ? `saved:${rawRef.slice(LOCAL_SAVED_FONT_PREFIX.length)}`
+        : slot.localSlot;
+      const rec = await loadLocalFont(localStoreSlot);
       if (slot.loadedUrl !== rawRef) {
         return { ok: false, reason: 'aborted', message: '' };
       }

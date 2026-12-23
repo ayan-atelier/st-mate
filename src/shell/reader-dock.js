@@ -10,20 +10,24 @@
 import { computeDockContentBounds, hasActiveChatSelection } from '../core/env.js?v=1.0.8';
 import { createDesktopDockController } from '../core/desktop-dock-layout.js?v=1.0.35';
 import { svgMarkup } from '../core/icons.js?v=1.0.34';
-import { clearLocalFontFile, saveLocalFontFile } from '../core/local-font-store.js?v=1.0.79';
+import { clearLocalFontFile, saveLocalFontFile } from '../core/local-font-store.js?v=1.1.1';
 import {
   LOCAL_FONT_SENTINEL,
   LOCAL_GLOBAL_FONT_SENTINEL,
   LOCAL_QUOTE_FONT_SENTINEL,
+  LOCAL_SAVED_FONT_PREFIX,
+  MAX_SAVED_CUSTOM_FONTS,
   MAX_THEME_GROUPS,
   SYSTEM_FONT_PREFIX,
   hexLuminance,
+  inferSavedFontLabel,
   normalizeCustomFontUrl,
+  normalizeDayNightAuto,
   parseHexColorInput,
   sanitizeAssetUrl,
   sanitizeHexColor,
-} from '../core/schema.js?v=1.0.99';
-import { warmBuiltinFontPreconnect } from './atmosphere.js?v=1.0.99';
+} from '../core/schema.js?v=1.1.1';
+import { warmBuiltinFontPreconnect } from './atmosphere.js?v=1.1.1';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,
@@ -35,7 +39,10 @@ import {
 } from './host-actions.js?v=1.0.64';
 import { openImageCropDialog } from './image-cropper.js?v=1.0.8';
 import {
+  applyDayNightProfileNow,
   bindCurrentAppearanceToEntity,
+  captureDayNightProfile,
+  clearDayNightProfile,
   collectOtherThemesUsingCompanion,
   createThemeGroup,
   deleteThemeGroup,
@@ -51,6 +58,7 @@ import {
   reapplyBoundAppearanceForEntity,
   recordManualGlobalThemeSwitch,
   renameThemeGroup,
+  resolveDayNightPeriod,
   resolveEffectiveThemeGroups,
   selectHostThemeByName,
   setBoundThemeForEntity,
@@ -63,7 +71,7 @@ import {
   toggleThemeCompanionScript,
   toggleThemeInGroup,
   unbindAppearanceForEntity,
-} from '../modules/theme-binding.js?v=1.0.99';
+} from '../modules/theme-binding.js?v=1.1.1';
 import {
   buildActiveThemeSnapshotFromContext,
   deleteThemeFromHost,
@@ -71,7 +79,7 @@ import {
   fetchHostThemeCatalog,
   parseThemeJsonFileText,
   saveThemeToHost,
-} from '../modules/theme-studio-backend.js?v=1.0.99';
+} from '../modules/theme-studio-backend.js?v=1.1.1';
 import { readSmartGroupsThemeGroups } from '../modules/preset-backend.js?v=1.0.95';
 
 const FONT_OPTIONS = Object.freeze([
@@ -486,6 +494,7 @@ export function createReaderDock({
   onPreviewAtmosphere,
   onApplyCustomFont = null,
   onAppearanceChanged = null,
+  onDayNightConfigChanged = null,
   onOpenThemeStudio = null,
   onOpenStateChange,
   onToggleAutoScroll = null,
@@ -513,6 +522,8 @@ export function createReaderDock({
   let lastOpenedAt = 0;
   let fontDrawerOpen = false;
   let fontSplitDrawerOpen = false;
+  const customFontSaveDrafts = {};
+  let dayNightCardOpen = false;
   let styleTrayMode = 'none'; // 'none' | 'recipes' | 'body' | 'quote' | 'em'
   let manualPaletteTone = ''; // '' 跟随上方背景与主题智能联动 | 'dark' | 'light'
   let recipeCreateOpen = false;
@@ -1923,6 +1934,265 @@ export function createReaderDock({
     }
     schemeBar.append(schemeLabel, schemeSeg);
     secThemes.append(schemeBar);
+
+    // 1.6 日夜自动切换（默认收起零干扰，支持跟随系统深浅或按小时定时，自动成套切换「酒馆主题 + Aa 排版配色」）
+    const dayNightCfg = normalizeDayNightAuto(studio.dayNightAuto);
+    const padHour = h => `${String(h).padStart(2, '0')}:00`;
+    let prefersDarkNow = false;
+    try {
+      prefersDarkNow = Boolean(globalThis.matchMedia?.('(prefers-color-scheme: dark)')?.matches);
+    } catch {
+      prefersDarkNow = false;
+    }
+    const activeDayNightPeriod = resolveDayNightPeriod(dayNightCfg, { prefersDark: prefersDarkNow });
+    const dayNightStatusText =
+      dayNightCfg.mode === 'system'
+        ? `跟随系统 · ${activeDayNightPeriod === 'night' ? '当前夜间' : '当前白天'}`
+        : dayNightCfg.mode === 'schedule'
+          ? `定时 ${padHour(dayNightCfg.dayStartHour)}–${padHour(dayNightCfg.nightStartHour)}`
+          : '已关闭';
+
+    const dayNightCard = el(
+      'div',
+      `stm-theme-daynight-card${dayNightCardOpen ? ' is-open' : ''}${dayNightCfg.mode !== 'off' ? ' is-enabled' : ''}`,
+    );
+    const dayNightHead = el('button', 'stm-theme-daynight-head');
+    dayNightHead.type = 'button';
+    dayNightHead.dataset.daynightToggle = '1';
+    dayNightHead.setAttribute('aria-expanded', String(dayNightCardOpen));
+    const dnLeft = el('span', 'stm-theme-daynight-head-left');
+    const dnIco = el('span', 'stm-theme-btn-icon');
+    dnIco.innerHTML = svgMarkup(activeDayNightPeriod === 'night' ? 'moon' : 'sun');
+    dnLeft.append(dnIco, el('span', 'stm-theme-daynight-title', '日夜自动切换'));
+    const dnRight = el('span', 'stm-theme-daynight-head-right');
+    dnRight.append(
+      el(
+        'span',
+        `stm-theme-daynight-badge${dayNightCfg.mode !== 'off' ? ' is-on' : ''}`,
+        dayNightStatusText,
+      ),
+      el('span', 'stm-theme-daynight-caret', dayNightCardOpen ? '▴' : '▾'),
+    );
+    dayNightHead.append(dnLeft, dnRight);
+    dayNightHead.addEventListener('click', () => {
+      dayNightCardOpen = !dayNightCardOpen;
+      renderBodyPreservingScroll();
+    });
+    dayNightCard.append(dayNightHead);
+
+    if (dayNightCardOpen) {
+      const dnBody = el('div', 'stm-theme-daynight-body');
+
+      // 模式三选一
+      const modeRow = el('div', 'stm-theme-daynight-row');
+      modeRow.append(el('span', 'stm-theme-daynight-label', '触发方式'));
+      const modeSeg = el('div', 'stm-theme-scheme-seg');
+      modeSeg.setAttribute('role', 'radiogroup');
+      modeSeg.setAttribute('aria-label', '日夜自动切换方式');
+      const dnModes = [
+        { id: 'off', label: '关闭' },
+        { id: 'system', label: '跟随系统' },
+        { id: 'schedule', label: '定时切换' },
+      ];
+      for (const m of dnModes) {
+        const checked = dayNightCfg.mode === m.id;
+        const mBtn = el('button', `stm-theme-scheme-btn${checked ? ' is-active' : ''}`, m.label);
+        mBtn.type = 'button';
+        mBtn.dataset.daynightMode = m.id;
+        mBtn.setAttribute('role', 'radio');
+        mBtn.setAttribute('aria-checked', String(checked));
+        mBtn.addEventListener('click', () => {
+          if (dayNightCfg.mode === m.id) return;
+          const curStudio = store.get().appearanceStudio || {};
+          const curDn = normalizeDayNightAuto(curStudio.dayNightAuto);
+          const nextStudio = {
+            ...curStudio,
+            dayNightAuto: { ...curDn, mode: m.id },
+          };
+          updateAppearanceStudio(nextStudio);
+          onDayNightConfigChanged?.({ force: m.id !== 'off' });
+          if (m.id === 'off') {
+            toastMessage('已关闭日夜自动切换', 'info');
+          } else if (!curDn.dayProfile && !curDn.nightProfile) {
+            toastMessage(
+              `已开启「${m.label}」，请先在下方分别点「存当前为白天 / 夜间」录入两套方案`,
+              'info',
+            );
+          } else {
+            toastMessage(`已开启日夜自动切换（${m.label}）`, 'success');
+          }
+        });
+        modeSeg.append(mBtn);
+      }
+      modeRow.append(modeSeg);
+      dnBody.append(modeRow);
+
+      // 定时模式小时选择
+      if (dayNightCfg.mode === 'schedule') {
+        const timeRow = el('div', 'stm-theme-daynight-row stm-theme-daynight-time-row');
+        timeRow.append(el('span', 'stm-theme-daynight-label', '切换时段'));
+        const pickers = el('div', 'stm-theme-daynight-hours');
+
+        const buildHourPicker = (labelText, fieldKey, currentVal) => {
+          const wrap = el('label', 'stm-theme-daynight-hour-item');
+          wrap.append(el('span', 'stm-theme-daynight-hour-lbl', labelText));
+          const sel = el('select', 'stm-theme-daynight-select');
+          sel.dataset.daynightHour = fieldKey;
+          for (let h = 0; h < 24; h += 1) {
+            const opt = el('option', '', padHour(h));
+            opt.value = String(h);
+            if (h === currentVal) opt.selected = true;
+            sel.append(opt);
+          }
+          sel.addEventListener('change', () => {
+            const nextHour = Number(sel.value);
+            if (!Number.isFinite(nextHour)) return;
+            const curStudio = store.get().appearanceStudio || {};
+            const curDn = normalizeDayNightAuto(curStudio.dayNightAuto);
+            updateAppearanceStudio({
+              ...curStudio,
+              dayNightAuto: { ...curDn, [fieldKey]: nextHour },
+            });
+            onDayNightConfigChanged?.({ force: true });
+          });
+          wrap.append(sel);
+          return wrap;
+        };
+
+        pickers.append(
+          buildHourPicker('白天', 'dayStartHour', dayNightCfg.dayStartHour),
+          buildHourPicker('夜间', 'nightStartHour', dayNightCfg.nightStartHour),
+        );
+        timeRow.append(pickers);
+        dnBody.append(timeRow);
+      }
+
+      // 白天 / 夜间两套方案卡片
+      const slotsGrid = el('div', 'stm-theme-daynight-slots');
+      const slotDefs = [
+        {
+          period: 'day',
+          title: '白天方案',
+          icon: 'sun',
+          profile: dayNightCfg.dayProfile,
+          captureText: '存当前为白天',
+        },
+        {
+          period: 'night',
+          title: '夜间方案',
+          icon: 'moon',
+          profile: dayNightCfg.nightProfile,
+          captureText: '存当前为夜间',
+        },
+      ];
+      for (const def of slotDefs) {
+        const isCurrentPeriod = dayNightCfg.mode !== 'off' && activeDayNightPeriod === def.period;
+        const slotCard = el(
+          'div',
+          `stm-theme-daynight-slot${isCurrentPeriod ? ' is-current' : ''}${def.profile ? ' is-filled' : ''}`,
+        );
+        const slotTop = el('div', 'stm-theme-daynight-slot-top');
+        const slotTitleWrap = el('span', 'stm-theme-daynight-slot-title');
+        const sIco = el('span', 'stm-theme-btn-icon');
+        sIco.innerHTML = svgMarkup(def.icon);
+        slotTitleWrap.append(sIco, el('span', '', def.title));
+        slotTop.append(slotTitleWrap);
+        if (isCurrentPeriod) {
+          slotTop.append(el('span', 'stm-theme-pill is-current', '当前时段'));
+        }
+        slotCard.append(slotTop);
+
+        const summaryText = def.profile
+          ? def.profile.theme || '仅 Aa 排版配色'
+          : '未设置（切好主题与文字色后点下方录入）';
+        const sumEl = el(
+          'div',
+          `stm-theme-daynight-slot-summary${def.profile ? '' : ' is-empty'}`,
+          summaryText,
+        );
+        sumEl.title = summaryText;
+        slotCard.append(sumEl);
+
+        if (def.profile) {
+          const tags = ['含 Aa 排版配色'];
+          if (def.profile.colorSchemeLock === 'light') tags.push('锁白天');
+          else if (def.profile.colorSchemeLock === 'dark') tags.push('锁夜间');
+          slotCard.append(el('div', 'stm-theme-daynight-slot-meta', tags.join(' · ')));
+        }
+
+        const btnRow = el('div', 'stm-theme-daynight-slot-actions');
+        const capBtn = el('button', 'stm-theme-mini-btn is-primary', def.captureText);
+        capBtn.type = 'button';
+        capBtn.dataset.daynightCapture = def.period;
+        capBtn.title = `把当前正在用的酒馆美化主题与 Aa 排版配色保存为「${def.title}」`;
+        capBtn.addEventListener('click', () => {
+          const res = captureDayNightProfile({
+            period: def.period,
+            getContext,
+            store,
+            doc,
+          });
+          if (res?.ok) {
+            onAppearanceChanged?.();
+            toastMessage(
+              `已将当前「${res.profile?.theme || '当前主题'} + Aa 排版配色」存为${def.title}`,
+              'success',
+            );
+            renderBodyPreservingScroll();
+          }
+        });
+        btnRow.append(capBtn);
+
+        if (def.profile) {
+          const previewBtn = el('button', 'stm-theme-mini-btn', '试看');
+          previewBtn.type = 'button';
+          previewBtn.dataset.daynightPreview = def.period;
+          previewBtn.title = `立即切换预览已保存的「${def.title}」`;
+          previewBtn.addEventListener('click', () => {
+            const res = applyDayNightProfileNow({
+              period: def.period,
+              getContext,
+              store,
+              doc,
+              baselineTracker,
+              respectCharBinding: false,
+            });
+            if (res?.ok) {
+              onAppearanceChanged?.();
+              toastMessage(`已切换至${def.title}`, 'success');
+              renderBodyPreservingScroll();
+            }
+          });
+
+          const clearBtn = el('button', 'stm-theme-mini-btn is-danger', '清空');
+          clearBtn.type = 'button';
+          clearBtn.dataset.daynightClear = def.period;
+          clearBtn.addEventListener('click', () => {
+            const res = clearDayNightProfile({ period: def.period, store });
+            if (res?.ok) {
+              onAppearanceChanged?.();
+              toastMessage(`已清空${def.title}`, 'info');
+              renderBodyPreservingScroll();
+            }
+          });
+          btnRow.append(previewBtn, clearBtn);
+        }
+
+        slotCard.append(btnRow);
+        slotsGrid.append(slotCard);
+      }
+      dnBody.append(slotsGrid);
+
+      dnBody.append(
+        el(
+          'div',
+          'stm-theme-daynight-hint',
+          '两套方案均同时保存「酒馆美化主题 + Aa 排版/文字色」；若角色卡已设专属美化，自动切换时不会覆盖该卡专属设置。',
+        ),
+      );
+      dayNightCard.append(dnBody);
+    }
+    secThemes.append(dayNightCard);
 
     // 2. 搜索 + 导入美化 + 管理分组栏
     const toolbar = el('div', 'stm-theme-toolbar');
@@ -3761,6 +4031,84 @@ export function createReaderDock({
     secOther.append(capsGrid);
 
     if (fontDrawerOpen) {
+      const applySavedCustomFontItem = async (item, { choiceField, urlField, localNameField, slotKey, slotLabel }) => {
+        if (!item?.ref) return;
+        commitVibe({
+          [choiceField]: 'custom',
+          [urlField]: item.ref,
+          [localNameField]: item.kind === 'local' ? item.name : '',
+        });
+        if (typeof onApplyCustomFont === 'function') {
+          const res = await onApplyCustomFont(item.ref, slotKey);
+          if (res && res.ok === false && res.reason !== 'aborted' && res.message) {
+            toastMessage(res.message, 'warning');
+            return;
+          }
+        }
+        toastMessage(`已应用${slotLabel ? `${slotLabel}` : ''}常用字体「${item.name}」`, 'success');
+      };
+
+      const saveFontToLibrary = ({ ref, name = '', kind = 'url' }) => {
+        const currentList = Array.isArray(store.get().savedCustomFonts)
+          ? store.get().savedCustomFonts
+          : [];
+        const existingIdx = currentList.findIndex(item => item.ref === ref);
+        const displayName = String(name || '').trim().slice(0, 36) || inferSavedFontLabel(ref);
+        if (existingIdx >= 0) {
+          const next = currentList.map((item, idx) =>
+            idx === existingIdx ? { ...item, name: displayName } : item,
+          );
+          store.update({ savedCustomFonts: next });
+          return { ok: true, updated: true, item: next[existingIdx] };
+        }
+        if (currentList.length >= MAX_SAVED_CUSTOM_FONTS) {
+          return { ok: false, reason: 'max_reached' };
+        }
+        const id =
+          kind === 'local' && ref.startsWith(LOCAL_SAVED_FONT_PREFIX)
+            ? ref.slice(LOCAL_SAVED_FONT_PREFIX.length)
+            : `cf_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+        const entry = { id, name: displayName, kind, ref };
+        store.update({ savedCustomFonts: [...currentList, entry] });
+        return { ok: true, updated: false, item: entry };
+      };
+
+      const removeSavedFontItem = async item => {
+        if (!item?.id) return;
+        const cur = store.get();
+        const currentList = Array.isArray(cur.savedCustomFonts) ? cur.savedCustomFonts : [];
+        const nextList = currentList.filter(x => x.id !== item.id);
+        if (item.kind === 'local' && item.ref?.startsWith(LOCAL_SAVED_FONT_PREFIX)) {
+          await clearLocalFontFile(`saved:${item.id}`);
+        }
+        const vibePatch = {};
+        if (cur.vibe?.customFontUrl === item.ref) {
+          vibePatch.fontChoice = 'default';
+          vibePatch.customFontUrl = '';
+          vibePatch.customFontLocalName = '';
+        }
+        if (cur.vibe?.globalCustomFontUrl === item.ref) {
+          vibePatch.globalFontChoice = 'default';
+          vibePatch.globalCustomFontUrl = '';
+          vibePatch.globalCustomFontLocalName = '';
+        }
+        if (cur.vibe?.quoteCustomFontUrl === item.ref) {
+          vibePatch.quoteFontChoice = 'default';
+          vibePatch.quoteCustomFontUrl = '';
+          vibePatch.quoteCustomFontLocalName = '';
+        }
+        const storePatch = { savedCustomFonts: nextList };
+        if (Object.keys(vibePatch).length > 0) {
+          storePatch.vibe = vibePatch;
+        }
+        store.update(storePatch);
+        if (Object.keys(vibePatch).length > 0) {
+          syncBoundVibeEditIfActive({ getContext, store });
+        }
+        toastMessage(`已移除常用字体「${item.name}」`, 'info');
+        if (isOpen) renderBodyPreservingScroll();
+      };
+
       const renderCustomFontEditor = ({
         slotKey,
         choiceField,
@@ -3774,14 +4122,69 @@ export function createReaderDock({
         const wrap = el('div', 'stm-font-custom-box');
         const currentUrl = vibe[urlField] || '';
         const currentLocalName = vibe[localNameField] || '';
-        const isLocalFile = currentUrl === sentinel;
+        const savedFonts = Array.isArray(current.savedCustomFonts) ? current.savedCustomFonts : [];
+        const isLegacyLocalFile = currentUrl === sentinel;
+        const isSavedLocalFile =
+          typeof currentUrl === 'string' && currentUrl.startsWith(LOCAL_SAVED_FONT_PREFIX);
+        const isLocalFile = isLegacyLocalFile || isSavedLocalFile;
         const isSystemFont =
           typeof currentUrl === 'string' && currentUrl.startsWith(SYSTEM_FONT_PREFIX);
+        const isAlreadySaved = Boolean(currentUrl && savedFonts.some(item => item.ref === currentUrl));
         const inputInitVal = isLocalFile
           ? ''
           : isSystemFont
             ? currentUrl.slice(SYSTEM_FONT_PREFIX.length)
             : currentUrl || '';
+
+        // 1) 已保存的常用自定义字体库（正文 / 全局 / 对话三槽通用，支持多款一键切换与删除）
+        if (savedFonts.length > 0) {
+          const savedWrap = el('div', 'stm-saved-fonts-wrap');
+          const savedHead = el('div', 'stm-saved-fonts-head');
+          savedHead.append(
+            el('span', 'stm-saved-fonts-title', `已保存字体 (${savedFonts.length}/${MAX_SAVED_CUSTOM_FONTS})`),
+            el('span', 'stm-saved-fonts-hint', '点选即用 · 三槽通用'),
+          );
+          savedWrap.append(savedHead);
+
+          const pillList = el('div', 'stm-saved-fonts-list');
+          for (const item of savedFonts) {
+            const active = currentUrl === item.ref;
+            const kindLabel = item.kind === 'local' ? '本地' : item.kind === 'system' ? '本机' : '在线';
+            const pill = el('div', `stm-saved-font-pill${active ? ' is-active' : ''}`);
+            pill.dataset.savedFontId = item.id;
+
+            const useBtn = el('button', 'stm-saved-font-use');
+            useBtn.type = 'button';
+            useBtn.title = `点击应用「${item.name}」（${kindLabel}）`;
+            useBtn.append(
+              el('span', 'stm-saved-font-name', item.name),
+              el('span', 'stm-saved-font-kind', kindLabel),
+            );
+            useBtn.addEventListener('click', () => {
+              void applySavedCustomFontItem(item, {
+                choiceField,
+                urlField,
+                localNameField,
+                slotKey,
+                slotLabel,
+              });
+            });
+
+            const delBtn = el('button', 'stm-saved-font-del', '×');
+            delBtn.type = 'button';
+            delBtn.title = `删除「${item.name}」`;
+            delBtn.setAttribute('aria-label', `删除常用字体 ${item.name}`);
+            delBtn.addEventListener('click', evt => {
+              evt.stopPropagation();
+              void removeSavedFontItem(item);
+            });
+
+            pill.append(useBtn, delBtn);
+            pillList.append(pill);
+          }
+          savedWrap.append(pillList);
+          wrap.append(savedWrap);
+        }
 
         wrap.append(
           makeInlineUrlRow({
@@ -3794,7 +4197,8 @@ export function createReaderDock({
                 toastMessage('请粘贴有效的 https:// 字体链接，或输入本机已装字体名称', 'warning');
                 return;
               }
-              commitVibe({ [choiceField]: 'custom', [urlField]: safe });
+              customFontSaveDrafts[slotKey] = inferSavedFontLabel(safe, label);
+              commitVibe({ [choiceField]: 'custom', [urlField]: safe, [localNameField]: '' });
               if (typeof onApplyCustomFont === 'function') {
                 const res = await onApplyCustomFont(safe, slotKey);
                 if (res && res.ok === false) {
@@ -3819,6 +4223,51 @@ export function createReaderDock({
           }),
         );
 
+        // 2) 若当前填了在线/系统自定义字体且尚未存进常用库，提供一行免弹窗命名收藏条
+        if (currentUrl && !isLocalFile && !isAlreadySaved) {
+          const saveRow = el('div', 'stm-font-save-row');
+          const defaultLabel = inferSavedFontLabel(currentUrl);
+          if (typeof customFontSaveDrafts[slotKey] !== 'string' || !customFontSaveDrafts[slotKey].trim()) {
+            customFontSaveDrafts[slotKey] = defaultLabel;
+          }
+          const nameInput = el('input', 'stm-font-save-input');
+          nameInput.type = 'text';
+          nameInput.maxLength = 36;
+          nameInput.placeholder = '起个好记的名字…';
+          nameInput.value = customFontSaveDrafts[slotKey];
+          nameInput.addEventListener('input', () => {
+            customFontSaveDrafts[slotKey] = nameInput.value;
+          });
+          const doSave = () => {
+            const kind = isSystemFont ? 'system' : 'url';
+            const res = saveFontToLibrary({
+              ref: currentUrl,
+              name: nameInput.value,
+              kind,
+            });
+            if (!res.ok) {
+              toastMessage(`最多可保存 ${MAX_SAVED_CUSTOM_FONTS} 款常用字体，请先删除不需要的旧字体`, 'warning');
+              return;
+            }
+            customFontSaveDrafts[slotKey] = '';
+            toastMessage(`已将「${res.item.name}」保存到常用字体`, 'success');
+            renderBodyPreservingScroll();
+          };
+          nameInput.addEventListener('keydown', evt => {
+            if (evt.key === 'Enter') {
+              evt.preventDefault();
+              doSave();
+            }
+          });
+          const saveBtn = el('button', 'stm-dock-chip-btn stm-font-save-btn', '+ 存到常用');
+          saveBtn.type = 'button';
+          saveBtn.dataset.saveCustomFont = slotKey;
+          saveBtn.title = '把当前自定义字体存入常用字体库，后续切换无需重贴链接';
+          saveBtn.addEventListener('click', doSave);
+          saveRow.append(nameInput, saveBtn);
+          wrap.append(saveRow);
+        }
+
         const localFontRow = el('div', 'stm-font-local-row');
         const localFileInput = el('input', 'stm-font-local-input');
         localFileInput.type = 'file';
@@ -3829,6 +4278,42 @@ export function createReaderDock({
           localFileInput.value = '';
           if (!file) return;
           try {
+            const existingSaved = Array.isArray(store.get().savedCustomFonts)
+              ? store.get().savedCustomFonts
+              : [];
+            const canAddToLibrary = existingSaved.length < MAX_SAVED_CUSTOM_FONTS;
+            if (canAddToLibrary) {
+              const savedId = `lf_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+              const savedRef = `${LOCAL_SAVED_FONT_PREFIX}${savedId}`;
+              const saved = await saveLocalFontFile(file, `saved:${savedId}`);
+              const niceName = inferSavedFontLabel(savedRef, saved.name);
+              store.update({
+                savedCustomFonts: [
+                  ...existingSaved,
+                  { id: savedId, name: niceName, kind: 'local', ref: savedRef },
+                ],
+                vibe: {
+                  [choiceField]: 'custom',
+                  [urlField]: savedRef,
+                  [localNameField]: niceName,
+                },
+              });
+              syncBoundVibeEditIfActive({ getContext, store });
+              if (typeof onApplyCustomFont === 'function') {
+                const res = await onApplyCustomFont(savedRef, slotKey);
+                if (res && res.ok === false && res.message) {
+                  toastMessage(res.message, 'warning');
+                  return;
+                }
+              }
+              if (isOpen) renderBodyPreservingScroll();
+              toastMessage(
+                `已导入并保存${slotLabel}本地字体「${niceName}」（本机离线缓存）`,
+                'success',
+              );
+              return;
+            }
+
             const saved = await saveLocalFontFile(file, localSlot);
             commitVibe({
               [choiceField]: 'custom',
@@ -3843,8 +4328,8 @@ export function createReaderDock({
               }
             }
             toastMessage(
-              `已加载${slotLabel}本地字体「${saved.name}」（本机离线缓存）`,
-              'success',
+              `已加载「${saved.name}」（常用字体已满 ${MAX_SAVED_CUSTOM_FONTS} 个，删掉旧项即可自动收录）`,
+              'info',
             );
           } catch (err) {
             toastMessage(err?.message || '导入本地字体失败', 'warning');
@@ -3854,16 +4339,16 @@ export function createReaderDock({
         const pickLocalBtn = el(
           'button',
           `stm-dock-chip-btn stm-font-local-btn${isLocalFile ? ' is-active' : ''}`,
-          isLocalFile ? '更换本地字体' : '导入本地字体 (.ttf/.otf/.woff2)',
+          isLocalFile ? '再导入本地字体' : '导入本地字体 (.ttf/.otf/.woff2)',
         );
         pickLocalBtn.type = 'button';
-        pickLocalBtn.title = '直接选择手机或电脑里的本地字体文件，存入当前设备浏览器离线生效，不占酒馆配置空间';
+        pickLocalBtn.title = '选择本地字体文件，存入当前设备浏览器离线生效并自动加入常用字体列表，不占酒馆配置空间';
         pickLocalBtn.addEventListener('click', () => {
           localFileInput.click();
         });
         localFontRow.append(localFileInput, pickLocalBtn);
 
-        if (isLocalFile && currentLocalName) {
+        if (isLegacyLocalFile && currentLocalName) {
           localFontRow.append(el('span', 'stm-font-local-name', currentLocalName));
           const clearLocalBtn = el('button', 'stm-dock-chip-btn stm-font-local-clear', '清除');
           clearLocalBtn.type = 'button';
@@ -4123,6 +4608,7 @@ export function createReaderDock({
       activeTab,
       JSON.stringify(s.vibe || {}),
       JSON.stringify(s.customTextRecipes || []),
+      JSON.stringify(s.savedCustomFonts || []),
       JSON.stringify(binding || null),
       hostTheme.activeTheme,
       String(hostTheme.themeNames.length),
@@ -4131,6 +4617,8 @@ export function createReaderDock({
       JSON.stringify(appStudio.themeCompanions || {}),
       appStudio.companionAutoSync === false ? '0' : '1',
       appStudio.colorSchemeLock || 'auto',
+      JSON.stringify(appStudio.dayNightAuto || {}),
+      dayNightCardOpen ? '1' : '0',
       activeThemeGroupFilter,
       themeGroupManageOpen ? '1' : '0',
       renamingThemeGroupId,

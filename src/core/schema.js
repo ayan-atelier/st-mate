@@ -296,6 +296,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
     emItalic: 'default', // 'default' (跟随原美化) | 'normal' (正体) | 'italic' (斜体)
   }),
   customTextRecipes: Object.freeze([]),
+  savedCustomFonts: Object.freeze([]),
   tidy: Object.freeze({
     enabled: true,
     optimizeOptionsMenu: true,
@@ -343,6 +344,13 @@ export const DEFAULT_SETTINGS = Object.freeze({
     companionAutoSync: true,
     hideMoonNoteFeatured: false,
     colorSchemeLock: 'auto', // auto (跟随系统) | light (固定白天) | dark (固定夜间)
+    dayNightAuto: Object.freeze({
+      mode: 'off', // off (关闭) | system (跟随系统深浅) | schedule (定时切换)
+      dayStartHour: 7, // 0 ~ 23，默认早上 07:00 切白天方案
+      nightStartHour: 19, // 0 ~ 23，默认晚上 19:00 切夜间方案
+      dayProfile: null, // null | { theme, vibe, colorSchemeLock }
+      nightProfile: null, // null | { theme, vibe, colorSchemeLock }
+    }),
   }),
   worldStudio: Object.freeze({
     favoriteBooks: Object.freeze([]),
@@ -484,6 +492,9 @@ export function sanitizeAssetUrl(rawUrl) {
 export const LOCAL_FONT_SENTINEL = 'local-font://reader';
 export const LOCAL_GLOBAL_FONT_SENTINEL = 'local-font://global';
 export const LOCAL_QUOTE_FONT_SENTINEL = 'local-font://quote';
+export const LOCAL_SAVED_FONT_PREFIX = 'local-font://saved/';
+export const MAX_SAVED_CUSTOM_FONTS = 20;
+const LOCAL_SAVED_FONT_RE = /^local-font:\/\/saved\/[a-zA-Z0-9_-]{1,64}$/;
 const LOCAL_FONT_SENTINEL_SET = new Set([
   LOCAL_FONT_SENTINEL,
   LOCAL_GLOBAL_FONT_SENTINEL,
@@ -502,18 +513,103 @@ export function sanitizeSystemFontName(rawName) {
 }
 
 /**
- * 校验并归一化自定义字体引用：支持 https:// 远程字体、local-font://reader|global|quote 本地文件与 system-font://<本机字体名>。
+ * 校验并归一化自定义字体引用：支持 https:// 远程字体、local-font://reader|global|quote|saved/<id> 本地文件与 system-font://<本机字体名>。
  */
 export function sanitizeCustomFontRef(rawRef) {
   if (typeof rawRef !== 'string') return '';
   const trimmed = rawRef.trim();
   if (!trimmed) return '';
-  if (LOCAL_FONT_SENTINEL_SET.has(trimmed)) return trimmed;
+  if (LOCAL_FONT_SENTINEL_SET.has(trimmed) || LOCAL_SAVED_FONT_RE.test(trimmed)) return trimmed;
   if (trimmed.startsWith(SYSTEM_FONT_PREFIX)) {
     const cleanName = sanitizeSystemFontName(trimmed.slice(SYSTEM_FONT_PREFIX.length));
     return cleanName ? `${SYSTEM_FONT_PREFIX}${cleanName}` : '';
   }
   return sanitizeAssetUrl(trimmed);
+}
+
+/**
+ * 为待收藏的自定义字体生成简明易读的默认名称（可由用户二次自定义修改）。
+ */
+export function inferSavedFontLabel(rawRef, fallbackName = '') {
+  const cleanFallback = String(fallbackName || '')
+    .trim()
+    .replace(/\.(?:woff2?|ttf|otf|eot)$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 32);
+  if (cleanFallback) return cleanFallback;
+
+  const ref = typeof rawRef === 'string' ? rawRef.trim() : '';
+  if (!ref) return '自定义字体';
+  if (ref.startsWith(SYSTEM_FONT_PREFIX)) {
+    return sanitizeSystemFontName(ref.slice(SYSTEM_FONT_PREFIX.length)).slice(0, 32) || '系统字体';
+  }
+  const zeoMatch = ref.match(/fontsapi\.zeoseven\.com\/(\d+)\//i);
+  if (zeoMatch?.[1]) {
+    return `ZeoSeven #${zeoMatch[1]}`;
+  }
+  try {
+    const parsed = new URL(ref);
+    const familyParam = parsed.searchParams.get('family');
+    if (familyParam) {
+      const fam = familyParam.split(':')[0].replace(/\+/g, ' ').trim().slice(0, 32);
+      if (fam) return fam;
+    }
+    const segs = parsed.pathname.split('/').filter(Boolean);
+    const lastSeg = decodeURIComponent(segs[segs.length - 1] || '');
+    const stripped = lastSeg.replace(/\.(?:css|woff2?|ttf|otf|eot)$/i, '').trim();
+    if (stripped && !/^(?:result|main|css2?|font|style|index)$/i.test(stripped)) {
+      return stripped.slice(0, 32);
+    }
+    if (parsed.hostname) return parsed.hostname.replace(/^www\./i, '').slice(0, 32);
+  } catch {
+    // ignore URL parse error
+  }
+  return '自定义字体';
+}
+
+/**
+ * 归一化「我的自定义字体」常用收藏库（支持在线链接、系统字体名与本地 IndexedDB 字体，三槽通用，最多 20 款）。
+ */
+export function normalizeSavedCustomFonts(rawList) {
+  if (!Array.isArray(rawList)) return [];
+  const out = [];
+  const seenIds = new Set();
+  const seenRefs = new Set();
+  for (let i = 0; i < rawList.length && out.length < MAX_SAVED_CUSTOM_FONTS; i += 1) {
+    const item = rawList[i];
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const ref = sanitizeCustomFontRef(item.ref);
+    if (!ref || seenRefs.has(ref)) continue;
+
+    let kind = '';
+    let derivedId = '';
+    if (ref.startsWith(LOCAL_SAVED_FONT_PREFIX)) {
+      kind = 'local';
+      derivedId = ref.slice(LOCAL_SAVED_FONT_PREFIX.length);
+    } else if (ref.startsWith(SYSTEM_FONT_PREFIX)) {
+      kind = 'system';
+    } else if (/^https?:\/\//i.test(ref)) {
+      kind = 'url';
+    } else {
+      continue;
+    }
+
+    const rawId = typeof item.id === 'string' ? item.id.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64) : '';
+    let id = derivedId || rawId || `cf_${i + 1}`;
+    if (seenIds.has(id)) {
+      let suffix = 2;
+      while (seenIds.has(`${id}_${suffix}`)) suffix += 1;
+      id = `${id}_${suffix}`;
+    }
+    seenIds.add(id);
+    seenRefs.add(ref);
+
+    const rawName = typeof item.name === 'string' ? item.name.replace(/\s+/g, ' ').trim().slice(0, 36) : '';
+    const name = rawName || inferSavedFontLabel(ref);
+    out.push({ id, name, kind, ref });
+  }
+  return out;
 }
 
 /**
@@ -1286,6 +1382,7 @@ export function normalizeAppearanceStudio(raw = {}) {
   const hideMoonNoteFeatured = pickBool(src.hideMoonNoteFeatured, false);
   const colorSchemeLock =
     src.colorSchemeLock === 'light' || src.colorSchemeLock === 'dark' ? src.colorSchemeLock : 'auto';
+  const dayNightAuto = normalizeDayNightAuto(src.dayNightAuto);
 
   return {
     defaultTheme,
@@ -1299,6 +1396,36 @@ export function normalizeAppearanceStudio(raw = {}) {
     companionAutoSync,
     hideMoonNoteFeatured,
     colorSchemeLock,
+    dayNightAuto,
+  };
+}
+
+export const DAY_NIGHT_AUTO_MODES = Object.freeze(['off', 'system', 'schedule']);
+
+function normalizeDayNightProfile(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const theme = typeof raw.theme === 'string' ? raw.theme.trim().slice(0, 160) : '';
+  const vibe =
+    raw.vibe && typeof raw.vibe === 'object' && !Array.isArray(raw.vibe)
+      ? normalizeVibeSnapshot(raw.vibe, { omitLargeDataUrl: true })
+      : null;
+  const colorSchemeLock =
+    raw.colorSchemeLock === 'light' || raw.colorSchemeLock === 'dark' ? raw.colorSchemeLock : 'auto';
+  if (!theme && !vibe) return null;
+  return { theme, vibe, colorSchemeLock };
+}
+
+/**
+ * 归一化「日夜自动切换」配置（支持跟随系统深浅或按小时定时，自动成套切换酒馆美化主题与 Aa 排版配色）。
+ */
+export function normalizeDayNightAuto(raw = {}) {
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  return {
+    mode: pickEnum(src.mode, DAY_NIGHT_AUTO_MODES, 'off'),
+    dayStartHour: clampInt(src.dayStartHour, 0, 23, 7),
+    nightStartHour: clampInt(src.nightStartHour, 0, 23, 19),
+    dayProfile: normalizeDayNightProfile(src.dayProfile),
+    nightProfile: normalizeDayNightProfile(src.nightProfile),
   };
 }
 
@@ -1676,6 +1803,7 @@ export function normalizeSettings(raw = {}) {
     contextFloorLimit: normalizeContextFloorLimit(src.contextFloorLimit),
     vibe: normalizedVibe,
     customTextRecipes: normalizeCustomTextRecipes(src.customTextRecipes),
+    savedCustomFonts: normalizeSavedCustomFonts(src.savedCustomFonts),
     tidy: {
       enabled: pickBool(rawTidy.enabled, DEFAULT_SETTINGS.tidy.enabled),
       optimizeOptionsMenu: pickBool(rawTidy.optimizeOptionsMenu, DEFAULT_SETTINGS.tidy.optimizeOptionsMenu),

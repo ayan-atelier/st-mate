@@ -43076,3 +43076,405 @@ test('v1.1.0 iOS TT 软键盘视口校准：防 .stm-dock-body 表单 flex-shrin
 
   engine.destroy();
 });
+
+test('v1.1.1 我的自定义字体常用库：schema 校验、IndexedDB 多槽独立存取、atmosphere 跨槽加载与 UI 保存/切用/删除联动清理', async () => {
+  const {
+    LOCAL_SAVED_FONT_PREFIX,
+    MAX_SAVED_CUSTOM_FONTS,
+    createSettingsStore,
+    inferSavedFontLabel,
+    normalizeSavedCustomFonts,
+    sanitizeCustomFontRef,
+  } = await import('../src/core/schema.js');
+  const {
+    clearLocalFontFile,
+    loadLocalFontFile,
+    saveLocalFontFile,
+  } = await import('../src/core/local-font-store.js');
+  const { createAtmosphere } = await import('../src/shell/atmosphere.js');
+  const { createReaderDock } = await import('../src/shell/reader-dock.js');
+
+  // 1. 引用校验与名称推导
+  assert.equal(sanitizeCustomFontRef('local-font://saved/lf_demo_1'), 'local-font://saved/lf_demo_1');
+  assert.equal(sanitizeCustomFontRef('local-font://saved/bad id!'), '');
+  assert.equal(inferSavedFontLabel('https://fontsapi.zeoseven.com/292/main/result.css'), 'ZeoSeven #292');
+  assert.equal(inferSavedFontLabel('system-font://霞鹜文楷'), '霞鹜文楷');
+  assert.equal(inferSavedFontLabel('local-font://saved/lf_a', 'MyBookFont.woff2'), 'MyBookFont');
+
+  // 2. 归一化去重与 20 款上限
+  const rawList = [];
+  for (let i = 0; i < 25; i += 1) {
+    rawList.push({
+      id: `f_${i}`,
+      name: `字体 ${i}`,
+      ref: `https://example.com/font_${i}.woff2`,
+    });
+  }
+  rawList.push({ id: 'dup', name: '重复', ref: 'https://example.com/font_0.woff2' });
+  rawList.push({ id: 'bad', name: '非法', ref: 'javascript:alert(1)' });
+  const normalized = normalizeSavedCustomFonts(rawList);
+  assert.equal(normalized.length, MAX_SAVED_CUSTOM_FONTS, '常用自定义字体最多保留 20 款');
+  assert.equal(normalized.filter(x => x.ref === 'https://example.com/font_0.woff2').length, 1, '同引用自动去重');
+
+  // 3. 本地字体仓储支持 saved:<id> 独立多文件互不覆盖
+  const blobA = { name: 'BookA.woff2', size: 1024, type: 'font/woff2' };
+  const blobB = { name: 'QuoteB.ttf', size: 2048, type: 'font/ttf' };
+  await saveLocalFontFile(blobA, 'saved:lf_unit_a');
+  await saveLocalFontFile(blobB, 'saved:lf_unit_b');
+  const recA = await loadLocalFontFile('saved:lf_unit_a');
+  const recB = await loadLocalFontFile('saved:lf_unit_b');
+  assert.equal(recA?.name, 'BookA.woff2');
+  assert.equal(recB?.name, 'QuoteB.ttf');
+
+  // 4. atmosphere 跨槽（正文 + 对话）均可直接加载 local-font://saved/<id>
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevCreateObjectURL = globalThis.URL?.createObjectURL;
+  const prevRevokeObjectURL = globalThis.URL?.revokeObjectURL;
+  const { doc, win } = createMiniDomHarness();
+  globalThis.document = doc;
+  globalThis.window = win;
+  let blobSeq = 0;
+  if (globalThis.URL) {
+    globalThis.URL.createObjectURL = () => `blob:stm-unit-${++blobSeq}`;
+    globalThis.URL.revokeObjectURL = () => {};
+  }
+
+  try {
+    const sheld = doc.createElement('div');
+    sheld.id = 'sheld';
+    const chat = doc.createElement('div');
+    chat.id = 'chat';
+    sheld.append(chat);
+    doc.body.append(sheld);
+
+    const ctx = {
+      characterId: 0,
+      groupId: null,
+      characters: [{ avatar: 'a.png', name: '测试角色' }],
+      chat: [{ is_user: false, mes: '开场白' }],
+      extensionSettings: {
+        st_mate: {
+          shellEnabled: true,
+          modules: { reader: true },
+          vibe: {
+            fontChoice: 'custom',
+            customFontUrl: `${LOCAL_SAVED_FONT_PREFIX}lf_unit_a`,
+            customFontLocalName: 'BookA',
+            quoteFontChoice: 'custom',
+            quoteCustomFontUrl: `${LOCAL_SAVED_FONT_PREFIX}lf_unit_b`,
+            quoteCustomFontLocalName: 'QuoteB',
+          },
+          savedCustomFonts: [
+            { id: 'lf_unit_a', name: 'BookA', kind: 'local', ref: `${LOCAL_SAVED_FONT_PREFIX}lf_unit_a` },
+            { id: 'lf_unit_b', name: 'QuoteB', kind: 'local', ref: `${LOCAL_SAVED_FONT_PREFIX}lf_unit_b` },
+          ],
+        },
+      },
+      saveSettingsDebounced() {},
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+
+    const atmosphere = createAtmosphere({
+      getContext: () => ctx,
+      store,
+      isHomeCloaked: () => false,
+    });
+    atmosphere.refresh();
+    const bodyRes = await atmosphere.applyCustomFontNow('body');
+    const quoteRes = await atmosphere.applyCustomFontNow('quote');
+    assert.equal(bodyRes.ok, true);
+    assert.equal(bodyRes.kind, 'local');
+    assert.equal(quoteRes.ok, true);
+    assert.equal(quoteRes.kind, 'local');
+    assert.match(doc.getElementById('stm-reader-fontface')?.textContent || '', /StmReaderCustomFont/);
+    assert.match(doc.getElementById('stm-quote-fontface')?.textContent || '', /StmQuoteCustomFont/);
+
+    // 5. UI 闭环：保存系统字体到常用库 -> 点选已保存字体切换 -> 点 × 删除自动清理 IndexedDB 并复位占用槽
+    const dock = createReaderDock({
+      getContext: () => ctx,
+      store,
+      onPreviewAtmosphere: () => atmosphere.refresh(),
+      onApplyCustomFont: (_url, slot) => atmosphere.applyCustomFontNow(slot),
+    });
+    dock.open('vibe');
+    const dockEl = doc.getElementById('stm-reader-dock');
+    const fontCapBtn = dockEl.querySelectorAll('button').find(b => /字体/.test(b.textContent || ''));
+    assert.ok(fontCapBtn, 'Aa 抽屉应存在字体胶囊入口');
+    fontCapBtn.click();
+
+    const pills = dockEl.querySelectorAll('.stm-saved-font-pill');
+    assert.equal(pills.length, 2, '展开自定义字体后应展示 2 款已保存常用字体');
+
+    // 应用一个新系统字体并点击「+ 存到常用」
+    store.update({
+      vibe: {
+        fontChoice: 'custom',
+        customFontUrl: 'system-font://方正清刻本悦宋',
+        customFontLocalName: '',
+      },
+    });
+    dock.refresh();
+    const saveBtn = dockEl.querySelector('.stm-font-save-btn');
+    assert.ok(saveBtn, '未收录的自定义字体应展示一键「+ 存到常用」按钮');
+    saveBtn.click();
+    assert.equal(store.get().savedCustomFonts.length, 3, '点击存到常用后常用字体库增至 3 款');
+    assert.equal(store.get().savedCustomFonts[2].kind, 'system');
+
+    // 删除 QuoteB 本地字体：不仅移除列表，还应清理 IndexedDB 且将正在使用它的对话字体槽复位回 default
+    const pillB = dockEl
+      .querySelectorAll('.stm-saved-font-pill')
+      .find(p => p.dataset?.savedFontId === 'lf_unit_b');
+    assert.ok(pillB, '应渲染 QuoteB 胶囊');
+    pillB.querySelector('.stm-saved-font-del').click();
+    await new Promise(r => setTimeout(r, 15));
+    assert.equal(store.get().savedCustomFonts.some(x => x.id === 'lf_unit_b'), false);
+    assert.equal(await loadLocalFontFile('saved:lf_unit_b'), null, '删除本地常用字体必须同步清理本机缓存');
+    assert.equal(store.get().vibe.quoteFontChoice, 'default', '正在使用被删字体的槽位应安全复位回 default');
+    assert.equal(store.get().vibe.quoteCustomFontUrl, '');
+
+    dock.destroy();
+    atmosphere.destroy();
+  } finally {
+    await clearLocalFontFile('saved:lf_unit_a');
+    await clearLocalFontFile('saved:lf_unit_b');
+    if (globalThis.URL) {
+      globalThis.URL.createObjectURL = prevCreateObjectURL;
+      globalThis.URL.revokeObjectURL = prevRevokeObjectURL;
+    }
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});
+
+test('v1.1.1 日夜自动切换（主题 + Aa 排版配色）：时段解析、录入/试看/自动切换、礼让角色专属美化与主题管理折叠卡片 UI', async () => {
+  const { createSettingsStore, normalizeDayNightAuto } = await import('../src/core/schema.js');
+  const {
+    applyDayNightProfileNow,
+    captureDayNightProfile,
+    clearDayNightProfile,
+    resolveDayNightPeriod,
+    syncDayNightAppearanceIfNeeded,
+  } = await import('../src/modules/theme-binding.js');
+  const { createReaderDock } = await import('../src/shell/reader-dock.js');
+
+  // 1. 纯函数时段解析（关闭 / 跟随系统 / 常规日夜定时 / 跨午夜定时）
+  assert.equal(resolveDayNightPeriod({ mode: 'off' }, { prefersDark: true }), '');
+  assert.equal(resolveDayNightPeriod({ mode: 'system' }, { prefersDark: false }), 'day');
+  assert.equal(resolveDayNightPeriod({ mode: 'system' }, { prefersDark: true }), 'night');
+  assert.equal(
+    resolveDayNightPeriod({ mode: 'schedule', dayStartHour: 7, nightStartHour: 19 }, { now: new Date(2026, 0, 1, 7, 0) }),
+    'day',
+  );
+  assert.equal(
+    resolveDayNightPeriod({ mode: 'schedule', dayStartHour: 7, nightStartHour: 19 }, { now: new Date(2026, 0, 1, 18, 59) }),
+    'day',
+  );
+  assert.equal(
+    resolveDayNightPeriod({ mode: 'schedule', dayStartHour: 7, nightStartHour: 19 }, { now: new Date(2026, 0, 1, 19, 0) }),
+    'night',
+  );
+  assert.equal(
+    resolveDayNightPeriod({ mode: 'schedule', dayStartHour: 7, nightStartHour: 19 }, { now: new Date(2026, 0, 1, 6, 30) }),
+    'night',
+  );
+  assert.equal(
+    resolveDayNightPeriod({ mode: 'schedule', dayStartHour: 14, nightStartHour: 2 }, { now: new Date(2026, 0, 1, 3, 0) }),
+    'night',
+    '支持跨午夜时段（如夜间 02:00~14:00）',
+  );
+  assert.equal(normalizeDayNightAuto({ dayStartHour: 99, nightStartHour: -5 }).dayStartHour, 23);
+
+  // 2. 完整运行环境验证录入、自动切换、同时段不扰民、角色专属优先与 UI 交互
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const { doc, win } = createMiniDomHarness();
+  globalThis.document = doc;
+  globalThis.window = win;
+
+  try {
+    const themesSelect = doc.createElement('select');
+    themesSelect.id = 'themes';
+    for (const name of ['春日白桃', '深夜墨水', '角色专属古风']) {
+      const opt = doc.createElement('option');
+      opt.value = name;
+      opt.textContent = name;
+      themesSelect.append(opt);
+    }
+    themesSelect.value = '春日白桃';
+    doc.body.append(themesSelect);
+
+    const ctx = {
+      characterId: null,
+      groupId: null,
+      characters: [
+        { avatar: 'bound_char.png', name: '绑卡角色' },
+        { avatar: 'free_char.png', name: '普通角色' },
+      ],
+      chat: [],
+      powerUserSettings: { theme: '春日白桃' },
+      extensionSettings: {
+        st_mate: {
+          shellEnabled: true,
+          vibe: { bodyColor: '#222222', fontSizePx: 16 },
+        },
+      },
+      saveSettingsDebounced() {},
+    };
+    themesSelect.addEventListener('change', () => {
+      ctx.powerUserSettings.theme = themesSelect.value;
+    });
+
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+
+    // 录入白天方案（春日白桃 + 深墨字色）
+    const capDay = captureDayNightProfile({ period: 'day', getContext: () => ctx, store, doc });
+    assert.equal(capDay.ok, true);
+    assert.equal(capDay.profile.theme, '春日白桃');
+    assert.equal(capDay.profile.vibe.bodyColor, '#222222');
+
+    // 切去夜间主题与浅米字色，录入夜间方案
+    themesSelect.value = '深夜墨水';
+    ctx.powerUserSettings.theme = '深夜墨水';
+    store.update({ vibe: { bodyColor: '#e8e4dc', fontSizePx: 17 } }, { silent: true });
+    const capNight = captureDayNightProfile({ period: 'night', getContext: () => ctx, store, doc });
+    assert.equal(capNight.ok, true);
+    assert.equal(capNight.profile.theme, '深夜墨水');
+    assert.equal(capNight.profile.vibe.bodyColor, '#e8e4dc');
+
+    // 开启「定时切换」（07:00~19:00），在 09:00 触发同步 -> 自动切回白天方案
+    store.update({
+      appearanceStudio: {
+        ...store.get().appearanceStudio,
+        dayNightAuto: {
+          ...store.get().appearanceStudio.dayNightAuto,
+          mode: 'schedule',
+          dayStartHour: 7,
+          nightStartHour: 19,
+        },
+      },
+    });
+    const morningRes = syncDayNightAppearanceIfNeeded({
+      getContext: () => ctx,
+      store,
+      doc,
+      root: win,
+      now: new Date(2026, 0, 1, 9, 0),
+      lastAppliedPeriod: '',
+    });
+    assert.equal(morningRes.applied, true);
+    assert.equal(morningRes.period, 'day');
+    assert.equal(ctx.powerUserSettings.theme, '春日白桃');
+    assert.equal(store.get().vibe.bodyColor, '#222222');
+
+    // 同一时段（10:00）不覆盖用户手动切过的主题
+    themesSelect.value = '深夜墨水';
+    ctx.powerUserSettings.theme = '深夜墨水';
+    const samePeriodRes = syncDayNightAppearanceIfNeeded({
+      getContext: () => ctx,
+      store,
+      doc,
+      root: win,
+      now: new Date(2026, 0, 1, 10, 0),
+      lastAppliedPeriod: 'day',
+    });
+    assert.equal(samePeriodRes.applied, false);
+    assert.equal(samePeriodRes.reason, 'already_in_period');
+    assert.equal(ctx.powerUserSettings.theme, '深夜墨水', '同一时段内绝不强行打断用户手动切换的主题');
+
+    // 切入已绑定专属主题与专属 Aa 的角色卡：晚上 21:00 切时段时必须礼让该卡专属，不覆盖现场，但静默刷新全局默认基线
+    ctx.characterId = 0;
+    ctx.chat = [{ is_user: false, mes: '你好' }];
+    themesSelect.value = '角色专属古风';
+    ctx.powerUserSettings.theme = '角色专属古风';
+    store.update({
+      vibe: { bodyColor: '#996633' },
+      appearanceStudio: {
+        ...store.get().appearanceStudio,
+        activeBoundKey: 'char:bound_char.png',
+        charBindings: {
+          'char:bound_char.png': {
+            theme: '角色专属古风',
+            vibe: { bodyColor: '#996633' },
+          },
+        },
+      },
+    });
+    const nightBoundRes = syncDayNightAppearanceIfNeeded({
+      getContext: () => ctx,
+      store,
+      doc,
+      root: win,
+      now: new Date(2026, 0, 1, 21, 0),
+      lastAppliedPeriod: 'day',
+    });
+    assert.equal(nightBoundRes.skippedByCharBinding, true);
+    assert.equal(ctx.powerUserSettings.theme, '角色专属古风', '角色已绑专属主题时绝不被日夜自动切换覆盖');
+    assert.equal(store.get().vibe.bodyColor, '#996633', '角色已绑专属 Aa 配色时绝不被覆盖');
+    assert.equal(
+      store.get().appearanceStudio.defaultTheme,
+      '深夜墨水',
+      '但应静默更新全局默认基线为夜间方案，确保退出绑卡后无缝衔接夜间外观',
+    );
+
+    // 3. 验证主题管理抽屉内的「日夜自动切换」默认折叠、点击展开与模式/清空交互
+    ctx.characterId = null;
+    ctx.chat = [];
+    let configChangedCount = 0;
+    const dock = createReaderDock({
+      getContext: () => ctx,
+      store,
+      onDayNightConfigChanged: () => {
+        configChangedCount += 1;
+      },
+    });
+    dock.open('themes');
+    const dockEl = doc.getElementById('stm-reader-dock');
+    const toggleBtn = dockEl.querySelector('.stm-theme-daynight-head');
+    assert.ok(toggleBtn, '主题管理页应渲染「日夜自动切换」折叠入口');
+    assert.equal(dockEl.querySelector('.stm-theme-daynight-body'), null, '默认处于收起状态零干扰');
+
+    toggleBtn.click();
+    assert.ok(dockEl.querySelector('.stm-theme-daynight-body'), '点击头部应展开日夜自动切换配置体');
+    const dayStartSel = dockEl
+      .querySelectorAll('.stm-theme-daynight-select')
+      .find(s => s.dataset?.daynightHour === 'dayStartHour');
+    assert.ok(dayStartSel, '定时模式应呈现小时选择器');
+
+    const systemModeBtn = dockEl
+      .querySelectorAll('.stm-theme-scheme-btn')
+      .find(b => b.dataset?.daynightMode === 'system');
+    assert.ok(systemModeBtn, '应渲染「跟随系统」模式按钮');
+    systemModeBtn.click();
+    assert.equal(store.get().appearanceStudio.dayNightAuto.mode, 'system');
+    assert.equal(configChangedCount, 1);
+
+    // 试看夜间方案 + 清空白天方案
+    const previewNightBtn = dockEl
+      .querySelectorAll('.stm-theme-mini-btn')
+      .find(b => b.dataset?.daynightPreview === 'night');
+    assert.ok(previewNightBtn, '已录入夜间方案应提供试看按钮');
+    previewNightBtn.click();
+    assert.equal(ctx.powerUserSettings.theme, '深夜墨水');
+
+    const clearDayBtn = dockEl
+      .querySelectorAll('.stm-theme-mini-btn')
+      .find(b => b.dataset?.daynightClear === 'day');
+    assert.ok(clearDayBtn, '已录入白天方案应提供清空按钮');
+    clearDayBtn.click();
+    assert.equal(store.get().appearanceStudio.dayNightAuto.dayProfile, null);
+
+    // 验证显式 clearDayNightProfile 与 applyDayNightProfileNow 缺省保护
+    clearDayNightProfile({ period: 'night', store });
+    const missingRes = applyDayNightProfileNow({ period: 'night', getContext: () => ctx, store, doc });
+    assert.equal(missingRes.ok, false);
+    assert.equal(missingRes.reason, 'profile_missing');
+
+    dock.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});
