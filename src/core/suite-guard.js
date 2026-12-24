@@ -1800,6 +1800,29 @@ export function createSuiteCoordinator({
     return { ok, report };
   }
 
+  async function viewDiagnosticReport() {
+    const hasWarmAudit = Number(lastAudit?.checkedAt) > 0;
+    if (!hasWarmAudit) {
+      await audit();
+    }
+    const report = buildDiagnosticReport();
+    if (hasWarmAudit && Date.now() - Number(lastAudit.checkedAt) > 60000) {
+      void audit().catch(() => {});
+    }
+    const opened = openDiagnosticCopyFallback(report, {
+      root,
+      notify,
+      title: '环境体检单（可全选复制）',
+      hint: '不含任何 API 密钥、角色名与聊天隐私；若直接点「复制」粘贴为空，长按或按 Ctrl+C 全选拷贝即可：',
+      successMsg: '已复制环境体检单（不含任何密钥与聊天隐私），可直接粘贴反馈',
+    });
+    if (!opened) {
+      notify?.('当前容器暂不支持弹窗预览，请在控制台查看环境体检单', 'warning');
+      console.info(report);
+    }
+    return { opened, report };
+  }
+
   return {
     isBusy: () => busy,
     getBusyLabel: () => busyLabel,
@@ -1818,5 +1841,6 @@ export function createSuiteCoordinator({
     updateOutdatedCompanions,
     buildDiagnosticReport,
     copyDiagnosticReport,
+    viewDiagnosticReport,
   };
 }

@@ -44475,3 +44475,69 @@ test('v1.1.9 iOS Safari 与浮层键盘聚焦主输入框时严禁强拉 scrollY
     globalThis.document = prevDoc;
   }
 });
+
+test('v1.1.10 排障与环境体检提供「查看」与「复制」双按钮，点查看直接展开可全选体检单弹窗', async () => {
+  const { createSuiteCoordinator } = await import('../src/core/suite-guard.js');
+  const { createSettingsDialog } = await import('../src/shell/settings-dialog.js');
+  const { doc } = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  globalThis.document = doc;
+  try {
+    const win = {
+      document: doc,
+      innerWidth: 400,
+      innerHeight: 800,
+      navigator: { userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
+      location: { href: 'http://192.168.1.5:8000/', search: '' },
+    };
+    const store = {
+      get: () => ({
+        shellEnabled: true,
+        topbarStyle: 'companion',
+        modules: { turbo: true, reader: true, bookshelf: true, persona: true, echoes: false, memory: false, contextLens: false, ghostpen: false },
+        turboConfig: {},
+      }),
+      patch() {},
+      subscribe: () => () => {},
+    };
+    const coordinator = createSuiteCoordinator({
+      root: win,
+      getContext: () => ({ extensionSettings: {}, powerUserSettings: { theme: 'TestTheme' } }),
+      store,
+      stmVersion: '1.1.10',
+      notify() {},
+    });
+    // Pre-warm audit so viewDiagnosticReport does not wait on network
+    const res = await coordinator.viewDiagnosticReport();
+    assert.equal(res.opened, true);
+    assert.match(res.report, /v1\.1\.10/);
+    const overlay = doc.getElementById('stm-diag-copy-fallback');
+    assert.ok(overlay, '点击查看应挂载可全选环境体检单弹窗');
+    overlay.remove();
+
+    let viewed = 0;
+    let copied = 0;
+    const dialog = createSettingsDialog({
+      store,
+      getContext: () => ({ extensionSettings: {} }),
+      stmVersion: '1.1.10',
+      suiteCoordinator: {
+        ...coordinator,
+        viewDiagnosticReport: async () => { viewed += 1; return { opened: true, report: 'ok' }; },
+        copyDiagnosticReport: async () => { copied += 1; return { ok: true, report: 'ok' }; },
+      },
+    });
+    dialog.open('settings');
+    const viewBtn = doc.querySelector('.stm-diag-view-btn');
+    const copyBtn = doc.querySelector('.stm-diag-copy-btn');
+    assert.ok(viewBtn && copyBtn, '设置页排障与环境体检行应同时展示「查看」与「复制」按钮');
+    viewBtn.click();
+    assert.equal(viewed, 1);
+    assert.equal(copied, 0, '点击「查看」不应顺带触发自动复制');
+    copyBtn.click();
+    assert.equal(copied, 1);
+    dialog.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});

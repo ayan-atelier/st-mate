@@ -57,7 +57,7 @@ import {
   setRegexScopeAllowed,
 } from '../core/regex-batch-manager.js?v=1.0.36';
 import { getContextLimitChatKey, resolveEffectiveContextLimit } from './context-floor-limit.js?v=1.0.79';
-import { copyTextSafely, openDiagnosticCopyFallback } from '../core/suite-guard.js?v=1.0.23';
+import { copyTextSafely, openDiagnosticCopyFallback } from '../core/suite-guard.js?v=1.1.10';
 import { createVersionManager } from '../core/version-manager.js?v=1.0.94';
 import { discoverOptionsMenuEntries } from './atmosphere.js?v=1.1.7';
 import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=1.0.100';
@@ -3595,10 +3595,48 @@ export function createSettingsDialog({
       el('strong', 'stm-switch-title', '排障与环境体检'),
       makeHelpTriggerButton(diagHelpKey, '排障与环境体检'),
     );
-    diagBar.append(diagHead, el('span', 'stm-shortcut-arrow is-text-action', '复制'));
+    const diagActions = el('div', 'stm-config-backup-actions');
+    const viewDiagBtn = el('button', 'stm-row-inline-btn stm-diag-view-btn', '查看');
+    viewDiagBtn.type = 'button';
+    viewDiagBtn.title = '弹窗展开完整环境体检单文本，支持全选与手动拷贝（解决部分浏览器点复制无内容的问题）';
+    viewDiagBtn.addEventListener('click', evt => {
+      evt.preventDefault();
+      evt.stopPropagation();
+      if (suiteCoordinator?.viewDiagnosticReport) {
+        void suiteCoordinator.viewDiagnosticReport();
+      } else if (suiteCoordinator?.buildDiagnosticReport) {
+        openDiagnosticCopyFallback(suiteCoordinator.buildDiagnosticReport(), {
+          root: globalThis,
+          notify: toastMessage,
+          title: '环境体检单（可全选复制）',
+          hint: '不含任何 API 密钥、角色名与聊天隐私；若直接点「复制」粘贴为空，长按或按 Ctrl+C 全选拷贝即可：',
+          successMsg: '已复制环境体检单（不含任何密钥与聊天隐私），可直接粘贴反馈',
+        });
+      } else {
+        toastMessage('环境体检模块准备中，请稍后再试', 'info');
+      }
+    });
+    const copyDiagBtn = el('button', 'stm-row-inline-btn stm-diag-copy-btn', '复制');
+    copyDiagBtn.type = 'button';
+    copyDiagBtn.title = '一键复制当前环境体检单（不含任何 API 密钥、角色名与聊天隐私）';
+    copyDiagBtn.addEventListener('click', evt => {
+      evt.preventDefault();
+      evt.stopPropagation();
+      if (suiteCoordinator?.copyDiagnosticReport) {
+        void suiteCoordinator.copyDiagnosticReport();
+      } else {
+        toastMessage('环境体检模块准备中，请稍后再试', 'info');
+      }
+    });
+    diagActions.append(viewDiagBtn, copyDiagBtn);
+    diagBar.append(diagHead, diagActions);
     diagBar.addEventListener('click', evt => {
       const target = evt.target;
-      if (target && typeof target.closest === 'function' && target.closest('.stm-help-btn')) {
+      if (
+        target &&
+        typeof target.closest === 'function' &&
+        (target.closest('.stm-help-btn') || target.closest('.stm-row-inline-btn'))
+      ) {
         return;
       }
       if (suiteCoordinator?.copyDiagnosticReport) {

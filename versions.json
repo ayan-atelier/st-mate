@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.1.9",
+  "latest": "1.1.10",
   "releases": [
     {
-      "version": "1.1.9",
+      "version": "1.1.10",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "在「设置 → 排障与环境体检」旁新增「查看」按钮：在部分非 HTTPS 局域网 / WebView 浏览器中系统会静默吞掉自动剪贴板写入（提示已复制但粘贴为空），现在点「查看」即可直接弹出全选文本框手动拷贝，方便排障反馈。"
+    },
+    {
+      "version": "1.1.9",
+      "branch": "release-1.1.9",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "紧急热修 v1.1.8 在 iOS Safari / 浮层软键盘下输入框被输入法遮挡的回归：iOS Safari 与浮层键盘（`visualViewport.height` 小于 `innerHeight`）弹出软键盘时不收缩 `100dvh`，依赖系统滚动将底部输入框抬升至键盘上方；现在自动识别 iOS（`stm-ios-device`）与浮层键盘并完全放行系统滚动，仅在安卓缩视口键盘（`innerHeight ≈ visualViewport.height`）下启用防底部大空白锁定，同时为 `context-floor-limit` 补齐 `tauri:` / `capacitor:` 协议的原生 `hideChatMessageRange` 路径放行。"
