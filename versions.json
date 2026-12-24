@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.1.8",
+  "latest": "1.1.9",
   "releases": [
     {
-      "version": "1.1.8",
+      "version": "1.1.9",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "紧急热修 v1.1.8 在 iOS Safari / 浮层软键盘下输入框被输入法遮挡的回归：iOS Safari 与浮层键盘（`visualViewport.height` 小于 `innerHeight`）弹出软键盘时不收缩 `100dvh`，依赖系统滚动将底部输入框抬升至键盘上方；现在自动识别 iOS（`stm-ios-device`）与浮层键盘并完全放行系统滚动，仅在安卓缩视口键盘（`innerHeight ≈ visualViewport.height`）下启用防底部大空白锁定，同时为 `context-floor-limit` 补齐 `tauri:` / `capacitor:` 协议的原生 `hideChatMessageRange` 路径放行。"
+    },
+    {
+      "version": "1.1.8",
+      "branch": "release-1.1.8",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "三项移动端与交互闭环修复：①【伴侣顶栏原生抽屉一键收起】在伴侣顶栏下展开原版预设（#left-nav-panel）等未固定原生面板时，顶部自动贴附粘性「收起面板 ×」轻量条，且点击聊天空白区可自动收起，解决 iPad/宽屏打开原版预设无关闭入口的问题；②【彻底修通「限制发给 AI 楼层」关闭与恢复全部可见】在伴侣设置关闭总开关时同步停用单对话独立隐藏项，点「恢复全部可见」时自动暂停本对话自动藏旧楼防止下轮瞬间复藏，且优先调用酒馆/TT 原生 `hideChatMessageRange` 保证 TauriTavern 100% 同步；③【修复手机端点击主输入框键盘上方出现大块空白】将根视口防顶飞锁定与 `scrollY` 归零同步覆盖到 `#send_textarea:focus`，杜绝软键盘弹出时输入栏被整体抬高露出底下白空（收起键盘即刻解除）。"

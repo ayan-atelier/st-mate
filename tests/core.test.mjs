@@ -44338,8 +44338,10 @@ test('v1.1.8 原生抽屉顶部关闭条 + 自动藏旧楼恢复可见防复藏�
     // 2) 手机端主聊天输入框 #send_textarea 聚焦时自动归零根视口 scrollY，防止输入栏被顶飞露出大块空白
     const styleCss = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
     assert.ok(
-      styleCss.includes('#send_textarea:focus') && styleCss.includes('overflow: hidden !important;'),
-      'style.css 必须在主输入框 #send_textarea:focus 聚焦期间锁定根视口防顶飞',
+      styleCss.includes('stm-composer-scroll-lock') &&
+        styleCss.includes(':not(.stm-ios-device)') &&
+        styleCss.includes('overflow: hidden !important;'),
+      'style.css 必须在非 iOS 安卓缩视口键盘聚焦主输入框期间通过 stm-composer-scroll-lock 锁定根视口，并严格排除 iOS',
     );
     assert.ok(
       styleCss.includes('.stm-native-drawer-close-bar') &&
@@ -44380,11 +44382,95 @@ test('v1.1.8 原生抽屉顶部关闭条 + 自动藏旧楼恢复可见防复藏�
       store: { get: () => ({ shellEnabled: true, modules: { turbo: true }, turboConfig: { floorWindowEnabled: false } }) },
     });
     eng.refresh();
-    assert.ok(scrollZeroed >= 1, '主输入框 #send_textarea 聚焦时应自动归零移动端根视口偏移');
+    assert.equal(doc.body.classList.contains('stm-composer-scroll-lock'), true);
+    assert.ok(scrollZeroed >= 1, '安卓缩视口键盘聚焦 #send_textarea 时应自动归零根视口偏移');
     fakeWin.scrollY = 180;
     vvScrollHandler?.();
-    assert.equal(fakeWin.scrollY, 0, 'visualViewport.scroll 触发时同样应归零 #send_textarea 根偏移');
+    assert.equal(fakeWin.scrollY, 0, 'visualViewport.scroll 触发时同样应归零安卓 #send_textarea 根偏移');
     eng.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test('v1.1.9 iOS Safari 与浮层键盘聚焦主输入框时严禁强拉 scrollY=0 或锁 overflow（防止输入法挡住输入框）', async () => {
+  const { createPerfEngine } = await import('../src/shell/perf-engine.js');
+  const prevDoc = globalThis.document;
+  const { doc } = createMiniDomHarness();
+  globalThis.document = doc;
+  try {
+    const sendTa = doc.createElement('textarea');
+    sendTa.id = 'send_textarea';
+    doc.body.append(sendTa);
+    doc.activeElement = sendTa;
+
+    // 场景 A：iOS Safari（100dvh 保持 844px，软键盘由 visualViewport.height 缩至 500px + offsetTop 344px 顶起）
+    let iosScrollCalls = 0;
+    let iosVvScroll = null;
+    const iosWin = {
+      document: doc,
+      innerWidth: 393,
+      innerHeight: 844,
+      scrollY: 344,
+      scrollTo() {
+        iosScrollCalls += 1;
+      },
+      addEventListener() {},
+      removeEventListener() {},
+      visualViewport: {
+        height: 500,
+        offsetTop: 344,
+        addEventListener(type, fn) {
+          if (type === 'scroll') iosVvScroll = fn;
+        },
+        removeEventListener() {},
+      },
+      navigator: {
+        userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Safari/604.1',
+      },
+    };
+    const iosEng = createPerfEngine({
+      root: iosWin,
+      getContext: () => ({}),
+      store: { get: () => ({ shellEnabled: true, modules: { turbo: true }, turboConfig: { floorWindowEnabled: false } }) },
+    });
+    iosEng.refresh();
+    iosVvScroll?.();
+    assert.equal(iosScrollCalls, 0, 'iOS Safari 聚焦输入框时绝不可强拉 scrollTo(0, 0) 导致键盘遮挡输入框');
+    assert.equal(iosWin.scrollY, 344);
+    assert.equal(doc.body.classList.contains('stm-ios-device'), true);
+    assert.equal(doc.body.classList.contains('stm-composer-scroll-lock'), false);
+    iosEng.destroy();
+
+    // 场景 B：安卓浮层键盘（innerHeight 未缩仍 800px，visualViewport.height 仅 480px）同样放行
+    let overlayScrollCalls = 0;
+    const androidOverlayWin = {
+      document: doc,
+      innerWidth: 390,
+      innerHeight: 800,
+      scrollY: 300,
+      scrollTo() {
+        overlayScrollCalls += 1;
+      },
+      addEventListener() {},
+      removeEventListener() {},
+      visualViewport: {
+        height: 480,
+        offsetTop: 300,
+        addEventListener() {},
+        removeEventListener() {},
+      },
+      navigator: { userAgent: 'Mozilla/5.0 (Linux; Android 14)' },
+    };
+    const androidOverlayEng = createPerfEngine({
+      root: androidOverlayWin,
+      getContext: () => ({}),
+      store: { get: () => ({ shellEnabled: true, modules: { turbo: true }, turboConfig: { floorWindowEnabled: false } }) },
+    });
+    androidOverlayEng.refresh();
+    assert.equal(overlayScrollCalls, 0, '浮层键盘模式下（innerHeight - vv.height > 48）绝不可强拉 scrollTo(0, 0)');
+    assert.equal(doc.body.classList.contains('stm-composer-scroll-lock'), false);
+    androidOverlayEng.destroy();
   } finally {
     globalThis.document = prevDoc;
   }

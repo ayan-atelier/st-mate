@@ -769,6 +769,29 @@ export function createPerfEngine({
     }
   }
 
+  // 仅当设备为非 iOS 移动端、且软键盘真正收缩了布局视口（innerHeight ≈ visualViewport.height，即安卓 adjustResize 模式）时，
+  // 才允许在聚焦主输入栏 / 聊天编辑框期间归零根视口 scrollY；
+  // iOS Safari 与浮层键盘（visualViewport.height 明显小于 innerHeight）依赖页面滚动把底部输入框抬到键盘上方，绝不可强拉回 0。
+  function canClampChatInputRootScroll(platform) {
+    if (!platform?.isMobile || platform.isIOS) return false;
+    const vvH = Number(root?.visualViewport?.height || 0);
+    const innerH = Number(root?.innerHeight || root?.document?.documentElement?.clientHeight || 0);
+    if (vvH > 0 && innerH > 0 && innerH - vvH > 48) {
+      return false;
+    }
+    return true;
+  }
+
+  function syncComposerScrollLockClass(doc, platform) {
+    if (!doc?.body?.classList) return;
+    const shouldLock = Boolean(
+      active && canClampChatInputRootScroll(platform) && isChatComposerFocused(doc),
+    );
+    if (doc.body.classList.contains('stm-composer-scroll-lock') !== shouldLock) {
+      doc.body.classList.toggle('stm-composer-scroll-lock', shouldLock);
+    }
+  }
+
   function resetMobileOverlayRootScroll({
     forceDockRepaint = false,
     allowChatEdit = false,
@@ -778,8 +801,9 @@ export function createPerfEngine({
     if (!doc || !active) return false;
     const platform = detectPlatform(root);
     const inOverlay = hasOpenMobileOverlay(doc);
-    const inChatEdit = allowChatEdit && isEditingChatMessage(doc);
-    const inChatComposer = allowChatComposer && isChatComposerFocused(doc);
+    const canClampChatInput = canClampChatInputRootScroll(platform);
+    const inChatEdit = allowChatEdit && canClampChatInput && isEditingChatMessage(doc);
+    const inChatComposer = allowChatComposer && canClampChatInput && isChatComposerFocused(doc);
     if (!platform.isMobile || (!inOverlay && !inChatEdit && !inChatComposer)) return false;
 
     const rootScrollY = Number(root?.scrollY || doc.documentElement?.scrollTop || doc.body?.scrollTop || 0);
@@ -817,6 +841,7 @@ export function createPerfEngine({
 
     const platform = detectPlatform(root);
     const typing = isTypingElement(doc.activeElement);
+    syncComposerScrollLockClass(doc, platform);
 
     // 移动端弹起软键盘时保持唤醒前的完整屏幕高度，防止底图与原生 #bg1 被压扁闪烁
     if (!platform.isMobile || !typing || rawHeight > stableViewportHeight || stableViewportHeight === 0) {
@@ -826,16 +851,18 @@ export function createPerfEngine({
       }
     }
 
-    // 移动端在原生抽屉、伴侣工作台、聊天楼层编辑框 (.edit_textarea) 或主输入框 (#send_textarea) 弹起/收起软键盘时，
-    // 归零被浏览器/WKWebView 误滚出的根视口偏移，杜绝输入栏与键盘间出现大块空白、顶栏顶飞与底部黑屏
+    // 移动端在原生抽屉、伴侣工作台，或安卓缩视口键盘聚焦聊天编辑框/主输入框时归零误滚偏移；
+    // iOS Safari 聚焦聊天输入时自动放行，让系统顺利把输入框顶至键盘上方
+    const canClampChatInput = canClampChatInputRootScroll(platform);
     if (
       platform.isMobile &&
-      (hasOpenMobileOverlay(doc) || isEditingChatMessage(doc) || isChatComposerFocused(doc))
+      (hasOpenMobileOverlay(doc) ||
+        (canClampChatInput && (isEditingChatMessage(doc) || isChatComposerFocused(doc))))
     ) {
       resetMobileOverlayRootScroll({
         forceDockRepaint: !typing && platform.isIOS,
-        allowChatEdit: true,
-        allowChatComposer: true,
+        allowChatEdit: canClampChatInput,
+        allowChatComposer: canClampChatInput,
       });
     }
   }
@@ -844,12 +871,14 @@ export function createPerfEngine({
     const doc = root?.document;
     if (!doc) return;
     if (!active) {
-      doc.body.classList.remove('stm-turbo-active', 'stm-turbo-mobile');
+      doc.body.classList.remove('stm-turbo-active', 'stm-turbo-mobile', 'stm-ios-device', 'stm-composer-scroll-lock');
       return;
     }
     const platform = detectPlatform(root);
     doc.body.classList.add('stm-turbo-active');
     doc.body.classList.toggle('stm-turbo-mobile', Boolean(platform.isMobile));
+    doc.body.classList.toggle('stm-ios-device', Boolean(platform.isIOS));
+    syncComposerScrollLockClass(doc, platform);
   }
 
   function setMesIframesPaused(mesNode, paused) {
@@ -1189,7 +1218,9 @@ export function createPerfEngine({
       const onVvScroll = () => {
         const d = root?.document;
         if (!d || !active) return;
-        if (isEditingChatMessage(d) || isChatComposerFocused(d)) {
+        const platform = detectPlatform(root);
+        syncComposerScrollLockClass(d, platform);
+        if (canClampChatInputRootScroll(platform) && (isEditingChatMessage(d) || isChatComposerFocused(d))) {
           resetMobileOverlayRootScroll({
             forceDockRepaint: false,
             allowChatEdit: true,
@@ -1212,13 +1243,14 @@ export function createPerfEngine({
         clearKeyboardSettleTimers();
         if (!active) return;
         const platform = detectPlatform(root);
+        syncComposerScrollLockClass(doc, platform);
         const t = evt?.target;
         const composerOrEdit =
           t?.id === 'send_textarea' ||
           t?.classList?.contains?.('edit_textarea') ||
           isChatComposerFocused(doc) ||
           isEditingChatMessage(doc);
-        if (!platform.isMobile || !composerOrEdit) return;
+        if (!canClampChatInputRootScroll(platform) || !composerOrEdit) return;
         resetMobileOverlayRootScroll({
           forceDockRepaint: false,
           allowChatEdit: true,
@@ -1228,6 +1260,7 @@ export function createPerfEngine({
           const tid = setTimeout(() => {
             keyboardSettleTimers = keyboardSettleTimers.filter(id => id !== tid);
             if (!active) return;
+            syncComposerScrollLockClass(doc, detectPlatform(root));
             resetMobileOverlayRootScroll({
               forceDockRepaint: false,
               allowChatEdit: true,
@@ -1240,6 +1273,7 @@ export function createPerfEngine({
       const onOverlayFocusOut = evt => {
         if (!active || !isTypingElement(evt?.target)) return;
         const platform = detectPlatform(root);
+        syncComposerScrollLockClass(doc, platform);
         if (!platform.isMobile || !hasOpenMobileOverlay(doc)) return;
         clearKeyboardSettleTimers();
         for (const delayMs of [80, 260]) {

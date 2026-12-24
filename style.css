@@ -58,17 +58,17 @@ html body.stm-shell-active {
   display: block !important;
 }
 
-/* 展开酒馆原生抽屉（如原生世界书/预设/人设编辑）、伴侣下拉工作台，或在聊天内编辑楼层 (.edit_textarea) / 主输入栏 (#send_textarea) 聚焦打字期间，锁定根视口纵向溢出：
-   防止安卓/iOS 软键盘弹出时浏览器把整页与 #sheld 顶出可视区，导致输入栏与键盘之间出现大块空白或顶栏飞出屏幕；
-   收起键盘退出聚焦或关闭抽屉后立即解除，100% 保留安卓浏览器上滑全屏地址栏联动 */
+/* 展开酒馆原生抽屉（如原生世界书/预设/人设编辑）、伴侣下拉工作台，或在安卓缩视口键盘聚焦楼层编辑框 (.edit_textarea) / 主输入栏 (.stm-composer-scroll-lock) 期间，锁定根视口纵向溢出：
+   - 严禁在 iOS Safari / 浮层键盘 (.stm-ios-device) 聚焦聊天输入框时锁死 html/body，避免阻断 Safari 将底部输入框顶到软键盘上方；
+   - 收起键盘退出聚焦或关闭抽屉后立即解除，100% 保留安卓浏览器上滑全屏地址栏联动 */
 html:has(> body.stm-shell-active.stm-native-drawer-open:not(.movingUI)),
 html body.stm-shell-active.stm-native-drawer-open:not(.movingUI),
 html:has(> body.stm-shell-active.stm-dock-open:not(.movingUI)),
 html body.stm-shell-active.stm-dock-open:not(.movingUI),
-html:has(> body.stm-shell-active:not(.movingUI) #chat .edit_textarea:focus),
-html body.stm-shell-active:not(.movingUI):has(#chat .edit_textarea:focus),
-html:has(> body.stm-shell-active:not(.movingUI) #send_textarea:focus),
-html body.stm-shell-active:not(.movingUI):has(#send_textarea:focus) {
+html:has(> body.stm-shell-active:not(.movingUI):not(.stm-ios-device) #chat .edit_textarea:focus),
+html body.stm-shell-active:not(.movingUI):not(.stm-ios-device):has(#chat .edit_textarea:focus),
+html:has(> body.stm-shell-active.stm-composer-scroll-lock:not(.movingUI):not(.stm-ios-device)),
+html body.stm-shell-active.stm-composer-scroll-lock:not(.movingUI):not(.stm-ios-device) {
   overflow: hidden !important;
 }
 

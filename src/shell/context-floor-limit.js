@@ -164,7 +164,7 @@ let hostHideChatRangePromise = null;
 function resolveHostChatsModuleHref(doc) {
   try {
     const base = doc?.baseURI || globalThis.location?.href || '';
-    if (!base || !/^https?:/i.test(base)) return '';
+    if (!base || !/^https?:|^tauri:|^capacitor:/i.test(base)) return '';
     return new URL('scripts/chats.js', base).href;
   } catch {
     return '';
