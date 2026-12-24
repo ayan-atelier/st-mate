@@ -2799,7 +2799,30 @@ export function createSettingsDialog({
         },
         checked: Boolean(cflCfg.enabled),
         onChange: val => {
-          updateStoreFromDialog({ contextFloorLimit: { enabled: val } });
+          if (!val) {
+            // 关闭总开关时一并停用所有单对话的自动隐藏覆盖项，避免「关了总开关、本对话却仍在暗中自动藏旧楼」
+            const curOverrides = cflCfg.chatOverrides && typeof cflCfg.chatOverrides === 'object'
+              ? cflCfg.chatOverrides
+              : {};
+            const nextOverrides = {};
+            for (const [k, ov] of Object.entries(curOverrides)) {
+              if (!ov || typeof ov !== 'object') continue;
+              nextOverrides[k] = ov.enabled ? { ...ov, enabled: false } : ov;
+            }
+            updateStoreFromDialog({
+              contextFloorLimit: { enabled: false, chatOverrides: nextOverrides },
+            });
+            const chatNow = Array.isArray(getContext?.()?.chat) ? getContext().chat : [];
+            const hasRestorableHidden = chatNow.some(m => m?.is_system && !m?.extra?.uses_system_ui);
+            if (hasRestorableHidden) {
+              toastMessage(
+                '已关闭自动藏旧楼；若需放出此前已隐藏的旧楼，点右侧「设置 → 恢复全部可见」即可一键恢复',
+                'info',
+              );
+            }
+            return;
+          }
+          updateStoreFromDialog({ contextFloorLimit: { enabled: true } });
         },
       }),
       moreEntry,

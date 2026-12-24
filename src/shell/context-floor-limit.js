@@ -91,10 +91,17 @@ export function computeFloorHidePlan(chat, rule = {}) {
 
   let visibleCount = 0;
   let hiddenCount = 0;
+  let restorableHiddenCount = 0;
   for (const msg of list) {
     if (!msg) continue;
-    if (msg.is_system) hiddenCount += 1;
-    else visibleCount += 1;
+    if (msg.is_system) {
+      hiddenCount += 1;
+      if (!msg.extra?.uses_system_ui) {
+        restorableHiddenCount += 1;
+      }
+    } else {
+      visibleCount += 1;
+    }
   }
 
   const windowStart = Math.max(0, total - keepLast);
@@ -120,6 +127,7 @@ export function computeFloorHidePlan(chat, rule = {}) {
     total,
     visibleCount,
     hiddenCount,
+    restorableHiddenCount,
     windowStart,
     keepLast,
     keepFirstFloor,
@@ -151,10 +159,109 @@ function syncMesDomHiddenFlag(doc, mesId, hidden) {
   }
 }
 
+let hostHideChatRangePromise = null;
+
+function resolveHostChatsModuleHref(doc) {
+  try {
+    const base = doc?.baseURI || globalThis.location?.href || '';
+    if (!base || !/^https?:/i.test(base)) return '';
+    return new URL('scripts/chats.js', base).href;
+  } catch {
+    return '';
+  }
+}
+
+async function loadHostHideChatMessageRange(doc) {
+  const href = resolveHostChatsModuleHref(doc);
+  if (!href) return null;
+  if (!hostHideChatRangePromise) {
+    hostHideChatRangePromise = import(href)
+      .then(mod => (typeof mod?.hideChatMessageRange === 'function' ? mod.hideChatMessageRange : null))
+      .catch(() => null);
+  }
+  return hostHideChatRangePromise;
+}
+
+export function groupContiguousFloorIndices(indices) {
+  const sorted = [...new Set((indices || []).filter(n => Number.isInteger(n) && n >= 0))].sort(
+    (a, b) => a - b,
+  );
+  if (sorted.length === 0) return [];
+  const ranges = [];
+  let start = sorted[0];
+  let end = sorted[0];
+  for (let i = 1; i < sorted.length; i += 1) {
+    if (sorted[i] === end + 1) {
+      end = sorted[i];
+    } else {
+      ranges.push([start, end]);
+      start = sorted[i];
+      end = sorted[i];
+    }
+  }
+  ranges.push([start, end]);
+  return ranges;
+}
+
+async function applyHostFloorVisibilityIndices({
+  ctx,
+  doc,
+  indices,
+  hide,
+  hideRangeFn = null,
+}) {
+  const chat = Array.isArray(ctx?.chat) ? ctx.chat : null;
+  if (!chat || !indices.length) return false;
+  const ranges = groupContiguousFloorIndices(indices);
+  if (ranges.length === 0) return false;
+
+  const targetHidden = Boolean(hide);
+  const hostFn =
+    typeof hideRangeFn === 'function'
+      ? hideRangeFn
+      : typeof ctx?.hideChatMessageRange === 'function'
+        ? ctx.hideChatMessageRange
+        : await loadHostHideChatMessageRange(doc);
+
+  let usedHostRange = false;
+  if (typeof hostFn === 'function') {
+    try {
+      for (const [start, end] of ranges) {
+        await hostFn(start, end, !targetHidden);
+      }
+      usedHostRange = true;
+    } catch {
+      usedHostRange = false;
+    }
+  }
+
+  let neededManualSync = !usedHostRange;
+  for (const idx of indices) {
+    const msg = chat[idx];
+    if (!msg) continue;
+    if (Boolean(msg.is_system) !== targetHidden) {
+      msg.is_system = targetHidden;
+      neededManualSync = true;
+    }
+    syncMesDomHiddenFlag(doc, idx, targetHidden);
+  }
+
+  if (neededManualSync && typeof ctx?.saveChat === 'function') {
+    await ctx.saveChat();
+  }
+  return true;
+}
+
 /**
  * 将超出保留楼层数的旧楼设为酒馆原生隐藏（`is_system = true`）并单次保存聊天。
+ * 优先走宿主/TauriTavern 原生 `hideChatMessageRange`，确保桌面端与 TT `ChatSurface` 完全同步。
  */
-export async function applyContextFloorHidePlan({ getContext, doc = globalThis.document, rule }) {
+export async function applyContextFloorHidePlan({
+  getContext,
+  doc = globalThis.document,
+  rule,
+  hideRangeFn = null,
+}) {
   const ctx = typeof getContext === 'function' ? getContext() : null;
   const chat = Array.isArray(ctx?.chat) ? ctx.chat : null;
   if (!chat || chat.length === 0) {
@@ -166,16 +273,13 @@ export async function applyContextFloorHidePlan({ getContext, doc = globalThis.d
     return { ok: true, changed: false, hiddenCount: 0, total: plan.total };
   }
 
-  for (const idx of plan.toHideIndices) {
-    const msg = chat[idx];
-    if (!msg) continue;
-    msg.is_system = true;
-    syncMesDomHiddenFlag(doc, idx, true);
-  }
-
-  if (typeof ctx.saveChat === 'function') {
-    await ctx.saveChat();
-  }
+  await applyHostFloorVisibilityIndices({
+    ctx,
+    doc,
+    indices: plan.toHideIndices,
+    hide: true,
+    hideRangeFn,
+  });
 
   return {
     ok: true,
@@ -190,7 +294,12 @@ export async function applyContextFloorHidePlan({ getContext, doc = globalThis.d
 /**
  * 恢复当前对话中指定楼层（默认为第 0 楼开场白）对 AI 可见。
  */
-export async function unhideChatFloor({ getContext, doc = globalThis.document, index = 0 }) {
+export async function unhideChatFloor({
+  getContext,
+  doc = globalThis.document,
+  index = 0,
+  hideRangeFn = null,
+}) {
   const ctx = typeof getContext === 'function' ? getContext() : null;
   const chat = Array.isArray(ctx?.chat) ? ctx.chat : null;
   const targetIdx = Number.isInteger(index) ? index : Math.trunc(Number(index));
@@ -201,42 +310,53 @@ export async function unhideChatFloor({ getContext, doc = globalThis.document, i
   if (!msg || !msg.is_system || msg.extra?.uses_system_ui) {
     return { ok: true, changed: false, index: targetIdx };
   }
-  msg.is_system = false;
-  syncMesDomHiddenFlag(doc, targetIdx, false);
-  if (typeof ctx.saveChat === 'function') {
-    await ctx.saveChat();
-  }
+  await applyHostFloorVisibilityIndices({
+    ctx,
+    doc,
+    indices: [targetIdx],
+    hide: false,
+    hideRangeFn,
+  });
   return { ok: true, changed: true, index: targetIdx };
 }
 
 /**
  * 一键恢复当前对话所有已隐藏楼层对 AI 可见（跳过纯系统 UI 提示条目 `extra.uses_system_ui === true`）。
+ * 优先走宿主/TauriTavern 原生 `hideChatMessageRange`，确保桌面端与 TT `ChatSurface` 彻底同步恢复。
  */
-export async function unhideAllChatFloors({ getContext, doc = globalThis.document }) {
+export async function unhideAllChatFloors({
+  getContext,
+  doc = globalThis.document,
+  hideRangeFn = null,
+}) {
   const ctx = typeof getContext === 'function' ? getContext() : null;
   const chat = Array.isArray(ctx?.chat) ? ctx.chat : null;
   if (!chat || chat.length === 0) {
     return { ok: true, changed: false, restoredCount: 0, total: 0 };
   }
 
-  let restoredCount = 0;
+  const restoreIndices = [];
   for (let i = 0; i < chat.length; i += 1) {
     const msg = chat[i];
     if (!msg || !msg.is_system) continue;
     if (msg.extra?.uses_system_ui) continue;
-    msg.is_system = false;
-    syncMesDomHiddenFlag(doc, i, false);
-    restoredCount += 1;
+    restoreIndices.push(i);
   }
 
-  if (restoredCount > 0 && typeof ctx.saveChat === 'function') {
-    await ctx.saveChat();
+  if (restoreIndices.length > 0) {
+    await applyHostFloorVisibilityIndices({
+      ctx,
+      doc,
+      indices: restoreIndices,
+      hide: false,
+      hideRangeFn,
+    });
   }
 
   return {
     ok: true,
-    changed: restoredCount > 0,
-    restoredCount,
+    changed: restoreIndices.length > 0,
+    restoredCount: restoreIndices.length,
     total: chat.length,
   };
 }
@@ -653,20 +773,47 @@ export function createContextFloorLimitController({
         renderDialog();
       });
 
+      const restorableHidden = Number.isFinite(planNow.restorableHiddenCount)
+        ? planNow.restorableHiddenCount
+        : planNow.hiddenCount;
       const unhideAllBtn = el(
         doc,
         'button',
         'stm-pill-btn stm-cfl-unhide-all-btn',
-        planNow.hiddenCount > 0 ? `恢复全部可见 (${planNow.hiddenCount})` : '恢复全部可见',
+        restorableHidden > 0 ? `恢复全部可见 (${restorableHidden})` : '恢复全部可见',
       );
       unhideAllBtn.type = 'button';
-      unhideAllBtn.disabled = planNow.hiddenCount === 0;
+      unhideAllBtn.disabled = restorableHidden === 0;
       unhideAllBtn.addEventListener('click', async () => {
         const res = await unhideAllChatFloors({ getContext, doc });
+        // 恢复全部可见时同步暂停本对话自动隐藏，避免下轮一发消息又瞬间把旧楼重新藏回去
+        const latestCfg = store?.get?.()?.contextFloorLimit || {};
+        const latestEff = resolveEffectiveContextLimit(latestCfg, chatKey);
+        let pausedAuto = false;
+        if (chatKey && latestEff.enabled) {
+          if (latestCfg.enabled) {
+            writeChatOverride(chatKey, {
+              enabled: false,
+              keepLast: latestEff.keepLast,
+              keepFirstFloor: latestEff.keepFirstFloor,
+            });
+          } else {
+            writeChatOverride(chatKey, null);
+          }
+          pausedAuto = true;
+        }
         if (res.changed) {
-          notify?.(`已恢复本对话 ${res.restoredCount} 楼对 AI 可见`, 'success');
+          notify?.(
+            pausedAuto
+              ? `已恢复本对话 ${res.restoredCount} 楼对 AI 可见，并已暂停本对话自动藏旧楼`
+              : `已恢复本对话 ${res.restoredCount} 楼对 AI 可见`,
+            'success',
+          );
         } else {
-          notify?.('当前没有被隐藏的楼层', 'info');
+          notify?.(
+            pausedAuto ? '当前没有被隐藏的楼层，已暂停本对话自动藏旧楼' : '当前没有被隐藏的楼层',
+            'info',
+          );
         }
         renderDialog();
       });

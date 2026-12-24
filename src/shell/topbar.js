@@ -323,6 +323,7 @@ export function createTopbar({
   let lastCharDrawerId = 'rightNavHolder';
   let lastHadOpenNativeDrawer = false;
   let lastAiConfigDrawerOpen = false;
+  let lastNativeDrawerOpenAt = 0;
   let homeTopbarPeek = false;
   let lastPeekOpenedAt = 0;
   let lastChatNonTopScrollAt = 0;
@@ -2211,6 +2212,116 @@ export function createTopbar({
     }
   }
 
+  function findDirectNativeDrawerCloseBar(contentEl) {
+    if (!contentEl) return null;
+    const kids = contentEl.children || contentEl.childNodes || [];
+    for (let i = 0; i < kids.length; i += 1) {
+      if (kids[i]?.classList?.contains?.('stm-native-drawer-close-bar')) {
+        return kids[i];
+      }
+    }
+    return null;
+  }
+
+  function syncNativeDrawerCloseBars(doc, showBars) {
+    if (!doc) return;
+    if (!showBars) {
+      for (const stale of doc.querySelectorAll?.('.stm-native-drawer-close-bar') || []) {
+        stale?.remove?.();
+      }
+      return;
+    }
+    const holder = doc.getElementById?.('top-settings-holder');
+    if (!holder) return;
+    const contents = holder.querySelectorAll?.('.drawer > .drawer-content') || [];
+    for (const content of contents) {
+      if (!content) continue;
+      const isTakeover =
+        content.classList?.contains?.('ytps-drawer-takeover') ||
+        Boolean(content.querySelector?.('#persona-management-block.ytps-takeover'));
+      const eligible = Boolean(
+        content.classList?.contains?.('openDrawer') &&
+          !content.classList?.contains?.('pinnedOpen') &&
+          !isTakeover,
+      );
+      const existing = findDirectNativeDrawerCloseBar(content);
+      if (!eligible) {
+        existing?.remove?.();
+        continue;
+      }
+      if (existing) continue;
+
+      const bar = doc.createElement('div');
+      bar.className = 'stm-native-drawer-close-bar';
+      const btn = doc.createElement('button');
+      btn.type = 'button';
+      btn.className = 'stm-native-drawer-close-btn';
+      btn.title = '收起当前面板';
+      btn.setAttribute('aria-label', '收起当前面板');
+      const lbl = doc.createElement('span');
+      lbl.textContent = '收起面板';
+      const ico = createIconNode(doc, 'close');
+      btn.append(lbl, ico);
+      btn.addEventListener('click', evt => {
+        evt.preventDefault?.();
+        evt.stopPropagation?.();
+        const drawerEl = content.parentElement;
+        const toggleEl = drawerEl?.querySelector?.('.drawer-toggle');
+        if (toggleEl && typeof toggleEl.click === 'function') {
+          const prevBypass = globalThis.__stmBypassNativeCapture;
+          globalThis.__stmBypassNativeCapture = true;
+          try {
+            toggleEl.click();
+          } finally {
+            globalThis.__stmBypassNativeCapture = prevBypass;
+          }
+        } else {
+          closeAllNativeDrawers();
+        }
+        syncActiveDrawerHighlights();
+      });
+      bar.append(btn);
+      if (typeof content.prepend === 'function') {
+        content.prepend(bar);
+      } else if (content.firstChild) {
+        content.insertBefore?.(bar, content.firstChild);
+      } else {
+        content.appendChild?.(bar);
+      }
+    }
+  }
+
+  function onDocClickCloseNativeDrawer(event) {
+    const doc = globalThis.document;
+    const current = store.get();
+    if (!doc || !current?.shellEnabled || current.topbarMode === 'native') return;
+    if (Date.now() - lastNativeDrawerOpenAt < 250) return;
+    if (getOpenNativeDrawerIds().length === 0) return;
+
+    const rawTarget = event?.target;
+    const el =
+      rawTarget && typeof rawTarget.closest === 'function' ? rawTarget : rawTarget?.parentElement;
+    if (!el || el.isConnected === false) return;
+
+    if (
+      el.closest(
+        '#top-settings-holder, .drawer-content, .stm-topbar, .stm-dock, .stm-dialog, .stm-dialog-backdrop, .stm-modal-backdrop, .stm-charlib-backdrop, .stm-theme-studio-backdrop, .stm-archive-backdrop, .stm-float-popover, .stm-float-capsule, .stm-float-secondary, .stm-native-drawer-close-bar, #completion_prompt_manager_popup, #world_popup, #character_popup, .popup, .popup_content, dialog, .select2-container, .select2-dropdown, [role="listbox"], [role="menu"], .context-menu, .tippy-box, .toast, #toast-container, .jd-modal, .jd-pop, .jd-sheet, .yt-ps-panel, .yt-memory-dialog',
+      )
+    ) {
+      return;
+    }
+
+    // 仅在点击聊天主区、背景层或空白 body 时收起未固定原生抽屉，避免误伤直接挂在 body 下的第三方下拉浮层
+    const onDismissSurface =
+      el === doc.body ||
+      el === doc.documentElement ||
+      Boolean(el.closest('#sheld, #chat, #bg1, #bg_custom, #stm-vibe-backdrop'));
+    if (!onDismissSurface) return;
+
+    closeAllNativeDrawers();
+    syncActiveDrawerHighlights();
+  }
+
   function observeNativeDrawersAndPresets() {
     drawerObserver?.disconnect();
     holderChildrenObserver?.disconnect();
@@ -2239,6 +2350,8 @@ export function createTopbar({
     const doc = globalThis.document;
     doc?.removeEventListener?.('click', onNativeWorldButtonClickCapture, true);
     doc?.addEventListener?.('click', onNativeWorldButtonClickCapture, true);
+    doc?.removeEventListener?.('click', onDocClickCloseNativeDrawer, false);
+    doc?.addEventListener?.('click', onDocClickCloseNativeDrawer, false);
     globalThis.addEventListener?.('resize', scheduleSheldBounds, { passive: true });
 
     const topBarEl = doc?.getElementById?.('top-bar');
@@ -2365,11 +2478,15 @@ export function createTopbar({
       syncNativeBarOffsetNow(doc);
     }
     syncOpenDrawerGeometry(doc, shellActive);
+    syncNativeDrawerCloseBars(doc, Boolean(shellActive && curSettings.topbarMode !== 'native' && hasOpenDrawer));
 
     if (openIds.includes('rightNavHolder')) lastCharDrawerId = 'rightNavHolder';
     if (openIds.includes('WI-SP-button')) lastCharDrawerId = 'WI-SP-button';
 
     if (hasOpenDrawer) {
+      if (!lastHadOpenNativeDrawer) {
+        lastNativeDrawerOpenAt = Date.now();
+      }
       onNativeDrawerOpened?.();
     }
 
@@ -2470,6 +2587,7 @@ export function createTopbar({
       syncNativeTopbarIconHighlights(doc, current);
       syncPersonaTakeoverChrome(doc, false);
       syncOpenDrawerGeometry(doc, false);
+      syncNativeDrawerCloseBars(doc, false);
       syncSheldTopHeaderClass(doc, false);
       if (lastHadOpenNativeDrawer) {
         lastHadOpenNativeDrawer = false;
@@ -2622,6 +2740,7 @@ export function createTopbar({
     resetPullVisual();
     topbarSwipeStart = null;
     doc?.removeEventListener?.('click', onNativeWorldButtonClickCapture, true);
+    doc?.removeEventListener?.('click', onDocClickCloseNativeDrawer, false);
     clearNativeBarOffset(doc);
     ensureNativeReaderButton(doc, { shellEnabled: false });
     ensureNativeGamesButton(doc, { shellEnabled: false });
@@ -2630,6 +2749,7 @@ export function createTopbar({
     syncNativeTopbarIconHighlights(doc, { shellEnabled: false });
     syncPersonaTakeoverChrome(doc, false);
     syncOpenDrawerGeometry(doc, false);
+    syncNativeDrawerCloseBars(doc, false);
     doc?.getElementById?.('top-settings-holder')?.classList?.remove?.('stm-has-open-drawer');
     doc?.body.classList.remove(
       'stm-shell-active',

@@ -44236,3 +44236,156 @@ test('v1.1.7 无框书页清除气泡残余磨砂 + 底部防越界拖拽 + 窄�
     '窄屏角色工作台头栏应允许自适应折行并保持页签完整不裁切',
   );
 });
+
+test('v1.1.8 原生抽屉顶部关闭条 + 自动藏旧楼恢复可见防复藏与原生接口同步 + 手机主输入框聚焦防空白', async () => {
+  const fs = await import('node:fs');
+  const {
+    createContextFloorLimitController,
+    groupContiguousFloorIndices,
+    resolveEffectiveContextLimit,
+    unhideAllChatFloors,
+  } = await import('../src/shell/context-floor-limit.js');
+  const { createPerfEngine } = await import('../src/shell/perf-engine.js');
+
+  // 1) 连续楼层区间合并 + 优先走宿主 hideChatMessageRange（兼容 TauriTavern）
+  assert.deepEqual(groupContiguousFloorIndices([1, 2, 3, 5, 6, 9]), [
+    [1, 3],
+    [5, 6],
+    [9, 9],
+  ]);
+
+  const prevDoc = globalThis.document;
+  const { doc } = createMiniDomHarness();
+  globalThis.document = doc;
+  try {
+    const chatEl = doc.createElement('div');
+    chatEl.id = 'chat';
+    doc.body.append(chatEl);
+    const chatArr = [];
+    for (let i = 0; i < 6; i += 1) {
+      const isSysUi = i === 2;
+      const hidden = i <= 3;
+      chatArr.push({
+        name: i % 2 === 0 ? '角色' : '玩家',
+        is_user: i % 2 === 1,
+        is_system: hidden,
+        mes: `楼层 ${i}`,
+        ...(isSysUi ? { extra: { uses_system_ui: true } } : {}),
+      });
+      const m = doc.createElement('div');
+      m.className = 'mes';
+      m.setAttribute('mesid', String(i));
+      m.setAttribute('is_system', String(hidden));
+      chatEl.append(m);
+    }
+    const rangeCalls = [];
+    const ctx = {
+      characterId: 0,
+      chatId: 'branch_tt',
+      characters: [{ name: '测试角色', avatar: 'tt.png' }],
+      chat: chatArr,
+      extensionSettings: { st_mate: {} },
+      saveSettingsDebounced() {},
+      async saveChat() {},
+      async hideChatMessageRange(start, end, unhide) {
+        rangeCalls.push([start, end, unhide]);
+        for (let i = start; i <= end; i += 1) {
+          if (chatArr[i]) chatArr[i].is_system = !unhide;
+        }
+      },
+    };
+    const unhideRes = await unhideAllChatFloors({ getContext: () => ctx, doc });
+    assert.equal(unhideRes.restoredCount, 3, '应恢复第 0、1、3 楼并跳过第 2 楼纯系统 UI');
+    assert.deepEqual(rangeCalls, [
+      [0, 1, true],
+      [3, 3, true],
+    ]);
+    assert.equal(chatArr[2].is_system, true, '纯系统 UI 条目保持不变');
+
+    // 点弹窗「恢复全部可见」应同步暂停本对话自动藏旧楼，下一轮 enforceIfActive 绝不复藏
+    chatArr[1].is_system = true;
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+    store.update({
+      contextFloorLimit: {
+        enabled: false,
+        keepLast: 2,
+        chatOverrides: {
+          'char:tt.png:branch_tt': { enabled: true, keepLast: 2, keepFirstFloor: true },
+        },
+      },
+    });
+    const ctrl = createContextFloorLimitController({
+      root: { document: doc },
+      getContext: () => ctx,
+      store,
+      notify: () => {},
+    });
+    ctrl.open();
+    const dlg = doc.getElementById('stm-context-limit-dialog');
+    const unhideBtn = dlg.querySelector('.stm-cfl-unhide-all-btn');
+    unhideBtn.click();
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(
+      resolveEffectiveContextLimit(store.get().contextFloorLimit, 'char:tt.png:branch_tt').enabled,
+      false,
+      '点击恢复全部可见后必须同步关闭本对话自动藏旧楼，防止下轮立刻重新隐藏',
+    );
+    const afterEnforce = await ctrl.enforceIfActive();
+    assert.equal(afterEnforce.changed, false);
+    ctrl.destroy();
+
+    // 2) 手机端主聊天输入框 #send_textarea 聚焦时自动归零根视口 scrollY，防止输入栏被顶飞露出大块空白
+    const styleCss = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+    assert.ok(
+      styleCss.includes('#send_textarea:focus') && styleCss.includes('overflow: hidden !important;'),
+      'style.css 必须在主输入框 #send_textarea:focus 聚焦期间锁定根视口防顶飞',
+    );
+    assert.ok(
+      styleCss.includes('.stm-native-drawer-close-bar') &&
+        styleCss.includes('.stm-native-drawer-close-btn'),
+      'style.css 必须包含伴侣顶栏原生抽屉粘性关闭条样式',
+    );
+
+    const sendTa = doc.createElement('textarea');
+    sendTa.id = 'send_textarea';
+    doc.body.append(sendTa);
+    doc.activeElement = sendTa;
+    let scrollZeroed = 0;
+    let vvScrollHandler = null;
+    const fakeWin = {
+      document: doc,
+      innerWidth: 390,
+      innerHeight: 520,
+      scrollY: 240,
+      scrollTo(_x, y) {
+        this.scrollY = y;
+        if (y === 0) scrollZeroed += 1;
+      },
+      addEventListener() {},
+      removeEventListener() {},
+      visualViewport: {
+        height: 520,
+        offsetTop: 0,
+        addEventListener(type, fn) {
+          if (type === 'scroll') vvScrollHandler = fn;
+        },
+        removeEventListener() {},
+      },
+      navigator: { userAgent: 'Mozilla/5.0 (Linux; Android 14)' },
+    };
+    const eng = createPerfEngine({
+      root: fakeWin,
+      getContext: () => ({}),
+      store: { get: () => ({ shellEnabled: true, modules: { turbo: true }, turboConfig: { floorWindowEnabled: false } }) },
+    });
+    eng.refresh();
+    assert.ok(scrollZeroed >= 1, '主输入框 #send_textarea 聚焦时应自动归零移动端根视口偏移');
+    fakeWin.scrollY = 180;
+    vvScrollHandler?.();
+    assert.equal(fakeWin.scrollY, 0, 'visualViewport.scroll 触发时同样应归零 #send_textarea 根偏移');
+    eng.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});

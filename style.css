@@ -58,15 +58,17 @@ html body.stm-shell-active {
   display: block !important;
 }
 
-/* 展开酒馆原生抽屉（如原生世界书/预设/人设编辑）、伴侣下拉工作台，或在聊天内编辑楼层 (.edit_textarea) 期间，锁定根视口纵向溢出：
-   防止安卓软键盘弹出编辑长文本框时浏览器把整页与 #sheld 顶出可视区，导致输入栏飞离键盘或底部露黑底；
-   退出编辑/关闭抽屉回到聊天流后立即解除，100% 保留安卓浏览器上滑全屏地址栏联动 */
+/* 展开酒馆原生抽屉（如原生世界书/预设/人设编辑）、伴侣下拉工作台，或在聊天内编辑楼层 (.edit_textarea) / 主输入栏 (#send_textarea) 聚焦打字期间，锁定根视口纵向溢出：
+   防止安卓/iOS 软键盘弹出时浏览器把整页与 #sheld 顶出可视区，导致输入栏与键盘之间出现大块空白或顶栏飞出屏幕；
+   收起键盘退出聚焦或关闭抽屉后立即解除，100% 保留安卓浏览器上滑全屏地址栏联动 */
 html:has(> body.stm-shell-active.stm-native-drawer-open:not(.movingUI)),
 html body.stm-shell-active.stm-native-drawer-open:not(.movingUI),
 html:has(> body.stm-shell-active.stm-dock-open:not(.movingUI)),
 html body.stm-shell-active.stm-dock-open:not(.movingUI),
 html:has(> body.stm-shell-active:not(.movingUI) #chat .edit_textarea:focus),
-html body.stm-shell-active:not(.movingUI):has(#chat .edit_textarea:focus) {
+html body.stm-shell-active:not(.movingUI):has(#chat .edit_textarea:focus),
+html:has(> body.stm-shell-active:not(.movingUI) #send_textarea:focus),
+html body.stm-shell-active:not(.movingUI):has(#send_textarea:focus) {
   overflow: hidden !important;
 }
 
@@ -290,6 +292,55 @@ html body.stm-shell-active.stm-native-topbar.stm-native-topbar-10 #top-settings-
     padding-left: 1px !important;
     padding-right: 1px !important;
   }
+}
+
+/* 伴侣顶栏模式下，展开未固定的原生抽屉（如原版预设 #left-nav-panel）顶部粘性「收起面板 ×」轻量条，
+   确保宽屏/iPad/移动端任何滚动深度均可一键关闭，不与原版锁定/帮助图标重叠 */
+html body.stm-shell-active:not(.stm-native-topbar) .stm-native-drawer-close-bar {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 4px 6px 5px;
+  margin: -2px -2px 6px;
+  background: var(--stm-surface);
+  border-bottom: 1px solid var(--stm-border);
+  box-sizing: border-box;
+}
+
+html body.stm-shell-active:not(.stm-native-topbar) .stm-native-drawer-close-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--stm-border);
+  border-radius: 999px;
+  background: var(--stm-sub-bg);
+  color: var(--stm-ink);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+html body.stm-shell-active:not(.stm-native-topbar) .stm-native-drawer-close-btn:hover,
+html body.stm-shell-active:not(.stm-native-topbar) .stm-native-drawer-close-btn:focus-visible {
+  background: var(--stm-card-bg);
+  border-color: var(--stm-accent);
+  outline: none;
+}
+
+html body.stm-shell-active:not(.stm-native-topbar) .stm-native-drawer-close-btn svg {
+  width: 13px;
+  height: 13px;
+  display: block;
+}
+
+html body.stm-shell-active.stm-native-topbar .stm-native-drawer-close-bar {
+  display: none !important;
 }
 
 /* 展开的原生抽屉（含全部 9 个顶栏抽屉双 ID 高权重锁死）统一紧贴新顶栏下方 */

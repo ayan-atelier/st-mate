@@ -758,13 +758,29 @@ export function createPerfEngine({
     }
   }
 
-  function resetMobileOverlayRootScroll({ forceDockRepaint = false, allowChatEdit = false } = {}) {
+  function isChatComposerFocused(doc) {
+    const activeEl = doc?.activeElement;
+    if (!activeEl) return false;
+    if (activeEl.id === 'send_textarea') return true;
+    try {
+      return Boolean(activeEl.closest?.('#send_textarea'));
+    } catch {
+      return false;
+    }
+  }
+
+  function resetMobileOverlayRootScroll({
+    forceDockRepaint = false,
+    allowChatEdit = false,
+    allowChatComposer = false,
+  } = {}) {
     const doc = root?.document;
     if (!doc || !active) return false;
     const platform = detectPlatform(root);
     const inOverlay = hasOpenMobileOverlay(doc);
     const inChatEdit = allowChatEdit && isEditingChatMessage(doc);
-    if (!platform.isMobile || (!inOverlay && !inChatEdit)) return false;
+    const inChatComposer = allowChatComposer && isChatComposerFocused(doc);
+    if (!platform.isMobile || (!inOverlay && !inChatEdit && !inChatComposer)) return false;
 
     const rootScrollY = Number(root?.scrollY || doc.documentElement?.scrollTop || doc.body?.scrollTop || 0);
     const vvOffsetTop = Number(root?.visualViewport?.offsetTop || 0);
@@ -810,12 +826,16 @@ export function createPerfEngine({
       }
     }
 
-    // 移动端在原生抽屉、伴侣工作台或聊天楼层编辑框 (.edit_textarea) 内弹起/收起软键盘时，
-    // 归零被浏览器/iOS WKWebView 误滚出的根视口偏移，杜绝输入栏飞离键盘、顶栏顶飞与底部黑屏
-    if (platform.isMobile && (hasOpenMobileOverlay(doc) || isEditingChatMessage(doc))) {
+    // 移动端在原生抽屉、伴侣工作台、聊天楼层编辑框 (.edit_textarea) 或主输入框 (#send_textarea) 弹起/收起软键盘时，
+    // 归零被浏览器/WKWebView 误滚出的根视口偏移，杜绝输入栏与键盘间出现大块空白、顶栏顶飞与底部黑屏
+    if (
+      platform.isMobile &&
+      (hasOpenMobileOverlay(doc) || isEditingChatMessage(doc) || isChatComposerFocused(doc))
+    ) {
       resetMobileOverlayRootScroll({
         forceDockRepaint: !typing && platform.isIOS,
         allowChatEdit: true,
+        allowChatComposer: true,
       });
     }
   }
@@ -1169,8 +1189,12 @@ export function createPerfEngine({
       const onVvScroll = () => {
         const d = root?.document;
         if (!d || !active) return;
-        if (isEditingChatMessage(d)) {
-          resetMobileOverlayRootScroll({ forceDockRepaint: false, allowChatEdit: true });
+        if (isEditingChatMessage(d) || isChatComposerFocused(d)) {
+          resetMobileOverlayRootScroll({
+            forceDockRepaint: false,
+            allowChatEdit: true,
+            allowChatComposer: true,
+          });
           return;
         }
         if (isTypingElement(d.activeElement)) return;
@@ -1184,8 +1208,34 @@ export function createPerfEngine({
 
     const doc = root?.document;
     if (doc && typeof doc.addEventListener === 'function') {
-      const onOverlayFocusIn = () => {
+      const onOverlayFocusIn = evt => {
         clearKeyboardSettleTimers();
+        if (!active) return;
+        const platform = detectPlatform(root);
+        const t = evt?.target;
+        const composerOrEdit =
+          t?.id === 'send_textarea' ||
+          t?.classList?.contains?.('edit_textarea') ||
+          isChatComposerFocused(doc) ||
+          isEditingChatMessage(doc);
+        if (!platform.isMobile || !composerOrEdit) return;
+        resetMobileOverlayRootScroll({
+          forceDockRepaint: false,
+          allowChatEdit: true,
+          allowChatComposer: true,
+        });
+        for (const delayMs of [60, 220]) {
+          const tid = setTimeout(() => {
+            keyboardSettleTimers = keyboardSettleTimers.filter(id => id !== tid);
+            if (!active) return;
+            resetMobileOverlayRootScroll({
+              forceDockRepaint: false,
+              allowChatEdit: true,
+              allowChatComposer: true,
+            });
+          }, delayMs);
+          keyboardSettleTimers.push(tid);
+        }
       };
       const onOverlayFocusOut = evt => {
         if (!active || !isTypingElement(evt?.target)) return;
