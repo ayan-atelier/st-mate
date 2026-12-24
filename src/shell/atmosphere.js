@@ -743,7 +743,7 @@ ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text p {
       ? Math.min(4, Math.max(1, Math.round(rawIndentEm * 2) / 2))
       : 2;
     rules.push(`
-${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text p:not(:is(blockquote p, details p, li p, td p, th p, figure p)):not(:has(img, picture, video, audio, canvas, iframe, button, input, select, textarea, [role="button"], .mes_img, .mes_img_container)) {
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text p:not(:is(blockquote p, details p, li p, td p, th p, figure p)):not(:has(> :is(img, picture, video, audio, canvas, iframe, figure, button, .mes_img, .mes_img_container):first-child)):not(:not(:has(br)):has(img, picture, video, audio, canvas, iframe, .mes_img, .mes_img_container)) {
   text-indent: ${indentEm}em !important;
 }
 ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text :is(img, picture, video, audio, canvas, iframe, figure, button, [role="button"], .mes_img, .mes_img_container) {
@@ -892,6 +892,8 @@ ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text {
   border: 0 !important;
   border-color: transparent !important;
   box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
 }`);
   }
 
@@ -1165,27 +1167,55 @@ export function syncSoftBreakIndentsInRoot(
       if (p.hasAttribute?.('align')) continue;
       const inlineAlign = String(p.style?.textAlign || '').trim().toLowerCase();
       if (inlineAlign === 'center' || inlineAlign === 'right') continue;
-      if (typeof p.querySelector === 'function' && p.querySelector(MEDIA_WIDGET_SELECTOR)) {
-        stripSoftBreakIndents(p);
-        continue;
-      }
 
       const brs = typeof p.querySelectorAll === 'function' ? [...p.querySelectorAll('br')] : [];
       if (brs.length === 0) continue;
 
       for (const br of brs) {
         if (!br?.parentNode || hasSkippedBrIndentAncestor(br, p)) continue;
-        if (isBrIndentElement(br.nextSibling)) continue;
 
-        let next = br.nextSibling;
+        const existingSpacer = isBrIndentElement(br.nextSibling) ? br.nextSibling : null;
+        let next = existingSpacer ? existingSpacer.nextSibling : br.nextSibling;
         while (next && isPureAsciiBlankText(next)) {
           next = next.nextSibling;
         }
-        if (!next) continue;
-        if (next.nodeType === 1) {
-          if (isMediaOrWidgetNode(next) || isBrIndentElement(next)) continue;
+        if (!next) {
+          existingSpacer?.remove?.();
+          continue;
         }
-        if (shouldSkipIndentForNextText(next.textContent || '')) continue;
+
+        // 逐个 <br> 精准判断：仅跳过生图按钮/图片/媒体容器，或紧贴生图块之前的 [图片...] 图注行，
+        // 绝不因同一 <p> 尾部带生图按钮而误伤整条 AI 回复的正文软分段缩进！
+        let skipThisBreak = false;
+        if (next.nodeType === 1) {
+          if (isMediaOrWidgetNode(next) || isBrIndentElement(next)) {
+            skipThisBreak = true;
+          }
+        }
+        if (!skipThisBreak && shouldSkipIndentForNextText(next.textContent || '')) {
+          skipThisBreak = true;
+        }
+        if (!skipThisBreak) {
+          const leadText = String(next.textContent || '').trim();
+          if (/^(?:\[图片[^\]]*\]|!\[[^\]]*\])/.test(leadText)) {
+            let probe = next.nextSibling;
+            let steps = 0;
+            while (probe && steps < 4) {
+              steps += 1;
+              if (probe.nodeType === 1 && isMediaOrWidgetNode(probe)) {
+                skipThisBreak = true;
+                break;
+              }
+              probe = probe.nextSibling;
+            }
+          }
+        }
+
+        if (skipThisBreak) {
+          existingSpacer?.remove?.();
+          continue;
+        }
+        if (existingSpacer) continue;
 
         const spacer = doc.createElement('span');
         spacer.className = 'stm-br-indent';

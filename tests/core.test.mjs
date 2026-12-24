@@ -44081,8 +44081,9 @@ test('v1.1.6 首行缩进自动豁免插图与生图插件按钮（智绘姬等�
   }).vibe;
   const css = buildPageOverrideCss(indentVibe, { readerActive: true });
   assert.ok(
-    css.includes(':not(:has(img, picture, video, audio, canvas, iframe, button,'),
-    '首行缩进 CSS 必须自动豁免含图片/媒体/按钮的段落',
+    css.includes(':not(:has(> :is(img, picture, video, audio, canvas, iframe, figure, button,') &&
+      css.includes(':not(:not(:has(br)):has(img, picture, video, audio, canvas, iframe,'),
+    '首行缩进 CSS 必须精准豁免独立图片/按钮段落而不误伤含段评按钮或混合软换行的正文段落',
   );
   assert.ok(
     css.includes(':is(img, picture, video, audio, canvas, iframe, figure, button,') &&
@@ -44190,11 +44191,48 @@ test('v1.1.6 首行缩进自动豁免插图与生图插件按钮（智绘姬等�
     makeNode(1, 'br'),
     makeNode(3, '', '第二段正文。'),
   );
-  mesText.append(imgP, storyP);
+  const mixedP = makeNode(1, 'p');
+  mixedP.append(
+    makeNode(3, '', '落地窗外是一整片平得发亮的蓝。'),
+    makeNode(1, 'br'),
+    makeNode(3, '', '海面远处的阳光碎成一片片银点。'),
+    makeNode(1, 'br'),
+    makeNode(3, '', '[图片1：游轮舱房海景]'),
+    makeNode(1, 'br'),
+    makeNode(1, 'button'),
+    makeNode(1, 'img'),
+  );
+  mesText.append(imgP, storyP, mixedP);
   mes.append(mesText);
 
   const inserted = syncSoftBreakIndentsInRoot(mes, { active: true, doc: fakeDoc });
-  assert.equal(inserted, 1, '只应对纯文字软分段补齐缩进，跳过含生图按钮与图片的段落');
+  assert.equal(inserted, 2, '混合段落中的正文软换行仍须补齐缩进，仅跳过生图说明/按钮/图片行');
   assert.equal(imgP.querySelectorAll('.stm-br-indent').length, 0);
   assert.equal(storyP.querySelectorAll('.stm-br-indent').length, 1);
+  assert.equal(mixedP.querySelectorAll('.stm-br-indent').length, 1);
+});
+
+test('v1.1.7 无框书页清除气泡残余磨砂 + 底部防越界拖拽 + 窄屏工作台头栏自适应折行', async () => {
+  const fs = await import('node:fs');
+  const bookVibe = normalizeSettings({
+    vibe: { bookPageFlow: true },
+  }).vibe;
+  const bookCss = buildPageOverrideCss(bookVibe, { readerActive: true });
+  assert.ok(
+    bookCss.includes('backdrop-filter: none !important;') &&
+      bookCss.includes('-webkit-backdrop-filter: none !important;'),
+    '无框书页模式下必须同步清零消息气泡残余 backdrop-filter，防止底层立绘/壁纸在文字背后局部发糊',
+  );
+
+  const styleCss = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  assert.ok(
+    styleCss.includes('overscroll-behavior-y: contain;'),
+    '#chat 必须启用 overscroll-behavior-y: contain 阻止底部继续上拉牵动外层视口露出灰底',
+  );
+  assert.ok(
+    styleCss.includes('@media screen and (max-width: 440px)') &&
+      styleCss.includes('flex-wrap: wrap;') &&
+      styleCss.includes('.stm-cw-context-lens-btn'),
+    '窄屏角色工作台头栏应允许自适应折行并保持页签完整不裁切',
+  );
 });

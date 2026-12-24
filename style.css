@@ -392,6 +392,7 @@ html body.stm-shell-active:not(.movingUI):not(.waifuMode):not(.stm-home-cloak):n
   padding-bottom: calc(var(--stm-composer-space, 0px) + 10px) !important;
   scroll-padding-top: calc(var(--stm-active-top-offset) + 10px);
   scroll-padding-bottom: calc(var(--stm-composer-space, 0px) + 12px);
+  overscroll-behavior-y: contain;
   touch-action: manipulation;
 }
 
@@ -13761,15 +13762,17 @@ select.stm-wi-sort-select {
   }
 }
 
-@media screen and (max-width: 420px) {
+@media screen and (max-width: 440px) {
   .stm-cw-header {
     padding: 6px 8px;
-    gap: 4px;
-    flex-wrap: nowrap;
+    gap: 5px 6px;
+    flex-wrap: wrap;
   }
 
   .stm-cw-tabs {
+    flex: 0 1 auto;
     gap: 3px;
+    overflow: visible;
   }
 
   .stm-cw-tab-btn {
@@ -13789,6 +13792,15 @@ select.stm-wi-sort-select {
 
   .stm-cw-header-right {
     gap: 4px;
+    margin-left: auto;
+    flex-shrink: 0;
+  }
+
+  .stm-cw-context-lens-btn {
+    height: 24px;
+    padding: 0 6px;
+    font-size: 11px;
+    gap: 3px;
   }
 
   .stm-cw-home-btn {
@@ -13802,10 +13814,10 @@ select.stm-wi-sort-select {
   }
 
   .stm-cw-header-right .stm-preset-save-badge {
-    min-width: 50px;
+    min-width: 48px;
     max-width: 62px;
     font-size: 10px;
-    padding: 2px 4px;
+    padding: 2px 5px;
   }
 
   .stm-cw-header-right .stm-dock-close-btn {
