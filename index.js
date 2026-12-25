@@ -32,11 +32,12 @@ import {
 } from './src/core/suite-guard.js?v=1.1.10';
 import {
   closeAllNativeDrawers,
+  closeNativeOptionsMenu,
   formatStartupToastText,
   getOpenNativeDrawerIds,
   installToastSwipeDismiss,
   toastMessage,
-} from './src/shell/host-actions.js?v=1.0.64';
+} from './src/shell/host-actions.js?v=1.1.12';
 import { createDrawerBridge } from './src/shell/drawer-bridge.js?v=1.0.8';
 import { createExtensionsTidy } from './src/shell/extensions-tidy.js?v=1.0.100';
 import { createRegexOrganizer } from './src/shell/regex-organizer.js?v=1.0.15';
@@ -49,10 +50,10 @@ import { createGamesFloat } from './src/shell/games-float.js?v=1.0.53';
 import { createMusicEngine } from './src/core/music-engine.js?v=1.0.8';
 import { createGenerationKeepAlive } from './src/core/keep-alive.js?v=1.0.72';
 import { createMusicFloat } from './src/shell/music-float.js?v=1.0.8';
-import { createTopbar } from './src/shell/topbar.js?v=1.1.11';
-import { createHomeCloak } from './src/shell/home-cloak.js?v=1.1.11';
+import { createTopbar } from './src/shell/topbar.js?v=1.1.12';
+import { createHomeCloak } from './src/shell/home-cloak.js?v=1.1.12';
 import { createTapImmersive } from './src/shell/tap-immersive.js?v=1.0.64';
-import { createAtmosphere } from './src/shell/atmosphere.js?v=1.1.11';
+import { createAtmosphere } from './src/shell/atmosphere.js?v=1.1.12';
 import { createPerfEngine, sanitizeStreamingReasoningHeadingIds } from './src/shell/perf-engine.js?v=1.1.11';
 import { createReaderDock } from './src/shell/reader-dock.js?v=1.1.5';
 import { createReadingTools } from './src/shell/reading-tools.js?v=1.0.13';
@@ -101,8 +102,8 @@ import { syncActiveCompanionThemeOnBoot } from './src/core/companion-kit.js?v=1.
 import { createSettingsDialog } from './src/shell/settings-dialog.js?v=1.1.11';
 import { createWelcomeGuide } from './src/shell/welcome-guide.js?v=1.0.8';
 
-const STM_VERSION = '1.1.11';
-const STM_ASSET_REV = '1.1.11';
+const STM_VERSION = '1.1.12';
+const STM_ASSET_REV = '1.1.12';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，
@@ -934,6 +935,7 @@ function createStMateRuntime() {
         chatArchiveModal?.close();
         tapImmersive?.exit();
       }
+      closeNativeOptionsMenu(globalThis.document, { includeWand: true });
       cancelPendingAutoReplyTop();
       normalReplyGenPending = false;
       generationKeepAlive?.setGenerating?.(false);

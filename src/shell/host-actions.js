@@ -29,6 +29,65 @@ function loadGroupModule() {
   return groupModulePromise;
 }
 
+export function closeNativeOptionsMenu(doc = globalThis.document, { includeWand = false } = {}) {
+  let closedAny = false;
+  const menu = doc?.getElementById?.('options');
+  if (menu) {
+    const inlineDisplay = String(menu.style?.display || '').trim().toLowerCase();
+    let visible = inlineDisplay !== 'none';
+    if (visible && typeof globalThis.getComputedStyle === 'function') {
+      try {
+        visible = globalThis.getComputedStyle(menu).display !== 'none';
+      } catch {
+        // ignore mock DOM
+      }
+    }
+    if (visible) {
+      const ae = doc?.activeElement;
+      if (ae && (menu.contains?.(ae) || ae.id === 'options_button')) {
+        try {
+          ae.blur?.();
+        } catch {
+          // ignore
+        }
+      }
+      // 优先经由 #options_button 触发酒馆原生 hideMenu()，保证其闭包内 isOptionsMenuVisible 同步归 false
+      const btn = doc.getElementById?.('options_button');
+      if (btn && typeof btn.click === 'function') {
+        try {
+          btn.click();
+        } catch {
+          // ignore
+        }
+      }
+      try {
+        globalThis.$?.(menu)?.stop?.(true, true)?.hide?.();
+      } catch {
+        // ignore
+      }
+      if (menu.style) {
+        menu.style.display = 'none';
+      }
+      closedAny = true;
+    }
+  }
+  if (includeWand) {
+    const wand = doc?.getElementById?.('extensionsMenu');
+    if (wand && String(wand.style?.display || '').trim().toLowerCase() !== 'none') {
+      try {
+        globalThis.$?.(wand)?.stop?.(true, true)?.hide?.();
+      } catch {
+        // ignore
+      }
+      if (wand.style) {
+        wand.style.display = 'none';
+      }
+      closedAny = true;
+    }
+  }
+  return closedAny;
+}
+
 export function resolveAssetHref(rawUrl) {
   if (!rawUrl || typeof rawUrl !== 'string') return '';
   const trimmed = rawUrl.trim();

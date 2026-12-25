@@ -13,6 +13,7 @@ import {
   toggleQuietRoomSidebar,
 } from '../core/compat-bridges.js?v=1.0.8';
 import { svgMarkup } from '../core/icons.js?v=1.0.8';
+import { closeNativeOptionsMenu } from './host-actions.js?v=1.1.12';
 
 /**
  * 识别酒馆删除角色卡、群聊或最后一份存档后塞入的 `SAFETY_CHAT` 安全占位页
@@ -420,7 +421,13 @@ export function createHomeCloak({
     setClassIfChanged(doc.body, 'stm-show-home-composer', shouldShowComposer);
 
     if (prevCloakedClass !== shouldCloak || prevNativeHomeClass !== onNativeHome) {
+      if (shouldCloak || onNativeHome) {
+        closeNativeOptionsMenu(doc, { includeWand: true });
+      }
       onHomeStateChange?.({ cloaked: shouldCloak, nativeHome: onNativeHome });
+    } else if (shouldCloak) {
+      // 兜底：若玩家通过三横菜单「关闭聊天」退回书架时酒馆原生淡出被阻断或延迟，进入书架态立即收起残留菜单
+      closeNativeOptionsMenu(doc);
     }
 
     enhanceBookshelfToolbar();

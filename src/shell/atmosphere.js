@@ -20,7 +20,7 @@ import {
   sanitizeHexColor,
   sanitizeSystemFontName,
 } from '../core/schema.js?v=1.1.5';
-import { getCurrentEntityMeta, resolveAssetHref } from './host-actions.js?v=1.0.63';
+import { closeNativeOptionsMenu, getCurrentEntityMeta, resolveAssetHref } from './host-actions.js?v=1.1.12';
 
 export const LOW_FREQ_OPTION_IDS = Object.freeze([
   'option_toggle_AN',
@@ -2499,10 +2499,7 @@ export function createAtmosphere({
       const triggerOpen = event => {
         event.preventDefault();
         event.stopPropagation();
-        const optionsPanel = doc.getElementById?.('options');
-        if (optionsPanel?.style) {
-          optionsPanel.style.display = 'none';
-        }
+        closeNativeOptionsMenu(doc);
         onOpenCatalog();
       };
       catalogOptionItem.addEventListener('click', triggerOpen);
@@ -2571,10 +2568,7 @@ export function createAtmosphere({
       const triggerOpen = event => {
         event.preventDefault();
         event.stopPropagation();
-        const optionsPanel = doc.getElementById?.('options');
-        if (optionsPanel?.style) {
-          optionsPanel.style.display = 'none';
-        }
+        closeNativeOptionsMenu(doc);
         onOpenContextLimit();
       };
       contextLimitOptionItem.addEventListener('click', triggerOpen);

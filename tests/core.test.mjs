@@ -44624,3 +44624,49 @@ test('v1.1.11 深度提速：零根级 html:has 与 :has(:focus)、syncCompanion
     'float-capsule 在停用态、仅音乐态与 destroy 时均应断开宿主 MutationObserver',
   );
 });
+
+test('v1.1.12 关闭聊天回书架自动收起三横菜单（并保持幂等不复开）+ 手机软键盘高度缩放跳过 topbar 重算', async () => {
+  const { closeNativeOptionsMenu } = await import('../src/shell/host-actions.js');
+  const { doc } = createMiniDomHarness();
+  const optionsMenu = doc.createElement('div');
+  optionsMenu.id = 'options';
+  optionsMenu.style.display = 'block';
+  const closeItem = doc.createElement('a');
+  closeItem.id = 'option_close_chat';
+  let blurred = false;
+  closeItem.blur = () => { blurred = true; };
+  optionsMenu.appendChild(closeItem);
+
+  const optionsBtn = doc.createElement('div');
+  optionsBtn.id = 'options_button';
+  let btnClicks = 0;
+  optionsBtn.addEventListener('click', () => { btnClicks += 1; });
+
+  const wandMenu = doc.createElement('div');
+  wandMenu.id = 'extensionsMenu';
+  wandMenu.style.display = 'flex';
+
+  doc.body.appendChild(optionsMenu);
+  doc.body.appendChild(optionsBtn);
+  doc.body.appendChild(wandMenu);
+  doc.activeElement = closeItem;
+
+  // 首次调用：清焦点、触发原生按钮同步闭包状态并立即归位 display:none
+  assert.equal(closeNativeOptionsMenu(doc, { includeWand: true }), true);
+  assert.equal(blurred, true, '应清理三横菜单内残留焦点避免移动端 :focus-within 卡住');
+  assert.equal(btnClicks, 1, '应触发一次 #options_button 同步重置酒馆内部 isOptionsMenuVisible');
+  assert.equal(optionsMenu.style.display, 'none');
+  assert.equal(wandMenu.style.display, 'none');
+
+  // 二次调用：严格幂等，绝不重复点击 #options_button 导致菜单反向弹开
+  assert.equal(closeNativeOptionsMenu(doc, { includeWand: true }), false);
+  assert.equal(btnClicks, 1, '已关闭状态下严禁二次点击 #options_button');
+
+  // 静态核验 topbar 移动端高度变化跳过重算 & home-cloak/index 接线
+  const topbarSrc = fs.readFileSync(new URL('../src/shell/topbar.js', import.meta.url), 'utf8');
+  assert.match(topbarSrc, /function onWindowResize\(\)[\s\S]*?Math\.abs\(curW - lastResizeViewportWidth\) < 12/);
+  const homeCloakSrc = fs.readFileSync(new URL('../src/shell/home-cloak.js', import.meta.url), 'utf8');
+  assert.ok(homeCloakSrc.includes('closeNativeOptionsMenu(doc'));
+  const indexSrc = fs.readFileSync(new URL('../index.js', import.meta.url), 'utf8');
+  assert.ok(indexSrc.includes('closeNativeOptionsMenu(globalThis.document'));
+});

@@ -464,6 +464,19 @@ export function createTopbar({
     syncRpTopbarCompactLayout({ barWidthOverride: sheldInnerWidth });
   }
 
+  let lastResizeViewportWidth = 0;
+
+  function onWindowResize() {
+    const curW = Number(globalThis.innerWidth || 0) || 0;
+    const ua = String(globalThis.navigator?.userAgent || '');
+    const isMobileLike = /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
+    if (isMobileLike && lastResizeViewportWidth > 0 && curW > 0 && Math.abs(curW - lastResizeViewportWidth) < 12) {
+      return;
+    }
+    if (curW > 0) lastResizeViewportWidth = curW;
+    scheduleSheldBounds();
+  }
+
   function scheduleSheldBounds() {
     if (boundsRaf) return;
     const req = globalThis.requestAnimationFrame || (fn => setTimeout(fn, 16));
@@ -2342,7 +2355,7 @@ export function createTopbar({
     bodyCompatObserver = null;
     topBarResizeObserver = null;
     desktopBoundsActive = false;
-    globalThis.removeEventListener?.('resize', scheduleSheldBounds);
+    globalThis.removeEventListener?.('resize', onWindowResize);
     if (boundHolder) {
       boundHolder.removeEventListener('change', onHolderChange);
       boundHolder.removeEventListener('click', onNativeHolderClickCapture, true);
@@ -2354,7 +2367,8 @@ export function createTopbar({
     doc?.addEventListener?.('click', onNativeWorldButtonClickCapture, true);
     doc?.removeEventListener?.('click', onDocClickCloseNativeDrawer, false);
     doc?.addEventListener?.('click', onDocClickCloseNativeDrawer, false);
-    globalThis.addEventListener?.('resize', scheduleSheldBounds, { passive: true });
+    lastResizeViewportWidth = Number(globalThis.innerWidth || 0) || 0;
+    globalThis.addEventListener?.('resize', onWindowResize, { passive: true });
 
     const topBarEl = doc?.getElementById?.('top-bar');
     const holder = doc?.getElementById('top-settings-holder');
@@ -2733,7 +2747,7 @@ export function createTopbar({
     sheldResizeObserver = null;
     sheldAttrObserver = null;
     sheldChildrenObserver = null;
-    globalThis.removeEventListener?.('resize', scheduleSheldBounds);
+    globalThis.removeEventListener?.('resize', onWindowResize);
     if (boundHolder) {
       boundHolder.removeEventListener('change', onHolderChange);
       boundHolder.removeEventListener('click', onNativeHolderClickCapture, true);
