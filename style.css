@@ -38,14 +38,14 @@
 /* 仅在桌面宽屏鼠标端锁定根级 overflow:hidden 与 overscroll-behavior:none 防止外层滚动条；
    移动端/触控浏览器仅裁切横向溢出 (overflow-x:clip)，严禁锁死 html/body 纵向滚动与 overscroll 链，
    完整保留安卓浏览器（Via / Edge / Chrome / 夸克等）上滑自动隐藏地址栏全屏体验 */
-html:has(> body.stm-shell-active:not(.movingUI):not(.stm-native-home)),
+html.stm-shell-active:not(.movingUI):not(.stm-native-home),
 html body.stm-shell-active:not(.movingUI):not(.stm-native-home) {
   overflow-x: clip !important;
   max-width: 100vw !important;
 }
 
 @media screen and (min-width: 1001px) and (hover: hover) and (pointer: fine) {
-  html:has(> body.stm-shell-active:not(.movingUI):not(.stm-native-home)),
+  html.stm-shell-active:not(.movingUI):not(.stm-native-home),
   html body.stm-shell-active:not(.movingUI):not(.stm-native-home) {
     overflow: hidden !important;
     overscroll-behavior: none;
@@ -58,16 +58,17 @@ html body.stm-shell-active {
   display: block !important;
 }
 
-/* 展开酒馆原生抽屉（如原生世界书/预设/人设编辑）、伴侣下拉工作台，或在安卓缩视口键盘聚焦楼层编辑框 (.edit_textarea) / 主输入栏 (.stm-composer-scroll-lock) 期间，锁定根视口纵向溢出：
+/* 展开酒馆原生抽屉（如原生世界书/预设/人设编辑）、伴侣下拉工作台，或在安卓缩视口键盘聚焦楼层编辑框 (.stm-edit-textarea-focus) / 主输入栏 (.stm-composer-scroll-lock) 期间，锁定根视口纵向溢出：
+   - 以镜像在 html/body 的纯 class 替代高开销根级 html:has(...) / :has(:focus)，避免安卓浏览器每次点击输入框触发整树样式重算；
    - 严禁在 iOS Safari / 浮层键盘 (.stm-ios-device) 聚焦聊天输入框时锁死 html/body，避免阻断 Safari 将底部输入框顶到软键盘上方；
    - 收起键盘退出聚焦或关闭抽屉后立即解除，100% 保留安卓浏览器上滑全屏地址栏联动 */
-html:has(> body.stm-shell-active.stm-native-drawer-open:not(.movingUI)),
+html.stm-shell-active.stm-native-drawer-open:not(.movingUI),
 html body.stm-shell-active.stm-native-drawer-open:not(.movingUI),
-html:has(> body.stm-shell-active.stm-dock-open:not(.movingUI)),
+html.stm-shell-active.stm-dock-open:not(.movingUI),
 html body.stm-shell-active.stm-dock-open:not(.movingUI),
-html:has(> body.stm-shell-active:not(.movingUI):not(.stm-ios-device) #chat .edit_textarea:focus),
-html body.stm-shell-active:not(.movingUI):not(.stm-ios-device):has(#chat .edit_textarea:focus),
-html:has(> body.stm-shell-active.stm-composer-scroll-lock:not(.movingUI):not(.stm-ios-device)),
+html.stm-shell-active.stm-edit-textarea-focus:not(.movingUI):not(.stm-ios-device),
+html body.stm-shell-active.stm-edit-textarea-focus:not(.movingUI):not(.stm-ios-device),
+html.stm-shell-active.stm-composer-scroll-lock:not(.movingUI):not(.stm-ios-device),
 html body.stm-shell-active.stm-composer-scroll-lock:not(.movingUI):not(.stm-ios-device) {
   overflow: hidden !important;
 }
@@ -711,7 +712,7 @@ html body.stm-shell-active #chat > .acu-wrapper.acu-dice-ui-root.acu-mode-fixed 
 
 /* 移动端与触屏设备彻底隐藏占位滚动条，锁死正文排版宽度恒定不拉伸 */
 @media screen and (max-width: 1000px), (pointer: coarse) {
-  html:has(> body.stm-shell-active:not(.stm-native-home)),
+  html.stm-shell-active:not(.stm-native-home),
   body.stm-shell-active:not(.stm-native-home),
   body.stm-shell-active:not(.stm-native-home) #sheld,
   body.stm-shell-active:not(.stm-native-home) #chat {
@@ -719,7 +720,7 @@ html body.stm-shell-active #chat > .acu-wrapper.acu-dice-ui-root.acu-mode-fixed 
     scrollbar-gutter: auto !important;
   }
 
-  html:has(> body.stm-shell-active:not(.stm-native-home))::-webkit-scrollbar,
+  html.stm-shell-active:not(.stm-native-home)::-webkit-scrollbar,
   body.stm-shell-active:not(.stm-native-home)::-webkit-scrollbar,
   body.stm-shell-active:not(.stm-native-home) #sheld::-webkit-scrollbar,
   body.stm-shell-active:not(.stm-native-home) #chat::-webkit-scrollbar,
@@ -1703,6 +1704,16 @@ dialog.stm-dialog[open] {
 
 .stm-dialog::backdrop {
   background: rgba(0, 0, 0, 0.42);
+}
+
+/* 移动端/触控屏禁用设置弹窗全屏 18px 实时毛玻璃，改用高质感纯色底板：
+   避免在动态飘雪/粒子美化主题之上每帧重算高斯模糊拖垮安卓合成器与按钮点击响应 */
+@media screen and (max-width: 768px), (pointer: coarse) {
+  .stm-dialog {
+    background: var(--stm-surface);
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
 }
 
 .stm-dialog * {
@@ -5558,7 +5569,7 @@ body.stm-shell-active.stm-pure-reading .stm-pure-aa-pill:not([hidden]):active {
 /* ============================================================================
  * 对话侧边一体联动独立圆球快捷组 & 底栏/野生悬浮物无损收纳 (.stm-float-capsule)
  * ============================================================================ */
-html:has(> body.stm-shell-active.stm-float-capsule-on)
+html.stm-shell-active.stm-float-capsule-on
   > [data-stm-clutter-hidden="1"]:not([data-stm-clicking="1"]):not([data-stm-host-popup-live="1"]),
 body.stm-shell-active.stm-float-capsule-on
   [data-stm-clutter-hidden="1"]:not([data-stm-clicking="1"]):not([data-stm-host-popup-live="1"]) {

@@ -22,7 +22,7 @@ import {
   saveCustomGameHtml,
   syncLocalCustomGamesToServer,
 } from '../core/custom-games-store.js?v=1.0.8';
-import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=1.0.8';
+import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=1.1.11';
 import { saveExportBlob } from '../core/file-saver.js?v=1.0.8';
 import { createIconNode, svgMarkup } from '../core/icons.js?v=1.0.8';
 import {

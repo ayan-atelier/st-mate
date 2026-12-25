@@ -1573,7 +1573,12 @@ export function createAtmosphere({
     if (backdropEl) {
       backdropEl.hidden = true;
     }
-    doc?.body?.classList.remove('stm-backdrop-live');
+    if (
+      doc?.body?.classList &&
+      (typeof doc.body.classList.contains !== 'function' || doc.body.classList.contains('stm-backdrop-live'))
+    ) {
+      doc.body.classList.remove('stm-backdrop-live');
+    }
   }
 
   function applyImageBackdrop(doc, el, { rawUrl, brightness, clarity, turboEnabled }) {
@@ -2304,8 +2309,15 @@ export function createAtmosphere({
     const useReaderJustify = Boolean(
       readerActive && inChat && (vibe.textAlign || 'justify') === 'justify',
     );
-    doc.body.classList.toggle('stm-reader-justify', useReaderJustify);
-    doc.body.classList.remove('stm-native-hint-simplified');
+    const bodyCl = doc.body?.classList;
+    if (bodyCl) {
+      if (typeof bodyCl.contains !== 'function' || bodyCl.contains('stm-reader-justify') !== useReaderJustify) {
+        bodyCl.toggle('stm-reader-justify', useReaderJustify);
+      }
+      if (typeof bodyCl.contains !== 'function' || bodyCl.contains('stm-native-hint-simplified')) {
+        bodyCl.remove('stm-native-hint-simplified');
+      }
+    }
 
     let backdropLive = false;
 
@@ -2325,7 +2337,12 @@ export function createAtmosphere({
         const el = ensureBackdropEl();
         if (el) {
           backdropLive = true;
-          doc.body.classList.add('stm-backdrop-live');
+          if (
+            doc.body?.classList &&
+            (typeof doc.body.classList.contains !== 'function' || !doc.body.classList.contains('stm-backdrop-live'))
+          ) {
+            doc.body.classList.add('stm-backdrop-live');
+          }
           applyImageBackdrop(doc, el, {
             rawUrl,
             brightness: vibe.backdropBrightness,

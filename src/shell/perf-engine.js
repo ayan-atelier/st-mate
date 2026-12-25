@@ -7,7 +7,7 @@
  * 5. 移动端窄屏智能卸除酒馆 20+ 处高耗电多层高斯毛玻璃 + 软键盘弹出视口稳定锁。
  */
 
-import { detectPlatform } from '../core/env.js?v=1.0.8';
+import { detectPlatform, setClassIfChanged } from '../core/env.js?v=1.1.11';
 
 const AWAKE_TAIL_COUNT = 8;
 const HIBERNATE_MIN_TOTAL = 12;
@@ -787,9 +787,8 @@ export function createPerfEngine({
     const shouldLock = Boolean(
       active && canClampChatInputRootScroll(platform) && isChatComposerFocused(doc),
     );
-    if (doc.body.classList.contains('stm-composer-scroll-lock') !== shouldLock) {
-      doc.body.classList.toggle('stm-composer-scroll-lock', shouldLock);
-    }
+    setClassIfChanged(doc.body, 'stm-composer-scroll-lock', shouldLock);
+    setClassIfChanged(doc.documentElement, 'stm-composer-scroll-lock', shouldLock);
   }
 
   function resetMobileOverlayRootScroll({
@@ -871,13 +870,18 @@ export function createPerfEngine({
     const doc = root?.document;
     if (!doc) return;
     if (!active) {
-      doc.body.classList.remove('stm-turbo-active', 'stm-turbo-mobile', 'stm-ios-device', 'stm-composer-scroll-lock');
+      for (const cls of ['stm-turbo-active', 'stm-turbo-mobile', 'stm-ios-device', 'stm-composer-scroll-lock']) {
+        setClassIfChanged(doc.body, cls, false);
+      }
+      setClassIfChanged(doc.documentElement, 'stm-ios-device', false);
+      setClassIfChanged(doc.documentElement, 'stm-composer-scroll-lock', false);
       return;
     }
     const platform = detectPlatform(root);
-    doc.body.classList.add('stm-turbo-active');
-    doc.body.classList.toggle('stm-turbo-mobile', Boolean(platform.isMobile));
-    doc.body.classList.toggle('stm-ios-device', Boolean(platform.isIOS));
+    setClassIfChanged(doc.body, 'stm-turbo-active', true);
+    setClassIfChanged(doc.body, 'stm-turbo-mobile', Boolean(platform.isMobile));
+    setClassIfChanged(doc.body, 'stm-ios-device', Boolean(platform.isIOS));
+    setClassIfChanged(doc.documentElement, 'stm-ios-device', Boolean(platform.isIOS));
     syncComposerScrollLockClass(doc, platform);
   }
 

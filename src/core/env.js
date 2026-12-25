@@ -302,9 +302,53 @@ const COMPANION_UI_SCALE_MAP = Object.freeze({
   lg: '1.08',
 });
 
+const companionUiThemeCache = new WeakMap();
+
+export function setClassIfChanged(el, className, active) {
+  if (!el?.classList) return false;
+  const want = Boolean(active);
+  const has = Boolean(el.classList.contains?.(className));
+  if (has === want) return false;
+  if (want) el.classList.add(className);
+  else el.classList.remove(className);
+  return true;
+}
+
+const ROOT_MIRROR_CLASSES = Object.freeze([
+  'stm-shell-active',
+  'stm-native-home',
+  'stm-native-drawer-open',
+  'stm-dock-open',
+  'stm-composer-scroll-lock',
+  'stm-edit-textarea-focus',
+  'stm-float-capsule-on',
+  'stm-ios-device',
+  'movingUI',
+]);
+
+/**
+ * 将核心根态 class 按需镜像至 <html>（documentElement），
+ * 以直接的 `html.stm-*` 选择器替代高开销的 `html:has(> body.stm-...)` 与 `:has(:focus)`，
+ * 避免安卓/移动端 Blink 引擎在每次聚焦输入框或微调 body 类名时触发整树样式重算。
+ */
+export function syncRootHtmlMirrorClasses(doc = globalThis.document) {
+  const body = doc?.body;
+  const html = doc?.documentElement;
+  if (!body?.classList || !html?.classList) return false;
+  let changed = false;
+  for (const cls of ROOT_MIRROR_CLASSES) {
+    const want = Boolean(body.classList.contains?.(cls));
+    if (setClassIfChanged(html, cls, want)) {
+      changed = true;
+    }
+  }
+  return changed;
+}
+
 /**
  * 将伴侣独立面板配色与面板字号缩放同步至 documentElement（仅影响 .stm-* 面板变量）；
  * 当停用伴侣或处于 follow（跟随美化）模式时，清除自定义覆盖并交还给美化主题与透明保底护栏。
+ * 内置签名缓存：配置无变化时 0 次触碰 :root 内联样式，杜绝高频 SETTINGS_UPDATED 引发全文档样式重算。
  */
 export function syncCompanionUiTheme(root = globalThis, uiTheme = null, { active = true } = {}) {
   const docEl = root?.document?.documentElement;
@@ -316,40 +360,79 @@ export function syncCompanionUiTheme(root = globalThis, uiTheme = null, { active
   const resolvedScale = Object.prototype.hasOwnProperty.call(COMPANION_UI_SCALE_MAP, rawScale)
     ? rawScale
     : 'md';
-  if (active && resolvedScale !== 'md') {
-    docEl.style?.setProperty?.('--stm-ui-scale', COMPANION_UI_SCALE_MAP[resolvedScale]);
-    if (docEl.dataset) docEl.dataset.stmUiScale = resolvedScale;
-  } else {
-    docEl.style?.removeProperty?.('--stm-ui-scale');
-    if (docEl.dataset) delete docEl.dataset.stmUiScale;
+  const tokens = active ? buildCompanionUiThemeTokens(uiTheme) : { active: false, mode: 'follow', tone: '', vars: {} };
+
+  const expectedScaleDs = active && resolvedScale !== 'md' ? resolvedScale : '';
+  const expectedThemeDs = tokens.active ? tokens.mode : '';
+  const expectedToneDs = tokens.active ? tokens.tone : (active ? String(docEl.dataset?.stmUiTone || '') : '');
+  const sig = JSON.stringify([
+    Boolean(active),
+    resolvedScale,
+    Boolean(tokens.active),
+    tokens.mode,
+    tokens.tone,
+    tokens.vars,
+  ]);
+  const cached = companionUiThemeCache.get(docEl);
+  if (
+    cached &&
+    cached.sig === sig &&
+    String(docEl.dataset?.stmUiScale || '') === expectedScaleDs &&
+    String(docEl.dataset?.stmUiTheme || '') === expectedThemeDs &&
+    (!tokens.active || String(docEl.dataset?.stmUiTone || '') === expectedToneDs)
+  ) {
+    return cached.result;
   }
 
-  const tokens = active ? buildCompanionUiThemeTokens(uiTheme) : { active: false, mode: 'follow', tone: '', vars: {} };
+  const hasGetter = typeof docEl.style?.getPropertyValue === 'function';
+  const setPropIfChanged = (key, val) => {
+    const nextVal = String(val);
+    if (hasGetter && docEl.style.getPropertyValue(key).trim() === nextVal.trim()) return;
+    docEl.style?.setProperty?.(key, nextVal);
+  };
+  const removePropIfPresent = key => {
+    if (hasGetter && !docEl.style.getPropertyValue(key)) return;
+    docEl.style?.removeProperty?.(key);
+  };
+
+  if (active && resolvedScale !== 'md') {
+    setPropIfChanged('--stm-ui-scale', COMPANION_UI_SCALE_MAP[resolvedScale]);
+    if (docEl.dataset && docEl.dataset.stmUiScale !== resolvedScale) {
+      docEl.dataset.stmUiScale = resolvedScale;
+    }
+  } else {
+    removePropIfPresent('--stm-ui-scale');
+    if (docEl.dataset && 'stmUiScale' in docEl.dataset) delete docEl.dataset.stmUiScale;
+  }
 
   if (!tokens.active) {
     for (const key of COMPANION_UI_VAR_KEYS) {
-      docEl.style?.removeProperty?.(key);
+      removePropIfPresent(key);
     }
     if (docEl.dataset) {
-      delete docEl.dataset.stmUiTheme;
-      if (!active) {
+      if ('stmUiTheme' in docEl.dataset) delete docEl.dataset.stmUiTheme;
+      if (!active && 'stmUiTone' in docEl.dataset) {
         delete docEl.dataset.stmUiTone;
       }
     }
-    return { applied: false, mode: 'follow', tone: docEl.dataset?.stmUiTone || '', uiScale: resolvedScale };
+    const result = { applied: false, mode: 'follow', tone: docEl.dataset?.stmUiTone || '', uiScale: resolvedScale };
+    companionUiThemeCache.set(docEl, { sig, result });
+    return result;
   }
 
   // 独立配色接管时移除透明保底覆盖，避免双重覆盖冲突
-  docEl.style?.removeProperty?.('--stm-surface-override');
+  removePropIfPresent('--stm-surface-override');
   if (docEl.dataset) {
-    delete docEl.dataset.stmSurfaceGuarded;
-    docEl.dataset.stmUiTheme = tokens.mode;
-    docEl.dataset.stmUiTone = tokens.tone;
+    if ('stmSurfaceGuarded' in docEl.dataset) delete docEl.dataset.stmSurfaceGuarded;
+    if (docEl.dataset.stmUiTheme !== tokens.mode) docEl.dataset.stmUiTheme = tokens.mode;
+    if (docEl.dataset.stmUiTone !== tokens.tone) docEl.dataset.stmUiTone = tokens.tone;
   }
   for (const [key, val] of Object.entries(tokens.vars)) {
-    docEl.style?.setProperty?.(key, val);
+    setPropIfChanged(key, val);
   }
-  return { applied: true, mode: tokens.mode, tone: tokens.tone, uiScale: resolvedScale, vars: tokens.vars };
+  const result = { applied: true, mode: tokens.mode, tone: tokens.tone, uiScale: resolvedScale, vars: tokens.vars };
+  companionUiThemeCache.set(docEl, { sig, result });
+  return result;
 }
 
 /**
@@ -358,6 +441,7 @@ export function syncCompanionUiTheme(root = globalThis, uiTheme = null, { active
 export function clearCompanionUiTheme(root = globalThis) {
   const docEl = root?.document?.documentElement;
   if (!docEl) return;
+  companionUiThemeCache.delete(docEl);
   for (const key of COMPANION_UI_VAR_KEYS) {
     docEl.style?.removeProperty?.(key);
   }

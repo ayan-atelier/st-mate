@@ -6,7 +6,7 @@
  * - 性能铁律：仅监听 #chat 直接子节点（严禁 subtree:true 监听流式正文），不广播全局 resize 事件。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=1.0.8';
+import { hasActiveChatSelection, setClassIfChanged } from '../core/env.js?v=1.1.11';
 import {
   isQuietRoomActive,
   isQuietRoomSidebarOpen,
@@ -413,10 +413,11 @@ export function createHomeCloak({
     );
     const prevNativeHomeClass = doc.body.classList.contains('stm-native-home');
     if (prevNativeHomeClass !== onNativeHome) {
-      doc.body.classList.toggle('stm-native-home', onNativeHome);
+      setClassIfChanged(doc.body, 'stm-native-home', onNativeHome);
     }
-    doc.body.classList.toggle('stm-hide-home-composer', shouldHideComposer);
-    doc.body.classList.toggle('stm-show-home-composer', shouldShowComposer);
+    setClassIfChanged(doc.documentElement, 'stm-native-home', onNativeHome);
+    setClassIfChanged(doc.body, 'stm-hide-home-composer', shouldHideComposer);
+    setClassIfChanged(doc.body, 'stm-show-home-composer', shouldShowComposer);
 
     if (prevCloakedClass !== shouldCloak || prevNativeHomeClass !== onNativeHome) {
       onHomeStateChange?.({ cloaked: shouldCloak, nativeHome: onNativeHome });

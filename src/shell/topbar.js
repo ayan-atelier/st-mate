@@ -6,7 +6,7 @@
  * - 性能铁律：窄屏（<= 1000px）跳过 #sheld 几何观察器，桌面宽屏采用 rAF 合批读取，杜绝强制同步回流。
  */
 
-import { hasActiveChatSelection } from '../core/env.js?v=1.0.8';
+import { hasActiveChatSelection, setClassIfChanged, syncRootHtmlMirrorClasses } from '../core/env.js?v=1.1.11';
 import {
   isQuietRoomActive,
   isQuietRoomSidebarOpen,
@@ -1104,14 +1104,16 @@ export function createTopbar({
   }
 
   function setBodyClassIfChanged(doc, className, active) {
-    const cl = doc?.body?.classList;
-    if (!cl) return false;
-    const want = Boolean(active);
-    const has = Boolean(cl.contains?.(className));
-    if (has === want) return false;
-    if (want) cl.add(className);
-    else cl.remove(className);
-    return true;
+    const changed = setClassIfChanged(doc?.body, className, active);
+    if (
+      className === 'stm-shell-active' ||
+      className === 'stm-native-drawer-open' ||
+      className === 'stm-native-home' ||
+      className === 'stm-dock-open'
+    ) {
+      setClassIfChanged(doc?.documentElement, className, active);
+    }
+    return changed;
   }
 
   function setRootVarIfChanged(doc, prop, value) {
@@ -2369,6 +2371,7 @@ export function createTopbar({
 
     if (doc?.body && typeof globalThis.MutationObserver === 'function') {
       bodyCompatObserver = new globalThis.MutationObserver(() => {
+        syncRootHtmlMirrorClasses(doc);
         syncQuietRoomTopbarBtn(doc);
         const cur = store.get();
         if (cur?.shellEnabled && cur?.topbarMode === 'native') {
@@ -2567,18 +2570,20 @@ export function createTopbar({
 
     const current = store.get();
     const isNativeBar = Boolean(current.shellEnabled && current.topbarMode === 'native');
-    doc.body.classList.toggle('stm-shell-active', Boolean(current.shellEnabled));
-    doc.body.classList.toggle('stm-native-topbar', isNativeBar);
+    setBodyClassIfChanged(doc, 'stm-shell-active', Boolean(current.shellEnabled));
+    setBodyClassIfChanged(doc, 'stm-native-topbar', isNativeBar);
 
     if (!current.shellEnabled) {
       homeTopbarPeek = false;
       resetPullVisual();
-      doc.body.classList.remove(
+      for (const cls of [
         'stm-native-drawer-open',
         'stm-native-topbar',
         'stm-native-topbar-10',
         'stm-home-topbar-peek',
-      );
+      ]) {
+        setBodyClassIfChanged(doc, cls, false);
+      }
       clearNativeBarOffset(doc);
       ensureNativeReaderButton(doc, current);
       ensureNativeGamesButton(doc, current);

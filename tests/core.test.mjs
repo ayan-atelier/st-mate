@@ -33326,7 +33326,7 @@ test('v1.0.32 关闭伴侣角色书架使用原生/第三方首页美化(如 Vei
     // 7) 静态守护 style.css：所有对话态 #sheld/#chat/#form_sheld 强接管规则均已放行 :not(.stm-native-home)
     const cssText = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
     assert.ok(
-      cssText.includes('html:has(> body.stm-shell-active:not(.movingUI):not(.stm-native-home))'),
+      cssText.includes('html.stm-shell-active:not(.movingUI):not(.stm-native-home)'),
       '原生/第三方首页态不应锁死 html/body overflow:hidden',
     );
     assert.match(
@@ -38820,7 +38820,7 @@ test('v1.0.66: 预设绑定推理自动解析（跟随原生/开启/关闭）与
 test('v1.0.67: 移动端 html/body 不再强锁 overflow:hidden 与 overscroll-behavior:none，恢复安卓浏览器上滑全屏地址栏联动', () => {
   const cssText = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
   const rootSection = cssText.slice(
-    cssText.indexOf('html:has(> body.stm-shell-active:not(.movingUI):not(.stm-native-home))'),
+    cssText.indexOf('html.stm-shell-active:not(.movingUI):not(.stm-native-home)'),
     cssText.indexOf('html body.stm-shell-active {'),
   );
   assert.ok(rootSection.length > 0);
@@ -42407,7 +42407,7 @@ test('v1.0.93 移动端原生抽屉编辑防上顶黑屏（#bg1 fixed + 抽屉�
   // 2) 原生抽屉与伴侣工作台展开态锁定根视口纵向溢出，杜绝长文本框编辑时整页与顶栏顶飞露黑底
   assert.match(
     cssText,
-    /html:has\(>\s*body\.stm-shell-active\.stm-native-drawer-open:not\(\.movingUI\)\)[\s\S]*?overflow:\s*hidden\s*!important;/,
+    /html\.stm-shell-active\.stm-native-drawer-open:not\(\.movingUI\)[\s\S]*?overflow:\s*hidden\s*!important;/,
   );
 
   // 3) 设置中心「原生面板」中配套状态徽章使用统一 .stm-chip 胶囊样式，彻底消除无样式的 .stm-row-badge
@@ -44020,9 +44020,12 @@ test('v1.1.5 原版背景 200% 提亮淡幕布 & 移动端聊天楼层编辑防�
     '200% 时应完全淡去夜间主题压在壁纸上的暗色色调幕布',
   );
 
-  // 2) #sheld 补齐 min-height: 0 与 .edit_textarea:focus 根视口锁定 CSS 契约
+  // 2) #sheld 补齐 min-height: 0 与 .stm-edit-textarea-focus 根视口锁定 CSS 契约（零 :has(:focus) 高开销选择器）
   const cssText = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
-  assert.ok(cssText.includes('#chat .edit_textarea:focus'), '编辑楼层期间应锁定根视口溢出防安卓浏览器将 #sheld 顶离键盘');
+  assert.ok(
+    cssText.includes('stm-edit-textarea-focus'),
+    '编辑楼层期间应通过轻量 stm-edit-textarea-focus 类锁定根视口溢出防安卓浏览器将 #sheld 顶离键盘',
+  );
   const sheldIdx = cssText.indexOf('#sheld#sheld {');
   const sheldBlock = cssText.slice(sheldIdx, cssText.indexOf('}', sheldIdx) + 1);
   assert.ok(sheldBlock.includes('min-height: 0 !important;'), '#sheld 必须重置 min-height:0 防止老美化 min-height:calc(...) 顶破 100dvh');
@@ -44540,4 +44543,84 @@ test('v1.1.10 排障与环境体检提供「查看」与「复制」双按钮，
   } finally {
     globalThis.document = prevDoc;
   }
+});
+
+test('v1.1.11 深度提速：零根级 html:has 与 :has(:focus)、syncCompanionUiTheme 签名缓存零冗余写 :root、移动端弹窗零大模糊、停用态悬浮球彻底断开观察器', async () => {
+  const cssText = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  const cssNoComments = cssText.replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.equal(cssNoComments.includes('html:has('), false, 'style.css 绝不应残留根级 html:has(...) 选择器');
+  assert.equal(
+    cssNoComments.includes(':has(#chat .edit_textarea:focus)'),
+    false,
+    'style.css 绝不应残留高开销根级 :has(:focus) 选择器',
+  );
+  assert.match(
+    cssText,
+    /@media screen and \(max-width: 768px\), \(pointer: coarse\)\s*\{\s*\.stm-dialog\s*\{[\s\S]*?backdrop-filter:\s*none\s*!important;/,
+    '移动端/触控屏必须关闭 .stm-dialog 全屏 18px 毛玻璃以防动态主题下 GPU 拖垮点击响应',
+  );
+
+  // 1) syncCompanionUiTheme 相同配置二次调用 0 次写入 :root 内联样式
+  const { syncCompanionUiTheme, clearCompanionUiTheme, syncRootHtmlMirrorClasses } = await import(
+    '../src/core/env.js'
+  );
+  let setPropCalls = 0;
+  let removePropCalls = 0;
+  const props = new Map();
+  const mockDocEl = {
+    dataset: {},
+    classList: (() => {
+      const s = new Set();
+      return {
+        add: c => s.add(c),
+        remove: c => s.delete(c),
+        contains: c => s.has(c),
+      };
+    })(),
+    style: {
+      getPropertyValue: k => props.get(k) || '',
+      setProperty: (k, v) => {
+        setPropCalls += 1;
+        props.set(k, String(v));
+      },
+      removeProperty: k => {
+        removePropCalls += 1;
+        props.delete(k);
+      },
+    },
+  };
+  const mockBody = {
+    classList: (() => {
+      const s = new Set(['stm-shell-active', 'stm-dock-open', 'stm-edit-textarea-focus']);
+      return {
+        add: c => s.add(c),
+        remove: c => s.delete(c),
+        contains: c => s.has(c),
+      };
+    })(),
+  };
+  const mockRoot = { document: { documentElement: mockDocEl, body: mockBody } };
+  syncCompanionUiTheme(mockRoot, { mode: 'light', uiScale: 'md' }, { active: true });
+  assert.ok(setPropCalls > 0, '首次切换浅色配色应写入 :root 变量');
+  const afterFirstSet = setPropCalls;
+  const afterFirstRem = removePropCalls;
+  syncCompanionUiTheme(mockRoot, { mode: 'light', uiScale: 'md' }, { active: true });
+  assert.equal(setPropCalls, afterFirstSet, '相同配色再次同步必须 0 次调用 setProperty');
+  assert.equal(removePropCalls, afterFirstRem, '相同配色再次同步必须 0 次调用 removeProperty');
+  clearCompanionUiTheme(mockRoot);
+
+  // 2) syncRootHtmlMirrorClasses 按需镜像且二次调用返回 false
+  assert.equal(syncRootHtmlMirrorClasses(mockRoot.document), true);
+  assert.equal(mockDocEl.classList.contains('stm-shell-active'), true);
+  assert.equal(mockDocEl.classList.contains('stm-dock-open'), true);
+  assert.equal(mockDocEl.classList.contains('stm-edit-textarea-focus'), true);
+  assert.equal(syncRootHtmlMirrorClasses(mockRoot.document), false, '状态无变化时不应重复触发 class 变更');
+
+  // 3) float-capsule 关闭时必须立刻断开所有观察器，不留后台 bodyChildObserver
+  const floatSrc = fs.readFileSync(new URL('../src/shell/float-capsule.js', import.meta.url), 'utf8');
+  assert.match(floatSrc, /function disconnectHostObservers\(\)/);
+  assert.ok(
+    (floatSrc.match(/disconnectHostObservers\(\);/g) || []).length >= 3,
+    'float-capsule 在停用态、仅音乐态与 destroy 时均应断开宿主 MutationObserver',
+  );
 });

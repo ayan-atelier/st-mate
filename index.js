@@ -12,10 +12,12 @@ import {
   getHostContext,
   hasActiveChatSelection,
   scheduleIdleBoot,
+  setClassIfChanged,
   syncCompanionUiTheme,
+  syncRootHtmlMirrorClasses,
   syncSurfaceOpacityGuard,
   syncTauriSafeAreaGuard,
-} from './src/core/env.js?v=1.0.73';
+} from './src/core/env.js?v=1.1.11';
 import {
   closeExportFallbackDialog,
   isExportFallbackDialogOpen,
@@ -42,16 +44,16 @@ import { createChatVision } from './src/shell/chat-vision.js?v=1.0.8';
 import { createComposerExpand } from './src/shell/composer-expand.js?v=1.0.8';
 import { createMobileKeyboardGuard } from './src/shell/mobile-keyboard-guard.js?v=1.0.42';
 import { createFloorActions } from './src/shell/floor-actions.js?v=1.0.80';
-import { createFloatCapsule, scrollToLatestReplyTop } from './src/shell/float-capsule.js?v=1.1.3';
+import { createFloatCapsule, scrollToLatestReplyTop } from './src/shell/float-capsule.js?v=1.1.11';
 import { createGamesFloat } from './src/shell/games-float.js?v=1.0.53';
 import { createMusicEngine } from './src/core/music-engine.js?v=1.0.8';
 import { createGenerationKeepAlive } from './src/core/keep-alive.js?v=1.0.72';
 import { createMusicFloat } from './src/shell/music-float.js?v=1.0.8';
-import { createTopbar } from './src/shell/topbar.js?v=1.1.8';
-import { createHomeCloak } from './src/shell/home-cloak.js?v=1.0.32';
+import { createTopbar } from './src/shell/topbar.js?v=1.1.11';
+import { createHomeCloak } from './src/shell/home-cloak.js?v=1.1.11';
 import { createTapImmersive } from './src/shell/tap-immersive.js?v=1.0.64';
-import { createAtmosphere } from './src/shell/atmosphere.js?v=1.1.7';
-import { createPerfEngine, sanitizeStreamingReasoningHeadingIds } from './src/shell/perf-engine.js?v=1.1.9';
+import { createAtmosphere } from './src/shell/atmosphere.js?v=1.1.11';
+import { createPerfEngine, sanitizeStreamingReasoningHeadingIds } from './src/shell/perf-engine.js?v=1.1.11';
 import { createReaderDock } from './src/shell/reader-dock.js?v=1.1.5';
 import { createReadingTools } from './src/shell/reading-tools.js?v=1.0.13';
 import { createContextFloorLimitController } from './src/shell/context-floor-limit.js?v=1.1.9';
@@ -96,11 +98,11 @@ import { createChatArchiveModal } from './src/modules/chat-archive-modal.js?v=1.
 import { createThemeStudioModal } from './src/modules/theme-studio-modal.js?v=1.1.3';
 import { createSmartImporterController } from './src/modules/smart-importer.js?v=1.0.98';
 import { syncActiveCompanionThemeOnBoot } from './src/core/companion-kit.js?v=1.0.98';
-import { createSettingsDialog } from './src/shell/settings-dialog.js?v=1.1.10';
+import { createSettingsDialog } from './src/shell/settings-dialog.js?v=1.1.11';
 import { createWelcomeGuide } from './src/shell/welcome-guide.js?v=1.0.8';
 
-const STM_VERSION = '1.1.10';
-const STM_ASSET_REV = '1.1.10';
+const STM_VERSION = '1.1.11';
+const STM_ASSET_REV = '1.1.11';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，
@@ -526,7 +528,7 @@ function createStMateRuntime() {
   async function toggleShell(nextEnabled) {
     const normalized = Boolean(nextEnabled);
     if (normalized) {
-      store.update({ shellEnabled: true });
+      store.update({ shellEnabled: true }, { silent: true });
       await moduleBridge.applyAllFromStore();
       scheduleActiveChatWorldBookSync(40);
       scheduleSuiteAutoProvision(600, { force: true });
@@ -554,10 +556,17 @@ function createStMateRuntime() {
       globalThis.document?.getElementById?.('stm-portrait-lightbox')?.remove?.();
       tapImmersive?.exit();
       closeAllNativeDrawers();
-      store.update({ shellEnabled: false });
+      store.update({ shellEnabled: false }, { silent: true });
       await moduleBridge.suspendAllForNative();
     }
+    syncDayNightWatchers();
     refreshAll();
+    // 立即落盘总开关切换（避免安卓 PWA/手机浏览器用户刚点完开关就杀进程导致防抖未写入弹回）
+    try {
+      void getContext?.()?.saveSettings?.();
+    } catch {
+      // ignore host save errors
+    }
     toastMessage(
       normalized
         ? '已恢复 ST伴侣界面与个人模块配置'
@@ -608,6 +617,7 @@ function createStMateRuntime() {
     contextFloorLimit?.refresh();
     settingsDialog?.installFallbackEntries();
     settingsDialog?.renderIfOpen();
+    syncRootHtmlMirrorClasses(globalThis.document);
   }
 
   function scheduleRefreshAll(opts = {}) {
@@ -1050,7 +1060,46 @@ function createStMateRuntime() {
       scheduleBaibaiGroupGuardCheck(1150, { allowPersist: true, slot: 'debounced' });
     });
 
+    let lastHostSettingsSig = '';
+    const readHostSettingsSig = () => {
+      const c = getContext?.();
+      const pu = c?.powerUserSettings || {};
+      const stMateRaw = c?.extensionSettings?.st_mate;
+      let stMateDigest = '';
+      if (stMateRaw && typeof stMateRaw === 'object') {
+        try {
+          stMateDigest = JSON.stringify([
+            stMateRaw.shellEnabled,
+            stMateRaw.topbarMode,
+            stMateRaw.uiTheme,
+            stMateRaw.modules,
+            stMateRaw.vibe,
+            stMateRaw.autoScrollReplyTop,
+            stMateRaw.floatCapsuleEnabled,
+            stMateRaw.floorActionsBottom,
+            stMateRaw.hideHomeComposer,
+            stMateRaw.mobileKeyboardGuard,
+            stMateRaw.appearanceStudio?.colorSchemeLock,
+            stMateRaw.appearanceStudio?.dayNightAuto?.mode,
+          ]);
+        } catch {
+          stMateDigest = '';
+        }
+      }
+      const doc = globalThis.document;
+      const presetSel = doc?.getElementById?.('settings_preset_openai')?.value || '';
+      const themeSel = doc?.getElementById?.('themes')?.value || pu.theme || '';
+      return `${themeSel}|${pu.blur_strength ?? ''}|${pu.font_scale ?? ''}|${pu.movingUI ? 1 : 0}|${pu.fast_ui_mode ? 1 : 0}|${presetSel}|${stMateDigest}`;
+    };
+
     subscribe(types.SETTINGS_UPDATED, () => {
+      const nextSig = readHostSettingsSig();
+      if (lastHostSettingsSig && nextSig === lastHostSettingsSig) {
+        // 过滤 chat-companion-stats / 潮汐月报 / 活跃时长统计 等高频后台计时扩展的空转 SETTINGS_UPDATED，
+        // 避免每数秒全量触发 27 个子模块 refreshAll 拖垮手机端交互流畅度
+        return;
+      }
+      lastHostSettingsSig = nextSig;
       reconcilePresetGroupsAfterHostEvent({ allowPersist: false });
       scheduleBaibaiGroupGuardCheck(320, { allowPersist: false });
       scheduleRefreshAll({ shouldHydrate: true, skipExtensionReorder: true, lightweight: true });
@@ -1325,7 +1374,11 @@ function createStMateRuntime() {
           presetDock?.isOpen?.() ||
           charWorldDock?.isOpen?.(),
       );
-      globalThis.document?.body?.classList?.toggle?.('stm-dock-open', anyOpen);
+      const doc = globalThis.document;
+      if (doc?.body?.classList && doc.body.classList.contains('stm-dock-open') !== anyOpen) {
+        doc.body.classList?.toggle?.('stm-dock-open', anyOpen);
+      }
+      setClassIfChanged(doc?.documentElement, 'stm-dock-open', anyOpen);
     }
 
     function closeUnpinnedDocks() {
@@ -1875,8 +1928,39 @@ function createStMateRuntime() {
       globalThis.document?.removeEventListener?.('visibilitychange', onDayNightVisibility);
     });
 
-    // 仅在 isTauri 下挂载安卓 TT 侧滑返回手势守卫（普通浏览器 100% 零监听、零调用 history.pushState）
     const platform = detectPlatform(globalThis);
+    // 用 O(1) 捕获阶段聚焦监听替代根级 CSS `html:has(... #chat .edit_textarea:focus)`，
+    // 彻底杜绝安卓浏览器每次点击搜索框/输入框/按钮时触发整树样式重算
+    const setEditTextareaFocusLock = active => {
+      const doc = globalThis.document;
+      const want = Boolean(active && enabled && store.get().shellEnabled && !platform.isIOS);
+      setClassIfChanged(doc?.body, 'stm-edit-textarea-focus', want);
+      setClassIfChanged(doc?.documentElement, 'stm-edit-textarea-focus', want);
+    };
+    const onEditTextareaFocusIn = evt => {
+      const t = evt?.target;
+      if (!t || !t.classList?.contains?.('edit_textarea')) return;
+      setEditTextareaFocusLock(true);
+    };
+    const onEditTextareaFocusOut = evt => {
+      const t = evt?.target;
+      if (!t || !t.classList?.contains?.('edit_textarea')) return;
+      globalThis.setTimeout?.(() => {
+        const ae = globalThis.document?.activeElement;
+        if (!ae || !ae.classList?.contains?.('edit_textarea')) {
+          setEditTextareaFocusLock(false);
+        }
+      }, 0);
+    };
+    globalThis.document?.addEventListener?.('focusin', onEditTextareaFocusIn, true);
+    globalThis.document?.addEventListener?.('focusout', onEditTextareaFocusOut, true);
+    eventCleanups.push(() => {
+      globalThis.document?.removeEventListener?.('focusin', onEditTextareaFocusIn, true);
+      globalThis.document?.removeEventListener?.('focusout', onEditTextareaFocusOut, true);
+      setEditTextareaFocusLock(false);
+    });
+
+    // 仅在 isTauri 下挂载安卓 TT 侧滑返回手势守卫（普通浏览器 100% 零监听、零调用 history.pushState）
     if (platform.isTauri) {
       ttOverlayBackGuard = createTauriOverlayBackGuard({
         root: globalThis,
@@ -2183,7 +2267,9 @@ function createStMateRuntime() {
     presetDock?.destroy();
     apiDock?.destroy();
     readerDock?.destroy();
-    globalThis.document?.body?.classList?.remove?.('stm-dock-open');
+    setClassIfChanged(globalThis.document?.body, 'stm-dock-open', false);
+    setClassIfChanged(globalThis.document?.body, 'stm-edit-textarea-focus', false);
+    syncRootHtmlMirrorClasses(globalThis.document);
     readingTools?.destroy();
     contextFloorLimit?.destroy();
     atmosphere?.destroy();
