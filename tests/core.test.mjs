@@ -45428,3 +45428,101 @@ test('v1.1.19 世界书条目卡窄屏防外溢撑大护盾、紧凑留白与浅
     '浅色主题下应为「一直生效」「N 本生效」「已保存」提供深色高对比文字',
   );
 });
+
+test('v1.1.20 电脑端工作台底边调高度、底角同步调宽高、双击还原及书架存档文件夹备份校验', async () => {
+  const { createSettingsStore } = await import('../src/core/schema.js');
+  const { createDesktopDockController } = await import('../src/core/desktop-dock-layout.js');
+  const { buildCompanionConfigBackup, applyCompanionConfigBackup } = await import('../src/core/config-backup.js');
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const { doc } = createMiniDomHarness();
+  const fakeWin = {
+    innerWidth: 1600,
+    innerHeight: 1000,
+    document: doc,
+    addEventListener() {},
+    removeEventListener() {},
+    getComputedStyle: () => ({ getPropertyValue: () => '44px' }),
+  };
+  globalThis.document = doc;
+  globalThis.window = fakeWin;
+  try {
+    const ctx = {
+      extensionSettings: {
+        jingdu_bookshelf: {
+          archiveFolders: {
+            'char:eldran.png': {
+              folders: [{ id: 'afolder:1', name: '1.0 测试档', collapsed: true }],
+              assignments: { '2026-12-20': 'afolder:1' },
+            },
+          },
+        },
+      },
+      saveSettingsDebounced() {},
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    const dockEl = doc.createElement('div');
+    dockEl.className = 'stm-char-world-dock';
+    dockEl.getBoundingClientRect = () => ({ left: 400, top: 50, width: 420, height: 520 });
+    doc.body.append(dockEl);
+
+    const ctrl = createDesktopDockController({
+      dockId: 'charWorld',
+      title: '角色与世界书',
+      store,
+      getDockEl: () => dockEl,
+      isOpen: () => true,
+    });
+    ctrl.mountInto(dockEl);
+
+    const bottomHandle = dockEl.querySelector('.stm-dock-resize-handle.is-bottom');
+    const cornerBR = dockEl.querySelector('.stm-dock-resize-handle.is-corner-br');
+    const cornerBL = dockEl.querySelector('.stm-dock-resize-handle.is-corner-bl');
+    assert.ok(bottomHandle && cornerBR && cornerBL, '应挂载底边及左下/右下角调尺寸句柄');
+
+    // 1) 居中模式下直接拖底边向下拉长 200px (520 -> 720)
+    bottomHandle.dispatchEvent({ type: 'pointerdown', button: 0, clientX: 600, clientY: 570, preventDefault() {}, stopPropagation() {} });
+    doc.dispatchEvent({ type: 'pointermove', clientX: 600, clientY: 770 });
+    doc.dispatchEvent({ type: 'pointerup' });
+    assert.equal(store.get().desktopDockLayouts.charWorld.height, 720);
+    assert.equal(dockEl.dataset.stmCustomHeight, '1');
+    assert.equal(dockEl.style.getPropertyValue('--stm-dock-height'), '720px');
+
+    // 2) 切靠左停靠，拖右下角同时调宽 (+100 -> 520) 与调高 (-120 -> 600)
+    ctrl.setMode('left');
+    cornerBR.dispatchEvent({ type: 'pointerdown', button: 0, clientX: 430, clientY: 770, preventDefault() {}, stopPropagation() {} });
+    doc.dispatchEvent({ type: 'pointermove', clientX: 530, clientY: 650 });
+    doc.dispatchEvent({ type: 'pointerup' });
+    assert.equal(store.get().desktopDockLayouts.charWorld.width, 520);
+    assert.equal(store.get().desktopDockLayouts.charWorld.height, 600);
+    assert.equal(dockEl.style.getPropertyValue('--stm-side-width'), '520px');
+    assert.equal(dockEl.style.getPropertyValue('--stm-dock-height'), '600px');
+
+    // 3) 双击底边还原默认高度（height = null）
+    bottomHandle.dispatchEvent({ type: 'dblclick' });
+    assert.equal(store.get().desktopDockLayouts.charWorld.height, null);
+    assert.equal(dockEl.dataset.stmCustomHeight, undefined);
+    assert.equal(dockEl.style.getPropertyValue('--stm-dock-height'), '');
+
+    ctrl.destroy();
+
+    // 4) 伴侣配置备份/恢复完整保留书架存档文件夹 archiveFolders
+    const backup = buildCompanionConfigBackup({ store, getContext: () => ctx, stmVersion: '1.1.20' });
+    assert.equal(backup.bookshelf?.archiveFolders?.['char:eldran.png']?.folders?.[0]?.name, '1.0 测试档');
+    const targetCtx = { extensionSettings: {}, saveSettingsDebounced() {} };
+    const targetStore = createSettingsStore({ getContext: () => targetCtx });
+    const restored = applyCompanionConfigBackup(JSON.stringify(backup), {
+      store: targetStore,
+      getContext: () => targetCtx,
+    });
+    assert.equal(restored.ok, true);
+    assert.equal(
+      targetCtx.extensionSettings.jingdu_bookshelf?.archiveFolders?.['char:eldran.png']?.assignments?.['2026-12-20'],
+      'afolder:1',
+    );
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});

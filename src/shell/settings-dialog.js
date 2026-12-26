@@ -13,7 +13,7 @@ import {
   applyCompanionConfigBackup,
   buildCompanionConfigBackup,
   resetCompanionSettings,
-} from '../core/config-backup.js?v=1.1.17';
+} from '../core/config-backup.js?v=1.1.20';
 import {
   BUILTIN_MINI_GAMES,
   CUSTOM_GAME_AI_PROMPT,
@@ -31,7 +31,7 @@ import {
   NATIVE_TOPBAR_DRAWER_ITEMS,
   RP_TOPBAR_ICON_ITEMS,
   parseHexColorInput,
-} from '../core/schema.js?v=1.1.17';
+} from '../core/schema.js?v=1.1.20';
 import {
   batchCheckExtensionUpdates,
   batchDeleteExtensions,

@@ -26227,10 +26227,20 @@ input[type="checkbox"].stm-param-stream-input:checked {
     bottom: auto !important;
     width: var(--stm-side-width, 420px) !important;
     max-width: min(680px, 60vw) !important;
-    max-height: min(82dvh, calc(100dvh - var(--stm-float-top, 56px) - 14px)) !important;
+    max-height: calc(100dvh - var(--stm-float-top, 56px) - 12px) !important;
     border-top: 1px solid var(--stm-border) !important;
     border-radius: 12px !important;
     box-shadow: 0 18px 46px rgba(0, 0, 0, 0.44) !important;
+  }
+
+  :is(.stm-reader-dock, .stm-api-dock, .stm-preset-dock, .stm-char-world-dock)[data-stm-custom-height="1"] {
+    bottom: auto !important;
+    height: var(--stm-dock-height) !important;
+    max-height: calc(100dvh - var(--stm-drawer-top) - 12px) !important;
+  }
+
+  :is(.stm-reader-dock, .stm-api-dock, .stm-preset-dock, .stm-char-world-dock)[data-stm-desktop-mode="float"][data-stm-custom-height="1"] {
+    max-height: calc(100dvh - var(--stm-float-top, 56px) - 10px) !important;
   }
 
   :is(.stm-reader-dock, .stm-api-dock, .stm-preset-dock, .stm-char-world-dock)[data-stm-pinned="1"] .stm-dock-desktop-bar {
@@ -26250,14 +26260,53 @@ input[type="checkbox"].stm-param-stream-input:checked {
 
   :is(.stm-reader-dock, .stm-api-dock, .stm-preset-dock, .stm-char-world-dock)[data-stm-desktop-mode="left"] > .stm-dock-resize-handle.is-right,
   :is(.stm-reader-dock, .stm-api-dock, .stm-preset-dock, .stm-char-world-dock)[data-stm-desktop-mode="right"] > .stm-dock-resize-handle.is-left,
-  :is(.stm-reader-dock, .stm-api-dock, .stm-preset-dock, .stm-char-world-dock)[data-stm-desktop-mode="float"] > .stm-dock-resize-handle {
+  :is(.stm-reader-dock, .stm-api-dock, .stm-preset-dock, .stm-char-world-dock)[data-stm-desktop-mode="float"] > .stm-dock-resize-handle.is-left,
+  :is(.stm-reader-dock, .stm-api-dock, .stm-preset-dock, .stm-char-world-dock)[data-stm-desktop-mode="float"] > .stm-dock-resize-handle.is-right {
     display: block;
     position: absolute;
     top: 28px;
-    bottom: 8px;
+    bottom: 12px;
     width: 7px;
     z-index: 8;
     cursor: ew-resize;
+    touch-action: none;
+  }
+
+  :is(.stm-reader-dock, .stm-api-dock, .stm-preset-dock, .stm-char-world-dock) > .stm-dock-resize-handle.is-bottom {
+    display: block;
+    position: absolute;
+    left: 14px;
+    right: 14px;
+    bottom: -1px;
+    height: 8px;
+    z-index: 8;
+    cursor: ns-resize;
+    touch-action: none;
+  }
+
+  :is(.stm-reader-dock, .stm-api-dock, .stm-preset-dock, .stm-char-world-dock)[data-stm-desktop-mode="right"] > .stm-dock-resize-handle.is-corner-bl,
+  :is(.stm-reader-dock, .stm-api-dock, .stm-preset-dock, .stm-char-world-dock)[data-stm-desktop-mode="float"] > .stm-dock-resize-handle.is-corner-bl {
+    display: block;
+    position: absolute;
+    left: -1px;
+    bottom: -1px;
+    width: 14px;
+    height: 14px;
+    z-index: 9;
+    cursor: nesw-resize;
+    touch-action: none;
+  }
+
+  :is(.stm-reader-dock, .stm-api-dock, .stm-preset-dock, .stm-char-world-dock)[data-stm-desktop-mode="left"] > .stm-dock-resize-handle.is-corner-br,
+  :is(.stm-reader-dock, .stm-api-dock, .stm-preset-dock, .stm-char-world-dock)[data-stm-desktop-mode="float"] > .stm-dock-resize-handle.is-corner-br {
+    display: block;
+    position: absolute;
+    right: -1px;
+    bottom: -1px;
+    width: 14px;
+    height: 14px;
+    z-index: 9;
+    cursor: nwse-resize;
     touch-action: none;
   }
 
@@ -26269,7 +26318,8 @@ input[type="checkbox"].stm-param-stream-input:checked {
     right: -1px;
   }
 
-  .stm-dock-resize-handle::after {
+  .stm-dock-resize-handle.is-left::after,
+  .stm-dock-resize-handle.is-right::after {
     content: "";
     position: absolute;
     top: 50%;
@@ -26282,9 +26332,60 @@ input[type="checkbox"].stm-param-stream-input:checked {
     transition: background-color 0.14s ease;
   }
 
-  .stm-dock-resize-handle:hover::after,
-  :is(.stm-reader-dock, .stm-api-dock, .stm-preset-dock, .stm-char-world-dock).is-stm-resizing .stm-dock-resize-handle::after {
-    background: color-mix(in srgb, var(--stm-accent) 72%, transparent);
+  .stm-dock-resize-handle.is-bottom::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 44px;
+    height: 2px;
+    border-radius: 999px;
+    transform: translate(-50%, -50%);
+    background: color-mix(in srgb, var(--stm-border) 55%, transparent);
+    transition: background-color 0.14s ease, width 0.14s ease;
+  }
+
+  .stm-dock-resize-handle.is-corner-bl::after,
+  .stm-dock-resize-handle.is-corner-br::after {
+    content: "";
+    position: absolute;
+    bottom: 3px;
+    width: 7px;
+    height: 7px;
+    border-bottom: 2px solid transparent;
+    transition: border-color 0.14s ease;
+  }
+
+  .stm-dock-resize-handle.is-corner-bl::after {
+    left: 3px;
+    border-left: 2px solid transparent;
+    border-bottom-left-radius: 4px;
+  }
+
+  .stm-dock-resize-handle.is-corner-br::after {
+    right: 3px;
+    border-right: 2px solid transparent;
+    border-bottom-right-radius: 4px;
+  }
+
+  .stm-dock-resize-handle.is-left:hover::after,
+  .stm-dock-resize-handle.is-right:hover::after,
+  .stm-dock-resize-handle.is-bottom:hover::after,
+  :is(.stm-reader-dock, .stm-api-dock, .stm-preset-dock, .stm-char-world-dock).is-stm-resizing .stm-dock-resize-handle.is-left::after,
+  :is(.stm-reader-dock, .stm-api-dock, .stm-preset-dock, .stm-char-world-dock).is-stm-resizing .stm-dock-resize-handle.is-right::after,
+  :is(.stm-reader-dock, .stm-api-dock, .stm-preset-dock, .stm-char-world-dock).is-stm-resizing .stm-dock-resize-handle.is-bottom::after {
+    background: color-mix(in srgb, var(--stm-accent) 78%, transparent);
+  }
+
+  .stm-dock-resize-handle.is-bottom:hover::after {
+    width: 64px;
+  }
+
+  .stm-dock-resize-handle.is-corner-bl:hover::after,
+  .stm-dock-resize-handle.is-corner-br:hover::after,
+  :is(.stm-reader-dock, .stm-api-dock, .stm-preset-dock, .stm-char-world-dock).is-stm-resizing .stm-dock-resize-handle.is-corner-bl::after,
+  :is(.stm-reader-dock, .stm-api-dock, .stm-preset-dock, .stm-char-world-dock).is-stm-resizing .stm-dock-resize-handle.is-corner-br::after {
+    border-color: color-mix(in srgb, var(--stm-accent) 82%, transparent);
   }
 
   :is(.stm-reader-dock, .stm-api-dock, .stm-preset-dock, .stm-char-world-dock).is-stm-front {

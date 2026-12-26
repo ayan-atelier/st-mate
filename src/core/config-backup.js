@@ -6,7 +6,7 @@
  * 3. 导入时全量经由 normalizeSettings() 校验归一化，保留当前设备的 suiteProvisioned / suiteSync 状态，绝不破坏宿主环境。
  */
 
-import { STM_SCHEMA_VERSION, normalizeSettings } from './schema.js?v=1.1.17';
+import { STM_SCHEMA_VERSION, normalizeSettings } from './schema.js?v=1.1.20';
 
 export const CONFIG_BACKUP_FORMAT = 'st-mate-config-backup-v1';
 
@@ -31,6 +31,13 @@ function sanitizeBookshelfBackup(rawShelf) {
   }
   if (rawShelf.aliases && typeof rawShelf.aliases === 'object' && !Array.isArray(rawShelf.aliases)) {
     out.aliases = structuredClone(rawShelf.aliases);
+  }
+  if (
+    rawShelf.archiveFolders &&
+    typeof rawShelf.archiveFolders === 'object' &&
+    !Array.isArray(rawShelf.archiveFolders)
+  ) {
+    out.archiveFolders = structuredClone(rawShelf.archiveFolders);
   }
   return Object.keys(out).length > 0 ? out : null;
 }

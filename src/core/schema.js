@@ -1698,6 +1698,10 @@ export function normalizeSettings(raw = {}) {
       const mode = pickEnum(entry.mode, DESKTOP_DOCK_MODES, 'center');
       const pinned = mode !== 'center' && Boolean(entry.pinned);
       const width = clampInt(entry.width, 320, 680, 420);
+      const height =
+        entry.height !== null && entry.height !== undefined && Number.isFinite(Number(entry.height))
+          ? clampInt(entry.height, 240, 3000, 480)
+          : null;
       const left =
         entry.left !== null && entry.left !== undefined && Number.isFinite(Number(entry.left))
           ? clampInt(entry.left, 0, 10000, 0)
@@ -1706,8 +1710,8 @@ export function normalizeSettings(raw = {}) {
         entry.top !== null && entry.top !== undefined && Number.isFinite(Number(entry.top))
           ? clampInt(entry.top, 0, 10000, 0)
           : null;
-      if (mode !== 'center' || width !== 420 || left !== null || top !== null) {
-        desktopDockLayouts[dockId] = { mode, pinned, width, left, top };
+      if (mode !== 'center' || width !== 420 || height !== null || left !== null || top !== null) {
+        desktopDockLayouts[dockId] = { mode, pinned, width, height, left, top };
       }
     }
   }
