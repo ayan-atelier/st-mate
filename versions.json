@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.1.15",
+  "latest": "1.1.16",
   "releases": [
     {
-      "version": "1.1.15",
+      "version": "1.1.16",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "彻底根治 SillyDroid（GeckoView）/ Firefox 安卓在开启 Aa 排版或背景图后软键盘挡住输入框的问题：①【移除 `atmosphere.js` 动态样式对移动端 `html / body` 注入的 `overflow: hidden !important`】改为 `overflow-x: clip !important`（保留滚动条隐藏与 `#sheld` 自身裁切，不再在用户调过首行缩进/字号/底图后悄悄锁死根视口纵向滚动）；②【GeckoView `100dvh` 滞留自适应校准 (`--stm-live-vh`)】当 `SillyDroid`（`adjustResize` 加上界面密度缩放移除 `interactive-widget=resizes-content`）已收缩 `innerHeight` 但 CSS `100dvh` 仍停在全屏高度时，自动在输入期间将 `#sheld` 高度对齐至实测可视高度，收起键盘即刻清理还原，同时在 `#sheld` 未真正收缩前绝不强锁根滚动。"
+    },
+    {
+      "version": "1.1.15",
+      "branch": "release-1.1.15",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "扩展面板整理新增「同栏排序 5 秒防拔河熔断」：当用户同时启用其他会调整「扩展」面板条目顺序的脚本/插件（如与伴侣争抢《酒馆助手》等条目在同一栏内的上下位置）时，5 秒内检测到同批扩展反复被外部移位即自动停止同栏重排并就地放行，彻底杜绝扩展列表上下抽搐跳动。"

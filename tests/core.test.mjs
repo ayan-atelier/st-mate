@@ -45041,3 +45041,90 @@ test('v1.1.15 扩展面板同栏排序 5 秒防拔河熔断：外部脚本与伴
 
   tidy.destroy();
 });
+
+test('v1.1.16 SillyDroid GeckoView 根治：atmosphere 不锁移动端 html 纵向溢出 + 100dvh 滞留时动态对齐 --stm-live-vh', async () => {
+  const { createPerfEngine } = await import('../src/shell/perf-engine.js');
+  const prevDoc = globalThis.document;
+  const { doc } = createMiniDomHarness();
+  globalThis.document = doc;
+  try {
+    // 1) 开启 Aa 首行缩进 + 底图时，buildPageOverrideCss 绝不可往移动端 html / body 写 overflow: hidden !important
+    const indentVibe = normalizeSettings({
+      vibe: { paragraphIndent: 'indent', paragraphIndentEm: 2 },
+    }).vibe;
+    const css = buildPageOverrideCss(indentVibe, { readerActive: true, backdropLive: true });
+    assert.ok(
+      !css.includes('html, html body:not(.stm-home-cloak), html body:not(.stm-home-cloak) #sheld#sheld {\n    overflow: hidden !important;'),
+      'atmosphere 移动端隐藏滚动条规则绝不可对 html / body 施加 overflow: hidden !important',
+    );
+    assert.ok(
+      css.includes('html, html body:not(.stm-home-cloak) {\n    overflow-x: clip !important;'),
+      'html / body 仅可横向 clip 裁切，保留 GeckoView / 手机浏览器软键盘顶起与地址栏联动',
+    );
+
+    // 2) SillyDroid GeckoView（adjustResize 使 innerHeight 845 -> 483，但 100dvh 使 #sheld 仍卡在 845px）自动设置 --stm-live-vh
+    const sheld = doc.createElement('div');
+    sheld.id = 'sheld';
+    sheld.getBoundingClientRect = () => ({ height: 845, width: 417, top: 0, bottom: 845, left: 0, right: 417 });
+    const sendTa = doc.createElement('textarea');
+    sendTa.id = 'send_textarea';
+    sheld.append(sendTa);
+    doc.body.append(sheld);
+
+    let vvResizeFn = null;
+    const geckoWin = {
+      document: doc,
+      innerWidth: 417,
+      innerHeight: 845,
+      scrollY: 0,
+      scrollTo() {},
+      addEventListener() {},
+      removeEventListener() {},
+      visualViewport: {
+        height: 845,
+        offsetTop: 0,
+        addEventListener(type, fn) {
+          if (type === 'resize') vvResizeFn = fn;
+        },
+        removeEventListener() {},
+      },
+      navigator: { userAgent: 'Mozilla/5.0 (Android 14; Mobile; rv:132.0) Gecko/132.0 Firefox/132.0' },
+    };
+    const eng = createPerfEngine({
+      root: geckoWin,
+      getContext: () => ({}),
+      store: { get: () => ({ shellEnabled: true, modules: { turbo: true }, turboConfig: { floorWindowEnabled: false } }) },
+    });
+    eng.refresh();
+    assert.equal(doc.documentElement.style.getPropertyValue('--stm-live-vh'), '');
+
+    // 模拟 GeckoView 键盘弹起：innerHeight 与 vv.height 缩至 483，但 100dvh 仍滞留 845
+    doc.activeElement = sendTa;
+    geckoWin.innerHeight = 483;
+    geckoWin.visualViewport.height = 483;
+    vvResizeFn?.();
+    assert.equal(
+      doc.documentElement.style.getPropertyValue('--stm-live-vh'),
+      '483px',
+      '检测到 GeckoView innerHeight 收缩但 #sheld 仍滞留 845px 时，应立即写入 --stm-live-vh 把输入栏收在键盘上方',
+    );
+
+    // 模拟收起键盘失焦：--stm-live-vh 立即清除还原 100dvh
+    doc.activeElement = doc.body;
+    geckoWin.innerHeight = 845;
+    geckoWin.visualViewport.height = 845;
+    vvResizeFn?.();
+    assert.equal(
+      doc.documentElement.style.getPropertyValue('--stm-live-vh'),
+      '',
+      '收起键盘后应立即清除 --stm-live-vh 恢复原生 100dvh',
+    );
+    eng.destroy();
+
+    // 3) style.css 校验 #sheld 已接入 var(--stm-live-vh, 100dvh)
+    const styleSrc = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+    assert.ok(styleSrc.includes('height: var(--stm-live-vh, 100dvh) !important;'));
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});

@@ -422,8 +422,9 @@ html body.stm-shell-active:not(.movingUI):not(.waifuMode):not(.stm-home-cloak):n
   top: 0 !important;
   height: 100vh !important;
   height: 100dvh !important;
+  height: var(--stm-live-vh, 100dvh) !important;
   min-height: 0 !important;
-  max-height: 100dvh !important;
+  max-height: var(--stm-live-vh, 100dvh) !important;
   overflow: hidden !important;
   transition: none !important;
 }
@@ -456,8 +457,8 @@ html body.stm-shell-active.stm-native-topbar.stm-native-topbar-detached:not(.mov
 html body.stm-shell-active.stm-native-topbar.stm-native-topbar-detached:not(.movingUI):not(.waifuMode):not(.stm-home-cloak):not(.stm-native-home):not(.stm-sheld-framed):not(.stm-pure-reading) #sheld#sheld {
   top: var(--stm-active-top-offset) !important;
   height: calc(100vh - var(--stm-active-top-offset)) !important;
-  height: calc(100dvh - var(--stm-active-top-offset)) !important;
-  max-height: calc(100dvh - var(--stm-active-top-offset)) !important;
+  height: calc(var(--stm-live-vh, 100dvh) - var(--stm-active-top-offset)) !important;
+  max-height: calc(var(--stm-live-vh, 100dvh) - var(--stm-active-top-offset)) !important;
 }
 
 html body.stm-shell-active.stm-sheld-top-header:not(.movingUI):not(.waifuMode):not(.stm-home-cloak):not(.stm-native-home):not(.stm-sheld-framed):not(.stm-pure-reading) #chat,
@@ -520,8 +521,9 @@ html body.stm-shell-active.stm-tap-pure-enabled:not(.movingUI):not(.waifuMode):n
     top: 0 !important;
     height: 100vh !important;
     height: 100dvh !important;
+    height: var(--stm-live-vh, 100dvh) !important;
     min-height: 0 !important;
-    max-height: 100dvh !important;
+    max-height: var(--stm-live-vh, 100dvh) !important;
     overflow: hidden !important;
   }
 
@@ -537,8 +539,8 @@ html body.stm-shell-active.stm-tap-pure-enabled:not(.movingUI):not(.waifuMode):n
   html body.stm-shell-active.stm-native-topbar.stm-native-topbar-detached:not(.waifuMode):not(.stm-home-cloak):not(.stm-native-home):not(.stm-sheld-framed):not(.stm-pure-reading) #sheld#sheld {
     top: var(--stm-active-top-offset) !important;
     height: calc(100vh - var(--stm-active-top-offset)) !important;
-    height: calc(100dvh - var(--stm-active-top-offset)) !important;
-    max-height: calc(100dvh - var(--stm-active-top-offset)) !important;
+    height: calc(var(--stm-live-vh, 100dvh) - var(--stm-active-top-offset)) !important;
+    max-height: calc(var(--stm-live-vh, 100dvh) - var(--stm-active-top-offset)) !important;
   }
 
   html body.stm-shell-active.stm-sheld-top-header:not(.waifuMode):not(.stm-home-cloak):not(.stm-native-home):not(.stm-sheld-framed):not(.stm-pure-reading) #chat#chat:not(.jd-bookshelf-home),

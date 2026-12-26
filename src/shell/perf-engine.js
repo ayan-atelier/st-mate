@@ -360,6 +360,7 @@ export function createPerfEngine({
   let keyboardSettleTimers = [];
   let dockRepaintRaf = 0;
   let stableViewportHeight = 0;
+  let liveVhApplied = false;
   let mutatingInternal = false;
   let expandingBusy = false;
   let userExpandedHistory = false;
@@ -775,10 +776,20 @@ export function createPerfEngine({
     }
   }
 
+  function measureSheldHeight(doc) {
+    const sheldEl = doc?.getElementById?.('sheld');
+    if (!sheldEl || typeof sheldEl.getBoundingClientRect !== 'function') return 0;
+    try {
+      return Math.round(Number(sheldEl.getBoundingClientRect()?.height || 0));
+    } catch {
+      return 0;
+    }
+  }
+
   // 仅当设备为非 iOS 移动端、软键盘已真实压矮布局视口（stableViewportHeight - innerHeight >= 100，即真 adjustResize），
-  // 且非浮层视觉视口键盘（innerHeight - visualViewport.height <= 48）时，
+  // 非浮层视觉视口键盘（innerHeight - visualViewport.height <= 48），且 #sheld 实际高度确实已随键盘收缩时，
   // 才允许在聚焦主输入栏 / 聊天编辑框期间锁定根滚动并归零 scrollY；
-  // 刚 focusin 瞬间、iOS Safari 以及 SillyDroid 等不收缩 innerHeight 的安卓容器必须放行，防止软键盘遮挡输入框。
+  // 刚 focusin 瞬间、iOS Safari、以及 GeckoView/SillyDroid 中 100dvh 未随键盘收缩的场景必须放行，防止软键盘遮挡输入框。
   function canClampChatInputRootScroll(platform) {
     if (!platform?.isMobile || platform.isIOS) return false;
     const vvH = Number(root?.visualViewport?.height || 0);
@@ -788,6 +799,10 @@ export function createPerfEngine({
       return false;
     }
     if (stableViewportHeight <= 0 || stableViewportHeight - innerH < 100) {
+      return false;
+    }
+    const sheldH = measureSheldHeight(root?.document);
+    if (sheldH > 0 && sheldH > innerH + 24 && !liveVhApplied) {
       return false;
     }
     return true;
@@ -860,6 +875,28 @@ export function createPerfEngine({
         stableViewportHeight = rawHeight;
         doc.documentElement.style.setProperty('--stm-stable-vh', `${stableViewportHeight}px`);
       }
+    }
+
+    // 兼容 SillyDroid / GeckoView（adjustResize 已收缩 window.innerHeight，但 CSS 100dvh 仍卡在全屏高度）：
+    // 实测 #sheld 仍比收缩后的 innerHeight 高出 24px 以上时，仅在输入期间同步 --stm-live-vh 把 #sheld 优雅收在键盘上方，
+    // 失焦或键盘收起立即移除，对正常 100dvh 浏览器与 iOS 零干预。
+    const vvH = Number(vv?.height || 0);
+    const isShrunkLayoutKb = Boolean(
+      platform.isMobile &&
+        !platform.isIOS &&
+        typing &&
+        stableViewportHeight > 0 &&
+        rawHeight > 200 &&
+        stableViewportHeight - rawHeight >= 100 &&
+        !(vvH > 0 && rawHeight - vvH > 48),
+    );
+    const sheldH = isShrunkLayoutKb ? measureSheldHeight(doc) : 0;
+    if (isShrunkLayoutKb && (liveVhApplied || (sheldH > 0 && sheldH > rawHeight + 24))) {
+      liveVhApplied = true;
+      doc.documentElement.style.setProperty('--stm-live-vh', `${rawHeight}px`);
+    } else if (liveVhApplied) {
+      liveVhApplied = false;
+      doc.documentElement.style.removeProperty('--stm-live-vh');
     }
 
     syncComposerScrollLockClass(doc, platform);
@@ -1268,29 +1305,26 @@ export function createPerfEngine({
         clearKeyboardSettleTimers();
         if (!active) return;
         const platform = detectPlatform(root);
-        syncComposerScrollLockClass(doc, platform);
+        syncStableViewportHeight();
         const t = evt?.target;
         const composerOrEdit =
           t?.id === 'send_textarea' ||
           t?.classList?.contains?.('edit_textarea') ||
           isChatComposerFocused(doc) ||
           isEditingChatMessage(doc);
-        if (!canClampChatInputRootScroll(platform) || !composerOrEdit) return;
-        resetMobileOverlayRootScroll({
-          forceDockRepaint: false,
-          allowChatEdit: true,
-          allowChatComposer: true,
-        });
-        for (const delayMs of [60, 220]) {
+        if (!platform.isMobile || platform.isIOS || !composerOrEdit) return;
+        if (canClampChatInputRootScroll(platform)) {
+          resetMobileOverlayRootScroll({
+            forceDockRepaint: false,
+            allowChatEdit: true,
+            allowChatComposer: true,
+          });
+        }
+        for (const delayMs of [80, 240]) {
           const tid = setTimeout(() => {
             keyboardSettleTimers = keyboardSettleTimers.filter(id => id !== tid);
             if (!active) return;
-            syncComposerScrollLockClass(doc, detectPlatform(root));
-            resetMobileOverlayRootScroll({
-              forceDockRepaint: false,
-              allowChatEdit: true,
-              allowChatComposer: true,
-            });
+            syncStableViewportHeight();
           }, delayMs);
           keyboardSettleTimers.push(tid);
         }
@@ -1299,6 +1333,13 @@ export function createPerfEngine({
         if (!active || !isTypingElement(evt?.target)) return;
         const platform = detectPlatform(root);
         syncComposerScrollLockClass(doc, platform);
+        if (liveVhApplied) {
+          const tid = setTimeout(() => {
+            keyboardSettleTimers = keyboardSettleTimers.filter(id => id !== tid);
+            if (active) syncStableViewportHeight();
+          }, 80);
+          keyboardSettleTimers.push(tid);
+        }
         if (!platform.isMobile || !hasOpenMobileOverlay(doc)) return;
         clearKeyboardSettleTimers();
         for (const delayMs of [80, 260]) {
@@ -1373,8 +1414,10 @@ export function createPerfEngine({
         'stm-edit-textarea-focus',
       );
       doc.documentElement?.style?.removeProperty?.('--stm-stable-vh');
+      doc.documentElement?.style?.removeProperty?.('--stm-live-vh');
     }
     stableViewportHeight = 0;
+    liveVhApplied = false;
   }
 
   function handleChatChanged() {
