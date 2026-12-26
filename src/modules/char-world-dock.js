@@ -73,7 +73,8 @@ import {
   readEntryLibraryItems,
   toWorldEntryInit,
   upsertEntryLibraryItem,
-} from './entry-library-backend.js?v=1.0.8';
+  upsertEntryLibraryItemsBatch,
+} from './entry-library-backend.js?v=1.1.13';
 import { createEntryLibraryPanel } from './entry-library-panel.js?v=1.0.8';
 import {
   applyWorldbookFindReplace,
@@ -6447,7 +6448,59 @@ export function createCharWorldDock({
         renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
       });
 
-      batchRight.append(toBookBtn, toPresetBtn);
+      const toEntryLibBtn = el('button', 'stm-cw-mini-btn stm-wi-batch-save-lib-btn');
+      toEntryLibBtn.type = 'button';
+      toEntryLibBtn.disabled = selCount === 0;
+      toEntryLibBtn.title =
+        '将已选世界书条目批量存进通用条目库（已存在则自动更新内容），随时塞进任意世界书或预设';
+      toEntryLibBtn.append(
+        createIconNode(doc, 'star', 'stm-inline-svg'),
+        el('span', '', '存进条目库'),
+      );
+      toEntryLibBtn.addEventListener('click', () => {
+        if (wiSelectedEntryUids.size === 0) return;
+        confirmBatchDeleteWiEntries = false;
+        confirmBatchDoubleRecAction = '';
+        wiBatchCreateGroupOpen = false;
+        const orderedTargets = [];
+        const pickedKeys = new Set();
+        for (const item of visibleEntries) {
+          const uidKey = String(item.uid);
+          if (!wiSelectedEntryUids.has(uidKey) || pickedKeys.has(uidKey)) continue;
+          pickedKeys.add(uidKey);
+          const fresh = (loadedBookData?.entries && loadedBookData.entries[item.uid]) || item;
+          orderedTargets.push(fresh);
+        }
+        if (loadedBookData?.entries && typeof loadedBookData.entries === 'object') {
+          for (const uidKey of wiSelectedEntryUids) {
+            if (pickedKeys.has(uidKey)) continue;
+            const fresh = loadedBookData.entries[uidKey];
+            if (fresh && typeof fresh === 'object') {
+              pickedKeys.add(uidKey);
+              orderedTargets.push(fresh);
+            }
+          }
+        }
+        const drafts = orderedTargets
+          .map(entryObj => buildWorldLibraryDraft(entryObj, bookName))
+          .filter(Boolean);
+        const res = upsertEntryLibraryItemsBatch(store, drafts, { doc });
+        if (res.ok) {
+          wiSelectedEntryUids.clear();
+          const msg =
+            res.addedCount > 0 && res.updatedCount > 0
+              ? `已批量存进条目库（新增 ${res.addedCount} 条，更新 ${res.updatedCount} 条）`
+              : res.updatedCount > 0
+                ? `已批量更新条目库中的 ${res.updatedCount} 条世界书条目`
+                : `已批量存进条目库 ${res.addedCount} 条世界书条目`;
+          toastMessage(msg, 'success');
+          renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+        } else {
+          toastMessage('所选条目内容为空，未能存入条目库', 'info');
+        }
+      });
+
+      batchRight.append(toBookBtn, toPresetBtn, toEntryLibBtn);
 
       if (confirmBatchDeleteWiEntries && selCount > 0) {
         const confirmDelBtn = el(

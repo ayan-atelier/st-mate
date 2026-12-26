@@ -17154,9 +17154,24 @@ body.stm-shell-active #user-settings-block:not([data-stm-us-searching="1"]) [dat
   color: var(--stm-bg);
 }
 
-.stm-wi-entry-card.is-batch-selected {
+.stm-wi-entry-card.is-batch-selected,
+.stm-prompt-card.is-batch-selected {
   border-color: color-mix(in srgb, var(--stm-accent) 52%, var(--stm-border));
   background: color-mix(in srgb, var(--stm-accent) 6%, var(--stm-sub-bg));
+}
+
+.stm-wi-batch-save-lib-btn,
+.stm-prompt-batch-save-lib-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.stm-wi-batch-save-lib-btn svg,
+.stm-prompt-batch-save-lib-btn svg {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
 }
 
 /* ============================================================================

@@ -87,13 +87,13 @@ import {
   syncDayNightAppearanceIfNeeded,
   syncThemeCompanionsForActiveTheme,
 } from './src/modules/theme-binding.js?v=1.1.1';
-import { createPresetDock } from './src/modules/preset-dock.js?v=1.0.95';
+import { createPresetDock } from './src/modules/preset-dock.js?v=1.1.13';
 import {
   primeHostWorldInfoModule,
   refreshHostWorldInfoList,
   syncChatWorldBooksForActiveChat,
 } from './src/modules/char-world-backend.js?v=1.0.92';
-import { createCharWorldDock } from './src/modules/char-world-dock.js?v=1.1.4';
+import { createCharWorldDock } from './src/modules/char-world-dock.js?v=1.1.13';
 import { createCharLibraryModal } from './src/modules/char-library-modal.js?v=1.0.88';
 import { createChatArchiveModal } from './src/modules/chat-archive-modal.js?v=1.0.72';
 import { createThemeStudioModal } from './src/modules/theme-studio-modal.js?v=1.1.3';
@@ -102,8 +102,8 @@ import { syncActiveCompanionThemeOnBoot } from './src/core/companion-kit.js?v=1.
 import { createSettingsDialog } from './src/shell/settings-dialog.js?v=1.1.11';
 import { createWelcomeGuide } from './src/shell/welcome-guide.js?v=1.0.8';
 
-const STM_VERSION = '1.1.12';
-const STM_ASSET_REV = '1.1.12';
+const STM_VERSION = '1.1.13';
+const STM_ASSET_REV = '1.1.13';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，

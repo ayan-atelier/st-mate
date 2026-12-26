@@ -115,7 +115,8 @@ import {
   readEntryLibraryItems,
   toPresetEntryInit,
   upsertEntryLibraryItem,
-} from './entry-library-backend.js?v=1.0.8';
+  upsertEntryLibraryItemsBatch,
+} from './entry-library-backend.js?v=1.1.13';
 import { createEntryLibraryPanel } from './entry-library-panel.js?v=1.0.8';
 
 const AUTO_SAVE_DEBOUNCE_MS = 350;
@@ -201,6 +202,8 @@ export function createPresetDock({
   let promptFilterMode = 'all'; // 'all' | 'enabled' | 'hide_markers'
   let expandedPromptId = '';
   let confirmDeletePromptId = '';
+  let promptBatchMode = false;
+  const promptSelectedIds = new Set();
   let promptGroupManageOpen = false;
   let newPromptGroupDraft = '';
   let renamingPromptGroupId = '';
@@ -566,6 +569,7 @@ export function createPresetDock({
     promptSearchQuery = '';
     expandedPromptId = '';
     confirmDeletePromptId = '';
+    promptSelectedIds.clear();
     promptOpenSnapshot = null;
     promptGroupManageOpen = false;
     stitchPanelOpen = false;
@@ -592,6 +596,7 @@ export function createPresetDock({
     promptSearchQuery = '';
     expandedPromptId = '';
     confirmDeletePromptId = '';
+    promptSelectedIds.clear();
     promptOpenSnapshot = null;
     promptGroupManageOpen = false;
     presetFindReplacePanel.resetForTargetChange();
@@ -1244,6 +1249,7 @@ export function createPresetDock({
       confirmDeletePresetName = '';
       confirmDeletePromptId = '';
       expandedPromptId = '';
+      promptSelectedIds.clear();
       promptOpenSnapshot = null;
       promptSearchQuery = '';
       markNativeTokensPending();
@@ -2595,6 +2601,10 @@ export function createPresetDock({
         groupState.groups.length > 0 ? `分组 (${groupState.groups.length})` : '分组';
       liveRefs.promptGroupBtn.classList.toggle('is-active', promptGroupManageOpen);
     }
+    if (liveRefs.promptBatchBtn) {
+      liveRefs.promptBatchBtn.textContent = promptBatchMode ? '退出多选' : '多选';
+      liveRefs.promptBatchBtn.classList.toggle('is-active', promptBatchMode);
+    }
     liveRefs.promptRevertBtnEl = null;
     refreshPresetUndoUiLive(activePresetName);
 
@@ -2673,6 +2683,156 @@ export function createPresetDock({
       filterMode: promptFilterMode,
     });
 
+    if (promptBatchMode) {
+      const validNonMarkerIds = new Set(entries.filter(e => !e.isMarker).map(e => e.identifier));
+      for (const pid of Array.from(promptSelectedIds)) {
+        if (!validNonMarkerIds.has(pid)) promptSelectedIds.delete(pid);
+      }
+      const selectableVisible = visibleEntries.filter(e => !e.isMarker);
+      const visibleSelectableIds = selectableVisible.map(e => e.identifier);
+      const allVisibleSelected =
+        visibleSelectableIds.length > 0 && visibleSelectableIds.every(id => promptSelectedIds.has(id));
+      const selCount = promptSelectedIds.size;
+
+      const batchBar = el('div', 'stm-wi-batch-bar stm-prompt-batch-bar');
+      const batchLeft = el('div', 'stm-wi-batch-group stm-wi-batch-lead');
+
+      if (visibleSelectableIds.length > 0) {
+        const selAllBtn = el(
+          'button',
+          'stm-cw-mini-btn stm-prompt-batch-select-all',
+          allVisibleSelected
+            ? `取消全选 (${visibleSelectableIds.length})`
+            : `全选 (${visibleSelectableIds.length})`,
+        );
+        selAllBtn.type = 'button';
+        selAllBtn.addEventListener('click', () => {
+          if (allVisibleSelected) {
+            for (const id of visibleSelectableIds) promptSelectedIds.delete(id);
+          } else {
+            for (const id of visibleSelectableIds) promptSelectedIds.add(id);
+          }
+          renderPromptListOnly();
+        });
+        batchLeft.append(selAllBtn);
+      }
+
+      if (selCount > 0) {
+        batchLeft.append(el('span', 'stm-wi-batch-count', `已选 ${selCount} 条`));
+        const clearBtn = el('button', 'stm-ghost-link stm-wi-batch-clear', '清空');
+        clearBtn.type = 'button';
+        clearBtn.addEventListener('click', () => {
+          promptSelectedIds.clear();
+          renderPromptListOnly();
+        });
+        batchLeft.append(clearBtn);
+      } else {
+        batchLeft.append(el('span', 'stm-wi-batch-hint', '勾选提示词条目批量存进条目库或开关'));
+      }
+
+      const batchRight = el('div', 'stm-wi-batch-group stm-wi-batch-actions');
+
+      const batchSaveLibBtn = el('button', 'stm-cw-mini-btn stm-prompt-batch-save-lib-btn');
+      batchSaveLibBtn.type = 'button';
+      batchSaveLibBtn.disabled = selCount === 0;
+      batchSaveLibBtn.title =
+        '将已选提示词条目批量存进通用条目库（已存在则自动更新内容），随时塞进任意预设或世界书';
+      batchSaveLibBtn.append(
+        createIconNode(doc, 'star', 'stm-inline-svg'),
+        el('span', '', '存进条目库'),
+      );
+      batchSaveLibBtn.addEventListener('click', () => {
+        if (promptSelectedIds.size === 0) return;
+        flushTypingSync({ immediateRender: false });
+        const orderedDrafts = [];
+        for (const e of entries) {
+          if (e.isMarker || !promptSelectedIds.has(e.identifier)) continue;
+          const fresh =
+            (Array.isArray(oai.prompts)
+              ? oai.prompts.find(p => p && p.identifier === e.identifier)
+              : null) || e;
+          const draft = buildPresetLibraryDraft(fresh, activePresetName);
+          if (draft) orderedDrafts.push(draft);
+        }
+        const res = upsertEntryLibraryItemsBatch(store, orderedDrafts, { doc });
+        if (res.ok) {
+          promptSelectedIds.clear();
+          const msg =
+            res.addedCount > 0 && res.updatedCount > 0
+              ? `已批量存进条目库（新增 ${res.addedCount} 条，更新 ${res.updatedCount} 条）`
+              : res.updatedCount > 0
+                ? `已批量更新条目库中的 ${res.updatedCount} 条提示词条目`
+                : `已批量存进条目库 ${res.addedCount} 条提示词条目`;
+          toastMessage(msg, 'success');
+          renderPromptListOnly();
+        } else {
+          toastMessage('所选条目无可存入内容', 'info');
+        }
+      });
+
+      const batchEnableBtn = el('button', 'stm-cw-mini-btn stm-prompt-batch-enable-btn', '启用');
+      batchEnableBtn.type = 'button';
+      batchEnableBtn.disabled = selCount === 0;
+      batchEnableBtn.title = '批量启用已选提示词条目';
+      batchEnableBtn.addEventListener('click', () => {
+        if (promptSelectedIds.size === 0) return;
+        flushTypingSync({ immediateRender: false });
+        const preSnap = captureOaiStructureSnapshot(oai, { mode: 'orderOnly' });
+        let changed = 0;
+        for (const pid of promptSelectedIds) {
+          const cur = entries.find(e => e.identifier === pid);
+          if (cur && !cur.enabled && togglePromptEntryEnabled(oai, pid, true) === true) {
+            changed += 1;
+          }
+        }
+        if (changed > 0) {
+          pushPresetEditUndoStep(oai, activePresetName, `批量启用 ${changed} 条条目`, {
+            structureSnap: preSnap,
+            expandedId: '',
+          });
+          void syncHostPromptsIfLive({ immediateRender: false });
+          scheduleAutoPersist();
+          toastMessage(`已批量启用 ${changed} 条提示词条目`, 'success');
+          renderPromptListOnly();
+        } else {
+          toastMessage('所选条目已全部处于启用状态', 'info');
+        }
+      });
+
+      const batchDisableBtn = el('button', 'stm-cw-mini-btn stm-prompt-batch-disable-btn', '停用');
+      batchDisableBtn.type = 'button';
+      batchDisableBtn.disabled = selCount === 0;
+      batchDisableBtn.title = '批量停用已选提示词条目';
+      batchDisableBtn.addEventListener('click', () => {
+        if (promptSelectedIds.size === 0) return;
+        flushTypingSync({ immediateRender: false });
+        const preSnap = captureOaiStructureSnapshot(oai, { mode: 'orderOnly' });
+        let changed = 0;
+        for (const pid of promptSelectedIds) {
+          const cur = entries.find(e => e.identifier === pid);
+          if (cur && cur.enabled && togglePromptEntryEnabled(oai, pid, false) === false) {
+            changed += 1;
+          }
+        }
+        if (changed > 0) {
+          pushPresetEditUndoStep(oai, activePresetName, `批量停用 ${changed} 条条目`, {
+            structureSnap: preSnap,
+            expandedId: '',
+          });
+          void syncHostPromptsIfLive({ immediateRender: false });
+          scheduleAutoPersist();
+          toastMessage(`已批量停用 ${changed} 条提示词条目`, 'success');
+          renderPromptListOnly();
+        } else {
+          toastMessage('所选条目已全部处于停用状态', 'info');
+        }
+      });
+
+      batchRight.append(batchSaveLibBtn, batchEnableBtn, batchDisableBtn);
+      batchBar.append(batchLeft, batchRight);
+      wrap.append(batchBar);
+    }
+
     if (visibleEntries.length === 0) {
       const msg =
         totalCount === 0
@@ -2684,7 +2844,7 @@ export function createPresetDock({
 
     const orderLocked = Boolean(store.get()?.presetOrderLocked);
     wrap.classList?.toggle?.('is-order-locked', orderLocked);
-    const canReorderDirectly = !orderLocked && !promptSearchQuery.trim() && promptFilterMode === 'all';
+    const canReorderDirectly = !orderLocked && !promptBatchMode && !promptSearchQuery.trim() && promptFilterMode === 'all';
     const hasGroups = groupState.groups.length > 0;
     const cardHandles = new Map();
     const groupHandles = new Map();
@@ -3013,18 +3173,44 @@ export function createPresetDock({
     };
 
     const buildPromptCard = entry => {
-      let cardExpanded = expandedPromptId === entry.identifier;
+      let cardExpanded = !promptBatchMode && expandedPromptId === entry.identifier;
+      const isBatchSelectable = promptBatchMode && !entry.isMarker;
+      const isBatchSelected = isBatchSelectable && promptSelectedIds.has(entry.identifier);
       const itemBox = el(
         'div',
-        `stm-prompt-card${entry.enabled ? '' : ' is-disabled'}${cardExpanded ? ' is-expanded' : ''}`,
+        `stm-prompt-card${entry.enabled ? '' : ' is-disabled'}${cardExpanded ? ' is-expanded' : ''}${isBatchSelected ? ' is-batch-selected' : ''}`,
       );
       itemBox.dataset.promptId = entry.identifier;
 
       const bar = el('div', 'stm-prompt-bar');
 
-      // 0) 轻巧拖拽把手（未锁定排序时展示；锁定时彻底收起，零误触并为窄屏条目标题腾出更多宽度）
+      let batchCheckBtn = null;
+      if (isBatchSelectable) {
+        batchCheckBtn = el(
+          'button',
+          `stm-wi-batch-check stm-prompt-batch-check${isBatchSelected ? ' is-checked' : ''}`,
+        );
+        batchCheckBtn.type = 'button';
+        batchCheckBtn.setAttribute('role', 'checkbox');
+        batchCheckBtn.setAttribute('aria-checked', String(isBatchSelected));
+        batchCheckBtn.title = isBatchSelected ? '取消勾选此条目' : '勾选此条目';
+        if (isBatchSelected) {
+          batchCheckBtn.innerHTML = svgMarkup('check');
+        }
+        batchCheckBtn.addEventListener('click', evt => {
+          evt.stopPropagation();
+          if (promptSelectedIds.has(entry.identifier)) {
+            promptSelectedIds.delete(entry.identifier);
+          } else {
+            promptSelectedIds.add(entry.identifier);
+          }
+          renderPromptListOnly();
+        });
+      }
+
+      // 0) 轻巧拖拽把手（未锁定排序且非多选态时展示；锁定时彻底收起，零误触并为窄屏条目标题腾出更多宽度）
       let dragHandleBtn = null;
-      if (!orderLocked) {
+      if (!orderLocked && !promptBatchMode) {
         dragHandleBtn = el('button', 'stm-prompt-drag-handle');
         dragHandleBtn.type = 'button';
         dragHandleBtn.disabled = !canReorderDirectly;
@@ -3099,6 +3285,19 @@ export function createPresetDock({
       mainBtn.append(metaBadges);
 
       mainBtn.addEventListener('click', () => {
+        if (promptBatchMode) {
+          if (entry.isMarker) {
+            toastMessage('系统占位槽不支持存入条目库', 'info');
+            return;
+          }
+          if (promptSelectedIds.has(entry.identifier)) {
+            promptSelectedIds.delete(entry.identifier);
+          } else {
+            promptSelectedIds.add(entry.identifier);
+          }
+          renderPromptListOnly();
+          return;
+        }
         setExpandedPromptInPlace(cardExpanded ? '' : entry.identifier);
       });
 
@@ -3295,7 +3494,9 @@ export function createPresetDock({
       } else {
         rightCtrl.append(copyBtn, expandBtn);
       }
-      if (dragHandleBtn) {
+      if (batchCheckBtn) {
+        bar.append(batchCheckBtn, toggleBtn, mainBtn, rightCtrl);
+      } else if (dragHandleBtn) {
         bar.append(dragHandleBtn, toggleBtn, mainBtn, rightCtrl);
       } else {
         bar.append(toggleBtn, mainBtn, rightCtrl);
@@ -5139,6 +5340,7 @@ export function createPresetDock({
       promptSearchQuery = '';
       confirmDeletePromptId = '';
       expandedPromptId = '';
+      promptSelectedIds.clear();
       promptOpenSnapshot = null;
     }
     lastRenderedActivePreset = activePreset;
@@ -6472,6 +6674,25 @@ export function createPresetDock({
     });
     liveRefs.promptGroupBtn = groupBtn;
     filterPills.append(groupBtn);
+
+    const promptBatchBtn = el(
+      'button',
+      `stm-mini-pill stm-prompt-batch-btn${promptBatchMode ? ' is-active' : ''}`,
+      promptBatchMode ? '退出多选' : '多选',
+    );
+    promptBatchBtn.type = 'button';
+    promptBatchBtn.title = '进入多选模式：勾选多条提示词条目一键批量存进条目库，或批量启用/停用';
+    promptBatchBtn.addEventListener('click', () => {
+      promptBatchMode = !promptBatchMode;
+      promptSelectedIds.clear();
+      if (promptBatchMode) {
+        expandedPromptId = '';
+        promptOpenSnapshot = null;
+      }
+      renderPromptListOnly();
+    });
+    liveRefs.promptBatchBtn = promptBatchBtn;
+    filterPills.append(promptBatchBtn);
 
     const findReplaceBtn = el(
       'button',

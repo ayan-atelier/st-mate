@@ -44670,3 +44670,122 @@ test('v1.1.12 关闭聊天回书架自动收起三横菜单（并保持幂等不
   const indexSrc = fs.readFileSync(new URL('../index.js', import.meta.url), 'utf8');
   assert.ok(indexSrc.includes('closeNativeOptionsMenu(globalThis.document'));
 });
+
+test('v1.1.13 通用条目库多选批量收录：upsertEntryLibraryItemsBatch 原子写入去重保序 + 预设与世界书多选栏接入', async () => {
+  const {
+    ENTRY_LIBRARY_CHANGED_EVENT,
+    buildPresetLibraryDraft,
+    buildWorldLibraryDraft,
+    readEntryLibraryItems,
+    upsertEntryLibraryItemsBatch,
+  } = await import('../src/modules/entry-library-backend.js');
+  const { doc } = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  globalThis.document = doc;
+
+  try {
+    let storeUpdateCount = 0;
+    let changedEvents = 0;
+    doc.addEventListener(ENTRY_LIBRARY_CHANGED_EVENT, () => {
+      changedEvents += 1;
+    });
+
+    const ctx = {
+      extensionSettings: {},
+      mainApi: 'openai',
+      chatCompletionSettings: {
+        preset_settings_openai: '测试预设',
+        prompts: [
+          { identifier: 'p1', name: '文风准则', role: 'system', content: '保持古典克制文风' },
+          { identifier: 'p2', name: '禁词防呆', role: 'system', content: '严禁使用油腻比喻' },
+          { identifier: 'chatHistory', name: 'Chat History', marker: true },
+        ],
+        prompt_order: [
+          {
+            character_id: 100001,
+            order: [
+              { identifier: 'p1', enabled: true },
+              { identifier: 'p2', enabled: false },
+              { identifier: 'chatHistory', enabled: true },
+            ],
+          },
+        ],
+      },
+      saveSettingsDebounced() {},
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+    const origUpdate = store.update.bind(store);
+    store.update = patch => {
+      storeUpdateCount += 1;
+      return origUpdate(patch);
+    };
+
+    // 1) 原子批量写入预设条目：顺序保留、单次 store.update 与单次事件广播
+    const d1 = buildPresetLibraryDraft({ identifier: 'p1', name: '文风准则', role: 'system', content: '保持古典克制文风' }, '砚台预设');
+    const d2 = buildPresetLibraryDraft({ identifier: 'p2', name: '禁词防呆', role: 'system', content: '严禁使用油腻比喻' }, '砚台预设');
+    const batch1 = upsertEntryLibraryItemsBatch(store, [d1, d2], { doc });
+    assert.equal(batch1.ok, true);
+    assert.equal(batch1.addedCount, 2);
+    assert.equal(batch1.updatedCount, 0);
+    assert.equal(storeUpdateCount, 1, '整批写入只触发 1 次 store.update');
+    assert.equal(changedEvents, 1, '整批写入只触发 1 次变更广播');
+    assert.deepEqual(
+      readEntryLibraryItems(store).map(it => it.title),
+      ['文风准则', '禁词防呆'],
+      '批量存进条目库应保持原有勾选顺序',
+    );
+
+    // 2) 再次批量收录（1 条同源更新 + 1 条世界书新增 + 1 条同批重复草稿）：自动去重覆盖不产生重复项
+    const d1Updated = buildPresetLibraryDraft({ identifier: 'p1', name: '文风准则', role: 'system', content: '保持古典克制文风（修订版）' }, '砚台预设');
+    const w1 = buildWorldLibraryDraft({ uid: 1, comment: '京城地图', key: ['京城', '皇城'], content: '城分内外九门。', constant: false }, '大晟设定');
+    const w1Dup = buildWorldLibraryDraft({ uid: 2, comment: '京城地图', key: ['京城'], content: '城分内外九门（最终版）。', constant: true }, '大晟设定');
+    const batch2 = upsertEntryLibraryItemsBatch(store, [d1Updated, w1, w1Dup], { doc });
+    assert.equal(batch2.ok, true);
+    assert.equal(batch2.addedCount, 1);
+    assert.equal(batch2.updatedCount, 1);
+    assert.equal(storeUpdateCount, 2);
+    const allItems = readEntryLibraryItems(store);
+    assert.equal(allItems.length, 3, '重复与同源草稿应原地覆盖不膨胀条数');
+    assert.equal(allItems.find(it => it.title === '文风准则')?.content, '保持古典克制文风（修订版）');
+    assert.equal(allItems.find(it => it.title === '京城地图')?.content, '城分内外九门（最终版）。');
+
+    // 3) 预设馆多选 UI 端到端实测：点击「多选」->「全选」->「存进条目库」（自动跳过系统占位槽 chatHistory）
+    const sel = doc.createElement('select');
+    sel.id = 'settings_preset_openai';
+    const opt = doc.createElement('option');
+    opt.value = '0';
+    opt.textContent = '测试预设';
+    sel.appendChild(opt);
+    sel.value = '0';
+    doc.body.appendChild(sel);
+
+    const presetDock = createPresetDock({ getContext: () => ctx, store });
+    presetDock.open();
+    const pDock = doc.getElementById('stm-preset-dock');
+    const batchToggle = pDock.querySelector('.stm-prompt-batch-btn');
+    assert.ok(batchToggle, '预设条目工具栏必须渲染「多选」按钮');
+    batchToggle.click();
+
+    assert.ok(pDock.querySelector('.stm-prompt-batch-bar'), '进入多选模式后应展开批量操作栏');
+    const selAllBtn = pDock.querySelector('.stm-prompt-batch-select-all');
+    assert.ok(selAllBtn && selAllBtn.textContent.includes('2'), '全选应仅统计 2 条非系统槽提示词');
+    selAllBtn.click();
+
+    const saveLibBtn = pDock.querySelector('.stm-prompt-batch-save-lib-btn');
+    assert.ok(saveLibBtn && !saveLibBtn.disabled, '勾选后批量存进条目库按钮应可用');
+    saveLibBtn.click();
+    assert.ok(
+      readEntryLibraryItems(store).some(it => it.title === '文风准则' && it.sourceName === '测试预设'),
+      '预设多选批量收录应写入通用条目库',
+    );
+    presetDock.destroy();
+
+    // 4) 世界书多选栏静态接线校验
+    const cwSrc = fs.readFileSync(new URL('../src/modules/char-world-dock.js', import.meta.url), 'utf8');
+    assert.ok(cwSrc.includes('stm-wi-batch-save-lib-btn'));
+    assert.ok(cwSrc.includes('upsertEntryLibraryItemsBatch(store, drafts'));
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});

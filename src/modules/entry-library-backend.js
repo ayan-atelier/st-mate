@@ -178,6 +178,97 @@ export function upsertEntryLibraryItem(store, draft, { overwriteId = '', doc = g
   };
 }
 
+/**
+ * 批量将多条预设或世界书草稿一次性原子写入通用条目库：
+ * - 按原有勾选顺序排列在条目库顶部，同源/同内容自动去重更新不产生重复；
+ * - 整批仅触发一次 store.update 与一次 ENTRY_LIBRARY_CHANGED_EVENT，零 N 次重复重绘。
+ */
+export function upsertEntryLibraryItemsBatch(store, drafts = [], { doc = globalThis.document } = {}) {
+  if (!store || !Array.isArray(drafts) || drafts.length === 0) {
+    return {
+      ok: false,
+      reason: 'empty',
+      addedCount: 0,
+      updatedCount: 0,
+      skippedCount: 0,
+      totalCount: 0,
+      items: store ? readEntryLibraryItems(store) : [],
+    };
+  }
+
+  const existing = readEntryLibraryItems(store);
+  const existingIds = new Set(existing.map(it => it.id));
+  let workingRemaining = [...existing];
+  const batchOrdered = [];
+  const batchIds = new Set();
+  const baseNow = Date.now();
+  let addedCount = 0;
+  let updatedCount = 0;
+  let skippedCount = 0;
+
+  for (let i = 0; i < drafts.length; i += 1) {
+    const draft = drafts[i];
+    if (!draft || typeof draft !== 'object') {
+      skippedCount += 1;
+      continue;
+    }
+    const batchHitIdx = batchOrdered.findIndex(item => findMatchingLibraryItem([item], draft));
+    const existingHit = batchHitIdx >= 0 ? null : findMatchingLibraryItem(workingRemaining, draft);
+    const matched = batchHitIdx >= 0 ? batchOrdered[batchHitIdx] : existingHit;
+
+    const normalized = normalizeEntryLibraryItem({
+      ...draft,
+      id: matched ? matched.id : draft.id || createEntryLibraryId(),
+      savedAt: baseNow + (drafts.length - i),
+    });
+    if (!normalized) {
+      skippedCount += 1;
+      continue;
+    }
+
+    if (batchHitIdx >= 0) {
+      batchOrdered[batchHitIdx] = normalized;
+    } else if (existingHit) {
+      workingRemaining = workingRemaining.filter(it => it.id !== existingHit.id);
+      batchOrdered.push(normalized);
+      batchIds.add(normalized.id);
+      updatedCount += 1;
+    } else {
+      if (existingIds.has(normalized.id) || batchIds.has(normalized.id)) {
+        normalized.id = createEntryLibraryId();
+      }
+      batchOrdered.push(normalized);
+      batchIds.add(normalized.id);
+      addedCount += 1;
+    }
+  }
+
+  const totalCount = addedCount + updatedCount;
+  if (totalCount === 0) {
+    return {
+      ok: false,
+      reason: 'empty',
+      addedCount: 0,
+      updatedCount: 0,
+      skippedCount,
+      totalCount: 0,
+      items: existing,
+    };
+  }
+
+  const nextItems = [...batchOrdered, ...workingRemaining];
+  store.update({ entryLibrary: { items: nextItems } });
+  notifyEntryLibraryChanged(doc);
+  return {
+    ok: true,
+    addedCount,
+    updatedCount,
+    skippedCount,
+    totalCount,
+    items: readEntryLibraryItems(store),
+  };
+}
+
 export function updateEntryLibraryItem(store, itemId, patch = {}, { doc = globalThis.document } = {}) {
   if (!store || !itemId) return { ok: false, reason: 'invalid' };
   const existing = readEntryLibraryItems(store);
