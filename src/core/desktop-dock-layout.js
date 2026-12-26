@@ -17,6 +17,7 @@ export const DESKTOP_DOCK_MIN_WIDTH = 320;
 export const DESKTOP_DOCK_MAX_WIDTH = 680;
 export const DESKTOP_DOCK_MIN_HEIGHT = 240;
 export const DESKTOP_DOCK_MAX_HEIGHT = 3000;
+const DESKTOP_FLOAT_MIN_TOP = 8;
 const EDGE_SNAP_THRESHOLD = 28;
 const DRAG_START_THRESHOLD = 5;
 
@@ -58,10 +59,15 @@ export function resolveDesktopDockLayout(
     DESKTOP_DOCK_MIN_WIDTH,
     maxAllowedWidth,
   );
-  const minTop = readMinDrawerTopPx(doc, win);
+  const topAnchor =
+    mode === 'left' || mode === 'right'
+      ? readSideDockTopPx(mode, width, doc, win)
+      : mode === 'float'
+        ? DESKTOP_FLOAT_MIN_TOP
+        : readMinDrawerTopPx(doc, win);
   const maxAllowedHeight =
     vh > 0
-      ? Math.max(DESKTOP_DOCK_MIN_HEIGHT, Math.min(DESKTOP_DOCK_MAX_HEIGHT, Math.round(vh - minTop - 10)))
+      ? Math.max(DESKTOP_DOCK_MIN_HEIGHT, Math.min(DESKTOP_DOCK_MAX_HEIGHT, Math.round(vh - topAnchor - 10)))
       : DESKTOP_DOCK_MAX_HEIGHT;
   const height =
     active && raw && raw.height !== null && raw.height !== undefined && Number.isFinite(Number(raw.height))
@@ -123,6 +129,36 @@ function readMinDrawerTopPx(doc, win) {
     // 忽略只读宿主样式异常
   }
   return fallback;
+}
+
+function readSideDockTopPx(side, panelWidth, doc, win) {
+  const { vw } = getDesktopViewportSize(win, doc);
+  const fullTop = readMinDrawerTopPx(doc, win);
+  if (!doc || vw < DESKTOP_DOCK_MIN_VIEWPORT) return fullTop;
+  const selectors = ['.stm-topbar', '#top-settings-holder', '#top-bar'];
+  let barRect = null;
+  for (const sel of selectors) {
+    const el = doc.querySelector?.(sel);
+    if (!el || el.hidden || typeof el.getBoundingClientRect !== 'function') continue;
+    if (typeof win?.getComputedStyle === 'function') {
+      try {
+        const cs = win.getComputedStyle(el);
+        if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) === 0) continue;
+      } catch {
+        // ignore
+      }
+    }
+    const r = el.getBoundingClientRect();
+    if (r && r.width > 40 && r.height > 10 && r.height <= 140 && r.top <= 40) {
+      barRect = r;
+      break;
+    }
+  }
+  if (!barRect) return 10;
+  const dockLeft = side === 'left' ? 10 : Math.max(10, vw - panelWidth - 10);
+  const dockRight = dockLeft + panelWidth;
+  const overlapsTopBar = dockLeft < barRect.right + 6 && dockRight > barRect.left - 6;
+  return overlapsTopBar ? fullTop : 10;
 }
 
 export function createDesktopDockController({
@@ -264,6 +300,7 @@ export function createDesktopDockController({
       delete dockEl.dataset.stmPinned;
       delete dockEl.dataset.stmCustomHeight;
       dockEl.style.removeProperty('--stm-side-width');
+      dockEl.style.removeProperty('--stm-side-top');
       dockEl.style.removeProperty('--stm-dock-height');
       dockEl.style.removeProperty('--stm-float-left');
       dockEl.style.removeProperty('--stm-float-top');
@@ -271,11 +308,11 @@ export function createDesktopDockController({
       return;
     }
 
-    const minTop = readMinDrawerTopPx(doc, win);
     if (layout.mode === 'center') {
       delete dockEl.dataset.stmDesktopMode;
       delete dockEl.dataset.stmPinned;
       dockEl.style.removeProperty('--stm-side-width');
+      dockEl.style.removeProperty('--stm-side-top');
       dockEl.style.removeProperty('--stm-float-left');
       dockEl.style.removeProperty('--stm-float-top');
       if (layout.height !== null) {
@@ -294,6 +331,7 @@ export function createDesktopDockController({
     dockEl.style.setProperty('--stm-side-width', `${layout.width}px`);
 
     if (layout.mode === 'float') {
+      dockEl.style.removeProperty('--stm-side-top');
       const maxLeft = Math.max(8, layout.vw - layout.width - 8);
       const defaultLeft =
         safePreferredSide === 'left' ? 12 : Math.max(12, layout.vw - layout.width - 12);
@@ -302,8 +340,13 @@ export function createDesktopDockController({
         8,
         maxLeft,
       );
-      const maxTop = Math.max(minTop, layout.vh - 180);
-      const clampedTop = clamp(layout.top !== null ? layout.top : minTop, minTop, maxTop);
+      const defaultFloatTop = readSideDockTopPx(safePreferredSide, layout.width, doc, win);
+      const maxTop = Math.max(DESKTOP_FLOAT_MIN_TOP, layout.vh - 180);
+      const clampedTop = clamp(
+        layout.top !== null ? layout.top : defaultFloatTop,
+        DESKTOP_FLOAT_MIN_TOP,
+        maxTop,
+      );
       dockEl.style.setProperty('--stm-float-left', `${Math.round(clampedLeft)}px`);
       dockEl.style.setProperty('--stm-float-top', `${Math.round(clampedTop)}px`);
       if (layout.height !== null) {
@@ -319,11 +362,18 @@ export function createDesktopDockController({
         dockEl.style.removeProperty('--stm-dock-height');
       }
     } else {
+      const sideTop = readSideDockTopPx(layout.mode, layout.width, doc, win);
+      dockEl.style.setProperty('--stm-side-top', `${sideTop}px`);
       dockEl.style.removeProperty('--stm-float-left');
       dockEl.style.removeProperty('--stm-float-top');
       if (layout.height !== null) {
+        const sideMaxH =
+          layout.vh > 0
+            ? Math.max(DESKTOP_DOCK_MIN_HEIGHT, Math.round(layout.vh - sideTop - 10))
+            : DESKTOP_DOCK_MAX_HEIGHT;
+        const clampedH = clamp(layout.height, DESKTOP_DOCK_MIN_HEIGHT, sideMaxH);
         dockEl.dataset.stmCustomHeight = '1';
-        dockEl.style.setProperty('--stm-dock-height', `${layout.height}px`);
+        dockEl.style.setProperty('--stm-dock-height', `${clampedH}px`);
       } else {
         delete dockEl.dataset.stmCustomHeight;
         dockEl.style.removeProperty('--stm-dock-height');
@@ -409,9 +459,12 @@ export function createDesktopDockController({
         dockEl.style.setProperty('--stm-side-width', `${dragState.width}px`);
       }
       const { vw, vh } = getDesktopViewportSize(win, doc);
-      const minTop = readMinDrawerTopPx(doc, win);
       const nextLeft = clamp(dragState.originLeft + dx, 8, Math.max(8, vw - dragState.width - 8));
-      const nextTop = clamp(dragState.originTop + dy, minTop, Math.max(minTop, vh - 160));
+      const nextTop = clamp(
+        dragState.originTop + dy,
+        DESKTOP_FLOAT_MIN_TOP,
+        Math.max(DESKTOP_FLOAT_MIN_TOP, vh - 160),
+      );
       dragState.lastLeft = Math.round(nextLeft);
       dragState.lastTop = Math.round(nextTop);
       dockEl.style.setProperty('--stm-float-left', `${dragState.lastLeft}px`);
@@ -776,6 +829,7 @@ export function createDesktopDockController({
       delete mountedDockEl.dataset.stmCustomHeight;
       mountedDockEl.classList?.remove?.('is-stm-dragging', 'is-stm-resizing');
       mountedDockEl.style?.removeProperty?.('--stm-side-width');
+      mountedDockEl.style?.removeProperty?.('--stm-side-top');
       mountedDockEl.style?.removeProperty?.('--stm-dock-height');
       mountedDockEl.style?.removeProperty?.('--stm-float-left');
       mountedDockEl.style?.removeProperty?.('--stm-float-top');

@@ -45526,3 +45526,75 @@ test('v1.1.20 电脑端工作台底边调高度、底角同步调宽高、双击
     globalThis.window = prevWin;
   }
 });
+
+test('v1.1.21 电脑端侧边自动贴顶/浮窗可拉到顶部8px + 世界书条目防文字重叠与桌面条防撑大', async () => {
+  const { createDesktopDockController } = await import('../src/core/desktop-dock-layout.js');
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const { doc } = createMiniDomHarness();
+  const topbar = doc.createElement('div');
+  topbar.className = 'stm-topbar';
+  let topbarRect = { left: 560, right: 1360, top: 0, bottom: 44, width: 800, height: 44 };
+  topbar.getBoundingClientRect = () => topbarRect;
+  doc.body.append(topbar);
+
+  const win = {
+    innerWidth: 1920,
+    innerHeight: 1080,
+    addEventListener() {},
+    removeEventListener() {},
+    getComputedStyle: el => {
+      if (el === doc.body) return { getPropertyValue: k => (k === '--stm-drawer-top' ? '46px' : '') };
+      return { display: 'flex', visibility: 'visible', opacity: '1', getPropertyValue: () => '' };
+    },
+  };
+  globalThis.document = doc;
+  globalThis.window = win;
+
+  try {
+    const ctx = { extensionSettings: {}, saveSettingsDebounced() {} };
+    const store = createSettingsStore({ getContext: () => ctx });
+    const dockEl = doc.createElement('div');
+    dockEl.className = 'stm-char-world-dock';
+    dockEl.getBoundingClientRect = () => ({ left: 10, top: 60, width: 420, height: 600 });
+    doc.body.append(dockEl);
+
+    const ctrl = createDesktopDockController({
+      dockId: 'charWorld',
+      title: '角色与世界书',
+      store,
+      getDockEl: () => dockEl,
+      isOpen: () => true,
+    });
+    ctrl.mountInto(dockEl);
+
+    // 1) 顶栏仅居中在聊天列上方（560..1360），左侧停靠（10..430）不重叠 -> 直接贴顶 10px
+    ctrl.setMode('left');
+    assert.equal(dockEl.style.getPropertyValue('--stm-side-top'), '10px');
+
+    // 2) 若切换为满宽顶栏美化（0..1920），左侧停靠自动避让顶栏下方（52px）
+    topbarRect = { left: 0, right: 1920, top: 0, bottom: 46, width: 1920, height: 46 };
+    ctrl.applyGeometry();
+    assert.equal(dockEl.style.getPropertyValue('--stm-side-top'), '52px');
+
+    // 3) 拖动浮窗往上拖，可直接拖到距屏幕顶边 8px，不再被 52px 隐形墙挡住
+    const dragZone = dockEl.querySelector('.stm-dock-drag-zone');
+    dragZone.dispatchEvent({ type: 'pointerdown', button: 0, clientX: 120, clientY: 70 });
+    doc.dispatchEvent({ type: 'pointermove', clientX: 200, clientY: 10 });
+    doc.dispatchEvent({ type: 'pointerup' });
+    assert.equal(store.get().desktopDockLayouts.charWorld.mode, 'float');
+    assert.equal(store.get().desktopDockLayouts.charWorld.top, 8);
+    assert.equal(dockEl.style.getPropertyValue('--stm-float-top'), '8px');
+
+    // 4) CSS 静态守卫：.stm-wi-entry-main 必须 stretch + overflow:hidden 防文字重叠，桌面侧栏双行，且仅在 >=1200px 启用
+    const css = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+    assert.match(css, /\.stm-wi-entry-head > \.stm-wi-entry-main \{[\s\S]*?overflow:\s*hidden !important;[\s\S]*?align-items:\s*stretch !important;/);
+    assert.ok(css.includes('.stm-char-world-dock[data-stm-desktop-mode] .stm-wi-entry-head'));
+    assert.ok(css.includes('.stm-dock-desktop-bar .stm-dock-mode-btn'));
+
+    ctrl.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});

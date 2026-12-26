@@ -7,7 +7,7 @@
  */
 
 import { computeDockContentBounds } from '../core/env.js?v=1.0.8';
-import { createDesktopDockController } from '../core/desktop-dock-layout.js?v=1.1.20';
+import { createDesktopDockController } from '../core/desktop-dock-layout.js?v=1.1.21';
 import { createIconNode, svgMarkup } from '../core/icons.js?v=1.0.34';
 import { normalizeApiStation, sanitizeEndpointUrl } from '../core/schema.js?v=1.0.58';
 import { flushHostSettingsNow } from './theme-binding.js?v=1.0.58';

@@ -919,6 +919,28 @@ async function main() {
             el => el.getBoundingClientRect().height > 0,
           );
           const floatSlot = document.querySelector('.stm-float-slot');
+          const desktopBar = dock?.querySelector('.stm-dock-desktop-bar');
+          const bottomHandle = dock?.querySelector('.stm-dock-resize-handle.is-bottom');
+
+          // 同时在 390px 手机端校验世界书条目卡在全局 44px button 规则下仍规整双行且零重叠零溢出
+          const mobCard = document.createElement('div');
+          mobCard.className = 'stm-wi-entry-card';
+          mobCard.style.width = '354px';
+          mobCard.innerHTML =
+            '<div class="stm-wi-entry-head">' +
+            '<span class="stm-wi-drag-handle">::</span>' +
+            '<label class="stm-wi-switch"><input class="stm-wi-switch-input" type="checkbox" checked><span class="stm-wi-switch-track"></span></label>' +
+            '<button type="button" class="stm-wi-mode-pill is-constant"><span class="stm-wi-dot is-constant"></span><span>一直生效</span></button>' +
+            '<button type="button" class="stm-wi-entry-main"><span class="stm-wi-title-line"><strong class="stm-wi-entry-title">S01 | 手机端超长条目名称用来校验宽度裁切绝不越界也不重叠</strong><span class="stm-wi-warn-host"></span></span><small class="stm-wi-entry-sub">### 手机端预览正文测试超长截断</small></button>' +
+            '<div class="stm-wi-head-right"><span class="stm-wi-pos-badge">↓角色后</span><button type="button" class="stm-wi-expand-btn">v</button></div>' +
+            '</div>';
+          document.body.appendChild(mobCard);
+          const mCardR = mobCard.getBoundingClientRect();
+          const mMainR = mobCard.querySelector('.stm-wi-entry-main').getBoundingClientRect();
+          const mTitleR = mobCard.querySelector('.stm-wi-entry-title').getBoundingClientRect();
+          const mRightR = mobCard.querySelector('.stm-wi-head-right').getBoundingClientRect();
+          const mPillR = mobCard.querySelector('.stm-wi-mode-pill').getBoundingClientRect();
+          mobCard.remove();
 
           const box = el => {
             if (!el) return null;
@@ -933,6 +955,9 @@ async function main() {
             resetLink: box(resetLink),
             modeBtn: box(modeBtn),
             floatSlot: box(floatSlot),
+            desktopBarH: desktopBar ? Math.round(desktopBar.getBoundingClientRect().height) : 0,
+            bottomHandleH: bottomHandle ? Math.round(bottomHandle.getBoundingClientRect().height) : 0,
+            mobWiOk: mPillR.height <= 30 && mMainR.top >= mRightR.bottom - 1 && mTitleR.right <= mCardR.right + 1 && mRightR.right <= mCardR.right + 1,
           };
         })()`);
 
@@ -943,7 +968,90 @@ async function main() {
         assert.ok(res.resetLink && res.resetLink.h <= 28, `Aa 重置按钮不得被撑到 44px: ${JSON.stringify(res.resetLink)}`);
         assert.ok(res.modeBtn && res.modeBtn.h >= 26 && res.modeBtn.h <= 34, `Aa 背景模式按钮应保持自身 min-height 27px: ${JSON.stringify(res.modeBtn)}`);
         assert.ok(res.floatSlot && res.floatSlot.w <= 32 && res.floatSlot.h <= 32, `侧边悬浮球不得被撑到 44px: ${JSON.stringify(res.floatSlot)}`);
-        return `pillH=${res.togglePill.h}px, step=${res.indentBtn.w}x${res.indentBtn.h}px, wr=${res.wrStep.w}px, colorH=${res.colorTrigger.h}px, slot=${res.floatSlot.w}px`;
+        assert.equal(res.desktopBarH, 0, '手机端严禁展示桌面端工具条');
+        assert.equal(res.bottomHandleH, 0, '手机端严禁展示桌面端底边缩放手柄');
+        assert.equal(res.mobWiOk, true, '手机端世界书条目在全局 44px button 规则下仍应双行零溢出零重叠');
+        return `pillH=${res.togglePill.h}px, step=${res.indentBtn.w}x${res.indentBtn.h}px, wr=${res.wrStep.w}px, colorH=${res.colorTrigger.h}px, slot=${res.floatSlot.w}px, mobWi=ok`;
+      },
+    });
+
+    await runScenario(cdp, {
+      name: '桌面侧栏贴顶 + 世界书条目零重叠 + 桌面工具条按钮防撑大（兼顾手机零影响）',
+      url: `${server.baseUrl}/smoke.html?topbar=rp`,
+      width: 1440,
+      height: 900,
+      verifyFn: async client => {
+        const res = await client.evaluate(`(async () => {
+          await new Promise(r => setTimeout(r, 120));
+          // 注入会撑大未防护按钮的全局主题规则
+          const rogue = document.createElement('style');
+          rogue.textContent = 'button { min-width: 44px; min-height: 44px; padding: 8px; }';
+          document.head.appendChild(rogue);
+
+          // 居中伴侣顶栏模拟桌面聊天列（x = 460..1180），左右空白区畅通
+          const topbar = document.getElementById('stm-topbar');
+          if (topbar) {
+            topbar.style.left = '460px';
+            topbar.style.right = 'auto';
+            topbar.style.width = '720px';
+          }
+
+          // 打开角色与世界书面板并停靠到左侧
+          document.querySelector('#stm-topbar .stm-topbar-identity')?.click();
+          await new Promise(r => setTimeout(r, 140));
+          const dock = document.querySelector('.stm-char-world-dock');
+          const leftBtn = dock?.querySelector('.stm-dock-desktop-bar .stm-dock-mode-btn[data-dock-mode="left"]');
+          leftBtn?.click();
+          await new Promise(r => setTimeout(r, 100));
+
+          const dockRect = dock?.getBoundingClientRect();
+          const barRect = dock?.querySelector('.stm-dock-desktop-bar')?.getBoundingClientRect();
+          const segRect = dock?.querySelector('.stm-dock-desktop-bar .stm-dock-mode-seg')?.getBoundingClientRect();
+          const btnRect = leftBtn?.getBoundingClientRect();
+
+          // 构造一张真实世界书条目卡验证：1) 侧栏两行排布零重叠；2) 居中单行超长标题同样被裁切零重叠
+          const sampleCard = document.createElement('div');
+          sampleCard.className = 'stm-wi-entry-card';
+          sampleCard.innerHTML =
+            '<div class="stm-wi-entry-head">' +
+            '<span class="stm-wi-drag-handle">::</span>' +
+            '<label class="stm-wi-switch"><input class="stm-wi-switch-input" type="checkbox" checked><span class="stm-wi-switch-track"></span></label>' +
+            '<button type="button" class="stm-wi-mode-pill is-constant"><span class="stm-wi-dot is-constant"></span><span>一直生效</span></button>' +
+            '<button type="button" class="stm-wi-entry-main"><span class="stm-wi-title-line"><strong class="stm-wi-entry-title">S01 | 超长测试条目名称（网瘾嘴臭、抠搜翻车公式、生活癖好与轻盈声口超长不断行校验）</strong><span class="stm-wi-warn-host"></span></span><small class="stm-wi-entry-sub">### 3. 这是一段超长的正文预览用来验证绝对不会冲出边界盖住右侧位置徽章</small></button>' +
+            '<div class="stm-wi-head-right"><span class="stm-wi-pos-badge">↓角色后</span><button type="button" class="stm-wi-expand-btn">v</button></div>' +
+            '</div>';
+          const body = dock?.querySelector('.stm-cw-dock-body') || dock;
+          body?.prepend(sampleCard);
+
+          const sideMain = sampleCard.querySelector('.stm-wi-entry-main').getBoundingClientRect();
+          const sideTitle = sampleCard.querySelector('.stm-wi-entry-title').getBoundingClientRect();
+          const sideRight = sampleCard.querySelector('.stm-wi-head-right').getBoundingClientRect();
+          const sideCard = sampleCard.getBoundingClientRect();
+
+          // 切回居中宽态检查单行模式同样零重叠
+          dock?.querySelector('.stm-dock-desktop-bar .stm-dock-mode-btn[data-dock-mode="center"]')?.click();
+          await new Promise(r => setTimeout(r, 80));
+          const centerMain = sampleCard.querySelector('.stm-wi-entry-main').getBoundingClientRect();
+          const centerTitle = sampleCard.querySelector('.stm-wi-entry-title').getBoundingClientRect();
+          const centerRight = sampleCard.querySelector('.stm-wi-head-right').getBoundingClientRect();
+          sampleCard.remove();
+
+          return {
+            leftTop: Math.round(dockRect?.top || 0),
+            barBottom: Math.round(barRect?.bottom || 0),
+            segBottom: Math.round(segRect?.bottom || 0),
+            btnH: Math.round(btnRect?.height || 0),
+            sideRowWrapOk: sideMain.top >= sideRight.bottom - 1 && sideTitle.right <= sideCard.right + 1,
+            centerNoOverlapOk: centerTitle.right <= centerRight.left + 1 && centerMain.right <= centerRight.left + 1,
+          };
+        })()`);
+
+        assert.equal(res.leftTop, 10, `左侧停靠未与顶栏重叠时应直接贴顶 10px，实测 ${res.leftTop}px`);
+        assert.ok(res.btnH <= 22, `桌面工具条按钮不得被全局 button 规则撑高: ${res.btnH}px`);
+        assert.ok(res.segBottom <= res.barBottom + 1, `桌面工具条分段框底边 (${res.segBottom}) 不得凸出顶栏底边 (${res.barBottom})`);
+        assert.equal(res.sideRowWrapOk, true, '侧边停靠态世界书条目应规整双行排布且标题不越界');
+        assert.equal(res.centerNoOverlapOk, true, '居中单行态世界书超长标题不得向右溢出覆盖 ↓角色后 徽章');
+        return `leftTop=${res.leftTop}px, btnH=${res.btnH}px, seg<=bar(${res.segBottom}<=${res.barBottom}), noOverlap=ok`;
       },
     });
 
@@ -954,7 +1062,7 @@ async function main() {
     );
 
     const elapsed = ((Date.now() - startedAt) / 1000).toFixed(2);
-    console.log(`[PASS] 全部 6 项真 Chromium/Blink 冒烟质检通过 (${elapsed}s)`);
+    console.log(`[PASS] 全部 7 项真 Chromium/Blink 冒烟质检通过 (${elapsed}s)`);
   } finally {
     if (cdp) {
       try {

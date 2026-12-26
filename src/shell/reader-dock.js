@@ -8,7 +8,7 @@
  */
 
 import { computeDockContentBounds, hasActiveChatSelection } from '../core/env.js?v=1.0.8';
-import { createDesktopDockController } from '../core/desktop-dock-layout.js?v=1.1.20';
+import { createDesktopDockController } from '../core/desktop-dock-layout.js?v=1.1.21';
 import { svgMarkup } from '../core/icons.js?v=1.0.34';
 import { clearLocalFontFile, saveLocalFontFile } from '../core/local-font-store.js?v=1.1.1';
 import {
