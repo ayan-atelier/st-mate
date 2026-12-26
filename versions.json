@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.1.17",
+  "latest": "1.1.18",
   "releases": [
     {
-      "version": "1.1.17",
+      "version": "1.1.18",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "修复 iOS TauriTavern / Safari 下开关预设条目时页面上下弹跳一下的问题：① 为顶部保存状态按钮（`保存` / `待保存…` / `保存中…` / `已保存`）锁定等宽 `min-width`，根除状态文案切字引发顶栏单双行反复折行（350ms 后又折回）导致的列表弹动；② 在预设馆内新增面向 iOS WebKit（无 `overflow-anchor` 支持）的滚动锚点补偿 `preserveBodyScrollAbovePromptList`，在保存状态、Token 统计行（「约 …」→ 精确值）或「撤回」胶囊更新造成列表上方高度变化时，渲染前同步补偿 `scrollTop`，彻底杜绝开关条目时的画面跳动。"
+    },
+    {
+      "version": "1.1.17",
+      "branch": "release-1.1.17",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "在「设置 → 配置备份与迁移」行新增带内联二次确认的一键「重置」功能：提供两档安全选项——①【仅重置界面与开关（推荐）】将顶栏布局、悬浮球收纳、菜单/魔棒整理、Aa 排版与背景、流畅渲染引擎、日夜锁与各配套组件开关一键恢复出厂默认，同时完整保留已存 API 站子、副通道、条目库、角色/存档绑定、美化/世界书/正则分组与自定义字体；②【彻底初始化】清空 SillyTavern 伴侣全部自身配置回到全新安装态。两种模式均绝不删除酒馆的角色卡、聊天存档、预设、世界书与 API 密钥，并同步升级 `store.replace` 确保嵌套配置键彻底清零、重置后即时落盘。"

@@ -697,30 +697,54 @@ export function createPresetDock({
     return presetEditUndoStack.filter(step => step && step.presetName === key);
   }
 
+  function preserveBodyScrollAbovePromptList(mutateFn) {
+    const scroller = bodyEl;
+    const anchor = liveRefs.promptListWrap;
+    if (
+      !scroller ||
+      !anchor ||
+      anchor.isConnected === false ||
+      Number(scroller.scrollTop || 0) <= 0 ||
+      typeof anchor.getBoundingClientRect !== 'function'
+    ) {
+      return mutateFn();
+    }
+    const beforeTop = Number(anchor.getBoundingClientRect()?.top);
+    const result = mutateFn();
+    const afterTop = Number(anchor.getBoundingClientRect()?.top);
+    const deltaY = afterTop - beforeTop;
+    if (Number.isFinite(beforeTop) && Number.isFinite(afterTop) && Math.abs(deltaY) >= 0.5) {
+      scroller.scrollTop = Math.max(0, Number(scroller.scrollTop || 0) + deltaY);
+    }
+    return result;
+  }
+
   function refreshPresetUndoUiLive(presetName) {
     const key = String(presetName || '');
     const steps = getPresetUndoStepsForName(key);
-    const pill = liveRefs.promptUndoPillEl;
-    if (pill) {
-      pill.hidden = steps.length === 0;
-      const latest = steps[steps.length - 1];
-      pill.title = latest
-        ? `点击撤回上一步：${latest.label}（最多保留最近 ${MAX_PRESET_EDIT_UNDO_STEPS} 步修改）`
-        : '暂无可撤回修改';
-      if (liveRefs.promptUndoLabelEl) {
-        liveRefs.promptUndoLabelEl.textContent = `撤回 (${steps.length})`;
+    preserveBodyScrollAbovePromptList(() => {
+      const pill = liveRefs.promptUndoPillEl;
+      if (pill) {
+        pill.hidden = steps.length === 0;
+        const latest = steps[steps.length - 1];
+        pill.title = latest
+          ? `点击撤回上一步：${latest.label}（最多保留最近 ${MAX_PRESET_EDIT_UNDO_STEPS} 步修改）`
+          : '暂无可撤回修改';
+        if (liveRefs.promptUndoLabelEl) {
+          liveRefs.promptUndoLabelEl.textContent = `撤回 (${steps.length})`;
+        }
       }
-    }
-    const revBtn = liveRefs.promptRevertBtnEl;
-    if (revBtn) {
-      const isDirty = Boolean(
-        promptOpenSnapshot &&
-          promptOpenSnapshot.presetName === key &&
-          promptOpenSnapshot.identifier === expandedPromptId &&
-          promptOpenSnapshot.dirty,
-      );
-      revBtn.hidden = !isDirty;
-    }
+      const revBtn = liveRefs.promptRevertBtnEl;
+      if (revBtn) {
+        const isDirty = Boolean(
+          promptOpenSnapshot &&
+            promptOpenSnapshot.presetName === key &&
+            promptOpenSnapshot.identifier === expandedPromptId &&
+            promptOpenSnapshot.dirty,
+        );
+        revBtn.hidden = !isDirty;
+      }
+    });
   }
 
   function capturePromptOpenSnapshot(oai, presetName, identifier) {
@@ -1031,30 +1055,37 @@ export function createPresetDock({
   function updateSaveBadgeVisual() {
     const badge = liveRefs.saveBadgeEl;
     if (!badge) return;
-    const isBtn = String(badge.tagName || '').toUpperCase() === 'BUTTON';
-    badge.className = isBtn
-      ? `stm-preset-save-badge stm-preset-save-btn is-${saveState.tone}`
-      : `stm-preset-save-badge is-${saveState.tone}`;
-    if (isBtn) {
-      badge.disabled = manualSaveBusy;
-    }
-    const labelText = saveState.text || '保存';
-    const hintText = isBtn
-      ? `${labelText} · 修改会自动保存，点击可立即手动保存当前预设`
-      : labelText;
-    badge.title = hintText;
-    badge.setAttribute?.('aria-label', hintText);
-    const doc = globalThis.document;
-    if (isBtn && doc && typeof badge.append === 'function') {
-      const iconName = saveState.tone === 'ok' ? 'check' : 'save';
-      badge.textContent = '';
-      badge.append(
-        createIconNode(doc, iconName, 'stm-inline-svg'),
-        el('span', 'stm-preset-save-label', labelText),
-      );
-    } else {
-      badge.textContent = labelText;
-    }
+    preserveBodyScrollAbovePromptList(() => {
+      const isBtn = String(badge.tagName || '').toUpperCase() === 'BUTTON';
+      badge.className = isBtn
+        ? `stm-preset-save-badge stm-preset-save-btn is-${saveState.tone}`
+        : `stm-preset-save-badge is-${saveState.tone}`;
+      if (isBtn) {
+        badge.disabled = manualSaveBusy;
+      }
+      const labelText = saveState.text || '保存';
+      const hintText = isBtn
+        ? `${labelText} · 修改会自动保存，点击可立即手动保存当前预设`
+        : labelText;
+      badge.title = hintText;
+      badge.setAttribute?.('aria-label', hintText);
+      const doc = globalThis.document;
+      if (isBtn && doc && typeof badge.append === 'function') {
+        const iconName = saveState.tone === 'ok' ? 'check' : 'save';
+        const nextNodes = [
+          createIconNode(doc, iconName, 'stm-inline-svg'),
+          el('span', 'stm-preset-save-label', labelText),
+        ];
+        if (typeof badge.replaceChildren === 'function') {
+          badge.replaceChildren(...nextNodes);
+        } else {
+          badge.textContent = '';
+          badge.append(...nextNodes);
+        }
+      } else {
+        badge.textContent = labelText;
+      }
+    });
   }
 
   function setSaveState(tone, text) {
@@ -2468,12 +2499,23 @@ export function createPresetDock({
       allowNativeCounts,
     });
     const fmtOpts = { inActiveChat, syncingTotal };
-    if (liveRefs.promptCountSpan) {
-      liveRefs.promptCountSpan.textContent = `已启用 ${stats.enabledCount} / ${stats.totalCount} 条`;
-    }
-
     const statsEl = liveRefs.promptStatsSpan;
-    if (!statsEl) return stats;
+    const applyMetricsText = (exactTokens = null) => {
+      preserveBodyScrollAbovePromptList(() => {
+        if (liveRefs.promptCountSpan) {
+          liveRefs.promptCountSpan.textContent = `已启用 ${stats.enabledCount} / ${stats.totalCount} 条`;
+        }
+        if (statsEl && liveRefs.promptStatsSpan === statsEl) {
+          statsEl.textContent = formatPresetStatsText(stats, exactTokens, fmtOpts);
+          statsEl.title = formatPresetStatsTitle(stats, exactTokens, fmtOpts);
+        }
+      });
+    };
+
+    if (!statsEl) {
+      applyMetricsText(null);
+      return stats;
+    }
 
     if (presetTokenTimer) {
       clearTimeout(presetTokenTimer);
@@ -2481,27 +2523,23 @@ export function createPresetDock({
     }
 
     if (stats.enabledChars === 0) {
-      statsEl.textContent = formatPresetStatsText(stats, 0, fmtOpts);
-      statsEl.title = formatPresetStatsTitle(stats, 0, fmtOpts);
+      applyMetricsText(0);
       return stats;
     }
 
     // 优先直出酒馆原生 promptManager.tokenHandler 汇总的精确预设 Token（与原生面板及柏宝箱完全对齐）
     if (stats.nativePresetTokens !== null) {
-      statsEl.textContent = formatPresetStatsText(stats, stats.nativePresetTokens, fmtOpts);
-      statsEl.title = formatPresetStatsTitle(stats, stats.nativePresetTokens, fmtOpts);
+      applyMetricsText(stats.nativePresetTokens);
       return stats;
     }
 
     if (presetTokenCache.has(stats.signature)) {
       const cached = presetTokenCache.get(stats.signature);
-      statsEl.textContent = formatPresetStatsText(stats, cached, fmtOpts);
-      statsEl.title = formatPresetStatsTitle(stats, cached, fmtOpts);
+      applyMetricsText(cached);
       return stats;
     }
 
-    statsEl.textContent = formatPresetStatsText(stats, null, fmtOpts);
-    statsEl.title = formatPresetStatsTitle(stats, null, fmtOpts);
+    applyMetricsText(null);
 
     const asyncCounter = typeof ctx?.getTokenCountAsync === 'function' ? ctx.getTokenCountAsync : null;
     const syncCounter = typeof ctx?.getTokenCount === 'function' ? ctx.getTokenCount : null;
@@ -2523,8 +2561,10 @@ export function createPresetDock({
       }
       presetTokenCache.set(targetSig, combined);
       if (liveRefs.promptStatsSpan === statsEl && statsEl.isConnected !== false) {
-        statsEl.textContent = formatPresetStatsText(stats, combined, fmtOpts);
-        statsEl.title = formatPresetStatsTitle(stats, combined, fmtOpts);
+        preserveBodyScrollAbovePromptList(() => {
+          statsEl.textContent = formatPresetStatsText(stats, combined, fmtOpts);
+          statsEl.title = formatPresetStatsTitle(stats, combined, fmtOpts);
+        });
       }
     };
 

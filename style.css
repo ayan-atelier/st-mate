@@ -8160,7 +8160,10 @@ button.stm-preset-save-btn {
   appearance: none;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 4px;
+  min-width: 78px;
+  flex-shrink: 0;
   background: var(--stm-surface-soft);
   font: inherit;
   font-size: 11px;
@@ -10064,6 +10067,9 @@ button.stm-preset-save-btn:disabled {
   .stm-preset-topbar-compact button.stm-preset-save-btn {
     padding: 2px 7px;
     gap: 3px;
+    min-width: 74px;
+    justify-content: center;
+    flex-shrink: 0;
   }
 }
 

@@ -45311,3 +45311,91 @@ test('v1.1.17 配置备份与重置：支持仅重置界面与开关（保留资
     globalThis.document = prevDoc;
   }
 });
+
+test('v1.1.18 iOS 开关预设条目防页面弹跳：保存状态键等宽防折行 + 列表上方高度变化同步补偿 bodyEl.scrollTop', async () => {
+  const { createSettingsStore } = await import('../src/core/schema.js');
+  const { createPresetDock } = await import('../src/modules/preset-dock.js');
+
+  const styleSrc = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  assert.ok(
+    styleSrc.includes('min-width: 78px;') && styleSrc.includes('min-width: 74px;'),
+    '保存状态按钮在桌面与移动端均应锁定等宽，避免 保存/待保存…/已保存 切换字宽引发顶栏折行弹跳',
+  );
+
+  const prevDoc = globalThis.document;
+  const prevFetch = globalThis.fetch;
+  const { doc } = createMiniDomHarness();
+  globalThis.document = doc;
+  globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({ name: '测试预设' }), text: async () => '{}' });
+  try {
+    const oai = {
+      prompts: [
+        { identifier: 'main', name: '主系统', role: 'system', content: 'abc', system_prompt: true },
+        { identifier: 'p1', name: '情感互动提升', role: 'system', content: 'hello world' },
+      ],
+      prompt_order: [
+        {
+          character_id: 100001,
+          order: [
+            { identifier: 'main', enabled: true },
+            { identifier: 'p1', enabled: true },
+          ],
+        },
+      ],
+    };
+    const ctx = {
+      extensionSettings: {},
+      chatCompletionSettings: oai,
+      saveSettingsDebounced() {},
+      getRequestHeaders: () => ({}),
+      getPresetManager: () => ({
+        getSelectedPresetName: () => '测试预设',
+        getPresetList: () => ({ presets: [oai], preset_names: { 测试预设: 0 } }),
+        savePreset: async () => {},
+      }),
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    const dock = createPresetDock({
+      getContext: () => ctx,
+      store,
+      onPresetChanged() {},
+    });
+    try {
+      dock.open();
+
+      const body = doc.querySelector('.stm-preset-dock-body');
+      const promptListWrap = doc.querySelector('.stm-prompt-list');
+      const saveBadge = doc.querySelector('.stm-preset-save-btn');
+      const toggles = doc.querySelectorAll('.stm-prompt-toggle');
+      assert.ok(body && promptListWrap && saveBadge && toggles.length >= 2);
+
+      // 模拟用户在 iOS WebKit 下滚至条目列表中部，且切换「待保存…」时顶栏/统计栏折行导致 promptListWrap 下移 +44px
+      body.scrollTop = 420;
+      promptListWrap.getBoundingClientRect = () => {
+        const label = saveBadge.querySelector('.stm-preset-save-label')?.textContent || saveBadge.textContent || '';
+        const wrappedExtra = label.includes('待保存') || label.includes('保存中') ? 44 : 0;
+        return { top: 120 + wrappedExtra, bottom: 800, left: 0, right: 390, width: 390, height: 680 };
+      };
+
+      toggles[1].click();
+      assert.equal(
+        body.scrollTop,
+        464,
+        '顶栏/统计行在点击开关瞬间增高 +44px 时，应于绘制前同步将 body.scrollTop 补偿 +44px（420->464）锁死视口不弹跳',
+      );
+
+      // 等待自动保存（350ms）完成、状态回退为「已保存」且顶栏缩回 -44px
+      await new Promise(resolve => setTimeout(resolve, 480));
+      assert.equal(
+        body.scrollTop,
+        420,
+        '自动保存完成顶栏缩回 -44px 时，应同步把 body.scrollTop 回调 -44px（464->420）零回弹',
+      );
+    } finally {
+      dock.destroy();
+    }
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.fetch = prevFetch;
+  }
+});
