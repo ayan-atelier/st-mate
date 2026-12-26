@@ -44974,3 +44974,70 @@ test('v1.1.14 SillyDroid 键盘不误锁 + 顶底编辑铅笔统一 + 预设助�
     globalThis.document = prevDoc;
   }
 });
+
+test('v1.1.15 扩展面板同栏排序 5 秒防拔河熔断：外部脚本与伴侣争抢酒馆助手同栏上下位时自动就地放行杜绝抽搐', async () => {
+  const { createExtensionsTidy } = await import('../src/shell/extensions-tidy.js');
+  const { doc } = createMiniDomHarness();
+  const block = doc.createElement('div');
+  block.className = 'extensions_block';
+  const rmBlock = doc.createElement('div');
+  rmBlock.id = 'rm_extensions_block';
+  const col1 = doc.createElement('div');
+  col1.id = 'extensions_settings';
+  const col2 = doc.createElement('div');
+  col2.id = 'extensions_settings2';
+
+  const makeExt = (id, title) => {
+    const d = doc.createElement('div');
+    d.id = id;
+    const h = doc.createElement('div');
+    h.className = 'inline-drawer-header';
+    const b = doc.createElement('b');
+    b.textContent = title;
+    h.append(b);
+    d.append(h);
+    return d;
+  };
+  const promptTpl = makeExt('prompt_tpl_settings', '提示词模板');
+  const fontMgr = makeExt('ny_font_settings', 'Ny字体管理器');
+  const helper = makeExt('tavern_helper_settings', '酒馆助手');
+  const qr = makeExt('qr_container', 'QR助手');
+
+  // 初始顺序：酒馆助手在 Ny字体管理器 之后
+  col1.append(promptTpl, fontMgr, helper, qr);
+  block.append(col1, col2);
+  rmBlock.append(block);
+  doc.body.append(rmBlock);
+
+  const tidy = createExtensionsTidy({
+    root: { document: doc },
+    store: {
+      get: () => ({
+        shellEnabled: true,
+        tidy: { enabled: true, tidyExtensionsPanel: true, foldedExtensions: [], pinnedExtensions: [] },
+      }),
+    },
+    stmVersion: '1.1.15',
+  });
+
+  // 第 1 次整理：伴侣将酒馆助手按黄金顺序移至顶部（index 0: helper, qr, promptTpl, fontMgr）
+  tidy.sync();
+  assert.equal(col1.children[0], helper, '首次整理应把酒馆助手排至同栏顶部');
+
+  // 模拟外部排序脚本立刻把酒馆助手拉回 fontMgr 之后（index 3）
+  col1.appendChild(helper);
+  assert.equal(col1.children[3], helper);
+
+  // 第 2 次同步（5 秒内同批节点再被打乱）：同栏防拔河熔断生效，原地放行不再拉扯抽搐！
+  tidy.sync();
+  assert.equal(col1.children[3], helper, '5 秒内检测到同栏拔河后应自动停止重排、就地放行防抽搐');
+
+  // 后续若仍有新增扩展进入 col2，仍可安全接纳进 primaryCol 且不重新触发同栏拔河
+  const newExt = makeExt('new_ext_settings', '新装扩展');
+  col2.append(newExt);
+  tidy.sync();
+  assert.equal(newExt.parentNode, col1, '熔断后新增扩展仍可正常纳入主栏');
+  assert.equal(col1.children[3], helper, '接纳新扩展后仍保持同栏原地顺序不抖动');
+
+  tidy.destroy();
+});

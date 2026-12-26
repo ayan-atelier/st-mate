@@ -39,7 +39,7 @@ import {
   toastMessage,
 } from './src/shell/host-actions.js?v=1.1.12';
 import { createDrawerBridge } from './src/shell/drawer-bridge.js?v=1.0.8';
-import { createExtensionsTidy } from './src/shell/extensions-tidy.js?v=1.0.100';
+import { createExtensionsTidy } from './src/shell/extensions-tidy.js?v=1.1.15';
 import { createRegexOrganizer } from './src/shell/regex-organizer.js?v=1.0.15';
 import { createChatVision } from './src/shell/chat-vision.js?v=1.0.8';
 import { createComposerExpand } from './src/shell/composer-expand.js?v=1.0.8';
@@ -103,8 +103,8 @@ import { syncActiveCompanionThemeOnBoot } from './src/core/companion-kit.js?v=1.
 import { createSettingsDialog } from './src/shell/settings-dialog.js?v=1.1.11';
 import { createWelcomeGuide } from './src/shell/welcome-guide.js?v=1.0.8';
 
-const STM_VERSION = '1.1.14';
-const STM_ASSET_REV = '1.1.14';
+const STM_VERSION = '1.1.15';
+const STM_ASSET_REV = '1.1.15';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，

@@ -287,6 +287,9 @@ export function createExtensionsTidy({
   const col2RelocateStats = new Map(); // entryKey -> { count, lastAt }
   const quarantinedCol2Keys = new Set(); // 短时间内反复被外部插件拉回 #extensions_settings2 的条目，自动就地放行防跳动拔河
   const COL2_PINGPONG_WINDOW_MS = 5000;
+  let primaryReorderStats = { setSig: '', count: 0, lastAt: 0 };
+  let primaryReorderQuarantined = false;
+  const PRIMARY_REORDER_PINGPONG_WINDOW_MS = 5000;
   const userSettingsFoldBindings = new Map();
   let userSettingsSearchEl = null;
   let userSettingsSearchHandler = null;
@@ -311,7 +314,7 @@ export function createExtensionsTidy({
   }
 
   function appendOrderedChildren(container, desiredNodes) {
-    if (!container) return;
+    if (!container) return false;
     const isIgnoredTag = n => {
       const t = String(n?.tagName || '').toUpperCase();
       return t === 'SCRIPT' || t === 'STYLE' || t === 'LINK' || t === 'TEMPLATE';
@@ -328,7 +331,7 @@ export function createExtensionsTidy({
         }
       }
     }
-    if (!needsMove) return;
+    if (!needsMove) return false;
 
     // 从后往前采用最小位移 insertBefore，绝不重复拔插已就位的 #regex_container / 酒馆助手节点（防止打断内部滚动或触发外部观察器刷新）
     let nextRef = null;
@@ -347,6 +350,7 @@ export function createExtensionsTidy({
       }
       nextRef = target;
     }
+    return true;
   }
 
   function updateHeroCardCopy() {
@@ -546,6 +550,8 @@ export function createExtensionsTidy({
     layoutIsTidied = false;
     col2RelocateStats.clear();
     quarantinedCol2Keys.clear();
+    primaryReorderStats = { setSig: '', count: 0, lastAt: 0 };
+    primaryReorderQuarantined = false;
   }
 
   function applyWandMenuTidy(doc, settings) {
@@ -955,10 +961,51 @@ export function createExtensionsTidy({
 
       extBlock?.classList?.add?.('stm-ext-tidied');
       layoutIsTidied = true;
-      appendOrderedChildren(
-        primaryCol,
-        mainItems.map(entry => entry.node),
+      const desiredMainNodes = mainItems.map(entry => entry.node);
+      const allAlreadyInPrimary = desiredMainNodes.every(n => n?.parentNode === primaryCol);
+      const isIgnoredTag = n => {
+        const t = String(n?.tagName || '').toUpperCase();
+        return t === 'SCRIPT' || t === 'STYLE' || t === 'LINK' || t === 'TEMPLATE';
+      };
+      const curPrimaryKids = (primaryCol.children ? [...primaryCol.children] : []).filter(
+        n => n !== heroCardEl && n !== lowFreqDrawerEl && !isIgnoredTag(n),
       );
+      const primaryOrderDiffers =
+        curPrimaryKids.length !== desiredMainNodes.length ||
+        desiredMainNodes.some((n, i) => curPrimaryKids[i] !== n);
+
+      if (primaryReorderQuarantined) {
+        // 同栏防拔河已熔断：仅接纳尚未进入 primaryCol 的新增/迁入项，绝不与外部排序脚本互抢栏内顺序
+        for (const node of desiredMainNodes) {
+          if (node && node.parentNode !== primaryCol) {
+            primaryCol.appendChild(node);
+          }
+        }
+      } else if (primaryOrderDiffers) {
+        const setSig = desiredMainNodes
+          .map((n, i) => getExtensionEntryKey(n) || `idx:${i}`)
+          .sort()
+          .join('|');
+        if (
+          allAlreadyInPrimary &&
+          setSig === primaryReorderStats.setSig &&
+          nowMs - primaryReorderStats.lastAt <= PRIMARY_REORDER_PINGPONG_WINDOW_MS
+        ) {
+          primaryReorderStats = {
+            setSig,
+            count: primaryReorderStats.count + 1,
+            lastAt: nowMs,
+          };
+          if (primaryReorderStats.count >= 2) {
+            primaryReorderQuarantined = true;
+          }
+        } else {
+          primaryReorderStats = { setSig, count: 1, lastAt: nowMs };
+        }
+        if (!primaryReorderQuarantined) {
+          appendOrderedChildren(primaryCol, desiredMainNodes);
+        }
+      }
     } finally {
       // 清空本次同步自身产生的 DOM 变更队列，彻底杜绝 MutationObserver 微任务自我唤醒死循环
       hostChildObserver?.takeRecords?.();
@@ -1034,6 +1081,8 @@ export function createExtensionsTidy({
     observedWandEl = null;
     col2RelocateStats.clear();
     quarantinedCol2Keys.clear();
+    primaryReorderStats = { setSig: '', count: 0, lastAt: 0 };
+    primaryReorderQuarantined = false;
 
     const doc = root?.document;
     isMutating = true;
