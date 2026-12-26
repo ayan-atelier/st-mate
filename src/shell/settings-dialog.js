@@ -12,7 +12,8 @@ import { getActiveHostThemeName } from '../core/companion-kit.js?v=1.0.98';
 import {
   applyCompanionConfigBackup,
   buildCompanionConfigBackup,
-} from '../core/config-backup.js?v=1.0.62';
+  resetCompanionSettings,
+} from '../core/config-backup.js?v=1.1.17';
 import {
   BUILTIN_MINI_GAMES,
   CUSTOM_GAME_AI_PROMPT,
@@ -30,7 +31,7 @@ import {
   NATIVE_TOPBAR_DRAWER_ITEMS,
   RP_TOPBAR_ICON_ITEMS,
   parseHexColorInput,
-} from '../core/schema.js?v=1.1.5';
+} from '../core/schema.js?v=1.1.17';
 import {
   batchCheckExtensionUpdates,
   batchDeleteExtensions,
@@ -268,6 +269,7 @@ export function createSettingsDialog({
   let themePickerOpen = false;
   let applyingThemeBusy = false;
   let confirmRemoveMoonNote = false;
+  let resetConfirmOpen = false;
   let internalUpdating = false;
   let ownedVersionManager = null;
   const versionUi = {
@@ -361,6 +363,7 @@ export function createSettingsDialog({
   function close() {
     const wasOpen = isDialogOpen();
     activeSubView = '';
+    resetConfirmOpen = false;
     if (dialogEl?.open) {
       dialogEl.close();
     } else if (dialogEl) {
@@ -422,6 +425,7 @@ export function createSettingsDialog({
         activeTab = tab.id;
         activeSubView = '';
         expandedHelpKey = '';
+        resetConfirmOpen = false;
         render();
       });
       dialogEl._tabButtons.set(tab.id, btn);
@@ -3748,15 +3752,92 @@ export function createSettingsDialog({
       picker.click?.();
     });
 
-    backupActions.append(exportCfgBtn, importCfgBtn);
+    const resetCfgBtn = el(
+      'button',
+      `stm-row-inline-btn stm-config-reset-btn${resetConfirmOpen ? ' is-active' : ''}`,
+      '重置',
+    );
+    resetCfgBtn.type = 'button';
+    resetCfgBtn.title = '将 SillyTavern 伴侣设置恢复出厂默认或彻底初始化（需二次确认，不删酒馆数据）';
+    resetCfgBtn.addEventListener('click', evt => {
+      evt.preventDefault();
+      evt.stopPropagation();
+      resetConfirmOpen = !resetConfirmOpen;
+      render();
+    });
+
+    backupActions.append(exportCfgBtn, importCfgBtn, resetCfgBtn);
     backupBar.append(backupHead, backupActions);
     backupWrap.append(backupBar);
+    if (resetConfirmOpen) {
+      const resetBox = el('div', 'stm-config-reset-confirm');
+      resetBox.append(
+        el(
+          'p',
+          'stm-config-reset-note',
+          '重置前建议先点上方「导出」留份备份。以下操作仅恢复 SillyTavern 伴侣自身配置，绝不删除酒馆的角色卡、聊天存档、预设、世界书与 API 密钥：',
+        ),
+      );
+      const resetBtns = el('div', 'stm-config-reset-btns');
+
+      const uiResetBtn = el('button', 'stm-row-inline-btn stm-config-reset-primary', '仅重置界面与开关');
+      uiResetBtn.type = 'button';
+      uiResetBtn.dataset.resetMode = 'ui';
+      uiResetBtn.title = '恢复顶栏、悬浮球、菜单收纳、Aa 排版、加速参数与组件开关为默认；保留 API 站子、条目库、绑定与分组';
+      uiResetBtn.addEventListener('click', evt => {
+        evt.preventDefault();
+        evt.stopPropagation();
+        const res = resetCompanionSettings({ store, getContext, preserveCollections: true });
+        if (!res.ok) {
+          toastMessage(res.error || '重置配置失败', 'warning');
+          return;
+        }
+        resetConfirmOpen = false;
+        onConfigImported?.(res);
+        toastMessage(
+          '已恢复界面、排版与各项开关为出厂默认（已保留 API 站子、条目库、绑定与分组）',
+          'success',
+        );
+        render();
+      });
+
+      const fullResetBtn = el('button', 'stm-row-inline-btn stm-config-reset-danger', '彻底初始化');
+      fullResetBtn.type = 'button';
+      fullResetBtn.dataset.resetMode = 'full';
+      fullResetBtn.title = '清空 SillyTavern 伴侣全部设置、分组、条目库与绑定，回到全新安装状态（不影响酒馆自身数据）';
+      fullResetBtn.addEventListener('click', evt => {
+        evt.preventDefault();
+        evt.stopPropagation();
+        const res = resetCompanionSettings({ store, getContext, preserveCollections: false });
+        if (!res.ok) {
+          toastMessage(res.error || '初始化失败', 'warning');
+          return;
+        }
+        resetConfirmOpen = false;
+        onConfigImported?.(res);
+        toastMessage('已将 SillyTavern 伴侣全部配置恢复出厂初始化（酒馆自身数据不受影响）', 'success');
+        render();
+      });
+
+      const cancelResetBtn = el('button', 'stm-row-inline-btn stm-config-reset-cancel', '取消');
+      cancelResetBtn.type = 'button';
+      cancelResetBtn.addEventListener('click', evt => {
+        evt.preventDefault();
+        evt.stopPropagation();
+        resetConfirmOpen = false;
+        render();
+      });
+
+      resetBtns.append(uiResetBtn, fullResetBtn, cancelResetBtn);
+      resetBox.append(resetBtns);
+      backupWrap.append(resetBox);
+    }
     if (isBackupHelpOpen) {
       backupWrap.append(
         el(
           'div',
           'stm-switch-help-pop',
-          '一键导出或导入 SillyTavern 伴侣全部配置（含顶栏与体验偏好、Aa 排版字体、条目库、美化分组与联动、预设/书架绑定及界面收纳清单）。出于安全考虑绝不导出 API 明文密钥，换新酒馆导入后只需重填密钥即可原样复原。',
+          '一键导出、导入或重置 SillyTavern 伴侣配置（含顶栏与体验偏好、Aa 排版字体、条目库、美化分组与联动、预设/书架绑定及界面收纳清单）。导出绝不含 API 明文密钥；点「重置」可选择仅还原界面与开关（保留站子/条目库/分组），或彻底初始化全部伴侣配置。',
         ),
       );
     }

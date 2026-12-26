@@ -6,7 +6,7 @@
  * 3. 导入时全量经由 normalizeSettings() 校验归一化，保留当前设备的 suiteProvisioned / suiteSync 状态，绝不破坏宿主环境。
  */
 
-import { STM_SCHEMA_VERSION, normalizeSettings } from './schema.js?v=1.1.5';
+import { STM_SCHEMA_VERSION, normalizeSettings } from './schema.js?v=1.1.17';
 
 export const CONFIG_BACKUP_FORMAT = 'st-mate-config-backup-v1';
 
@@ -111,8 +111,12 @@ export function applyCompanionConfigBackup(rawInput, { store, getContext } = {})
     },
   });
 
-  // 整体写入 store，保留所有导入项
-  store.update(normalized);
+  // 整体写入 store（优先整包替换避免残留旧嵌套键），保留所有导入项
+  if (typeof store.replace === 'function') {
+    store.replace(normalized);
+  } else {
+    store.update(normalized);
+  }
 
   let restoredBookshelf = false;
   const ctx = getContext?.();
@@ -140,4 +144,104 @@ export function applyCompanionConfigBackup(rawInput, { store, getContext } = {})
   };
 
   return { ok: true, settings: normalized, summary };
+}
+
+/**
+ * 构建 SillyTavern 伴侣「恢复默认设置 / 初始化」后的标准配置快照（纯函数）。
+ * - `preserveCollections = true`（推荐默认）：将所有界面偏好、顶栏布局、悬浮球收纳、Aa 排版配色、
+ *   加速/楼层窗口、菜单整理开关、日夜模式锁定与模块开关还原为出厂默认；完整保留用户积累的
+ *   API 站子、副通道、预设绑卡与仓库、条目收藏库、世界书分组与本档绑定、美化主题分组/收藏/绑卡、
+ *   正则分组、已保存字体/文字配方、存档置顶备注、歌单与 DIY 小游戏。
+ * - `preserveCollections = false`（彻底初始化）：清空全部伴侣侧配置，回到全新安装态。
+ * 两种模式均保留设备巡检状态与运行态全局世界书追踪，绝不触碰酒馆自身的角色卡、存档、预设、世界书与密钥。
+ */
+export function buildResetSettingsSnapshot(currentSettings = {}, { preserveCollections = true } = {}) {
+  const prev = normalizeSettings(currentSettings || {});
+  const base = normalizeSettings({});
+
+  const deviceGuard = {
+    welcomeGuideDismissed: Boolean(prev.welcomeGuideDismissed),
+    suiteProvisioned: [...(prev.suiteProvisioned || [])],
+    suiteSync: structuredClone(prev.suiteSync || base.suiteSync),
+  };
+  const managedGlobalBooks = Array.isArray(prev.worldStudio?.managedGlobalBooks)
+    ? [...prev.worldStudio.managedGlobalBooks]
+    : [];
+
+  if (!preserveCollections) {
+    return normalizeSettings({
+      ...base,
+      ...deviceGuard,
+      worldStudio: {
+        ...base.worldStudio,
+        managedGlobalBooks,
+      },
+    });
+  }
+
+  return normalizeSettings({
+    ...base,
+    ...deviceGuard,
+    customTextRecipes: structuredClone(prev.customTextRecipes || []),
+    savedCustomFonts: structuredClone(prev.savedCustomFonts || []),
+    tidy: {
+      ...base.tidy,
+      regexGroups: structuredClone(prev.tidy?.regexGroups || []),
+    },
+    apiStudio: structuredClone(prev.apiStudio || base.apiStudio),
+    auxApi: structuredClone(prev.auxApi || base.auxApi),
+    presetStudio: structuredClone(prev.presetStudio || base.presetStudio),
+    appearanceStudio: {
+      ...base.appearanceStudio,
+      charBindings: structuredClone(prev.appearanceStudio?.charBindings || {}),
+      themeGroups: structuredClone(prev.appearanceStudio?.themeGroups || []),
+      favoriteThemes: structuredClone(prev.appearanceStudio?.favoriteThemes || []),
+      themeCompanions: structuredClone(prev.appearanceStudio?.themeCompanions || {}),
+    },
+    worldStudio: {
+      ...base.worldStudio,
+      favoriteBooks: structuredClone(prev.worldStudio?.favoriteBooks || []),
+      bookGroups: structuredClone(prev.worldStudio?.bookGroups || []),
+      chatBindings: structuredClone(prev.worldStudio?.chatBindings || {}),
+      managedGlobalBooks,
+    },
+    gamesConfig: {
+      ...base.gamesConfig,
+      customGames: structuredClone(prev.gamesConfig?.customGames || []),
+    },
+    chatArchive: {
+      ...base.chatArchive,
+      pins: structuredClone(prev.chatArchive?.pins || []),
+      meta: structuredClone(prev.chatArchive?.meta || {}),
+    },
+    musicStudio: {
+      ...base.musicStudio,
+      tracks: structuredClone(prev.musicStudio?.tracks || []),
+      charBindings: structuredClone(prev.musicStudio?.charBindings || {}),
+    },
+    entryLibrary: structuredClone(prev.entryLibrary || base.entryLibrary),
+  });
+}
+
+export function resetCompanionSettings({ store, getContext, preserveCollections = true } = {}) {
+  if (!store) {
+    return { ok: false, error: '配置存储尚未就绪' };
+  }
+  const prev = store.get?.() || {};
+  const next = buildResetSettingsSnapshot(prev, { preserveCollections });
+  if (typeof store.replace === 'function') {
+    store.replace(next);
+  } else {
+    store.update(next);
+  }
+  try {
+    getContext?.()?.saveSettingsDebounced?.();
+  } catch {
+    // ignore host save errors
+  }
+  return {
+    ok: true,
+    mode: preserveCollections ? 'ui' : 'full',
+    settings: next,
+  };
 }

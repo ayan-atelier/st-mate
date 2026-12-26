@@ -45128,3 +45128,186 @@ test('v1.1.16 SillyDroid GeckoView 根治：atmosphere 不锁移动端 html 纵�
     globalThis.document = prevDoc;
   }
 });
+
+test('v1.1.17 配置备份与重置：支持仅重置界面与开关（保留资料）及彻底恢复初始化，并完整清理嵌套旧键', async () => {
+  const { createSettingsStore } = await import('../src/core/schema.js');
+  const { buildResetSettingsSnapshot, resetCompanionSettings } = await import('../src/core/config-backup.js');
+  const { createSettingsDialog } = await import('../src/shell/settings-dialog.js');
+
+  const ctx = {
+    extensionSettings: {},
+    saveSettingsDebounced() {},
+  };
+  const store = createSettingsStore({ getContext: () => ctx });
+  store.update({
+    topbarMode: 'companion',
+    welcomeGuideDismissed: true,
+    hideHomeComposer: false,
+    floatCapsuleEnabled: true,
+    floatTuckedSelectors: { 'wild-ball': { label: '野生球' } },
+    desktopDockLayouts: { preset: { dock: 'right', width: 520, pinned: true } },
+    uiTheme: { mode: 'dark', uiScale: 'lg' },
+    modules: { echoes: true, memory: true, musicPlayer: true },
+    turboConfig: { floorWindowEnabled: false, keepFloors: 12, loadStepFloors: 45 },
+    contextFloorLimit: {
+      enabled: true,
+      keepLast: 8,
+      chatOverrides: { 'char:test.png::chat1': { enabled: true, keepLast: 6, keepFirstFloor: true } },
+    },
+    vibe: {
+      fontSizePx: 21,
+      fullWidth: true,
+      bookPageFlow: true,
+      fontChoice: 'huiwen',
+      bodyColor: '#cccccc',
+    },
+    savedCustomFonts: [{ id: 'f1', name: '霞鹜文楷', ref: 'https://example.com/a.woff2' }],
+    customTextRecipes: [{ id: 'r1', label: '暖纸', bodyColor: '#222222' }],
+    tidy: {
+      enabled: false,
+      hiddenWandEntries: ['wand-a'],
+      regexGroups: [{ id: 'rg1', name: '状态栏', scriptIds: ['s1'] }],
+    },
+    apiStudio: {
+      activeStationId: 'st1',
+      defaultStationId: 'st1',
+      stations: [{ id: 'st1', name: '主力中转', source: 'openai', model: 'gpt-5' }],
+    },
+    auxApi: { mode: 'station', enabled: true, stationId: 'st1', model: 'gpt-5-mini' },
+    presetStudio: {
+      defaultPreset: '砚台预设',
+      charBindings: { 'char:a.png': '砚台预设' },
+    },
+    appearanceStudio: {
+      defaultTheme: '镜花水月',
+      colorSchemeLock: 'dark',
+      dayNightAuto: { mode: 'schedule', dayStartHour: 6, nightStartHour: 20 },
+      themeGroups: [{ id: 'tg1', name: '古风', themes: ['镜花水月'] }],
+      favoriteThemes: ['镜花水月'],
+      charBindings: { 'char:a.png': { theme: '镜花水月' } },
+      themeCompanions: { 镜花水月: { globalScripts: ['双马尾'] } },
+    },
+    worldStudio: {
+      favoriteBooks: ['设定集'],
+      entrySortMode: 'title_asc',
+      bookGroups: [{ id: 'wg1', name: '常用', books: ['设定集'] }],
+      chatBindings: { 'char:a.png::c1': ['设定集'] },
+      managedGlobalBooks: ['设定集'],
+    },
+    gamesConfig: {
+      hiddenBuiltins: ['2048'],
+      customGames: [{ id: 'cg1', name: '扫雷' }],
+    },
+    chatArchive: {
+      pins: ['char:a.png::c1'],
+      meta: { 'char:a.png::c1': { alias: '主线' } },
+      sortMode: 'messages',
+    },
+    musicStudio: {
+      volume: 0.9,
+      loopMode: 'one',
+      tracks: [{ id: 't1', name: '雨夜', source: 'url', url: 'https://example.com/rain.mp3' }],
+      charBindings: { 'char:a.png': 't1' },
+    },
+    entryLibrary: {
+      items: [{ id: 'e1', name: '防抢话', content: '禁止代替用户说话', origin: 'preset' }],
+    },
+    suiteProvisioned: ['yantai-bookshelf'],
+  });
+
+  // 1) 仅重置界面与开关：UI / 排版 / 顶栏 / 悬浮球 / 加速 / 日夜锁全部还原，嵌套旧键被彻底清除，但个人资料完整保留
+  const uiRes = resetCompanionSettings({ store, getContext: () => ctx, preserveCollections: true });
+  assert.equal(uiRes.ok, true);
+  assert.equal(uiRes.mode, 'ui');
+  const afterUi = store.get();
+  assert.equal(afterUi.topbarMode, 'native');
+  assert.equal(afterUi.hideHomeComposer, true);
+  assert.equal(afterUi.floatCapsuleEnabled, false);
+  assert.deepEqual(afterUi.floatTuckedSelectors, {});
+  assert.deepEqual(afterUi.desktopDockLayouts, {});
+  assert.equal(afterUi.uiTheme.mode, 'follow');
+  assert.equal(afterUi.uiTheme.uiScale, 'md');
+  assert.equal(afterUi.modules.echoes, false);
+  assert.equal(afterUi.modules.memory, false);
+  assert.equal(afterUi.modules.musicPlayer, false);
+  assert.equal(afterUi.turboConfig.floorWindowEnabled, true);
+  assert.equal(afterUi.turboConfig.keepFloors, 0);
+  assert.equal(afterUi.contextFloorLimit.enabled, false);
+  assert.deepEqual(afterUi.contextFloorLimit.chatOverrides, {});
+  assert.equal(afterUi.vibe.fontSizePx, 0);
+  assert.equal(afterUi.vibe.fullWidth, false);
+  assert.equal(afterUi.vibe.fontChoice, 'default');
+  assert.equal(afterUi.tidy.enabled, true);
+  assert.deepEqual(afterUi.tidy.hiddenWandEntries, []);
+  assert.equal(afterUi.appearanceStudio.colorSchemeLock, 'auto');
+  assert.equal(afterUi.appearanceStudio.dayNightAuto.mode, 'off');
+  assert.equal(afterUi.appearanceStudio.defaultTheme, '');
+  assert.equal(afterUi.worldStudio.entrySortMode, 'default');
+  assert.equal(afterUi.chatArchive.sortMode, 'recent');
+  assert.deepEqual(afterUi.gamesConfig.hiddenBuiltins, []);
+  assert.equal(afterUi.musicStudio.volume, 0.45);
+
+  // 个人资料与设备追踪 100% 保留
+  assert.equal(afterUi.welcomeGuideDismissed, true);
+  assert.deepEqual(afterUi.suiteProvisioned, ['yantai-bookshelf']);
+  assert.equal(afterUi.apiStudio.stations.length, 1);
+  assert.equal(afterUi.auxApi.stationId, 'st1');
+  assert.equal(afterUi.presetStudio.charBindings['char:a.png'], '砚台预设');
+  assert.equal(afterUi.appearanceStudio.themeGroups.length, 1);
+  assert.deepEqual(afterUi.appearanceStudio.favoriteThemes, ['镜花水月']);
+  assert.equal(afterUi.worldStudio.bookGroups.length, 1);
+  assert.deepEqual(afterUi.worldStudio.chatBindings['char:a.png::c1'], ['设定集']);
+  assert.deepEqual(afterUi.worldStudio.managedGlobalBooks, ['设定集']);
+  assert.equal(afterUi.entryLibrary.items.length, 1);
+  assert.equal(afterUi.savedCustomFonts.length, 1);
+  assert.equal(afterUi.customTextRecipes.length, 1);
+  assert.equal(afterUi.tidy.regexGroups.length, 1);
+  assert.equal(afterUi.chatArchive.pins.length, 1);
+  assert.equal(afterUi.musicStudio.tracks.length, 1);
+  assert.equal(afterUi.gamesConfig.customGames.length, 1);
+
+  // 2) 彻底初始化：连同资料库与分组也清回出厂态，仍保留设备巡检与运行态全局世界书追踪
+  const fullSnap = buildResetSettingsSnapshot(afterUi, { preserveCollections: false });
+  assert.equal(fullSnap.apiStudio.stations.length, 0);
+  assert.equal(fullSnap.entryLibrary.items.length, 0);
+  assert.equal(fullSnap.appearanceStudio.themeGroups.length, 0);
+  assert.equal(fullSnap.worldStudio.bookGroups.length, 0);
+  assert.equal(fullSnap.welcomeGuideDismissed, true);
+  assert.deepEqual(fullSnap.suiteProvisioned, ['yantai-bookshelf']);
+  assert.deepEqual(fullSnap.worldStudio.managedGlobalBooks, ['设定集']);
+
+  // 3) 设置弹窗 DOM 交互：点「重置」展开二次确认面板，点「仅重置界面与开关」和「彻底初始化」均生效并触发回调
+  const prevDoc = globalThis.document;
+  const { doc } = createMiniDomHarness();
+  globalThis.document = doc;
+  try {
+    let importedCalls = 0;
+    const dlg = createSettingsDialog({
+      store,
+      getContext: () => ctx,
+      moduleBridge: { getSnapshot: () => ({}) },
+      stmVersion: '1.1.17',
+      onConfigImported: () => {
+        importedCalls += 1;
+      },
+    });
+    dlg.open('settings');
+    const resetTrigger = doc.querySelector('.stm-config-reset-btn');
+    assert.ok(resetTrigger, '设置页配置备份行应渲染「重置」按钮');
+    assert.equal(doc.querySelector('.stm-config-reset-confirm'), null, '默认未展开二次确认区');
+
+    resetTrigger.click();
+    assert.ok(doc.querySelector('.stm-config-reset-confirm'), '点击重置后应展开内联二次确认面板');
+    const fullBtn = doc.querySelector('.stm-config-reset-danger');
+    assert.ok(fullBtn, '应包含「彻底初始化」按钮');
+
+    fullBtn.click();
+    assert.equal(importedCalls, 1, '确认初始化后应调用同步刷新回调');
+    assert.equal(doc.querySelector('.stm-config-reset-confirm'), null, '完成后自动收起二次确认区');
+    assert.equal(store.get().apiStudio.stations.length, 0);
+    assert.equal(store.get().entryLibrary.items.length, 0);
+    dlg.close();
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});

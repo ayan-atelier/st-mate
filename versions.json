@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.1.16",
+  "latest": "1.1.17",
   "releases": [
     {
-      "version": "1.1.16",
+      "version": "1.1.17",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "在「设置 → 配置备份与迁移」行新增带内联二次确认的一键「重置」功能：提供两档安全选项——①【仅重置界面与开关（推荐）】将顶栏布局、悬浮球收纳、菜单/魔棒整理、Aa 排版与背景、流畅渲染引擎、日夜锁与各配套组件开关一键恢复出厂默认，同时完整保留已存 API 站子、副通道、条目库、角色/存档绑定、美化/世界书/正则分组与自定义字体；②【彻底初始化】清空 SillyTavern 伴侣全部自身配置回到全新安装态。两种模式均绝不删除酒馆的角色卡、聊天存档、预设、世界书与 API 密钥，并同步升级 `store.replace` 确保嵌套配置键彻底清零、重置后即时落盘。"
+    },
+    {
+      "version": "1.1.16",
+      "branch": "release-1.1.16",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "彻底根治 SillyDroid（GeckoView）/ Firefox 安卓在开启 Aa 排版或背景图后软键盘挡住输入框的问题：①【移除 `atmosphere.js` 动态样式对移动端 `html / body` 注入的 `overflow: hidden !important`】改为 `overflow-x: clip !important`（保留滚动条隐藏与 `#sheld` 自身裁切，不再在用户调过首行缩进/字号/底图后悄悄锁死根视口纵向滚动）；②【GeckoView `100dvh` 滞留自适应校准 (`--stm-live-vh`)】当 `SillyDroid`（`adjustResize` 加上界面密度缩放移除 `interactive-widget=resizes-content`）已收缩 `innerHeight` 但 CSS `100dvh` 仍停在全屏高度时，自动在输入期间将 `#sheld` 高度对齐至实测可视高度，收起键盘即刻清理还原，同时在 `#sheld` 未真正收缩前绝不强锁根滚动。"

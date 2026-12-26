@@ -25088,6 +25088,54 @@ body.stm-active #toast-container .toast.stm-toast-swiping {
   flex-shrink: 0;
 }
 
+.stm-config-reset-btn.is-active {
+  border-color: var(--stm-accent);
+  color: var(--stm-text);
+  background: color-mix(in srgb, var(--stm-accent) 14%, transparent);
+}
+
+.stm-config-reset-confirm {
+  margin-top: 8px;
+  padding: 10px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--stm-line);
+  background: color-mix(in srgb, var(--stm-surface) 72%, var(--stm-accent) 6%);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.stm-config-reset-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--stm-muted);
+}
+
+.stm-config-reset-btns {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.stm-config-reset-primary {
+  border-color: var(--stm-accent);
+  color: var(--stm-text);
+  background: color-mix(in srgb, var(--stm-accent) 16%, transparent);
+  font-weight: 500;
+}
+
+.stm-config-reset-danger {
+  border-color: color-mix(in srgb, #d46a6a 55%, var(--stm-line));
+  color: color-mix(in srgb, #e07a7a 82%, var(--stm-text));
+}
+
+.stm-config-reset-danger:hover {
+  border-color: #d46a6a;
+  background: color-mix(in srgb, #d46a6a 14%, transparent);
+}
+
 /* =========================================================================
  * v1.0.6 原生正则面板无损整理：四区折叠 + 检索 + 全局正则自定义分类与整组一键开关
  * ========================================================================= */

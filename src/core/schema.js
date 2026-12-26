@@ -1959,6 +1959,27 @@ export function createSettingsStore({ getContext }) {
     return cache;
   }
 
+  function replace(nextRaw = {}, { silent = false } = {}) {
+    cache = normalizeSettings(nextRaw);
+
+    const ctx = getContext?.();
+    if (ctx?.extensionSettings && typeof ctx.extensionSettings === 'object') {
+      ctx.extensionSettings[STM_NAMESPACE] = cache;
+      ctx.saveSettingsDebounced?.();
+    }
+
+    if (!silent) {
+      for (const listener of subscribers) {
+        try {
+          listener(cache);
+        } catch (err) {
+          console.warn('[ST伴侣] 设置监听回调异常:', err);
+        }
+      }
+    }
+    return cache;
+  }
+
   function subscribe(fn) {
     if (typeof fn !== 'function') return () => {};
     subscribers.add(fn);
@@ -1966,5 +1987,5 @@ export function createSettingsStore({ getContext }) {
   }
 
   hydrate();
-  return { hydrate, get, update, subscribe };
+  return { hydrate, get, update, replace, subscribe };
 }
