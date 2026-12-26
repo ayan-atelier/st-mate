@@ -45399,3 +45399,32 @@ test('v1.1.18 iOS 开关预设条目防页面弹跳：保存状态键等宽防�
     globalThis.fetch = prevFetch;
   }
 });
+
+test('v1.1.19 世界书条目卡窄屏防外溢撑大护盾、紧凑留白与浅色主题标签高对比度校验', () => {
+  const styleSrc = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  assert.ok(
+    styleSrc.includes('.stm-wi-entry-head > .stm-wi-drag-handle') &&
+      styleSrc.includes('flex: 0 0 22px !important;'),
+    '世界书条目拖拽柄应锁定 22px 固定宽度，免疫外部主题全局 button 规则撑宽',
+  );
+  assert.ok(
+    styleSrc.includes('.stm-wi-entry-head > .stm-wi-switch') &&
+      styleSrc.includes('width: auto !important;') &&
+      styleSrc.includes('flex: 0 0 auto !important;'),
+    '世界书条目开关 label 应锁定 auto 宽度与零外边距，免疫主题 label:has(checkbox) 规则推开间距',
+  );
+  assert.ok(
+    styleSrc.includes('.stm-wi-entry-head > .stm-wi-mode-pill') &&
+      styleSrc.includes('min-height: 24px !important;'),
+    '蓝绿灯触发胶囊应锁定紧凑尺寸防撑破行首把右侧角标挤换行',
+  );
+  assert.ok(
+    styleSrc.includes('.stm-char-world-dock .stm-cw-card.stm-wi-workspace'),
+    '移动端窄屏应压缩世界书工作区多层嵌套左右留白以加宽条目卡片',
+  );
+  assert.ok(
+    styleSrc.includes('html[data-stm-ui-tone="light"] .stm-wi-mode-pill.is-constant') &&
+      styleSrc.includes('html[data-stm-ui-tone="light"] .stm-cw-tab-pill.is-live'),
+    '浅色主题下应为「一直生效」「N 本生效」「已保存」提供深色高对比文字',
+  );
+});

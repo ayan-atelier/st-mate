@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.1.18",
+  "latest": "1.1.19",
   "releases": [
     {
-      "version": "1.1.18",
+      "version": "1.1.19",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "修复移动端世界书条目卡片宽度显窄、拖拽柄与开关间距被外部美化撑开并把「↓角色后 / 展开箭头」挤到第二行的问题：① 为 `.stm-wi-entry-head` 内拖拽柄、开关 `<label>`、蓝绿灯胶囊、标题按钮与右侧展开键补齐 `!important` 尺寸/边距防污染护盾，彻底免疫外部主题或角色卡全局 `button` / `label:has(input[type=\"checkbox\"])` 样式撑宽；② 收紧手机窄屏（≤580px）世界书工作区三层嵌套左右留白，让条目卡充分利用屏幕宽度并稳居单行操作头；③ 顺手提亮浅色主题下「N 本生效」「已保存」「一直生效」「触发词」徽章文字对比度。"
+    },
+    {
+      "version": "1.1.18",
+      "branch": "release-1.1.18",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "修复 iOS TauriTavern / Safari 下开关预设条目时页面上下弹跳一下的问题：① 为顶部保存状态按钮（`保存` / `待保存…` / `保存中…` / `已保存`）锁定等宽 `min-width`，根除状态文案切字引发顶栏单双行反复折行（350ms 后又折回）导致的列表弹动；② 在预设馆内新增面向 iOS WebKit（无 `overflow-anchor` 支持）的滚动锚点补偿 `preserveBodyScrollAbovePromptList`，在保存状态、Token 统计行（「约 …」→ 精确值）或「撤回」胶囊更新造成列表上方高度变化时，渲染前同步补偿 `scrollTop`，彻底杜绝开关条目时的画面跳动。"

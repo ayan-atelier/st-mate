@@ -13802,16 +13802,19 @@ select.stm-wi-sort-select {
 
   .stm-wi-entry-head {
     flex-wrap: wrap;
-    gap: 6px;
+    justify-content: flex-start !important;
+    gap: 5px;
+    padding: 7px 8px;
   }
 
-  .stm-wi-entry-main {
-    flex: 1 1 100%;
+  .stm-wi-entry-head > .stm-wi-entry-main {
+    flex: 1 1 100% !important;
+    width: 100% !important;
     order: 3;
   }
 
-  .stm-wi-head-right {
-    margin-left: auto;
+  .stm-wi-entry-head > .stm-wi-head-right {
+    margin-left: auto !important;
     order: 2;
   }
 
@@ -15409,6 +15412,25 @@ html[data-stm-ui-tone="light"] .stm-wi-empty-warn {
 
 html[data-stm-ui-tone="light"] .stm-wi-mode-pill.is-vectorized {
   color: #6741bc;
+}
+
+html[data-stm-ui-tone="light"] .stm-wi-mode-pill.is-constant {
+  color: #1d5fa7;
+  border-color: rgba(29, 95, 167, 0.34);
+  background: rgba(56, 132, 219, 0.11);
+}
+
+html[data-stm-ui-tone="light"] .stm-wi-mode-pill.is-keyword {
+  color: #1f7a53;
+  border-color: rgba(31, 122, 83, 0.34);
+  background: rgba(48, 164, 114, 0.11);
+}
+
+html[data-stm-ui-tone="light"] .stm-cw-tab-pill.is-live,
+html[data-stm-ui-tone="light"] .stm-preset-save-badge.is-ok {
+  color: #1f7a53;
+  border-color: rgba(31, 122, 83, 0.36);
+  background: rgba(48, 164, 114, 0.11);
 }
 
 html[data-stm-ui-tone="light"] .stm-cw-alert-btn {
@@ -25934,6 +25956,125 @@ input[type="checkbox"].stm-param-stream-input:checked {
   transform: none !important;
   transition: none !important;
   pointer-events: none !important;
+}
+
+/* =========================================================================
+ * v1.1.19 世界书条目卡防外部主题 button / label:has(checkbox) 撑大错位护盾 + 移动端去层层缩进
+ * ========================================================================= */
+.stm-char-world-dock .stm-wi-workspace,
+.stm-char-world-dock .stm-wi-entries-list,
+.stm-char-world-dock .stm-entry-group-section,
+.stm-char-world-dock .stm-entry-group-body,
+.stm-char-world-dock .stm-wi-entry-card {
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.stm-wi-entry-head {
+  justify-content: flex-start !important;
+}
+
+.stm-wi-entry-head > .stm-wi-drag-handle {
+  width: 22px !important;
+  min-width: 22px !important;
+  max-width: 22px !important;
+  height: 28px !important;
+  min-height: 28px !important;
+  flex: 0 0 22px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  justify-content: center !important;
+}
+
+.stm-wi-entry-head > .stm-wi-batch-check {
+  width: 18px !important;
+  min-width: 18px !important;
+  max-width: 18px !important;
+  height: 18px !important;
+  min-height: 18px !important;
+  flex: 0 0 18px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+}
+
+.stm-wi-entry-head > .stm-wi-switch {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: auto !important;
+  min-width: 0 !important;
+  max-width: none !important;
+  height: auto !important;
+  min-height: 0 !important;
+  flex: 0 0 auto !important;
+  padding: 4px 2px !important;
+  margin: 0 !important;
+  gap: 0 !important;
+}
+
+.stm-wi-entry-head > .stm-wi-mode-pill {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: auto !important;
+  min-width: 0 !important;
+  max-width: none !important;
+  height: auto !important;
+  min-height: 24px !important;
+  flex: 0 0 auto !important;
+  padding: 2px 8px !important;
+  margin: 0 !important;
+  gap: 5px !important;
+  font-size: 11px !important;
+  line-height: 1.25 !important;
+}
+
+.stm-wi-entry-head > .stm-wi-entry-main {
+  min-width: 0 !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border: 0 !important;
+  background: transparent !important;
+  align-items: flex-start !important;
+  justify-content: flex-start !important;
+  text-align: left !important;
+}
+
+.stm-wi-entry-head > .stm-wi-head-right {
+  display: inline-flex !important;
+  align-items: center !important;
+  width: auto !important;
+  min-width: 0 !important;
+  flex: 0 0 auto !important;
+  gap: 4px !important;
+  margin-left: auto !important;
+}
+
+.stm-wi-entry-head .stm-wi-expand-btn {
+  width: 24px !important;
+  min-width: 24px !important;
+  max-width: 24px !important;
+  height: 24px !important;
+  min-height: 24px !important;
+  flex: 0 0 24px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+}
+
+@media screen and (max-width: 580px) {
+  .stm-char-world-dock .stm-cw-dock-body {
+    padding: 8px 8px 11px;
+  }
+
+  .stm-char-world-dock .stm-cw-card.stm-wi-workspace {
+    padding: 9px 7px;
+  }
+
+  .stm-char-world-dock .stm-entry-group-body {
+    margin-left: 2px;
+    padding-left: 5px;
+  }
 }
 
 /* =========================================================================
