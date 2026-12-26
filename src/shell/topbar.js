@@ -2376,7 +2376,7 @@ export function createTopbar({
       topBarResizeObserver = new globalThis.ResizeObserver(() => {
         const cur = store.get();
         if (cur?.shellEnabled && cur?.topbarMode === 'native') {
-          syncNativeBarOffsetNow(doc);
+          scheduleSheldBounds();
         }
       });
       if (topBarEl) topBarResizeObserver.observe(topBarEl);

@@ -13,6 +13,7 @@ export function createTapImmersive({ getContext, store, isHomeCloaked, shouldSup
   let active = false;
   let pointerState = null;
   let composerObserver = null;
+  let composerRaf = 0;
   let observedComposer = null;
   let observedSendForm = null;
   let lastComposerHeight = 0;
@@ -126,6 +127,15 @@ export function createTapImmersive({ getContext, store, isHomeCloaked, shouldSup
     }
   }
 
+  function scheduleComposerClearance() {
+    if (composerRaf) return;
+    const req = globalThis.requestAnimationFrame || (fn => setTimeout(fn, 16));
+    composerRaf = req(() => {
+      composerRaf = 0;
+      syncComposerClearance();
+    });
+  }
+
   function observeComposer() {
     const doc = globalThis.document;
     const formSheld = doc?.getElementById('form_sheld');
@@ -138,7 +148,7 @@ export function createTapImmersive({ getContext, store, isHomeCloaked, shouldSup
     if (observedComposer !== formSheld || observedSendForm !== sendForm) {
       composerObserver?.disconnect();
       composerObserver = new globalThis.ResizeObserver(() => {
-        syncComposerClearance();
+        scheduleComposerClearance();
       });
       composerObserver.observe(formSheld);
       if (sendForm && sendForm !== formSheld) {
@@ -277,9 +287,18 @@ export function createTapImmersive({ getContext, store, isHomeCloaked, shouldSup
   }
 
   function destroy() {
+    if (composerRaf) {
+      if (typeof globalThis.cancelAnimationFrame === 'function') {
+        globalThis.cancelAnimationFrame(composerRaf);
+      } else {
+        clearTimeout(composerRaf);
+      }
+      composerRaf = 0;
+    }
     composerObserver?.disconnect();
     composerObserver = null;
     observedComposer = null;
+    observedSendForm = null;
     lastComposerHeight = 0;
     globalThis.document?.body?.classList.remove('stm-tap-pure-enabled');
     globalThis.document?.getElementById('sheld')?.style.removeProperty('--stm-composer-space');

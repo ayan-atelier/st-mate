@@ -280,6 +280,7 @@ export function createFloorActions({
   let scrollCloseHandler = null;
   let resizeCloseHandler = null;
   let lastFloorEnvSig = '';
+  let lastKeepTopEdit = null;
 
   function computeFloorEnvSig(doc) {
     const themeVal = String(doc?.getElementById?.('themes')?.value || '').trim();
@@ -805,6 +806,35 @@ export function createFloorActions({
     };
   }
 
+  function syncFloorTopEditIcon(mesEl, keepTopEdit, doc) {
+    const nativeEdit = mesEl?.querySelector?.('.mes_edit');
+    if (!nativeEdit) return;
+    if (nativeEdit.parentNode?.classList && !nativeEdit.parentNode.classList.contains('mes_buttons')) {
+      return;
+    }
+    const existingSvg = nativeEdit.querySelector?.('.stm-floor-top-edit-svg') || null;
+    if (!keepTopEdit) {
+      if (existingSvg) existingSvg.remove();
+      if (nativeEdit.classList?.contains?.('stm-unified-edit-icon')) {
+        nativeEdit.classList.remove('stm-unified-edit-icon');
+      }
+      return;
+    }
+    if (existingSvg) {
+      if (!nativeEdit.classList?.contains?.('stm-unified-edit-icon')) {
+        nativeEdit.classList?.add?.('stm-unified-edit-icon');
+      }
+      return;
+    }
+    // 仅接管酒馆标准纯字体图标 .mes_edit（不含自定义子元素或文字），避免覆盖主题定制图标
+    const hasOtherChildren = Boolean(nativeEdit.children && nativeEdit.children.length > 0);
+    const hasText = Boolean(String(nativeEdit.textContent || '').trim());
+    if (hasOtherChildren || hasText) return;
+    const iconWrap = createIconNode(doc, 'edit', 'stm-floor-svg stm-floor-top-edit-svg');
+    nativeEdit.append(iconWrap);
+    nativeEdit.classList?.add?.('stm-unified-edit-icon');
+  }
+
   function applyFloorWritePlan(plan) {
     if (!plan) return;
     const {
@@ -819,6 +849,7 @@ export function createFloorActions({
     } = plan;
     let bar = plan.bar;
     const doc = getDoc();
+    syncFloorTopEditIcon(mesEl, Boolean(store?.get?.()?.floorKeepTopEdit), doc);
 
     if (shouldApplySubgridProbe) {
       if (isNineRowSubgrid) {
@@ -1441,10 +1472,13 @@ export function createFloorActions({
     if (doc) {
       doc.body?.classList?.remove(BODY_ACTIVE_CLASS);
       doc.body?.classList?.remove('stm-floor-keep-top-edit');
-      for (const cls of ['.stm-floor-bar', '.stm-floor-edit-bar']) {
+      for (const cls of ['.stm-floor-bar', '.stm-floor-edit-bar', '.stm-floor-top-edit-svg']) {
         for (const node of [...(doc.querySelectorAll?.(cls) || [])]) {
           node.remove();
         }
+      }
+      for (const node of [...(doc.querySelectorAll?.('.stm-unified-edit-icon') || [])]) {
+        node.classList?.remove?.('stm-unified-edit-icon');
       }
       for (const node of [...(doc.querySelectorAll?.('[data-stm-subgrid-floor]') || [])]) {
         if (node.dataset && 'stmSubgridFloor' in node.dataset) {
@@ -1469,6 +1503,7 @@ export function createFloorActions({
     dirtyFloors.clear();
     fullScanNeeded = true;
     lastFloorEnvSig = '';
+    lastKeepTopEdit = null;
     active = false;
   }
 
@@ -1484,10 +1519,11 @@ export function createFloorActions({
     }
 
     const nextEnvSig = computeFloorEnvSig(doc);
-    // 后台 SETTINGS_UPDATED 且楼底条已活跃、主题与横竖屏宽度段均未变化时，
+    const keepTopEditNow = Boolean(current?.floorKeepTopEdit);
+    // 后台 SETTINGS_UPDATED 且楼底条已活跃、主题与横竖屏宽度段及顶底铅笔开关均未变化时，
     // 仅处理待刷脏楼层，绝不对几十层楼反复执行全量 getComputedStyle 回流扫描！
-    if (lightweight && active && nextEnvSig === lastFloorEnvSig) {
-      doc?.body?.classList?.toggle('stm-floor-keep-top-edit', Boolean(current?.floorKeepTopEdit));
+    if (lightweight && active && nextEnvSig === lastFloorEnvSig && keepTopEditNow === lastKeepTopEdit) {
+      doc?.body?.classList?.toggle('stm-floor-keep-top-edit', keepTopEditNow);
       if (dirtyFloors.size > 0 || fullScanNeeded) {
         syncAllFloorsNow();
       } else if (isMenuOpen() && menuMesEl && !menuMesEl.isConnected) {
@@ -1497,6 +1533,7 @@ export function createFloorActions({
     }
 
     lastFloorEnvSig = nextEnvSig;
+    lastKeepTopEdit = keepTopEditNow;
     fullScanNeeded = true;
     syncAllFloorsNow();
   }

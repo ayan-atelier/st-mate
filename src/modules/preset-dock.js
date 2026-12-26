@@ -19,7 +19,7 @@ import {
   openNativeDrawer,
   toastMessage,
 } from '../shell/host-actions.js?v=1.0.64';
-import { createPresetAssistantPanel } from './preset-assistant.js?v=1.0.55';
+import { createPresetAssistantPanel } from './preset-assistant.js?v=1.1.14';
 import {
   applyPresetFindReplace,
   createFindReplacePanel,
@@ -1175,6 +1175,12 @@ export function createPresetDock({
     store,
     autoSaver,
     onAppliedOrUndone: ({ type, result }) => {
+      if (type === 'clear_history') {
+        if (isOpen) {
+          renderBodyPreservingVaultScroll();
+        }
+        return;
+      }
       if (type === 'save_as' && result?.presetName) {
         updatePresetStudioInStore(
           recordPresetImportedAt(store.get().presetStudio, [result.presetName]),

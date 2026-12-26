@@ -78,6 +78,7 @@ import {
   exportThemeToFile,
   fetchHostThemeCatalog,
   parseThemeJsonFileText,
+  renameThemeInHost,
   saveThemeToHost,
 } from '../modules/theme-studio-backend.js?v=1.1.3';
 import { readSmartGroupsThemeGroups } from '../modules/preset-backend.js?v=1.0.95';
@@ -545,6 +546,8 @@ export function createReaderDock({
   let quickNewGroupDraft = '';
   let expandedCompanionTheme = '';
   let expandedMoreTheme = '';
+  let renamingThemeName = '';
+  let renameThemeDraft = '';
   let confirmDeleteTheme = '';
   let themeImporting = false;
   let cachedThemeCatalogMap = new Map();
@@ -1655,7 +1658,7 @@ export function createReaderDock({
         card.append(sub);
       }
 
-      // 展开抽屉 3：导出 .json 与安全删除美化
+      // 展开抽屉 3：重命名、导出 .json 与安全删除美化
       if (isMoreOpen) {
         const sub = el('div', 'stm-theme-subdrawer is-more');
         const subHead = el('div', 'stm-theme-subdrawer-head');
@@ -1664,6 +1667,8 @@ export function createReaderDock({
         closeSubBtn.type = 'button';
         closeSubBtn.addEventListener('click', () => {
           expandedMoreTheme = '';
+          renamingThemeName = '';
+          renameThemeDraft = '';
           confirmDeleteTheme = '';
           renderBodyPreservingScroll();
         });
@@ -1671,6 +1676,19 @@ export function createReaderDock({
         sub.append(subHead);
 
         const moreRow = el('div', 'stm-theme-more-actions');
+
+        const renBtn = el('button', 'stm-theme-mini-btn');
+        renBtn.type = 'button';
+        renBtn.title = `重命名美化「${themeName}」（自动同步迁移分组、收藏、脚本联动与绑卡）`;
+        const renIcon = el('span', 'stm-theme-btn-icon');
+        renIcon.innerHTML = svgMarkup('edit');
+        renBtn.append(renIcon, el('span', '', '重命名'));
+        renBtn.addEventListener('click', () => {
+          renamingThemeName = renamingThemeName === themeName ? '' : themeName;
+          renameThemeDraft = themeName;
+          confirmDeleteTheme = '';
+          renderBodyPreservingScroll();
+        });
 
         const expBtn = el('button', 'stm-theme-mini-btn');
         expBtn.type = 'button';
@@ -1719,11 +1737,95 @@ export function createReaderDock({
         delBtn.append(delIcon, el('span', '', '删除美化'));
         delBtn.addEventListener('click', () => {
           confirmDeleteTheme = confirmDeleteTheme === themeName ? '' : themeName;
+          renamingThemeName = '';
+          renameThemeDraft = '';
           renderBodyPreservingScroll();
         });
 
-        moreRow.append(expBtn, delBtn);
+        moreRow.append(renBtn, expBtn, delBtn);
         sub.append(moreRow);
+
+        if (renamingThemeName === themeName) {
+          const renBox = el('div', 'stm-theme-rename-box');
+          const renInput = el('input', 'stm-theme-mini-input');
+          renInput.type = 'text';
+          renInput.value = renameThemeDraft;
+          renInput.placeholder = '输入新的美化名称…';
+          renInput.addEventListener('input', () => {
+            renameThemeDraft = renInput.value;
+          });
+          const renBtns = el('div', 'stm-theme-del-confirm-btns');
+          const okRenBtn = el('button', 'stm-theme-mini-btn is-active', '确认改名');
+          okRenBtn.type = 'button';
+          const doRename = async () => {
+            if (okRenBtn.disabled) return;
+            okRenBtn.disabled = true;
+            try {
+              let themeObj =
+                cachedThemeCatalogMap.get(themeName) ||
+                (isActive ? buildActiveThemeSnapshotFromContext({ getContext, doc }) : null);
+              if (!themeObj) {
+                const catalog = await fetchHostThemeCatalog({ getContext, doc });
+                if (catalog?.themesByName instanceof Map) {
+                  cachedThemeCatalogMap = catalog.themesByName;
+                }
+                themeObj = cachedThemeCatalogMap.get(themeName) || null;
+              }
+              if (!themeObj) {
+                toastMessage('尚未读取到该美化的完整数据，请刷新后重试', 'warning');
+                return;
+              }
+              const res = await renameThemeInHost(themeName, renameThemeDraft || renInput.value, {
+                themeObj,
+                existingNames: hostTheme.themeNames,
+                getContext,
+                store,
+                doc,
+              });
+              if (!res?.ok) {
+                toastMessage(res?.error || '重命名失败', 'warning');
+                return;
+              }
+              if (!res.unchanged) {
+                cachedThemeCatalogMap.delete(themeName);
+                cachedThemeCatalogMap.set(res.name, { ...themeObj, name: res.name });
+                expandedMoreTheme = res.name;
+                onAppearanceChanged?.();
+                toastMessage(`已重命名为「${res.name}」`, 'success');
+              }
+              renamingThemeName = '';
+              renameThemeDraft = '';
+              renderBodyPreservingScroll();
+            } catch (err) {
+              toastMessage(err?.message || '重命名失败', 'error');
+            } finally {
+              okRenBtn.disabled = false;
+            }
+          };
+          okRenBtn.addEventListener('click', () => {
+            void doRename();
+          });
+          renInput.addEventListener('keydown', evt => {
+            if (evt.key === 'Enter') {
+              evt.preventDefault();
+              void doRename();
+            } else if (evt.key === 'Escape') {
+              renamingThemeName = '';
+              renameThemeDraft = '';
+              renderBodyPreservingScroll();
+            }
+          });
+          const cancelRenBtn = el('button', 'stm-theme-mini-btn', '取消');
+          cancelRenBtn.type = 'button';
+          cancelRenBtn.addEventListener('click', () => {
+            renamingThemeName = '';
+            renameThemeDraft = '';
+            renderBodyPreservingScroll();
+          });
+          renBtns.append(okRenBtn, cancelRenBtn);
+          renBox.append(renInput, renBtns);
+          sub.append(renBox);
+        }
 
         if (confirmDeleteTheme === themeName) {
           const confirmBox = el('div', 'stm-theme-del-confirm');

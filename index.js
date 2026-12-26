@@ -44,18 +44,18 @@ import { createRegexOrganizer } from './src/shell/regex-organizer.js?v=1.0.15';
 import { createChatVision } from './src/shell/chat-vision.js?v=1.0.8';
 import { createComposerExpand } from './src/shell/composer-expand.js?v=1.0.8';
 import { createMobileKeyboardGuard } from './src/shell/mobile-keyboard-guard.js?v=1.0.42';
-import { createFloorActions } from './src/shell/floor-actions.js?v=1.0.80';
+import { createFloorActions } from './src/shell/floor-actions.js?v=1.1.14';
 import { createFloatCapsule, scrollToLatestReplyTop } from './src/shell/float-capsule.js?v=1.1.11';
 import { createGamesFloat } from './src/shell/games-float.js?v=1.0.53';
 import { createMusicEngine } from './src/core/music-engine.js?v=1.0.8';
 import { createGenerationKeepAlive } from './src/core/keep-alive.js?v=1.0.72';
 import { createMusicFloat } from './src/shell/music-float.js?v=1.0.8';
-import { createTopbar } from './src/shell/topbar.js?v=1.1.12';
+import { createTopbar } from './src/shell/topbar.js?v=1.1.14';
 import { createHomeCloak } from './src/shell/home-cloak.js?v=1.1.12';
-import { createTapImmersive } from './src/shell/tap-immersive.js?v=1.0.64';
+import { createTapImmersive } from './src/shell/tap-immersive.js?v=1.1.14';
 import { createAtmosphere } from './src/shell/atmosphere.js?v=1.1.12';
-import { createPerfEngine, sanitizeStreamingReasoningHeadingIds } from './src/shell/perf-engine.js?v=1.1.11';
-import { createReaderDock } from './src/shell/reader-dock.js?v=1.1.5';
+import { createPerfEngine, sanitizeStreamingReasoningHeadingIds } from './src/shell/perf-engine.js?v=1.1.14';
+import { createReaderDock } from './src/shell/reader-dock.js?v=1.1.14';
 import { createReadingTools } from './src/shell/reading-tools.js?v=1.0.13';
 import { createContextFloorLimitController } from './src/shell/context-floor-limit.js?v=1.1.9';
 import { readSecretsMap } from './src/modules/api-backend.js?v=1.0.89';
@@ -83,11 +83,12 @@ import {
   createAppearanceBaselineTracker,
   formatCompanionSyncToastNote,
   getHostThemeState,
+  recordManualGlobalThemeSwitch,
   syncAppearanceForActiveChat,
   syncDayNightAppearanceIfNeeded,
   syncThemeCompanionsForActiveTheme,
 } from './src/modules/theme-binding.js?v=1.1.1';
-import { createPresetDock } from './src/modules/preset-dock.js?v=1.1.13';
+import { createPresetDock } from './src/modules/preset-dock.js?v=1.1.14';
 import {
   primeHostWorldInfoModule,
   refreshHostWorldInfoList,
@@ -102,8 +103,8 @@ import { syncActiveCompanionThemeOnBoot } from './src/core/companion-kit.js?v=1.
 import { createSettingsDialog } from './src/shell/settings-dialog.js?v=1.1.11';
 import { createWelcomeGuide } from './src/shell/welcome-guide.js?v=1.0.8';
 
-const STM_VERSION = '1.1.13';
-const STM_ASSET_REV = '1.1.13';
+const STM_VERSION = '1.1.14';
+const STM_ASSET_REV = '1.1.14';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，
@@ -1107,10 +1108,103 @@ function createStMateRuntime() {
       scheduleRefreshAll({ shouldHydrate: true, skipExtensionReorder: true, lightweight: true });
     });
 
+    let lastNativeSyncedTheme = String(
+      getHostThemeState({ getContext, doc: globalThis.document }).activeTheme || '',
+    ).trim();
+    let nativeThemeSyncSeq = 0;
+
+    function runNativeThemeCompanionSync(
+      selectedTheme,
+      { fromThemeSelect = false, recordAsManualGlobal = false } = {},
+    ) {
+      if (!enabled) return;
+      const doc = globalThis.document;
+      const sel = doc?.getElementById?.('themes') || null;
+      const hostState = getHostThemeState({ getContext, doc });
+      const resolvedTheme = String(
+        selectedTheme || hostState.selectTheme || hostState.activeTheme || '',
+      ).trim();
+      if (!resolvedTheme) return;
+
+      // 若是纯 THEME_UPDATED 兜底且主题名较上次已同步的相同，则避免重复弹窗或空转
+      if (!fromThemeSelect && resolvedTheme === lastNativeSyncedTheme) {
+        return;
+      }
+      lastNativeSyncedTheme = resolvedTheme;
+
+      const syncRes = syncThemeCompanionsForActiveTheme({
+        getContext,
+        store,
+        doc,
+        activeThemeOverride: resolvedTheme,
+      });
+      if (recordAsManualGlobal && sel) {
+        recordManualGlobalThemeSwitch({
+          getContext,
+          store,
+          themeName: resolvedTheme,
+          baselineTracker: appearanceBaselineTracker,
+          doc,
+        });
+      }
+      handleAppearanceChanged();
+      const note = formatCompanionSyncToastNote(syncRes);
+      if (note) {
+        toastMessage(`主题已切至「${resolvedTheme}」，自动${note}`, 'info');
+      }
+    }
+
+    function scheduleNativeThemeCompanionSync(
+      selectedTheme = '',
+      { fromThemeSelect = false, recordAsManualGlobal = false } = {},
+    ) {
+      if (!enabled) return;
+      if (nativeThemeChangeTimer) {
+        globalThis.clearTimeout(nativeThemeChangeTimer);
+        nativeThemeChangeTimer = 0;
+      }
+      const seq = ++nativeThemeSyncSeq;
+      const targetTheme = String(selectedTheme || '').trim();
+      const startedAt = Date.now();
+
+      const attempt = () => {
+        if (!enabled || seq !== nativeThemeSyncSeq) return;
+        const doc = globalThis.document;
+        const sel = doc?.getElementById?.('themes') || null;
+        const elapsed = Date.now() - startedAt;
+        const hostState = getHostThemeState({ getContext, doc });
+        const lazyBusy = Boolean(sel?.disabled);
+        const hostSettled = Boolean(targetTheme && hostState.activeTheme === targetTheme);
+
+        // 若第三方美化懒加载正在异步拉取 JSON（#themes 禁用，或 power_user.theme 尚未追上新选值），
+        // 耐心等待其落定后再同步配套脚本/正则，避免 70ms 提前读回旧主题名导致原版切换不联动。
+        if (lazyBusy && elapsed < 3200) {
+          nativeThemeChangeTimer = globalThis.setTimeout(attempt, 80);
+          return;
+        }
+        if (fromThemeSelect && targetTheme && !hostSettled && elapsed < 480) {
+          nativeThemeChangeTimer = globalThis.setTimeout(attempt, 80);
+          return;
+        }
+        nativeThemeChangeTimer = 0;
+        const finalTheme =
+          hostSettled
+            ? hostState.activeTheme
+            : targetTheme || hostState.selectTheme || hostState.activeTheme;
+        runNativeThemeCompanionSync(finalTheme, { fromThemeSelect, recordAsManualGlobal });
+      };
+
+      nativeThemeChangeTimer = globalThis.setTimeout(attempt, 70);
+    }
+
     subscribe(types.THEME_UPDATED || 'theme_updated', () => {
       if (!enabled) return;
       atmosphere?.refresh();
       syncUiThemeAndSurface();
+      const hostState = getHostThemeState({ getContext, doc: globalThis.document });
+      if (hostState.activeTheme && hostState.activeTheme !== lastNativeSyncedTheme) {
+        scheduleNativeThemeCompanionSync(hostState.activeTheme, { fromThemeSelect: false });
+      }
     });
 
     subscribe(types.CHARACTER_EDITED, () => {
@@ -1192,29 +1286,19 @@ function createStMateRuntime() {
       if (!enabled) return;
       const target = evt?.target;
       if (!target || target.id !== 'themes') return;
-      if (nativeThemeChangeTimer) {
-        globalThis.clearTimeout(nativeThemeChangeTimer);
-      }
-      nativeThemeChangeTimer = globalThis.setTimeout(() => {
-        nativeThemeChangeTimer = 0;
-        if (!enabled) return;
-        const hostState = getHostThemeState({ getContext, doc: globalThis.document });
-        const syncRes = syncThemeCompanionsForActiveTheme({
-          getContext,
-          store,
-          doc: globalThis.document,
-          activeThemeOverride: hostState.activeTheme,
-        });
-        handleAppearanceChanged();
-        const note = formatCompanionSyncToastNote(syncRes);
-        if (note) {
-          toastMessage(`主题已切至「${hostState.activeTheme}」，自动${note}`, 'info');
-        }
-      }, 70);
+      const selectedTheme = String(target.value || '').trim();
+      scheduleNativeThemeCompanionSync(selectedTheme, {
+        fromThemeSelect: true,
+        recordAsManualGlobal: evt?.isTrusted !== false,
+      });
     };
-    globalThis.document?.addEventListener?.('change', onDocThemeSelectChange, true);
+    // 挂在 window 捕获阶段（先于 document 捕获），确保第三方美化懒加载插件在 document 捕获中
+    // 调用 stopImmediatePropagation() 拦截 #themes 时，伴侣依然能 100% 感知原版切换并联动脚本/正则。
+    const themeEventTarget =
+      typeof globalThis.addEventListener === 'function' ? globalThis : globalThis.document;
+    themeEventTarget?.addEventListener?.('change', onDocThemeSelectChange, true);
     eventCleanups.push(() =>
-      globalThis.document?.removeEventListener?.('change', onDocThemeSelectChange, true),
+      themeEventTarget?.removeEventListener?.('change', onDocThemeSelectChange, true),
     );
 
     globalThis.addEventListener?.('yantai:control:updated', onControlUpdated);
@@ -1932,10 +2016,13 @@ function createStMateRuntime() {
 
     const platform = detectPlatform(globalThis);
     // 用 O(1) 捕获阶段聚焦监听替代根级 CSS `html:has(... #chat .edit_textarea:focus)`，
-    // 彻底杜绝安卓浏览器每次点击搜索框/输入框/按钮时触发整树样式重算
+    // 彻底杜绝安卓浏览器每次点击搜索框/输入框/按钮时触发整树样式重算；
+    // 仅当 perfEngine 实测布局视口已被键盘真实收缩（真 adjustResize）时才锁根溢出，
+    // 刚 focusin 瞬间与 SillyDroid 等浮层/平移键盘安卓容器绝不提前锁死 html 溢出导致键盘挡输入框。
     const setEditTextareaFocusLock = active => {
       const doc = globalThis.document;
-      const want = Boolean(active && enabled && store.get().shellEnabled && !platform.isIOS);
+      const canClamp = Boolean(perfEngine?.canClampKeyboardScroll?.());
+      const want = Boolean(active && enabled && store.get().shellEnabled && !platform.isIOS && canClamp);
       setClassIfChanged(doc?.body, 'stm-edit-textarea-focus', want);
       setClassIfChanged(doc?.documentElement, 'stm-edit-textarea-focus', want);
     };

@@ -14900,6 +14900,31 @@ body.stm-floor-actions-bottom #chat .mes_block > textarea.edit_textarea {
   grid-row: 4;
 }
 
+/* 同时保留楼顶原版编辑键时，将原生纯 FontAwesome 实心铅笔无损统一为伴侣同款 1.5px 细线铅笔 */
+body.stm-floor-actions-bottom.stm-floor-keep-top-edit #chat .mes:not(.smallSysMes, [ch_name="SillyTavern System"]) .mes_buttons > .mes_edit.stm-unified-edit-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+body.stm-floor-actions-bottom.stm-floor-keep-top-edit #chat .mes:not(.smallSysMes, [ch_name="SillyTavern System"]) .mes_buttons > .mes_edit.stm-unified-edit-icon::before {
+  content: none !important;
+  display: none !important;
+}
+
+body.stm-floor-actions-bottom.stm-floor-keep-top-edit .stm-floor-top-edit-svg {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+body.stm-floor-actions-bottom.stm-floor-keep-top-edit .stm-floor-top-edit-svg svg {
+  width: 14px;
+  height: 14px;
+  display: block;
+}
+
 .stm-floor-bar {
   position: relative;
   z-index: 2;
@@ -20675,6 +20700,16 @@ html[data-stm-ui-tone="light"] .stm-gsheep-slot.is-filled {
 
 .stm-theme-mini-btn.is-danger-solid:hover {
   background: #b53d3d;
+}
+
+.stm-theme-rename-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 9px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--stm-accent) 34%, var(--stm-border));
+  background: var(--stm-card-bg);
 }
 
 .stm-theme-del-confirm {

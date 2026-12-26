@@ -2411,11 +2411,20 @@ export function createPresetAssistantPanel({
     }
 
     if (clearBtn) {
-      clearBtn.disabled = uiMessages.length === 0 && !session.isBusy();
+      const hasMsgs = uiMessages.length > 0;
+      const hasUndo = undoStack.size() > 0;
+      clearBtn.disabled = !hasMsgs && !hasUndo && !session.isBusy();
       clearBtn.className = `stm-ghost-link${confirmClear ? ' is-confirm-warn' : ''}`;
+      clearBtn.title = hasUndo
+        ? '清空对话记录与可撤回快照（保留已应用到预设的改动）'
+        : '清空当前伴侣助手对话记录';
       clearBtn.replaceChildren(
         createIconNode(doc, 'trash', 'stm-inline-svg'),
-        el('span', '', confirmClear ? '确认清空?' : '清空对话'),
+        el(
+          'span',
+          '',
+          confirmClear ? '确认清空?' : hasMsgs ? '清空对话' : hasUndo ? '清空记录' : '清空对话',
+        ),
       );
     }
 
@@ -2982,7 +2991,8 @@ export function createPresetAssistantPanel({
     clearBtn = el('button', 'stm-ghost-link');
     clearBtn.type = 'button';
     clearBtn.addEventListener('click', () => {
-      if (uiMessages.length === 0 && !session.isBusy()) return;
+      const hasUndo = undoStack.size() > 0;
+      if (uiMessages.length === 0 && !hasUndo && !session.isBusy()) return;
       if (!confirmClear) {
         confirmClear = true;
         syncToolbarStatus();
@@ -2996,9 +3006,14 @@ export function createPresetAssistantPanel({
         textareaEl.value = '';
         autoResizeInput();
       }
+      if (hasUndo) {
+        undoStack.clear();
+        persistUndoStack();
+      }
       clearPersistedState();
       renderLogOnly({ stickBottom: false });
       syncToolbarStatus();
+      onAppliedOrUndone?.({ type: 'clear_history', result: null });
     });
 
     const collapseBtn = el('button', 'stm-reset-link', '收起 ▴');

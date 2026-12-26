@@ -689,8 +689,14 @@ export function createPerfEngine({
   }
 
   function isTypingElement(el) {
-    if (!el || typeof el.matches !== 'function') return false;
-    return el.matches('input, textarea, [contenteditable="true"], [role="textbox"]');
+    if (!el) return false;
+    const tag = String(el.tagName || '').toLowerCase();
+    if (tag === 'input' || tag === 'textarea') return true;
+    if (el.isContentEditable) return true;
+    if (typeof el.matches === 'function') {
+      return el.matches('input, textarea, [contenteditable="true"], [role="textbox"]');
+    }
+    return false;
   }
 
   function clearKeyboardSettleTimers() {
@@ -769,14 +775,19 @@ export function createPerfEngine({
     }
   }
 
-  // 仅当设备为非 iOS 移动端、且软键盘真正收缩了布局视口（innerHeight ≈ visualViewport.height，即安卓 adjustResize 模式）时，
-  // 才允许在聚焦主输入栏 / 聊天编辑框期间归零根视口 scrollY；
-  // iOS Safari 与浮层键盘（visualViewport.height 明显小于 innerHeight）依赖页面滚动把底部输入框抬到键盘上方，绝不可强拉回 0。
+  // 仅当设备为非 iOS 移动端、软键盘已真实压矮布局视口（stableViewportHeight - innerHeight >= 100，即真 adjustResize），
+  // 且非浮层视觉视口键盘（innerHeight - visualViewport.height <= 48）时，
+  // 才允许在聚焦主输入栏 / 聊天编辑框期间锁定根滚动并归零 scrollY；
+  // 刚 focusin 瞬间、iOS Safari 以及 SillyDroid 等不收缩 innerHeight 的安卓容器必须放行，防止软键盘遮挡输入框。
   function canClampChatInputRootScroll(platform) {
     if (!platform?.isMobile || platform.isIOS) return false;
     const vvH = Number(root?.visualViewport?.height || 0);
     const innerH = Number(root?.innerHeight || root?.document?.documentElement?.clientHeight || 0);
-    if (vvH > 0 && innerH > 0 && innerH - vvH > 48) {
+    if (innerH <= 0) return false;
+    if (vvH > 0 && innerH - vvH > 48) {
+      return false;
+    }
+    if (stableViewportHeight <= 0 || stableViewportHeight - innerH < 100) {
       return false;
     }
     return true;
@@ -784,11 +795,13 @@ export function createPerfEngine({
 
   function syncComposerScrollLockClass(doc, platform) {
     if (!doc?.body?.classList) return;
-    const shouldLock = Boolean(
-      active && canClampChatInputRootScroll(platform) && isChatComposerFocused(doc),
-    );
-    setClassIfChanged(doc.body, 'stm-composer-scroll-lock', shouldLock);
-    setClassIfChanged(doc.documentElement, 'stm-composer-scroll-lock', shouldLock);
+    const canClamp = Boolean(active && canClampChatInputRootScroll(platform));
+    const shouldLockComposer = Boolean(canClamp && isChatComposerFocused(doc));
+    const shouldLockEdit = Boolean(canClamp && isEditingChatMessage(doc));
+    setClassIfChanged(doc.body, 'stm-composer-scroll-lock', shouldLockComposer);
+    setClassIfChanged(doc.documentElement, 'stm-composer-scroll-lock', shouldLockComposer);
+    setClassIfChanged(doc.body, 'stm-edit-textarea-focus', shouldLockEdit);
+    setClassIfChanged(doc.documentElement, 'stm-edit-textarea-focus', shouldLockEdit);
   }
 
   function resetMobileOverlayRootScroll({
@@ -840,7 +853,6 @@ export function createPerfEngine({
 
     const platform = detectPlatform(root);
     const typing = isTypingElement(doc.activeElement);
-    syncComposerScrollLockClass(doc, platform);
 
     // 移动端弹起软键盘时保持唤醒前的完整屏幕高度，防止底图与原生 #bg1 被压扁闪烁
     if (!platform.isMobile || !typing || rawHeight > stableViewportHeight || stableViewportHeight === 0) {
@@ -849,6 +861,8 @@ export function createPerfEngine({
         doc.documentElement.style.setProperty('--stm-stable-vh', `${stableViewportHeight}px`);
       }
     }
+
+    syncComposerScrollLockClass(doc, platform);
 
     // 移动端在原生抽屉、伴侣工作台，或安卓缩视口键盘聚焦聊天编辑框/主输入框时归零误滚偏移；
     // iOS Safari 聚焦聊天输入时自动放行，让系统顺利把输入框顶至键盘上方
@@ -870,11 +884,18 @@ export function createPerfEngine({
     const doc = root?.document;
     if (!doc) return;
     if (!active) {
-      for (const cls of ['stm-turbo-active', 'stm-turbo-mobile', 'stm-ios-device', 'stm-composer-scroll-lock']) {
+      for (const cls of [
+        'stm-turbo-active',
+        'stm-turbo-mobile',
+        'stm-ios-device',
+        'stm-composer-scroll-lock',
+        'stm-edit-textarea-focus',
+      ]) {
         setClassIfChanged(doc.body, cls, false);
       }
       setClassIfChanged(doc.documentElement, 'stm-ios-device', false);
       setClassIfChanged(doc.documentElement, 'stm-composer-scroll-lock', false);
+      setClassIfChanged(doc.documentElement, 'stm-edit-textarea-focus', false);
       return;
     }
     const platform = detectPlatform(root);
@@ -1339,8 +1360,19 @@ export function createPerfEngine({
     clearHibernationMarks();
     const doc = root?.document;
     if (doc) {
-      doc.body.classList.remove('stm-turbo-active', 'stm-turbo-mobile');
-      doc.documentElement.style.removeProperty('--stm-stable-vh');
+      doc.body?.classList?.remove?.(
+        'stm-turbo-active',
+        'stm-turbo-mobile',
+        'stm-ios-device',
+        'stm-composer-scroll-lock',
+        'stm-edit-textarea-focus',
+      );
+      doc.documentElement?.classList?.remove?.(
+        'stm-ios-device',
+        'stm-composer-scroll-lock',
+        'stm-edit-textarea-focus',
+      );
+      doc.documentElement?.style?.removeProperty?.('--stm-stable-vh');
     }
     stableViewportHeight = 0;
   }
@@ -1474,6 +1506,7 @@ export function createPerfEngine({
 
   return {
     isActive: () => active,
+    canClampKeyboardScroll: () => Boolean(active && canClampChatInputRootScroll(detectPlatform(root))),
     pruneNow: opts => pruneOverflowFloorsNow(opts),
     revealFloor,
     handleChatChanged,

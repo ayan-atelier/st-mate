@@ -21210,9 +21210,10 @@ test('v0.9.66 ST-iPhonie pointer-events:none floating orb & compact transparent 
       'ResizeObserver 应同时监听 #top-settings-holder，切美化改变顶栏高度时即时贴齐',
     );
 
-    // 切换成正常 42px 主题后触发 ResizeObserver，应即时更新
+    // 切换成正常 42px 主题后触发 ResizeObserver，经 rAF 合并后应即时更新
     holderHeight = 42;
     for (const cb of roCallbacks) cb();
+    await new Promise(r => setTimeout(r, 25));
     assert.equal(doc2.documentElement.style.getPropertyValue('--stm-native-bar-offset'), '42px');
     assert.equal(doc2.documentElement.style.getPropertyValue('--stm-native-drawer-top'), '42px');
 
@@ -21220,6 +21221,7 @@ test('v0.9.66 ST-iPhonie pointer-events:none floating orb & compact transparent 
     doc2.body.classList.add('stm-pure-reading');
     holderHeight = 18;
     for (const cb of roCallbacks) cb();
+    await new Promise(r => setTimeout(r, 25));
     assert.equal(
       doc2.documentElement.style.getPropertyValue('--stm-native-drawer-top'),
       '42px',
@@ -44039,15 +44041,15 @@ test('v1.1.5 原版背景 200% 提亮淡幕布 & 移动端聊天楼层编辑防�
   ta.className = 'edit_textarea';
   chat.appendChild(ta);
   doc.body.appendChild(chat);
-  doc.activeElement = ta;
   let scrollZeroed = 0;
   let vvScrollHandler = null;
+  let vvResizeHandler = null;
   const fakeWin = {
     ...harness.win,
     document: doc,
     innerWidth: 373,
-    innerHeight: 520,
-    scrollY: 220,
+    innerHeight: 800,
+    scrollY: 0,
     scrollTo(x, y) {
       if (x === 0 && y === 0) {
         this.scrollY = 0;
@@ -44055,10 +44057,11 @@ test('v1.1.5 原版背景 200% 提亮淡幕布 & 移动端聊天楼层编辑防�
       }
     },
     visualViewport: {
-      height: 520,
-      offsetTop: 180,
+      height: 800,
+      offsetTop: 0,
       addEventListener(evt, fn) {
         if (evt === 'scroll') vvScrollHandler = fn;
+        if (evt === 'resize') vvResizeHandler = fn;
       },
       removeEventListener() {},
     },
@@ -44070,7 +44073,14 @@ test('v1.1.5 原版背景 200% 提亮淡幕布 & 移动端聊天楼层编辑防�
     store: { get: () => ({ shellEnabled: true, modules: { turbo: true }, turboConfig: { floorWindowEnabled: false } }) },
   });
   eng.refresh();
-  assert.ok(scrollZeroed >= 1, '编辑楼层聚焦时应自动归零安卓根视口偏移');
+  // 模拟真 adjustResize 安卓软键盘弹起：innerHeight 与 visualViewport.height 同步从 800 缩至 520
+  doc.activeElement = ta;
+  fakeWin.innerHeight = 520;
+  fakeWin.visualViewport.height = 520;
+  fakeWin.scrollY = 220;
+  vvResizeHandler?.();
+  assert.ok(scrollZeroed >= 1, '编辑楼层聚焦且真缩视口键盘弹起时应自动归零安卓根视口偏移');
+  assert.equal(doc.body.classList.contains('stm-edit-textarea-focus'), true);
   fakeWin.scrollY = 140;
   vvScrollHandler?.();
   assert.equal(fakeWin.scrollY, 0, 'visualViewport.scroll 触发时同样应归零根偏移防输入栏飞离键盘');
@@ -44355,14 +44365,14 @@ test('v1.1.8 原生抽屉顶部关闭条 + 自动藏旧楼恢复可见防复藏�
     const sendTa = doc.createElement('textarea');
     sendTa.id = 'send_textarea';
     doc.body.append(sendTa);
-    doc.activeElement = sendTa;
     let scrollZeroed = 0;
     let vvScrollHandler = null;
+    let vvResizeHandler = null;
     const fakeWin = {
       document: doc,
       innerWidth: 390,
-      innerHeight: 520,
-      scrollY: 240,
+      innerHeight: 800,
+      scrollY: 0,
       scrollTo(_x, y) {
         this.scrollY = y;
         if (y === 0) scrollZeroed += 1;
@@ -44370,10 +44380,11 @@ test('v1.1.8 原生抽屉顶部关闭条 + 自动藏旧楼恢复可见防复藏�
       addEventListener() {},
       removeEventListener() {},
       visualViewport: {
-        height: 520,
+        height: 800,
         offsetTop: 0,
         addEventListener(type, fn) {
           if (type === 'scroll') vvScrollHandler = fn;
+          if (type === 'resize') vvResizeHandler = fn;
         },
         removeEventListener() {},
       },
@@ -44385,6 +44396,18 @@ test('v1.1.8 原生抽屉顶部关闭条 + 自动藏旧楼恢复可见防复藏�
       store: { get: () => ({ shellEnabled: true, modules: { turbo: true }, turboConfig: { floorWindowEnabled: false } }) },
     });
     eng.refresh();
+    // 刚聚焦但键盘尚未压缩布局视口（或 SillyDroid 不缩视口容器）时绝不误锁
+    doc.activeElement = sendTa;
+    fakeWin.scrollY = 120;
+    vvScrollHandler?.();
+    assert.equal(doc.body.classList.contains('stm-composer-scroll-lock'), false);
+    assert.equal(fakeWin.scrollY, 120, '未检测到布局视口真实收缩前不得强拉 scrollY=0');
+
+    // 真 adjustResize 软键盘弹起：innerHeight 与 visualViewport.height 同步从 800 缩至 520
+    fakeWin.innerHeight = 520;
+    fakeWin.visualViewport.height = 520;
+    fakeWin.scrollY = 240;
+    vvResizeHandler?.();
     assert.equal(doc.body.classList.contains('stm-composer-scroll-lock'), true);
     assert.ok(scrollZeroed >= 1, '安卓缩视口键盘聚焦 #send_textarea 时应自动归零根视口偏移');
     fakeWin.scrollY = 180;
@@ -44785,6 +44808,168 @@ test('v1.1.13 通用条目库多选批量收录：upsertEntryLibraryItemsBatch �
     const cwSrc = fs.readFileSync(new URL('../src/modules/char-world-dock.js', import.meta.url), 'utf8');
     assert.ok(cwSrc.includes('stm-wi-batch-save-lib-btn'));
     assert.ok(cwSrc.includes('upsertEntryLibraryItemsBatch(store, drafts'));
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test('v1.1.14 SillyDroid 键盘不误锁 + 顶底编辑铅笔统一 + 预设助手清空记录同步清撤回角标 + Aa美化重命名 + 原版切主题穿透联动', async () => {
+  const { createPerfEngine } = await import('../src/shell/perf-engine.js');
+  const { createFloorActions } = await import('../src/shell/floor-actions.js');
+  const { createPresetAssistantPanel } = await import('../src/modules/preset-assistant.js');
+  const prevDoc = globalThis.document;
+  const { doc } = createMiniDomHarness();
+  globalThis.document = doc;
+  try {
+    // 1) SillyDroid 安卓容器（innerHeight 保持 800 不收缩）聚焦 #send_textarea 或 .edit_textarea 时绝不误锁根溢出或强拉 scrollY=0
+    const sendTa = doc.createElement('textarea');
+    sendTa.id = 'send_textarea';
+    const chatBox = doc.createElement('div');
+    chatBox.id = 'chat';
+    const editTa = doc.createElement('textarea');
+    editTa.className = 'edit_textarea';
+    chatBox.append(editTa);
+    doc.body.append(sendTa, chatBox);
+
+    let scrollCalls = 0;
+    let vvScrollFn = null;
+    const sillyDroidWin = {
+      document: doc,
+      innerWidth: 360,
+      innerHeight: 800,
+      scrollY: 260,
+      scrollTo() {
+        scrollCalls += 1;
+      },
+      addEventListener() {},
+      removeEventListener() {},
+      visualViewport: {
+        height: 800,
+        offsetTop: 0,
+        addEventListener(type, fn) {
+          if (type === 'scroll') vvScrollFn = fn;
+        },
+        removeEventListener() {},
+      },
+      navigator: { userAgent: 'Mozilla/5.0 (Linux; Android 14; wv) AppleWebKit/537.36' },
+    };
+    const perfEng = createPerfEngine({
+      root: sillyDroidWin,
+      getContext: () => ({}),
+      store: { get: () => ({ shellEnabled: true, modules: { turbo: true }, turboConfig: { floorWindowEnabled: false } }) },
+    });
+    perfEng.refresh();
+    doc.activeElement = sendTa;
+    vvScrollFn?.();
+    assert.equal(doc.body.classList.contains('stm-composer-scroll-lock'), false);
+    assert.equal(perfEng.canClampKeyboardScroll(), false);
+    assert.equal(scrollCalls, 0, 'SillyDroid 不缩视口容器聚焦输入框时绝不可强拉 scrollTo(0, 0)');
+    doc.activeElement = editTa;
+    vvScrollFn?.();
+    assert.equal(doc.body.classList.contains('stm-edit-textarea-focus'), false);
+    assert.equal(scrollCalls, 0);
+    perfEng.destroy();
+
+    // 2) floorKeepTopEdit 开启时统一顶/底编辑铅笔图案（保留自定义主题图标，关开关或销毁无损还原）
+    const mes1 = doc.createElement('div');
+    mes1.className = 'mes';
+    mes1.setAttribute('mesid', '0');
+    const block1 = doc.createElement('div');
+    block1.className = 'mes_block';
+    const btns1 = doc.createElement('div');
+    btns1.className = 'mes_buttons';
+    const nativeEdit1 = doc.createElement('div');
+    nativeEdit1.className = 'mes_button mes_edit fa-solid fa-pencil';
+    btns1.append(nativeEdit1);
+    block1.append(btns1);
+    mes1.append(block1);
+
+    const mes2 = doc.createElement('div');
+    mes2.className = 'mes';
+    mes2.setAttribute('mesid', '1');
+    const block2 = doc.createElement('div');
+    block2.className = 'mes_block';
+    const btns2 = doc.createElement('div');
+    btns2.className = 'mes_buttons';
+    const customEdit2 = doc.createElement('div');
+    customEdit2.className = 'mes_button mes_edit';
+    customEdit2.textContent = '改';
+    btns2.append(customEdit2);
+    block2.append(btns2);
+    mes2.append(block2);
+
+    chatBox.replaceChildren(mes1, mes2);
+    let floorCfg = { shellEnabled: true, floorActionsBottom: true, floorKeepTopEdit: true };
+    const floorCtrl = createFloorActions({
+      root: { document: doc, innerWidth: 390, innerHeight: 800 },
+      getContext: () => ({ chat: [{ mes: 'a' }, { mes: 'b' }] }),
+      store: { get: () => floorCfg },
+    });
+    floorCtrl.refresh();
+    assert.equal(nativeEdit1.classList.contains('stm-unified-edit-icon'), true);
+    assert.ok(nativeEdit1.querySelector('.stm-floor-top-edit-svg'), '标准原生实心铅笔应统一为伴侣细线 SVG');
+    assert.equal(customEdit2.classList.contains('stm-unified-edit-icon'), false, '含自定义文字/节点的主题编辑键应原样保留');
+
+    floorCfg = { shellEnabled: true, floorActionsBottom: true, floorKeepTopEdit: false };
+    floorCtrl.refresh({ lightweight: true });
+    assert.equal(nativeEdit1.classList.contains('stm-unified-edit-icon'), false);
+    assert.equal(nativeEdit1.querySelector('.stm-floor-top-edit-svg'), null, '关闭 floorKeepTopEdit 时应无损移除注入的顶栏 SVG');
+    floorCtrl.destroy();
+
+    // 3) 预设馆伴侣助手：对话已空但仍残留可撤回快照 (2) 时，「清空记录」仍可点击，二次确认后清空撤回栈与持久化
+    const memStorage = new Map();
+    const fakeStorage = {
+      getItem: k => (memStorage.has(k) ? memStorage.get(k) : null),
+      setItem: (k, v) => memStorage.set(k, String(v)),
+      removeItem: k => memStorage.delete(k),
+    };
+    fakeStorage.setItem(
+      'stm_preset_assistant_undo_v1',
+      JSON.stringify({
+        version: 1,
+        updatedAt: Date.now(),
+        records: [
+          { id: 'u1', presetName: 'P1', summary: '修改 1', snapshot: { presetName: 'P1', payload: { prompts: [], prompt_order: [] } } },
+          { id: 'u2', presetName: 'P1', summary: '修改 2', snapshot: { presetName: 'P1', payload: { prompts: [], prompt_order: [] } } },
+        ],
+      }),
+    );
+    const events = [];
+    const astPanel = createPresetAssistantPanel({
+      getContext: () => ({}),
+      store: { get: () => ({ shellEnabled: true, apiStations: [], activeApiStationId: '' }) },
+      autoSaver: { flush: async () => {} },
+      storage: fakeStorage,
+      onAppliedOrUndone: payload => events.push(payload),
+    });
+    const astEl = astPanel.getElement();
+    assert.equal(astPanel.getUndoCount(), 2);
+    const readNodeText = n =>
+      `${n?.textContent || ''}${(n?.children || []).map(readNodeText).join('')}`;
+    const clearBtn = [...astEl.querySelectorAll('button')].find(b =>
+      readNodeText(b).includes('清空记录'),
+    );
+    assert.ok(clearBtn && !clearBtn.disabled, '仅余可撤回快照时应显示可点击的「清空记录」按钮');
+    clearBtn.click();
+    assert.ok(readNodeText(clearBtn).includes('确认清空'));
+    clearBtn.click();
+    assert.equal(astPanel.getUndoCount(), 0, '确认清空后可撤回步数必须清零，消除伴侣助手 (2) 角标');
+    assert.equal(fakeStorage.getItem('stm_preset_assistant_undo_v1'), null);
+    assert.ok(events.some(e => e?.type === 'clear_history'));
+    astPanel.destroy();
+
+    // 4) 静态接线校验：window 捕获监听原版 #themes、Aa→美化重命名、两处 ResizeObserver rAF 合并与 CSS 统一铅笔规则
+    const indexSrc = fs.readFileSync(new URL('../index.js', import.meta.url), 'utf8');
+    const readerSrc = fs.readFileSync(new URL('../src/shell/reader-dock.js', import.meta.url), 'utf8');
+    const topbarSrc = fs.readFileSync(new URL('../src/shell/topbar.js', import.meta.url), 'utf8');
+    const tapSrc = fs.readFileSync(new URL('../src/shell/tap-immersive.js', import.meta.url), 'utf8');
+    const styleSrc = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+    assert.ok(indexSrc.includes('scheduleNativeThemeCompanionSync'));
+    assert.ok(indexSrc.includes("typeof globalThis.addEventListener === 'function' ? globalThis : globalThis.document"));
+    assert.ok(readerSrc.includes('renameThemeInHost') && readerSrc.includes('stm-theme-rename-box'));
+    assert.ok(topbarSrc.includes('scheduleSheldBounds()') && !topbarSrc.includes('topBarResizeObserver = new globalThis.ResizeObserver(() => {\n        const cur = store.get();\n        if (cur?.shellEnabled && cur?.topbarMode === \'native\') {\n          syncNativeBarOffsetNow(doc);'));
+    assert.ok(tapSrc.includes('scheduleComposerClearance'));
+    assert.ok(styleSrc.includes('.stm-unified-edit-icon::before') && styleSrc.includes('.stm-theme-rename-box'));
   } finally {
     globalThis.document = prevDoc;
   }
