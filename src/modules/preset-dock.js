@@ -19,7 +19,7 @@ import {
   openNativeDrawer,
   toastMessage,
 } from '../shell/host-actions.js?v=1.0.64';
-import { createPresetAssistantPanel } from './preset-assistant.js?v=1.1.14';
+import { createPresetAssistantPanel } from './preset-assistant.js?v=1.1.24';
 import {
   applyPresetFindReplace,
   createFindReplacePanel,
@@ -90,7 +90,7 @@ import {
   togglePromptEntryEnabled,
   toggleTtPresetGroupFavorite,
   updatePromptEntryFields,
-} from './preset-backend.js?v=1.1.22';
+} from './preset-backend.js?v=1.1.24';
 import {
   applyDiffItemToCurrent,
   computeLineDiff,
@@ -102,11 +102,11 @@ import {
   readWorldbookEntriesForStitch,
   stitchPromptEntriesIntoCurrent,
   stitchWorldbookEntriesIntoCurrent,
-} from './preset-stitch.js?v=1.0.60';
+} from './preset-stitch.js?v=1.1.24';
 import {
   loadHostWorldBook,
   resolveWorldInfoActivationState,
-} from './char-world-backend.js?v=1.0.30';
+} from './char-world-backend.js?v=1.1.24';
 import {
   ENTRY_LIBRARY_CHANGED_EVENT,
   buildPresetLibraryDraft,

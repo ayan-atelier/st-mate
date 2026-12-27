@@ -81,7 +81,7 @@ import {
   renameThemeInHost,
   saveThemeToHost,
 } from '../modules/theme-studio-backend.js?v=1.1.3';
-import { readSmartGroupsThemeGroups } from '../modules/preset-backend.js?v=1.1.22';
+import { readSmartGroupsThemeGroups } from '../modules/preset-backend.js?v=1.1.24';
 
 const FONT_OPTIONS = Object.freeze([
   { id: 'default', shortLabel: '默认', label: '跟随原美化', hint: '使用当前酒馆美化主题自带字体' },

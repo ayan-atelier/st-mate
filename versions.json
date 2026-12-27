@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.1.23",
+  "latest": "1.1.24",
   "releases": [
     {
-      "version": "1.1.23",
+      "version": "1.1.24",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "彻底根治 TauriTavern（含桌面端 TT）开启激进/非 compat 面板休眠（`top-settings-panel-parking`）时，在伴侣预设栏切换预设触发 `openai.js:6201 (strip_old_tool_calls)` 异常并导致酒馆助手「预设脚本」与「预设正则」无法自动更新的问题：TT 在原版左侧抽屉关闭时会把包含 `#settings_preset_openai` 的子树从 `document` 摘除，`getHostPresetState` 现优先兜底回捞 `presetManager.select[0]`，并在切预设期间通过临时隐藏桥接节点将该 `<select>` 接回 `document`（零破坏 TT 停放锚点，切完在 `finally` 中 100% 原位放回原父节点），让宿主 `onSettingsPresetChange` 顺利读出目标预设名并完整派发 `OAI_PRESET_CHANGED_AFTER` 与 `PRESET_CHANGED`。"
+    },
+    {
+      "version": "1.1.23",
+      "branch": "release-1.1.23",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "修复开启伴侣后普通文档流底栏美化（如《天气预报·雪》与原版贴底布局）底部距离输入栏额外多出一截 10px 留白的问题：现仅在输入栏实际悬浮或通过负边距/浮层压住 `#chat` 底边时才按需挂 `.stm-composer-overlap` 补充底部退让，普通文档流不遮挡的输入栏完全保持原美化原本的紧贴间距。"

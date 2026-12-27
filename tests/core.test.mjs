@@ -45746,3 +45746,119 @@ test('v1.1.23 文档流底栏零多余留白: 普通文档流输入栏不强塞 
     globalThis.getComputedStyle = prevGcs;
   }
 });
+
+test('v1.1.24 TT 面板休眠摘除 #settings_preset_openai 桥接: 回捞 pm.select[0] 临时接入 document 完成宿主 onSettingsPresetChange 并 100% 原位归还', async () => {
+  const { getHostPresetState, selectHostPresetByName } = await import('../src/modules/preset-backend.js');
+  const { doc } = createMiniDomHarness();
+
+  // 模拟 TauriTavern top-settings-panel-parking.js 非 compat 档位：
+  // #left-nav-panel 的 .scrollableInner 被 parkedRoot.remove() 摘离 document，
+  // document.getElementById('settings_preset_openai') 为 null，只有 presetManager.select[0] 仍持有离屏 <select>
+  const parkedRow = doc.createElement('div');
+  const prevSibling = doc.createElement('span');
+  prevSibling.id = 'tt-prev-sibling';
+  const selectEl = doc.createElement('select');
+  selectEl.id = 'settings_preset_openai';
+  const nextSibling = doc.createElement('button');
+  nextSibling.id = 'tt-next-sibling';
+
+  const opt0 = doc.createElement('option');
+  opt0.value = '0';
+  opt0.textContent = '预设甲';
+  opt0.selected = true;
+  const opt1 = doc.createElement('option');
+  opt1.value = '1';
+  opt1.textContent = '索绪尔的语境织机';
+  selectEl.append(opt0, opt1);
+  selectEl.selectedIndex = 0;
+  selectEl.value = '0';
+  parkedRow.append(prevSibling, selectEl, nextSibling);
+  // 关键：parkedRow 未挂入 doc.body，且模拟真实浏览器 DOM 的 isConnected / nextSibling / getElementById 语义
+  Object.defineProperty(selectEl, 'isConnected', {
+    configurable: true,
+    get() {
+      let cur = this.parentNode;
+      while (cur) {
+        if (cur === doc.body || cur === doc.documentElement) return true;
+        cur = cur.parentNode;
+      }
+      return false;
+    },
+  });
+  Object.defineProperty(selectEl, 'nextSibling', {
+    configurable: true,
+    get() {
+      const siblings = this.parentNode?.children || [];
+      const idx = siblings.indexOf(this);
+      return idx >= 0 && idx + 1 < siblings.length ? siblings[idx + 1] : null;
+    },
+  });
+  const origGetById = doc.getElementById.bind(doc);
+  doc.getElementById = id => {
+    const found = origGetById(id);
+    if (found === selectEl && !selectEl.isConnected) return null;
+    return found;
+  };
+
+  const presetStore = [
+    { name: '预设甲', strip_old_tool_calls: false },
+    { name: '索绪尔的语境织机', strip_old_tool_calls: false },
+  ];
+  const presetNameMap = { 预设甲: 0, 索绪尔的语境织机: 1 };
+  const pm = {
+    apiId: 'openai',
+    select: [selectEl],
+    findPreset(name) {
+      return name in presetNameMap ? String(presetNameMap[name]) : undefined;
+    },
+  };
+  const ctx = {
+    chatCompletionSettings: {
+      preset_settings_openai: '预设甲',
+      bind_preset_to_connection: true,
+    },
+    getPresetManager: () => pm,
+  };
+
+  // 验证 1：即便 document.getElementById('settings_preset_openai') 为 null，getHostPresetState 仍能从 pm.select[0] 回捞
+  assert.equal(doc.getElementById('settings_preset_openai'), null);
+  const hostState = getHostPresetState({ getContext: () => ctx, doc });
+  assert.equal(hostState.selectEl, selectEl);
+  assert.deepEqual(hostState.presetNames, ['预设甲', '索绪尔的语境织机']);
+
+  // 验证 2：模拟 TT openai.js onSettingsPresetChange() —— 必须通过 doc.getElementById('settings_preset_openai') 查到节点，
+  // 否则 presetName 为空、presetStore[undefined] 抛 strip_old_tool_calls 异常！
+  let sawConnectedDuringChange = false;
+  let emittedAfterName = '';
+  selectEl.addEventListener('change', () => {
+    const liveSel = doc.getElementById('settings_preset_openai');
+    sawConnectedDuringChange = Boolean(liveSel && liveSel === selectEl && selectEl.isConnected);
+    const selectedOpt = liveSel
+      ? Array.from(liveSel.options).find(o => o.selected) || liveSel.options[liveSel.selectedIndex]
+      : null;
+    const presetName = selectedOpt ? selectedOpt.textContent : '';
+    ctx.chatCompletionSettings.preset_settings_openai = presetName;
+    const preset = presetStore[presetNameMap[presetName]];
+    // 与 TT openai.js:6201 同款强读取：未接入 document 会立刻抛 TypeError
+    if (preset.strip_old_tool_calls === undefined) {
+      preset.strip_old_tool_calls = false;
+    }
+    emittedAfterName = presetName;
+  });
+
+  const res = await selectHostPresetByName('索绪尔的语境织机', { getContext: () => ctx, doc });
+  assert.equal(res.ok, true);
+  assert.equal(sawConnectedDuringChange, true, '触发宿主 change 时离屏 <select> 必须已临时接入 document');
+  assert.equal(emittedAfterName, '索绪尔的语境织机', '宿主 onSettingsPresetChange 应顺利读出目标预设名并继续派发事件');
+  assert.equal(ctx.chatCompletionSettings.preset_settings_openai, '索绪尔的语境织机');
+
+  // 验证 3：切完后 <select> 100% 原位放回 parkedRow 中 prevSibling 与 nextSibling 之间，临时桥接节点彻底清除
+  assert.equal(selectEl.parentNode, parkedRow, '切完后必须 100% 原位归还到 TT 离屏父容器');
+  assert.deepEqual(
+    parkedRow.children.map(c => c.id),
+    ['tt-prev-sibling', 'settings_preset_openai', 'tt-next-sibling'],
+    '原位归还后兄弟节点顺序必须分毫不差',
+  );
+  assert.equal(doc.getElementById('settings_preset_openai'), null, '归还后 document 不得残留临时桥接节点');
+  assert.equal(doc.body.querySelector('[data-stm-tt-select-bridge]'), null);
+});

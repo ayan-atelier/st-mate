@@ -35,7 +35,7 @@ import {
   selectHostPresetByName,
   setBoundPresetForEntity,
   syncHostPromptManagerAndSettings,
-} from './preset-backend.js?v=1.1.22';
+} from './preset-backend.js?v=1.1.24';
 import {
   formatCompanionSyncToastNote,
   getAppearanceBindingForEntity,
@@ -63,7 +63,7 @@ import {
   deleteLibraryCharacterCard,
   inspectExclusiveCharacterWorldBooks,
 } from './char-library-backend.js?v=1.0.72';
-import { stitchWorldbookEntriesIntoCurrent } from './preset-stitch.js?v=1.0.8';
+import { stitchWorldbookEntriesIntoCurrent } from './preset-stitch.js?v=1.1.24';
 import {
   ENTRY_LIBRARY_CHANGED_EVENT,
   applyExtraWorldEntryFields,

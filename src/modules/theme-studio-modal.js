@@ -27,7 +27,7 @@ import {
   requestAssistantCompletion,
   resolveAssistantRuntimeChannel,
 } from './assistant-core.js?v=1.0.89';
-import { readSmartGroupsThemeGroups } from './preset-backend.js?v=1.1.22';
+import { readSmartGroupsThemeGroups } from './preset-backend.js?v=1.1.24';
 import {
   createThemeGroup,
   deleteThemeGroup,

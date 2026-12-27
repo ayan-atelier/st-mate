@@ -26,7 +26,7 @@ import {
   refreshHostWorldInfoList,
   sanitizeHostWorldBookName,
 } from './char-world-backend.js?v=1.0.10';
-import { importPresetItems } from './preset-backend.js?v=1.1.22';
+import { importPresetItems } from './preset-backend.js?v=1.1.24';
 import { flushHostSettingsNow } from './theme-binding.js?v=1.0.58';
 import { toastMessage } from '../shell/host-actions.js?v=1.0.8';
 

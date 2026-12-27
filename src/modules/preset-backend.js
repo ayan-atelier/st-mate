@@ -1301,7 +1301,11 @@ export function getHostPresetState({
     }
   }
 
-  const selectEl = doc?.getElementById?.('settings_preset_openai') || null;
+  const domSelectEl = doc?.getElementById?.('settings_preset_openai') || null;
+  const pmSelectEl =
+    pm?.select?.[0] ||
+    (pm?.select && typeof pm.select === 'object' && 'options' in pm.select ? pm.select : null);
+  const selectEl = domSelectEl || pmSelectEl || null;
 
   const optionEntries = [];
   const seen = new Set();
@@ -1418,6 +1422,66 @@ export function getHostPresetState({
 }
 
 /**
+ * 兼容 TauriTavern 面板休眠（`top-settings-panel-parking.js` 非 compat 档位）：
+ * 当原版左侧预设抽屉 `#left-nav-panel` 关闭时，TT 会把包含 `#settings_preset_openai` 的子树从 `document` 摘除；
+ * 此时直接触发 `change` 会令宿主 `onSettingsPresetChange()` 里的 `$('#settings_preset_openai').find(':selected').text()` 查到空串，
+ * 进而让 `openai_settings[undefined]` 在 `migrateChatCompletionSettings` 抛 `strip_old_tool_calls` 异常并中断酒馆助手预设脚本/正则更新。
+ * 桥接期间将原 `<select>` 临时挂入隐藏容器接入 `document`（保留全部 jQuery/原生监听，零破坏 TT 停放锚点），
+ * 切完并在 `finally` 内 100% 原位放回其原始 `parentNode`/`nextSibling`。
+ */
+async function withConnectedPresetSelect(selectEl, doc, run) {
+  const body = doc?.body || null;
+  const hasSameIdInDoc = Boolean(
+    selectEl?.id && typeof doc?.getElementById === 'function' && doc.getElementById(selectEl.id),
+  );
+  const isDetached = Boolean(
+    selectEl &&
+      body &&
+      typeof body.appendChild === 'function' &&
+      !hasSameIdInDoc &&
+      (selectEl.isConnected === false ||
+        (selectEl.isConnected === undefined &&
+          selectEl.parentNode &&
+          typeof doc?.contains === 'function' &&
+          !doc.contains(selectEl))),
+  );
+  if (!isDetached) {
+    return run(false);
+  }
+
+  const origParent = selectEl.parentNode || null;
+  const origNext = selectEl.nextSibling || null;
+  const bridge = doc.createElement('div');
+  bridge.setAttribute('data-stm-tt-select-bridge', '1');
+  bridge.setAttribute('aria-hidden', 'true');
+  if (bridge.style) {
+    bridge.style.display = 'none';
+  }
+  try {
+    bridge.appendChild(selectEl);
+    body.appendChild(bridge);
+    return await run(true);
+  } finally {
+    try {
+      if (selectEl.parentNode === bridge) {
+        if (origParent && typeof origParent.insertBefore === 'function') {
+          const refNode = origNext && origNext.parentNode === origParent ? origNext : null;
+          origParent.insertBefore(selectEl, refNode);
+        } else if (typeof bridge.removeChild === 'function') {
+          bridge.removeChild(selectEl);
+        }
+      }
+    } finally {
+      if (bridge.parentNode && typeof bridge.parentNode.removeChild === 'function') {
+        bridge.parentNode.removeChild(bridge);
+      } else {
+        bridge.remove?.();
+      }
+    }
+  }
+}
+
+/**
  * 切换酒馆当前生效预设，并强制开启 API 连接保护（`bind_preset_to_connection = false`），
  * 100% 防止切换预设冲掉玩家在第 1 单「API 与模型工作台」配好的中转站地址、密钥与模型！
  */
@@ -1467,104 +1531,113 @@ export async function selectHostPresetByName(
     state.selectEl && (Array.isArray(state.selectEl.options) || state.selectEl.options?.length),
   );
   if (hasSelectOptions) {
-    const opts = Array.from(state.selectEl.options);
-    let matchedIdx = -1;
-    for (let i = 0; i < opts.length; i += 1) {
-      const opt = opts[i];
-      const isHit =
-        optionValue !== ''
-          ? String(opt?.value ?? '') === String(optionValue)
-          : cleanPresetName(String(opt?.textContent ?? opt?.text ?? '')) === target;
-      if (isHit && matchedIdx < 0) matchedIdx = i;
-    }
-    if (matchedIdx >= 0) {
+    await withConnectedPresetSelect(state.selectEl, doc, async wasDetached => {
+      const opts = Array.from(state.selectEl.options);
+      let matchedIdx = -1;
       for (let i = 0; i < opts.length; i += 1) {
-        opts[i].selected = i === matchedIdx;
+        const opt = opts[i];
+        const isHit =
+          optionValue !== ''
+            ? String(opt?.value ?? '') === String(optionValue)
+            : cleanPresetName(String(opt?.textContent ?? opt?.text ?? '')) === target;
+        if (isHit && matchedIdx < 0) matchedIdx = i;
       }
-      if ('selectedIndex' in state.selectEl) {
-        state.selectEl.selectedIndex = matchedIdx;
-      }
-      state.selectEl.value = String(opts[matchedIdx]?.value ?? optionValue);
-    } else {
-      state.selectEl.value = String(optionValue);
-    }
-
-    const jq = globalThis.jQuery || globalThis.$;
-    const hasJqChangeHandler = Boolean(
-      typeof jq?._data === 'function' &&
-        Array.isArray(jq._data(state.selectEl, 'events')?.change) &&
-        jq._data(state.selectEl, 'events').change.length > 0,
-    );
-    const prevAppPromise =
-      typeof cachedHostOpenAiMod?.getPresetApplicationPromise === 'function'
-        ? cachedHostOpenAiMod.getPresetApplicationPromise()
-        : null;
-
-    // 优先派发真实原生 DOM `change` 事件（与用户手点 #settings_preset_openai 下拉框 100% 等价）：
-    // 既能触发 TauriTavern 与第三方插件的原生捕获监听（如懒加载水合），也能照常触发酒馆 jQuery onSettingsPresetChange
-    // 并完整派发 OAI_PRESET_CHANGED_AFTER（酒馆助手预设脚本）与 PRESET_CHANGED（预设正则），
-    // 彻底避免 PresetManager.selectPreset 内部 jQuery `.trigger('change')` 绕过原生捕获链导致预设未水合报错中断！
-    const EventCtor =
-      globalThis.Event ||
-      class MockEvent {
-        constructor(type, init = {}) {
-          this.type = type;
-          this.bubbles = Boolean(init?.bubbles);
-          this.cancelable = Boolean(init?.cancelable);
-          this.defaultPrevented = false;
+      if (matchedIdx >= 0) {
+        for (let i = 0; i < opts.length; i += 1) {
+          opts[i].selected = i === matchedIdx;
         }
-        preventDefault() {
-          if (this.cancelable) this.defaultPrevented = true;
+        if ('selectedIndex' in state.selectEl) {
+          state.selectEl.selectedIndex = matchedIdx;
         }
-      };
-    const changeEvt = new EventCtor('change', { bubbles: true, cancelable: true });
-    state.selectEl.dispatchEvent?.(changeEvt);
-
-    const openAiMod = cachedHostOpenAiMod || (await primeHostOpenAiModule({ doc }));
-    const nextAppPromise =
-      typeof openAiMod?.getPresetApplicationPromise === 'function'
-        ? openAiMod.getPresetApplicationPromise()
-        : null;
-    if (nextAppPromise && typeof nextAppPromise.then === 'function') {
-      try {
-        await nextAppPromise;
-      } catch {
-        // 避免宿主单次异常卡住伴侣收尾
+        state.selectEl.value = String(opts[matchedIdx]?.value ?? optionValue);
+      } else {
+        state.selectEl.value = String(optionValue);
       }
-    }
 
-    if (changeEvt.defaultPrevented) {
-      const deadline = Date.now() + 2500;
-      while (Date.now() < deadline) {
-        const curName = cleanPresetName(ctx?.chatCompletionSettings?.preset_settings_openai || '');
-        if (curName === target) break;
-        await new Promise(resolve => setTimeout(resolve, 40));
-      }
-      if (typeof openAiMod?.getPresetApplicationPromise === 'function') {
+      const jq = globalThis.jQuery || globalThis.$;
+      const hasJqChangeHandler = Boolean(
+        typeof jq?._data === 'function' &&
+          Array.isArray(jq._data(state.selectEl, 'events')?.change) &&
+          jq._data(state.selectEl, 'events').change.length > 0,
+      );
+      const prevAppPromise =
+        typeof cachedHostOpenAiMod?.getPresetApplicationPromise === 'function'
+          ? cachedHostOpenAiMod.getPresetApplicationPromise()
+          : null;
+
+      // 优先派发真实原生 DOM `change` 事件（与用户手点 #settings_preset_openai 下拉框 100% 等价）：
+      // 既能触发 TauriTavern 与第三方插件的原生捕获监听（如懒加载水合），也能照常触发酒馆 jQuery onSettingsPresetChange
+      // 并完整派发 OAI_PRESET_CHANGED_AFTER（酒馆助手预设脚本）与 PRESET_CHANGED（预设正则），
+      // 彻底避免 PresetManager.selectPreset 内部 jQuery `.trigger('change')` 绕过原生捕获链导致预设未水合报错中断！
+      const EventCtor =
+        globalThis.Event ||
+        class MockEvent {
+          constructor(type, init = {}) {
+            this.type = type;
+            this.bubbles = Boolean(init?.bubbles);
+            this.cancelable = Boolean(init?.cancelable);
+            this.defaultPrevented = false;
+          }
+          preventDefault() {
+            if (this.cancelable) this.defaultPrevented = true;
+          }
+        };
+      const changeEvt = new EventCtor('change', { bubbles: true, cancelable: true });
+      state.selectEl.dispatchEvent?.(changeEvt);
+
+      const openAiMod = cachedHostOpenAiMod || (await primeHostOpenAiModule({ doc }));
+      const nextAppPromise =
+        typeof openAiMod?.getPresetApplicationPromise === 'function'
+          ? openAiMod.getPresetApplicationPromise()
+          : null;
+      if (nextAppPromise && typeof nextAppPromise.then === 'function') {
         try {
-          await openAiMod.getPresetApplicationPromise();
+          await nextAppPromise;
         } catch {
-          // ignore
+          // 避免宿主单次异常卡住伴侣收尾
         }
       }
-    }
 
-    const liveAfterNative = cleanPresetName(ctx?.chatCompletionSettings?.preset_settings_openai || '');
-    const nativeHandled =
-      changeEvt.defaultPrevented ||
-      hasJqChangeHandler ||
-      (nextAppPromise && nextAppPromise !== prevAppPromise) ||
-      liveAfterNative === target;
-
-    if (!nativeHandled) {
-      if (typeof state.presetManager?.selectPreset === 'function') {
-        await state.presetManager.selectPreset(optionValue);
-      } else if (ctx?.chatCompletionSettings && typeof ctx.chatCompletionSettings === 'object') {
-        ctx.chatCompletionSettings.preset_settings_openai = target;
+      if (changeEvt.defaultPrevented) {
+        const deadline = Date.now() + 2500;
+        while (Date.now() < deadline) {
+          const curName = cleanPresetName(ctx?.chatCompletionSettings?.preset_settings_openai || '');
+          if (curName === target) break;
+          await new Promise(resolve => setTimeout(resolve, 40));
+        }
+        if (typeof openAiMod?.getPresetApplicationPromise === 'function') {
+          try {
+            await openAiMod.getPresetApplicationPromise();
+          } catch {
+            // ignore
+          }
+        }
       }
-    }
+
+      const liveAfterNative = cleanPresetName(ctx?.chatCompletionSettings?.preset_settings_openai || '');
+      const nativeHandled =
+        changeEvt.defaultPrevented ||
+        hasJqChangeHandler ||
+        (nextAppPromise && nextAppPromise !== prevAppPromise) ||
+        liveAfterNative === target;
+
+      if (!nativeHandled) {
+        if (typeof state.presetManager?.selectPreset === 'function') {
+          await state.presetManager.selectPreset(optionValue);
+        } else if (ctx?.chatCompletionSettings && typeof ctx.chatCompletionSettings === 'object') {
+          ctx.chatCompletionSettings.preset_settings_openai = target;
+        }
+      }
+
+      if (wasDetached && !nextAppPromise) {
+        await Promise.resolve();
+        await Promise.resolve();
+      }
+    });
   } else if (typeof state.presetManager?.selectPreset === 'function') {
-    await state.presetManager.selectPreset(optionValue);
+    await withConnectedPresetSelect(state.selectEl, doc, async () => {
+      await state.presetManager.selectPreset(optionValue);
+    });
   } else if (ctx?.chatCompletionSettings && typeof ctx.chatCompletionSettings === 'object') {
     ctx.chatCompletionSettings.preset_settings_openai = target;
   }
