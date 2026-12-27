@@ -140,6 +140,22 @@ export async function flushHostSettingsNow({
 let lazyThemeSettleSeq = 0;
 
 /**
+ * 兼容 TauriTavern 2.51+ 新增的全局兜底字段 `power_user.theme_fallback`：
+ * TT 在刷新（APP_READY）与进新卡/切聊（CHAT_CHANGED）时会以 `power_user.theme_fallback` 为准覆盖 `power_user.theme`。
+ * 当第三方主题懒加载插件（如柏宝箱 `baibaitt`）或会话直出切换只更新了 `power_user.theme` 而漏更 `theme_fallback` 时，
+ * 若宿主已存在 `theme_fallback` 字段则同步更新，彻底杜绝刷新后被弹回旧主题（仅在全局切换/未绑定态同步，单卡绑定不覆写全局兜底）。
+ */
+export function syncHostThemeFallbackIfPresent(ctx, themeName) {
+  const pu = ctx?.powerUserSettings;
+  const clean = String(themeName || '').trim();
+  if (!pu || typeof pu !== 'object' || !clean) return false;
+  if (!Object.prototype.hasOwnProperty.call(pu, 'theme_fallback')) return false;
+  if (pu.theme_fallback === clean) return false;
+  pu.theme_fallback = clean;
+  return true;
+}
+
+/**
  * 当第三方主题懒加载优化插件（如《柏宝箱 / ST-BaiBai-Tools》）通过 `document` 捕获阶段监听
  * `#themes` 的 `change` 事件并 `event.preventDefault()` 接管异步拉取时，耐心等待其异步套用完成后
  * 再刷新伴侣外观与即时落盘 `settings.json`，避免提前把旧主题颜色与新主题名混写落盘。
@@ -151,6 +167,7 @@ function scheduleLazyThemeSettlement({
   getContext,
   doc,
   flush = true,
+  updateFallback = true,
   onAsyncApplied = null,
   pollMs = 60,
   timeoutMs = 8000,
@@ -162,6 +179,10 @@ function scheduleLazyThemeSettlement({
 
   const finish = applied => {
     if (token !== lazyThemeSettleSeq) return;
+    if (applied && updateFallback) {
+      const settledName = String(ctx?.powerUserSettings?.theme || normalizedTarget).trim();
+      syncHostThemeFallbackIfPresent(ctx, settledName);
+    }
     try {
       if (typeof onAsyncApplied === 'function') {
         onAsyncApplied({ themeName: normalizedTarget, applied });
@@ -219,6 +240,7 @@ export function selectHostThemeByName(
     doc = globalThis.document,
     force = false,
     flush = true,
+    updateFallback = true,
     onAsyncApplied = null,
     lazyPollMs = 60,
     lazyTimeoutMs = 8000,
@@ -232,6 +254,12 @@ export function selectHostThemeByName(
   const hostState = getHostThemeState({ getContext, doc });
   const selectAligned = !hostState.selectTheme || hostState.selectTheme === target;
   if (!force && hostState.activeTheme === target && selectAligned) {
+    if (updateFallback && syncHostThemeFallbackIfPresent(ctx, target)) {
+      ctx?.saveSettingsDebounced?.();
+      if (flush) {
+        void flushHostSettingsNow({ getContext, doc });
+      }
+    }
     return { ok: true, skipped: true, themeName: target };
   }
 
@@ -273,6 +301,9 @@ export function selectHostThemeByName(
     if (ctx?.powerUserSettings && typeof ctx.powerUserSettings === 'object') {
       const { name: _ignoredName, ...restFields } = pendingSessionTheme;
       Object.assign(ctx.powerUserSettings, restFields, { theme: finalThemeName });
+      if (updateFallback) {
+        syncHostThemeFallbackIfPresent(ctx, finalThemeName);
+      }
     }
     applySmartThemeVarsImmediate(doc, pendingSessionTheme);
     void applySessionThemeObjectToHost(pendingSessionTheme, finalThemeName, {
@@ -354,6 +385,7 @@ export function selectHostThemeByName(
       getContext,
       doc,
       flush,
+      updateFallback,
       onAsyncApplied,
       pollMs: lazyPollMs,
       timeoutMs: lazyTimeoutMs,
@@ -365,6 +397,9 @@ export function selectHostThemeByName(
   lazyThemeSettleSeq += 1;
   if (ctx?.powerUserSettings && typeof ctx.powerUserSettings === 'object') {
     ctx.powerUserSettings.theme = rawVal;
+    if (updateFallback) {
+      syncHostThemeFallbackIfPresent(ctx, rawVal);
+    }
   }
 
   ctx?.saveSettingsDebounced?.();
@@ -416,6 +451,7 @@ export function recordManualGlobalThemeSwitch({
       { silent: true },
     );
   }
+  syncHostThemeFallbackIfPresent(ctx, cleanTheme);
   baselineTracker?.capture?.({ themeName: cleanTheme });
   void flushHostSettingsNow({ getContext, doc });
   return changed;
@@ -826,6 +862,7 @@ export function syncAppearanceForActiveChat({
         getContext,
         doc,
         force: selectDrifted,
+        updateFallback: false,
       });
       if (res.ok && !res.skipped) themeChanged = true;
       else if (res.reason === 'theme_not_found') themeMissing = true;

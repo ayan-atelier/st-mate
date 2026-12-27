@@ -26,7 +26,7 @@ import {
   getHostThemeState,
   selectHostThemeByName,
   setBoundThemeForEntity,
-} from './theme-binding.js?v=1.1.1';
+} from './theme-binding.js?v=1.1.26';
 
 export const THEME_COLOR_KEYS = Object.freeze([
   'main_text_color',

@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.1.25",
+  "latest": "1.1.26",
   "releases": [
     {
-      "version": "1.1.25",
+      "version": "1.1.26",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "修复在 TauriTavern 2.51+（尤其同时开启柏宝箱 `baibaitt` 等主题懒加载扩展时）切换美化后，刷新页面或进入新角色卡又跳回旧美化的兼容问题：TT 2.51 新增了全局兜底字段 `power_user.theme_fallback`，刷新（`APP_READY`）与切卡（`CHAT_CHANGED`）时均以 `theme_fallback` 为准覆盖 `power_user.theme`，而只改 `power_user.theme` 的懒加载或会话切主题流程会遗漏该字段；伴侣现于全局切换与懒加载落定后自动同步更新 `power_user.theme_fallback` 并即时落盘（同时单卡专属绑定不会覆盖全局兜底）。"
+    },
+    {
+      "version": "1.1.25",
+      "branch": "release-1.1.25",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "新增「重Roll 生成前二次确认」防误触开关（默认关闭，可在 `Aa 排版面板 → 其它` 紧挨「右滑重Roll」处一键开关，或在 `伴侣设置 → 体验优化 → 更多聊天与阅读细节` 随时开关）：开启后仅在最新一条 AI 回复的最后分支上右滑或点「>」即将真正发起新一次重Roll 生成时弹出轻量二次确认，彻底杜绝滑屏或手误白烧 Token；左右翻看已有分支（如 1/3 → 2/3）、第 0 楼开场白切换以及「重Roll助手」自动重Roll 均 100% 放行零打扰。"

@@ -46012,3 +46012,116 @@ test('v1.1.25 重Roll生成前二次确认: 仅在最新 AI 回复末页右滑/�
     globalThis.document = prevDoc;
   }
 });
+
+test('v1.1.26 TT 2.51 power_user.theme_fallback 同步: 全局切换与懒加载落定同步更新 theme_fallback，单卡绑定不覆盖全局兜底', async () => {
+  const {
+    selectHostThemeByName,
+    recordManualGlobalThemeSwitch,
+    syncHostThemeFallbackIfPresent,
+  } = await import('../src/modules/theme-binding.js');
+  const { doc } = createMiniDomHarness();
+  const sel = doc.createElement('select');
+  sel.id = 'themes';
+  const opt1 = doc.createElement('option');
+  opt1.value = '观月札记 · 静夜 (WWW)';
+  opt1.textContent = '观月札记 · 静夜 (WWW)';
+  opt1.selected = true;
+  const opt2 = doc.createElement('option');
+  opt2.value = '观月札记 · 浅昼 (WWW)';
+  opt2.textContent = '观月札记 · 浅昼 (WWW)';
+  sel.append(opt1, opt2);
+  sel.value = '观月札记 · 静夜 (WWW)';
+  doc.body.append(sel);
+
+  // 1. 普通酒馆（无 theme_fallback 字段）绝不平白注入新键
+  const plainCtx = { powerUserSettings: { theme: '观月札记 · 静夜 (WWW)' } };
+  assert.equal(syncHostThemeFallbackIfPresent(plainCtx, '观月札记 · 浅昼 (WWW)'), false);
+  assert.equal('theme_fallback' in plainCtx.powerUserSettings, false);
+
+  // 2. TT 2.51 环境（含 theme_fallback）+ 第三方懒加载拦截（只改 power_user.theme，漏改 theme_fallback）
+  const ttCtx = {
+    powerUserSettings: {
+      theme: '观月札记 · 静夜 (WWW)',
+      theme_fallback: '观月札记 · 静夜 (WWW)',
+    },
+    saveSettingsDebounced() {},
+  };
+  sel.addEventListener('change', evt => {
+    evt.preventDefault();
+    sel.disabled = true;
+    setTimeout(() => {
+      ttCtx.powerUserSettings.theme = '观月札记 · 浅昼 (WWW)';
+      sel.disabled = false;
+    }, 20);
+  });
+
+  let settledPayload = null;
+  const sw = selectHostThemeByName('观月札记 · 浅昼 (WWW)', {
+    getContext: () => ttCtx,
+    doc,
+    flush: false,
+    lazyPollMs: 15,
+    onAsyncApplied: payload => {
+      settledPayload = payload;
+    },
+  });
+  assert.equal(sw.asyncPending, true);
+  await new Promise(resolve => setTimeout(resolve, 90));
+  assert.equal(settledPayload?.applied, true);
+  assert.equal(ttCtx.powerUserSettings.theme, '观月札记 · 浅昼 (WWW)');
+  assert.equal(
+    ttCtx.powerUserSettings.theme_fallback,
+    '观月札记 · 浅昼 (WWW)',
+    '懒加载落定后必须同步更新 TT 2.51 的 power_user.theme_fallback，防刷新跳回静夜',
+  );
+
+  // 3. 单卡专属绑定切换（updateFallback: false）不得覆写全局 theme_fallback
+  const boundCtx = {
+    powerUserSettings: {
+      theme: '观月札记 · 浅昼 (WWW)',
+      theme_fallback: '观月札记 · 浅昼 (WWW)',
+    },
+  };
+  const sel2 = doc.createElement('select');
+  sel2.id = 'themes';
+  const oA = doc.createElement('option');
+  oA.value = '观月札记 · 浅昼 (WWW)';
+  oA.textContent = '观月札记 · 浅昼 (WWW)';
+  oA.selected = true;
+  const oB = doc.createElement('option');
+  oB.value = '观月札记 · 静夜 (WWW)';
+  oB.textContent = '观月札记 · 静夜 (WWW)';
+  sel2.append(oA, oB);
+  sel2.value = '观月札记 · 浅昼 (WWW)';
+  const d2 = { getElementById: id => (id === 'themes' ? sel2 : null) };
+  selectHostThemeByName('观月札记 · 静夜 (WWW)', {
+    getContext: () => boundCtx,
+    doc: d2,
+    flush: false,
+    updateFallback: false,
+  });
+  assert.equal(boundCtx.powerUserSettings.theme, '观月札记 · 静夜 (WWW)');
+  assert.equal(boundCtx.powerUserSettings.theme_fallback, '观月札记 · 浅昼 (WWW)');
+
+  // 4. 原版下拉手动切全局主题触发 recordManualGlobalThemeSwitch 同样同步治愈 theme_fallback
+  let curStore = { appearanceStudio: { defaultTheme: '观月札记 · 静夜 (WWW)', charBindings: {} } };
+  const fakeStore = {
+    get: () => curStore,
+    update: patch => {
+      curStore = { ...curStore, ...patch };
+    },
+  };
+  const manualCtx = {
+    powerUserSettings: {
+      theme: '观月札记 · 浅昼 (WWW)',
+      theme_fallback: '观月札记 · 静夜 (WWW)',
+    },
+  };
+  recordManualGlobalThemeSwitch({
+    getContext: () => manualCtx,
+    store: fakeStore,
+    themeName: '观月札记 · 浅昼 (WWW)',
+    doc: d2,
+  });
+  assert.equal(manualCtx.powerUserSettings.theme_fallback, '观月札记 · 浅昼 (WWW)');
+});
