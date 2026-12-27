@@ -45677,3 +45677,72 @@ test('v1.1.22 伴侣切预设走原生 DOM change 事件链：兼容 TT 原生�
   assert.equal(pmSelectCalls, 1, '无宿主 DOM change 监听时应安全回退调用 presetManager.selectPreset');
   assert.equal(ctx.chatCompletionSettings.preset_settings_openai, '预设甲');
 });
+
+test('v1.1.23 文档流底栏零多余留白: 普通文档流输入栏不强塞 +10px，仅悬浮/遮挡时按需挂 stm-composer-overlap 退让', async () => {
+  const cssText = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  assert.ok(
+    cssText.includes('html body.stm-shell-active.stm-composer-overlap:not(.movingUI)'),
+    '基础对话态 #chat 底部额外 padding-bottom 必须收敛至 .stm-composer-overlap 悬浮/遮挡场景',
+  );
+  assert.ok(
+    cssText.includes('html body.stm-shell-active.stm-tap-pure-enabled:not(.stm-composer-inflow):not(.movingUI)'),
+    '轻触全屏纯享开启但美化强锁输入栏在文档流时 (.stm-composer-inflow) 也不得强塞额外 padding-bottom',
+  );
+
+  const { createTapImmersive } = await import('../src/shell/tap-immersive.js');
+  const prevDoc = globalThis.document;
+  const prevGcs = globalThis.getComputedStyle;
+  const { doc } = createMiniDomHarness();
+  const sheld = doc.createElement('div');
+  sheld.id = 'sheld';
+  sheld.getBoundingClientRect = () => ({ top: 0, bottom: 800, left: 0, right: 390, width: 390, height: 800 });
+  const chat = doc.createElement('div');
+  chat.id = 'chat';
+  chat.getBoundingClientRect = () => ({ top: 0, bottom: 720, left: 0, right: 390, width: 390, height: 720 });
+  const form = doc.createElement('div');
+  form.id = 'form_sheld';
+  form.offsetHeight = 80;
+  form.getBoundingClientRect = () => ({ top: 720, bottom: 800, left: 0, right: 390, width: 390, height: 80 });
+  const sendForm = doc.createElement('form');
+  sendForm.id = 'send_form';
+  sendForm.offsetHeight = 64;
+  sendForm.getBoundingClientRect = () => ({ top: 724, bottom: 788, left: 14, right: 376, width: 362, height: 64 });
+  form.append(sendForm);
+  sheld.append(chat, form);
+  doc.body.append(sheld);
+
+  const store = { get: () => ({ shellEnabled: true, tapPureReading: false, tapPureReadingScope: 'all', topbarMode: 'reading' }) };
+  let formPos = 'relative';
+  let sendPos = 'relative';
+  globalThis.document = doc;
+  globalThis.getComputedStyle = el => ({ position: el === form ? formPos : el === sendForm ? sendPos : 'static' });
+  try {
+    const tap = createTapImmersive({
+      getContext: () => ({ characterId: 0 }),
+      store,
+      isHomeCloaked: () => false,
+      shouldSuppressTap: () => false,
+    });
+    // 1. 普通文档流不遮挡（如《天气预报·雪》）：无 stm-composer-overlap、挂 stm-composer-inflow、--stm-composer-space 归零
+    tap.refresh();
+    assert.equal(doc.body.classList.contains('stm-composer-overlap'), false);
+    assert.equal(doc.body.classList.contains('stm-composer-inflow'), true);
+    assert.equal(sheld.style.getPropertyValue('--stm-composer-space'), '0px');
+
+    // 2. 悬浮 #send_form：挂 stm-composer-overlap、摘 stm-composer-inflow、精确垫高
+    sendPos = 'fixed';
+    tap.refresh();
+    assert.equal(doc.body.classList.contains('stm-composer-overlap'), true);
+    assert.equal(doc.body.classList.contains('stm-composer-inflow'), false);
+    assert.equal(sheld.style.getPropertyValue('--stm-composer-space'), '76px');
+
+    // 3. 销毁彻底清理类名与变量
+    tap.destroy();
+    assert.equal(doc.body.classList.contains('stm-composer-overlap'), false);
+    assert.equal(doc.body.classList.contains('stm-composer-inflow'), false);
+    assert.equal(sheld.style.getPropertyValue('--stm-composer-space'), '');
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.getComputedStyle = prevGcs;
+  }
+});

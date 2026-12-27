@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.1.22",
+  "latest": "1.1.23",
   "releases": [
     {
-      "version": "1.1.22",
+      "version": "1.1.23",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "修复开启伴侣后普通文档流底栏美化（如《天气预报·雪》与原版贴底布局）底部距离输入栏额外多出一截 10px 留白的问题：现仅在输入栏实际悬浮或通过负边距/浮层压住 `#chat` 底边时才按需挂 `.stm-composer-overlap` 补充底部退让，普通文档流不遮挡的输入栏完全保持原美化原本的紧贴间距。"
+    },
+    {
+      "version": "1.1.22",
+      "branch": "release-1.1.22",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "修复在 TauriTavern（含桌面端 TT）使用伴侣预设栏切换预设时，因底层沿用酒馆 `PresetManager.selectPreset` 的 jQuery `.trigger('change')` 绕过原生 `change` 捕获拦截链，导致预设未水合触发 `openai.js` 异步报错并中断酒馆助手「预设脚本」与「预设正则」自动更新的问题：现改为与用户手点原版 `#settings_preset_openai` 下拉框 100% 等价的选中同步 + 真实原生可取消 `Event('change')` 派发，完整等待异步水合与 `getPresetApplicationPromise()` 收尾，确保酒馆助手预设脚本与预设正则每次切预设都丝滑同步更新。"

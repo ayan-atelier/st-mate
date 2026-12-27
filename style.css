@@ -442,11 +442,17 @@ html body.stm-shell-active:not(.movingUI):not(.waifuMode):not(.stm-home-cloak):n
   bottom: 0 !important;
   margin-bottom: 0 !important;
   padding-top: calc(var(--stm-active-top-offset) + 6px) !important;
-  padding-bottom: calc(var(--stm-composer-space, 0px) + 10px) !important;
   scroll-padding-top: calc(var(--stm-active-top-offset) + 10px);
-  scroll-padding-bottom: calc(var(--stm-composer-space, 0px) + 12px);
   overscroll-behavior-y: contain;
   touch-action: manipulation;
+}
+
+/* 仅当输入栏实际悬浮或通过负边距/浮层压住 #chat 底边时才补充底部退让，
+   普通文档流底栏（如《天气预报·雪》与原版酒馆）保持美化原本的 0 额外留白 */
+html body.stm-shell-active.stm-composer-overlap:not(.movingUI):not(.waifuMode):not(.stm-home-cloak):not(.stm-native-home):not(.stm-sheld-framed) #chat,
+html body.stm-shell-active.stm-composer-overlap:not(.movingUI):not(.waifuMode):not(.stm-home-cloak):not(.stm-native-home):not(.stm-sheld-framed) #chat#chat:not(.jd-bookshelf-home) {
+  padding-bottom: calc(var(--stm-composer-space, 0px) + 10px) !important;
+  scroll-padding-bottom: calc(var(--stm-composer-space, 0px) + 12px);
 }
 
 /* 兼容《失物招领》等在 #sheld::before 绘制流式顶栏装饰头的美化主题，以及把可见原版 #top-bar 整体下移脱离视口顶边 (.stm-native-topbar-detached) 的 TT 适配主题：
@@ -497,6 +503,10 @@ html body.stm-shell-active.stm-tap-pure-enabled:not(.movingUI):not(.waifuMode):n
   height: 100% !important;
   max-height: 100% !important;
   flex: 1 1 auto !important;
+}
+
+html body.stm-shell-active.stm-tap-pure-enabled:not(.stm-composer-inflow):not(.movingUI):not(.waifuMode):not(.stm-home-cloak) #chat,
+html body.stm-shell-active.stm-tap-pure-enabled:not(.stm-composer-inflow):not(.movingUI):not(.waifuMode):not(.stm-home-cloak) #chat#chat:not(.jd-bookshelf-home) {
   padding-bottom: calc(var(--stm-composer-space, 64px) + 10px) !important;
   scroll-padding-bottom: calc(var(--stm-composer-space, 64px) + 12px);
 }

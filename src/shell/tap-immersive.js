@@ -28,6 +28,14 @@ export function createTapImmersive({ getContext, store, isHomeCloaked, shouldSup
     }
   }
 
+  function setBodyClassIfChanged(doc, className, enabled) {
+    const cl = doc?.body?.classList;
+    if (!cl) return;
+    const next = Boolean(enabled);
+    if (typeof cl.contains === 'function' && cl.contains(className) === next) return;
+    cl.toggle(className, next);
+  }
+
   function isOnHomeView(doc = globalThis.document) {
     return Boolean(isHomeCloaked?.() || doc?.body?.classList?.contains?.('stm-native-home'));
   }
@@ -40,6 +48,8 @@ export function createTapImmersive({ getContext, store, isHomeCloaked, shouldSup
     if (!sheld || !formSheld) return;
 
     if (!store.get().shellEnabled || isOnHomeView(doc)) {
+      setBodyClassIfChanged(doc, 'stm-composer-overlap', false);
+      setBodyClassIfChanged(doc, 'stm-composer-inflow', false);
       if (lastComposerHeight !== 0) {
         lastComposerHeight = 0;
         sheld.style.removeProperty('--stm-composer-space');
@@ -94,13 +104,19 @@ export function createTapImmersive({ getContext, store, isHomeCloaked, shouldSup
         }
       }
       if (overlap > 0) {
+        setBodyClassIfChanged(doc, 'stm-composer-overlap', true);
+        setBodyClassIfChanged(doc, 'stm-composer-inflow', false);
         if (Math.abs(overlap - lastComposerHeight) >= 2) {
           lastComposerHeight = overlap;
           sheld.style.setProperty('--stm-composer-space', `${overlap}px`);
         }
-      } else if (lastComposerHeight !== -1) {
-        lastComposerHeight = -1;
-        sheld.style.setProperty('--stm-composer-space', '0px');
+      } else {
+        setBodyClassIfChanged(doc, 'stm-composer-overlap', false);
+        setBodyClassIfChanged(doc, 'stm-composer-inflow', true);
+        if (lastComposerHeight !== -1) {
+          lastComposerHeight = -1;
+          sheld.style.setProperty('--stm-composer-space', '0px');
+        }
       }
       return;
     }
@@ -121,6 +137,8 @@ export function createTapImmersive({ getContext, store, isHomeCloaked, shouldSup
         }
       }
     }
+    setBodyClassIfChanged(doc, 'stm-composer-inflow', false);
+    setBodyClassIfChanged(doc, 'stm-composer-overlap', h > 0);
     if (h > 0 && Math.abs(h - lastComposerHeight) >= 2) {
       lastComposerHeight = h;
       sheld.style.setProperty('--stm-composer-space', `${h}px`);
@@ -300,7 +318,10 @@ export function createTapImmersive({ getContext, store, isHomeCloaked, shouldSup
     observedComposer = null;
     observedSendForm = null;
     lastComposerHeight = 0;
-    globalThis.document?.body?.classList.remove('stm-tap-pure-enabled');
+    const bodyClassList = globalThis.document?.body?.classList;
+    bodyClassList?.remove('stm-tap-pure-enabled');
+    bodyClassList?.remove('stm-composer-overlap');
+    bodyClassList?.remove('stm-composer-inflow');
     globalThis.document?.getElementById('sheld')?.style.removeProperty('--stm-composer-space');
 
     while (cleanups.length) {
