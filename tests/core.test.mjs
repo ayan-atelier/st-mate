@@ -45598,3 +45598,82 @@ test('v1.1.21 电脑端侧边自动贴顶/浮窗可拉到顶部8px + 世界书�
     globalThis.window = prevWin;
   }
 });
+
+test('v1.1.22 伴侣切预设走原生 DOM change 事件链：兼容 TT 原生捕获懒加载与酒馆助手脚本/正则同步，不重复触发 selectPreset', async () => {
+  const { selectHostPresetByName } = await import('../src/modules/preset-backend.js');
+  const { doc } = createMiniDomHarness();
+  const selectEl = doc.createElement('select');
+  selectEl.id = 'settings_preset_openai';
+  const opt0 = doc.createElement('option');
+  opt0.value = '0';
+  opt0.textContent = '预设甲';
+  opt0.selected = true;
+  const opt1 = doc.createElement('option');
+  opt1.value = '1';
+  opt1.textContent = '索绪尔预设';
+  const opt2 = doc.createElement('option');
+  opt2.value = '2';
+  opt2.textContent = '异步懒加载预设';
+  selectEl.append(opt0, opt1, opt2);
+  selectEl.selectedIndex = 0;
+  selectEl.value = '0';
+  doc.body.append(selectEl);
+
+  const ctx = {
+    chatCompletionSettings: {
+      preset_settings_openai: '预设甲',
+      bind_preset_to_connection: true,
+    },
+    getPresetManager: () => pm,
+  };
+
+  let pmSelectCalls = 0;
+  const pm = {
+    apiId: 'openai',
+    async selectPreset(val) {
+      pmSelectCalls += 1;
+      selectEl.value = String(val);
+      const hit = selectEl.options.find(o => String(o.value) === String(val));
+      if (hit) ctx.chatCompletionSettings.preset_settings_openai = hit.textContent;
+    },
+  };
+
+  // 场景 1：原生 change 监听命中（模拟 TT/ST 原生捕获 + jQuery onSettingsPresetChange），绝不二次误调 pm.selectPreset
+  let nativeEventSeen = null;
+  const listener = evt => {
+    nativeEventSeen = { bubbles: evt.bubbles, cancelable: evt.cancelable, value: selectEl.value };
+    if (selectEl.value === '1') {
+      ctx.chatCompletionSettings.preset_settings_openai = '索绪尔预设';
+    } else if (selectEl.value === '2') {
+      evt.preventDefault();
+      setTimeout(() => {
+        ctx.chatCompletionSettings.preset_settings_openai = '异步懒加载预设';
+      }, 25);
+    }
+  };
+  selectEl.addEventListener('change', listener);
+
+  const r1 = await selectHostPresetByName('索绪尔预设', { getContext: () => ctx, doc });
+  assert.equal(r1.ok, true);
+  assert.equal(nativeEventSeen?.bubbles, true);
+  assert.equal(nativeEventSeen?.cancelable, true);
+  assert.equal(nativeEventSeen?.value, '1');
+  assert.equal(selectEl.selectedIndex, 1);
+  assert.equal(opt1.selected, true);
+  assert.equal(opt0.selected, false);
+  assert.equal(ctx.chatCompletionSettings.bind_preset_to_connection, false);
+  assert.equal(pmSelectCalls, 0, '原生 change 已接管时不得重复调用 presetManager.selectPreset');
+
+  // 场景 2：原生捕获拦截器 preventDefault() 后异步水合完成，伴侣应耐心等待落地且不抢跑调用 selectPreset
+  const r2 = await selectHostPresetByName('异步懒加载预设', { getContext: () => ctx, doc });
+  assert.equal(r2.ok, true);
+  assert.equal(ctx.chatCompletionSettings.preset_settings_openai, '异步懒加载预设');
+  assert.equal(pmSelectCalls, 0, 'preventDefault 异步懒加载期间不得抢跑调用 presetManager.selectPreset');
+
+  // 场景 3：无原生 change 监听的纯测试桩环境下，自动安全兜底走 presetManager.selectPreset
+  selectEl.removeEventListener('change', listener);
+  const r3 = await selectHostPresetByName('预设甲', { getContext: () => ctx, doc });
+  assert.equal(r3.ok, true);
+  assert.equal(pmSelectCalls, 1, '无宿主 DOM change 监听时应安全回退调用 presetManager.selectPreset');
+  assert.equal(ctx.chatCompletionSettings.preset_settings_openai, '预设甲');
+});

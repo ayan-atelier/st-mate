@@ -1463,20 +1463,108 @@ export async function selectHostPresetByName(
     bindCheck.checked = false;
   }
 
-  if (typeof state.presetManager?.selectPreset === 'function') {
-    await state.presetManager.selectPreset(optionValue);
-  } else if (state.selectEl) {
-    if (Array.isArray(state.selectEl.options) || state.selectEl.options?.length) {
-      for (const opt of Array.from(state.selectEl.options)) {
-        opt.selected = String(opt.value) === String(optionValue);
+  const hasSelectOptions = Boolean(
+    state.selectEl && (Array.isArray(state.selectEl.options) || state.selectEl.options?.length),
+  );
+  if (hasSelectOptions) {
+    const opts = Array.from(state.selectEl.options);
+    let matchedIdx = -1;
+    for (let i = 0; i < opts.length; i += 1) {
+      const opt = opts[i];
+      const isHit =
+        optionValue !== ''
+          ? String(opt?.value ?? '') === String(optionValue)
+          : cleanPresetName(String(opt?.textContent ?? opt?.text ?? '')) === target;
+      if (isHit && matchedIdx < 0) matchedIdx = i;
+    }
+    if (matchedIdx >= 0) {
+      for (let i = 0; i < opts.length; i += 1) {
+        opts[i].selected = i === matchedIdx;
+      }
+      if ('selectedIndex' in state.selectEl) {
+        state.selectEl.selectedIndex = matchedIdx;
+      }
+      state.selectEl.value = String(opts[matchedIdx]?.value ?? optionValue);
+    } else {
+      state.selectEl.value = String(optionValue);
+    }
+
+    const jq = globalThis.jQuery || globalThis.$;
+    const hasJqChangeHandler = Boolean(
+      typeof jq?._data === 'function' &&
+        Array.isArray(jq._data(state.selectEl, 'events')?.change) &&
+        jq._data(state.selectEl, 'events').change.length > 0,
+    );
+    const prevAppPromise =
+      typeof cachedHostOpenAiMod?.getPresetApplicationPromise === 'function'
+        ? cachedHostOpenAiMod.getPresetApplicationPromise()
+        : null;
+
+    // 优先派发真实原生 DOM `change` 事件（与用户手点 #settings_preset_openai 下拉框 100% 等价）：
+    // 既能触发 TauriTavern 与第三方插件的原生捕获监听（如懒加载水合），也能照常触发酒馆 jQuery onSettingsPresetChange
+    // 并完整派发 OAI_PRESET_CHANGED_AFTER（酒馆助手预设脚本）与 PRESET_CHANGED（预设正则），
+    // 彻底避免 PresetManager.selectPreset 内部 jQuery `.trigger('change')` 绕过原生捕获链导致预设未水合报错中断！
+    const EventCtor =
+      globalThis.Event ||
+      class MockEvent {
+        constructor(type, init = {}) {
+          this.type = type;
+          this.bubbles = Boolean(init?.bubbles);
+          this.cancelable = Boolean(init?.cancelable);
+          this.defaultPrevented = false;
+        }
+        preventDefault() {
+          if (this.cancelable) this.defaultPrevented = true;
+        }
+      };
+    const changeEvt = new EventCtor('change', { bubbles: true, cancelable: true });
+    state.selectEl.dispatchEvent?.(changeEvt);
+
+    const openAiMod = cachedHostOpenAiMod || (await primeHostOpenAiModule({ doc }));
+    const nextAppPromise =
+      typeof openAiMod?.getPresetApplicationPromise === 'function'
+        ? openAiMod.getPresetApplicationPromise()
+        : null;
+    if (nextAppPromise && typeof nextAppPromise.then === 'function') {
+      try {
+        await nextAppPromise;
+      } catch {
+        // 避免宿主单次异常卡住伴侣收尾
       }
     }
-    state.selectEl.value = String(optionValue);
-    const EventCtor = globalThis.Event || class MockEvent { constructor(type) { this.type = type; } };
-    state.selectEl.dispatchEvent?.(new EventCtor('change', { bubbles: true }));
-    if (ctx?.chatCompletionSettings && typeof ctx.chatCompletionSettings === 'object') {
-      ctx.chatCompletionSettings.preset_settings_openai = target;
+
+    if (changeEvt.defaultPrevented) {
+      const deadline = Date.now() + 2500;
+      while (Date.now() < deadline) {
+        const curName = cleanPresetName(ctx?.chatCompletionSettings?.preset_settings_openai || '');
+        if (curName === target) break;
+        await new Promise(resolve => setTimeout(resolve, 40));
+      }
+      if (typeof openAiMod?.getPresetApplicationPromise === 'function') {
+        try {
+          await openAiMod.getPresetApplicationPromise();
+        } catch {
+          // ignore
+        }
+      }
     }
+
+    const liveAfterNative = cleanPresetName(ctx?.chatCompletionSettings?.preset_settings_openai || '');
+    const nativeHandled =
+      changeEvt.defaultPrevented ||
+      hasJqChangeHandler ||
+      (nextAppPromise && nextAppPromise !== prevAppPromise) ||
+      liveAfterNative === target;
+
+    if (!nativeHandled) {
+      if (typeof state.presetManager?.selectPreset === 'function') {
+        await state.presetManager.selectPreset(optionValue);
+      } else if (ctx?.chatCompletionSettings && typeof ctx.chatCompletionSettings === 'object') {
+        ctx.chatCompletionSettings.preset_settings_openai = target;
+      }
+    }
+  } else if (typeof state.presetManager?.selectPreset === 'function') {
+    await state.presetManager.selectPreset(optionValue);
   } else if (ctx?.chatCompletionSettings && typeof ctx.chatCompletionSettings === 'object') {
     ctx.chatCompletionSettings.preset_settings_openai = target;
   }

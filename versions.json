@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.1.21",
+  "latest": "1.1.22",
   "releases": [
     {
-      "version": "1.1.21",
+      "version": "1.1.22",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "修复在 TauriTavern（含桌面端 TT）使用伴侣预设栏切换预设时，因底层沿用酒馆 `PresetManager.selectPreset` 的 jQuery `.trigger('change')` 绕过原生 `change` 捕获拦截链，导致预设未水合触发 `openai.js` 异步报错并中断酒馆助手「预设脚本」与「预设正则」自动更新的问题：现改为与用户手点原版 `#settings_preset_openai` 下拉框 100% 等价的选中同步 + 真实原生可取消 `Event('change')` 派发，完整等待异步水合与 `getPresetApplicationPromise()` 收尾，确保酒馆助手预设脚本与预设正则每次切预设都丝滑同步更新。"
+    },
+    {
+      "version": "1.1.21",
+      "branch": "release-1.1.21",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "修复电脑端工作台顶距限制与世界书条目文字重叠（零影响手机端）：① 侧边停靠（靠左/靠右）自动检测顶栏实际横向占位——顶栏仅居中在聊天列上方时，左右侧栏与自由浮窗均可一路拉到屏幕顶部（10px/8px 留白，彻底去掉上方 50 多像素空档），仅在满宽顶栏美化下才自动避让顶栏；② 修复 `.stm-wi-entry-main` 纵轴对齐导致的超长条目名溢出并与「↓角色后」徽章重叠的问题，并在电脑端侧边/浮窗世界书采用清晰两行排布（控件一行、完整标题一行）；③ 加固桌面工具条 `[左|中|右]` 与钉住按钮高度防第三方主题撑大越界。"
