@@ -3533,6 +3533,107 @@ export function computePresetTextStats(
 }
 
 /**
+ * 按需计算当前预设中每条提示词的 Token 占用表（< 1ms 零网络请求）：
+ * - 已启用且命中酒馆原生 `promptManager.tokenHandler.getCounts()` 新鲜缓存的条目返回 `exact: true` 精确值；
+ * - 未启用、离线查看或尚未计入原生缓存的条目使用 `estimatePresetTokens` 剔除注释/无输出宏后本地快估（`exact: false`）。
+ */
+export function computePerPromptTokenMap(
+  oaiSettings,
+  {
+    promptManager = cachedHostOpenAiMod?.promptManager ?? null,
+    allowNativeCounts = true,
+  } = {},
+) {
+  const ordered = readOrderedPromptEntries(oaiSettings, { promptManager });
+  const rawCounts =
+    allowNativeCounts && promptManager?.tokenHandler
+      ? typeof promptManager.tokenHandler.getCounts === 'function'
+        ? promptManager.tokenHandler.getCounts()
+        : promptManager.tokenHandler.counts || null
+      : null;
+  const rawTotal =
+    allowNativeCounts && promptManager
+      ? typeof promptManager?.tokenHandler?.getTotal === 'function'
+        ? Number(promptManager.tokenHandler.getTotal())
+        : Number(promptManager?.tokenUsage || 0)
+      : 0;
+
+  const activeEntries = [];
+  const activeIdSet = new Set();
+  for (const entry of ordered.entries) {
+    if (!entry || entry.isMarker || !entry.enabled) continue;
+    if (entry.injectionTrigger?.length > 0 && !entry.injectionTrigger.includes('normal')) continue;
+    const cleanText = stripNonOutputPresetMacros(entry.content || '').trim();
+    activeIdSet.add(entry.identifier);
+    activeEntries.push({
+      identifier: entry.identifier,
+      hasLiteral: hasLiteralPromptText(cleanText),
+      isRelative: entry.injectionPosition !== 1,
+    });
+  }
+
+  let relativeLiteralTotal = 0;
+  let relativeLiteralPositive = 0;
+  let anyActivePositive = false;
+  if (rawCounts && typeof rawCounts === 'object') {
+    for (const item of activeEntries) {
+      const c = rawCounts[item.identifier];
+      const isPositive = typeof c === 'number' && Number.isFinite(c) && c > 0;
+      if (isPositive) anyActivePositive = true;
+      if (item.isRelative && item.hasLiteral) {
+        relativeLiteralTotal += 1;
+        if (isPositive) relativeLiteralPositive += 1;
+      }
+    }
+  }
+
+  let nativeCountsFresh = false;
+  if (allowNativeCounts && rawCounts && typeof rawCounts === 'object' && activeEntries.length > 0) {
+    if (relativeLiteralTotal > 0) {
+      nativeCountsFresh =
+        relativeLiteralPositive > 0 && relativeLiteralPositive / relativeLiteralTotal >= 0.5;
+    } else {
+      nativeCountsFresh =
+        anyActivePositive ||
+        (Number.isFinite(rawTotal) &&
+          rawTotal > 0 &&
+          Object.keys(rawCounts).some(k => activeIdSet.has(k)));
+    }
+  }
+
+  const map = new Map();
+  for (const entry of ordered.entries) {
+    if (!entry) continue;
+    if (entry.isMarker) {
+      map.set(entry.identifier, { tokens: 0, exact: false, empty: true });
+      continue;
+    }
+    const cleanText = stripNonOutputPresetMacros(entry.content || '').trim();
+    if (!cleanText) {
+      map.set(entry.identifier, { tokens: 0, exact: true, empty: true });
+      continue;
+    }
+    const hasLiteral = hasLiteralPromptText(cleanText);
+    if (entry.enabled && nativeCountsFresh && rawCounts) {
+      const rawVal = rawCounts[entry.identifier];
+      const isFiniteNonNeg = typeof rawVal === 'number' && Number.isFinite(rawVal) && rawVal >= 0;
+      const usableNative = hasLiteral ? isFiniteNonNeg && rawVal > 0 : isFiniteNonNeg;
+      if (usableNative) {
+        map.set(entry.identifier, { tokens: Math.round(rawVal), exact: true, empty: false });
+        continue;
+      }
+    }
+    map.set(entry.identifier, {
+      tokens: estimatePresetTokens(cleanText),
+      exact: false,
+      empty: false,
+    });
+  }
+
+  return map;
+}
+
+/**
  * 过滤提示词条目列表（支持名称/正文关键词秒搜 + `all` / `enabled` / `hide_markers` 模式）。
  */
 export function filterPromptEntries(entries = [], { query = '', filterMode = 'all' } = {}) {

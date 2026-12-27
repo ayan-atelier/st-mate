@@ -305,6 +305,7 @@ export function createTopbar({
   let extDrawerButtons = new Map();
   let lastExtDrawerSig = '';
   let btnSettings = null;
+  let btnCloseNativeDrawer = null;
   let drawerObserver = null;
   let holderChildrenObserver = null;
   let extDrawerAttrObserver = null;
@@ -2102,6 +2103,12 @@ export function createTopbar({
       onOpenSettings?.();
     });
     btnSettings.classList.add('stm-topbar-settings-btn');
+    btnCloseNativeDrawer = makeIconBtn('close', '收起当前面板', () => {
+      closeAllNativeDrawers();
+      syncActiveDrawerHighlights();
+    });
+    btnCloseNativeDrawer.classList.add('stm-topbar-close-drawer-btn');
+    btnCloseNativeDrawer.hidden = true;
 
     right.append(
       btnQuietSide,
@@ -2116,6 +2123,7 @@ export function createTopbar({
       btnFormat,
       extDrawersWrap,
       btnSettings,
+      btnCloseNativeDrawer,
     );
     inner.append(left, right);
     rootEl.append(inner);
@@ -2227,82 +2235,41 @@ export function createTopbar({
     }
   }
 
-  function findDirectNativeDrawerCloseBar(contentEl) {
-    if (!contentEl) return null;
-    const kids = contentEl.children || contentEl.childNodes || [];
-    for (let i = 0; i < kids.length; i += 1) {
-      if (kids[i]?.classList?.contains?.('stm-native-drawer-close-bar')) {
-        return kids[i];
+  function hasClosableNativeDrawer(doc) {
+    const holder = doc?.getElementById?.('top-settings-holder');
+    if (!holder) return false;
+    const drawers = holder.children || holder.childNodes || [];
+    for (let i = 0; i < drawers.length; i += 1) {
+      const drawer = drawers[i];
+      if (!drawer?.classList?.contains?.('drawer')) continue;
+      const kids = drawer.children || drawer.childNodes || [];
+      for (let j = 0; j < kids.length; j += 1) {
+        const content = kids[j];
+        if (!content?.classList?.contains?.('drawer-content')) continue;
+        const isTakeover =
+          content.classList.contains('ytps-drawer-takeover') ||
+          Boolean(content.querySelector?.('#persona-management-block.ytps-takeover'));
+        if (
+          content.classList.contains('openDrawer') &&
+          !content.classList.contains('pinnedOpen') &&
+          !isTakeover
+        ) {
+          return true;
+        }
       }
     }
-    return null;
+    return false;
   }
 
-  function syncNativeDrawerCloseBars(doc, showBars) {
-    if (!doc) return;
-    if (!showBars) {
+  function syncNativeDrawerCloseBars(doc, showTopbarCloseIcon) {
+    if (doc) {
+      // 彻底移除旧版向原生抽屉内部硬插的整行「收起面板 ×」条，保持原生世界书/扩展/API/角色卡面板原貌
       for (const stale of doc.querySelectorAll?.('.stm-native-drawer-close-bar') || []) {
         stale?.remove?.();
       }
-      return;
     }
-    const holder = doc.getElementById?.('top-settings-holder');
-    if (!holder) return;
-    const contents = holder.querySelectorAll?.('.drawer > .drawer-content') || [];
-    for (const content of contents) {
-      if (!content) continue;
-      const isTakeover =
-        content.classList?.contains?.('ytps-drawer-takeover') ||
-        Boolean(content.querySelector?.('#persona-management-block.ytps-takeover'));
-      const eligible = Boolean(
-        content.classList?.contains?.('openDrawer') &&
-          !content.classList?.contains?.('pinnedOpen') &&
-          !isTakeover,
-      );
-      const existing = findDirectNativeDrawerCloseBar(content);
-      if (!eligible) {
-        existing?.remove?.();
-        continue;
-      }
-      if (existing) continue;
-
-      const bar = doc.createElement('div');
-      bar.className = 'stm-native-drawer-close-bar';
-      const btn = doc.createElement('button');
-      btn.type = 'button';
-      btn.className = 'stm-native-drawer-close-btn';
-      btn.title = '收起当前面板';
-      btn.setAttribute('aria-label', '收起当前面板');
-      const lbl = doc.createElement('span');
-      lbl.textContent = '收起面板';
-      const ico = createIconNode(doc, 'close');
-      btn.append(lbl, ico);
-      btn.addEventListener('click', evt => {
-        evt.preventDefault?.();
-        evt.stopPropagation?.();
-        const drawerEl = content.parentElement;
-        const toggleEl = drawerEl?.querySelector?.('.drawer-toggle');
-        if (toggleEl && typeof toggleEl.click === 'function') {
-          const prevBypass = globalThis.__stmBypassNativeCapture;
-          globalThis.__stmBypassNativeCapture = true;
-          try {
-            toggleEl.click();
-          } finally {
-            globalThis.__stmBypassNativeCapture = prevBypass;
-          }
-        } else {
-          closeAllNativeDrawers();
-        }
-        syncActiveDrawerHighlights();
-      });
-      bar.append(btn);
-      if (typeof content.prepend === 'function') {
-        content.prepend(bar);
-      } else if (content.firstChild) {
-        content.insertBefore?.(bar, content.firstChild);
-      } else {
-        content.appendChild?.(bar);
-      }
+    if (btnCloseNativeDrawer) {
+      btnCloseNativeDrawer.hidden = !(showTopbarCloseIcon && hasClosableNativeDrawer(doc));
     }
   }
 
@@ -2782,6 +2749,7 @@ export function createTopbar({
     );
     btnHomeCollapse = null;
     btnWorld = null;
+    btnCloseNativeDrawer = null;
     rootEl?.remove();
     rootEl = null;
   }

@@ -44358,9 +44358,9 @@ test('v1.1.8 原生抽屉顶部关闭条 + 自动藏旧楼恢复可见防复藏�
       'style.css 必须在非 iOS 安卓缩视口键盘聚焦主输入框期间通过 stm-composer-scroll-lock 锁定根视口，并严格排除 iOS',
     );
     assert.ok(
-      styleCss.includes('.stm-native-drawer-close-bar') &&
-        styleCss.includes('.stm-native-drawer-close-btn'),
-      'style.css 必须包含伴侣顶栏原生抽屉粘性关闭条样式',
+      styleCss.includes('.stm-topbar-close-drawer-btn') &&
+        styleCss.includes('.stm-native-drawer-close-bar'),
+      'style.css 必须包含伴侣顶栏原生抽屉收起按钮样式并隐藏旧版抽屉内横条',
     );
 
     const sendTa = doc.createElement('textarea');
@@ -46412,6 +46412,181 @@ test('v1.1.27 冷启动按需懒加载瘦身红线 + 关闭工作台/弹窗即�
     removePureReaderPill(doc);
     assert.equal(doc.getElementById('stm-wand-entry'), null);
     assert.equal(doc.getElementById('stm-pure-aa-pill'), null);
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});
+
+test('v1.1.28 伴侣顶栏原生抽屉极简×收起（零抽屉内横条）+ 预设按需单条 Token 占用与降序排行', async () => {
+  const { createTopbar } = await import('../src/shell/topbar.js');
+  const { createPresetDock } = await import('../src/modules/preset-dock.js');
+  const { computePerPromptTokenMap } = await import('../src/modules/preset-backend.js');
+
+  const harness = createMiniDomHarness();
+  const { doc } = harness;
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  globalThis.document = doc;
+  globalThis.window = harness.win;
+
+  try {
+    // 1) 伴侣顶栏展开原生抽屉（API/扩展/角色管理）时：绝不向抽屉内部插入 .stm-native-drawer-close-bar，改为顶栏右侧极简 × 图标
+    const holder = doc.createElement('div');
+    holder.id = 'top-settings-holder';
+    const apiDrawer = doc.createElement('div');
+    apiDrawer.id = 'sys-settings-button';
+    apiDrawer.className = 'drawer';
+    const apiToggle = doc.createElement('div');
+    apiToggle.className = 'drawer-toggle';
+    const apiContent = doc.createElement('div');
+    apiContent.id = 'rm_api_block';
+    apiContent.className = 'drawer-content openDrawer';
+    apiToggle.addEventListener('click', () => {
+      apiContent.classList.remove('openDrawer');
+      apiContent.classList.add('closedDrawer');
+    });
+    apiDrawer.append(apiToggle, apiContent);
+    holder.append(apiDrawer);
+    doc.body.append(holder);
+
+    const tbCtx = {
+      characterId: 0,
+      chatId: 'c-1',
+      characters: [{ name: '测试卡', avatar: 'c.png' }],
+      chat: [{ mes: 'hi', is_user: false }],
+      extensionSettings: {
+        st_mate: {
+          shellEnabled: true,
+          topbarMode: 'rp',
+          modules: { api: false, presets: true },
+        },
+      },
+      saveSettingsDebounced() {},
+    };
+    const tbStore = createSettingsStore({ getContext: () => tbCtx });
+    tbStore.hydrate();
+    const topbar = createTopbar({
+      getContext: () => tbCtx,
+      store: tbStore,
+    });
+    topbar.refresh();
+
+    assert.equal(
+      apiContent.querySelector('.stm-native-drawer-close-bar'),
+      null,
+      '展开原生抽屉时绝不可向抽屉内部插入突兀的整行「收起面板」条',
+    );
+    const closeBtn = doc.querySelector('.stm-topbar-close-drawer-btn');
+    assert.ok(closeBtn, '伴侣顶栏右侧应存在极简 × 收起按钮');
+    assert.equal(closeBtn.hidden, false, '有未固定原生抽屉展开时顶栏 × 按钮应显示');
+
+    closeBtn.click();
+    assert.equal(apiContent.classList.contains('openDrawer'), false, '点顶栏 × 按钮应一键收起原生抽屉');
+    assert.equal(closeBtn.hidden, true, '原生抽屉收起后顶栏 × 按钮应自动隐藏');
+
+    // 固定抽屉（pinnedOpen）不亮 × 按钮
+    apiContent.classList.remove('closedDrawer');
+    apiContent.classList.add('openDrawer', 'pinnedOpen');
+    topbar.refresh();
+    assert.equal(closeBtn.hidden, true, '已固定(pinnedOpen)原生抽屉不显示 × 按钮');
+    topbar.destroy();
+
+    // 2) 预设馆：默认不显示单条 Token（零杂音）；点顶部 Token 统计文字按需展开，支持原顺序/按占用降序，关闭自动复位
+    const oai = {
+      preset_settings_openai: 'Token测试预设',
+      prompts: [
+        { identifier: 'p_small', name: '短条目', role: 'system', content: '一小段提示词' },
+        { identifier: 'p_huge', name: '巨型世界观', role: 'system', content: '长正文设定'.repeat(400) },
+        { identifier: 'p_mid', name: '中等文风（已停用）', role: 'system', content: '文风要求示例'.repeat(100) },
+        { identifier: 'chatHistory', name: 'Chat History', role: 'system', marker: true, content: '' },
+      ],
+      prompt_order: [
+        {
+          character_id: 100001,
+          order: [
+            { identifier: 'p_small', enabled: true },
+            { identifier: 'p_huge', enabled: true },
+            { identifier: 'p_mid', enabled: false },
+            { identifier: 'chatHistory', enabled: true },
+          ],
+        },
+      ],
+    };
+
+    const fakePm = {
+      tokenHandler: {
+        getCounts: () => ({ p_small: 18, p_huge: 1650 }),
+        getTotal: () => 1668,
+      },
+    };
+    const tokMap = computePerPromptTokenMap(oai, { promptManager: fakePm, allowNativeCounts: true });
+    assert.deepEqual(tokMap.get('p_small'), { tokens: 18, exact: true, empty: false });
+    assert.deepEqual(tokMap.get('p_huge'), { tokens: 1650, exact: true, empty: false });
+    assert.equal(tokMap.get('p_mid').exact, false, '未启用条目应走本地快估');
+    assert.ok(tokMap.get('p_mid').tokens > 100);
+    assert.equal(tokMap.get('chatHistory').empty, true, '系统占位槽不显示 Token');
+
+    const pCtx = {
+      characterId: 0,
+      chatId: 'c-1',
+      characters: [{ name: '测试卡', avatar: 'c.png' }],
+      chat: [{ mes: 'hi', is_user: false }],
+      extensionSettings: {
+        st_mate: { shellEnabled: true, modules: { presets: true } },
+      },
+      chatCompletionSettings: oai,
+      promptManager: fakePm,
+      getPresetManager: () => ({
+        apiId: 'openai',
+        getSelectedPresetName: () => 'Token测试预设',
+        getPresetList: () => ({ presets: [{}], preset_names: { Token测试预设: 0 } }),
+      }),
+      saveSettingsDebounced() {},
+    };
+    const pStore = createSettingsStore({ getContext: () => pCtx });
+    pStore.hydrate();
+    const dock = createPresetDock({ getContext: () => pCtx, store: pStore });
+    dock.open();
+
+    // 默认态：零单条 Token 标签，零提示条
+    assert.equal(doc.querySelectorAll('.stm-prompt-token-tag').length, 0, '默认态列表零单条 Token 杂音');
+    assert.equal(doc.querySelector('.stm-prompt-token-bar'), null, '默认态不显示 Token 排序条');
+
+    // 点击低调的顶部 Token 统计按钮开启按需查看
+    const trigger = doc.querySelector('.stm-preset-stats-trigger');
+    assert.ok(trigger, '应存在低调可点的顶部 Token 统计入口');
+    trigger.click();
+
+    assert.ok(doc.querySelector('.stm-prompt-token-bar'), '点开后应显示精简 Token 切换微条');
+    const tags = doc.querySelectorAll('.stm-prompt-token-tag');
+    assert.equal(tags.length, 3, '应仅对非空正文条目展示 Token 标签（跳过系统槽）');
+    assert.equal(tags[0].textContent, '18t');
+    assert.equal(tags[1].textContent, '1,650t');
+    assert.equal(tags[1].classList.contains('is-heavy'), true, '>=1000t 大户应有轻高亮标识');
+    assert.match(tags[2].textContent, /^~\d+t$/, '未启用估算条目应带 ~ 前缀');
+
+    // 切「按占用降序」：巨型世界观排到最前，且实际 prompt_order 丝毫不变
+    const descBtn = doc
+      .querySelectorAll('.stm-prompt-token-sort-btn')
+      .find(b => b.textContent === '按占用降序');
+    assert.ok(descBtn);
+    descBtn.click();
+    const sortedNames = doc.querySelectorAll('.stm-prompt-name').map(n => n.textContent);
+    assert.equal(sortedNames[0], '巨型世界观', '按占用降序后最大条目必须排第一位');
+    assert.equal(sortedNames[1], '中等文风（已停用）', '次大条目排第二位');
+    assert.equal(sortedNames[2], '短条目', '最小正文条目排第三位');
+    assert.equal(
+      oai.prompt_order[0].order[0].identifier,
+      'p_small',
+      '按占用降序仅影响查看顺序，严禁篡改真实 prompt_order 发送顺序',
+    );
+
+    // 关闭重开自动恢复极简默认态
+    dock.close();
+    dock.open();
+    assert.equal(doc.querySelectorAll('.stm-prompt-token-tag').length, 0, '关闭重开后应恢复零杂音默认态');
+    dock.destroy();
   } finally {
     globalThis.document = prevDoc;
     globalThis.window = prevWin;

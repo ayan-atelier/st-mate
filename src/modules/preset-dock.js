@@ -38,6 +38,7 @@ import {
   assignPromptToGroup,
   captureCurrentPresetSnapshot,
   cleanupEmptyStitchGroup,
+  computePerPromptTokenMap,
   computePresetTextStats,
   createCustomPromptEntry,
   createPresetAutoSaver,
@@ -90,7 +91,7 @@ import {
   togglePromptEntryEnabled,
   toggleTtPresetGroupFavorite,
   updatePromptEntryFields,
-} from './preset-backend.js?v=1.1.24';
+} from './preset-backend.js?v=1.1.28';
 import {
   applyDiffItemToCurrent,
   computeLineDiff,
@@ -213,6 +214,8 @@ export function createPresetDock({
   let typingSyncTimer = 0;
   let typingPendingPromptId = '';
   let promptDragCleanup = null;
+  let tokenAuditOpen = false;
+  let tokenSortDesc = false;
 
   function cancelPromptDrag() {
     if (typeof promptDragCleanup === 'function') {
@@ -2486,7 +2489,7 @@ export function createPresetDock({
     } else if (!inActiveChat) {
       totalLine = '（当前在首页，仅统计预设静态正文；进入角色卡后将同步实际预设与对话总计 Token）';
     }
-    return `${presetLine}${totalLine} · 已启用 ${formatStatNumber(stats.enabledChars)} / 预设总计 ${formatStatNumber(stats.totalChars)} 字符`;
+    return `${presetLine}${totalLine} · 已启用 ${formatStatNumber(stats.enabledChars)} / 预设总计 ${formatStatNumber(stats.totalChars)} 字符（点击查看或按占用排序各条目 Token）`;
   }
 
   function syncPresetTextMetrics(oaiSettings, { isInspecting = false } = {}) {
@@ -2642,6 +2645,16 @@ export function createPresetDock({
     syncPresetTextMetrics(oai, { isInspecting: editTarget.isInspecting });
 
     const groupState = readPresetPromptGroups(oai, { fallbackPreset });
+    const perEntryTokenMap = tokenAuditOpen
+      ? computePerPromptTokenMap(oai, {
+          promptManager: editTarget.isInspecting ? undefined : ctx?.promptManager || undefined,
+          allowNativeCounts: !editTarget.isInspecting && !nativeTokensPending,
+        })
+      : null;
+    if (liveRefs.promptStatsSpan) {
+      liveRefs.promptStatsSpan.classList?.toggle?.('is-active', tokenAuditOpen);
+      liveRefs.promptStatsSpan.setAttribute?.('aria-pressed', String(tokenAuditOpen));
+    }
     if (liveRefs.promptGroupBtn) {
       liveRefs.promptGroupBtn.textContent =
         groupState.groups.length > 0 ? `分组 (${groupState.groups.length})` : '分组';
@@ -2653,6 +2666,51 @@ export function createPresetDock({
     }
     liveRefs.promptRevertBtnEl = null;
     refreshPresetUndoUiLive(activePresetName);
+
+    // 按需开启的「各条目 Token 占用」极简微条（平时彻底隐藏零视觉杂音）
+    if (tokenAuditOpen) {
+      const tokBar = el('div', 'stm-prompt-token-bar');
+      const tokLeft = el('div', 'stm-prompt-token-bar-left');
+      tokLeft.append(el('span', 'stm-prompt-token-bar-label', '各条目 Token'));
+
+      const sortOrigBtn = el(
+        'button',
+        `stm-mini-pill stm-prompt-token-sort-btn${!tokenSortDesc ? ' is-active' : ''}`,
+        '原顺序',
+      );
+      sortOrigBtn.type = 'button';
+      sortOrigBtn.addEventListener('click', () => {
+        if (!tokenSortDesc) return;
+        tokenSortDesc = false;
+        renderPromptListOnly();
+      });
+
+      const sortDescBtn = el(
+        'button',
+        `stm-mini-pill stm-prompt-token-sort-btn${tokenSortDesc ? ' is-active' : ''}`,
+        '按占用降序',
+      );
+      sortDescBtn.type = 'button';
+      sortDescBtn.title = '把最占 Token 的条目排到最前面方便排查减负（不改变实际发送顺序）';
+      sortDescBtn.addEventListener('click', () => {
+        if (tokenSortDesc) return;
+        tokenSortDesc = true;
+        renderPromptListOnly();
+      });
+
+      tokLeft.append(sortOrigBtn, sortDescBtn);
+
+      const tokCloseBtn = el('button', 'stm-ghost-link stm-prompt-token-close-btn', '收起');
+      tokCloseBtn.type = 'button';
+      tokCloseBtn.addEventListener('click', () => {
+        tokenAuditOpen = false;
+        tokenSortDesc = false;
+        renderPromptListOnly();
+      });
+
+      tokBar.append(tokLeft, tokCloseBtn);
+      wrap.append(tokBar);
+    }
 
     // 轻量分组管理微条（仅点击「分组」后按需展开，不干扰日常列表）
     if (promptGroupManageOpen) {
@@ -2890,8 +2948,15 @@ export function createPresetDock({
 
     const orderLocked = Boolean(store.get()?.presetOrderLocked);
     wrap.classList?.toggle?.('is-order-locked', orderLocked);
-    const canReorderDirectly = !orderLocked && !promptBatchMode && !promptSearchQuery.trim() && promptFilterMode === 'all';
+    const sortingByTokens = Boolean(tokenAuditOpen && tokenSortDesc);
+    const canReorderDirectly =
+      !orderLocked &&
+      !promptBatchMode &&
+      !sortingByTokens &&
+      !promptSearchQuery.trim() &&
+      promptFilterMode === 'all';
     const hasGroups = groupState.groups.length > 0;
+    const groupNameById = new Map(groupState.groups.map(g => [g.id, g.name]));
     const cardHandles = new Map();
     const groupHandles = new Map();
 
@@ -3326,6 +3391,27 @@ export function createPresetDock({
         }
         if (entry.isSystemPrompt) {
           metaBadges.append(el('span', 'stm-prompt-tag is-sys', '内置'));
+        }
+        if (tokenAuditOpen && perEntryTokenMap) {
+          const tokInfo = perEntryTokenMap.get(entry.identifier);
+          if (tokInfo && !tokInfo.empty && tokInfo.tokens > 0) {
+            const tokTag = el(
+              'span',
+              `stm-prompt-tag stm-prompt-token-tag${tokInfo.tokens >= 1000 ? ' is-heavy' : ''}`,
+              `${tokInfo.exact ? '' : '~'}${formatStatNumber(tokInfo.tokens)}t`,
+            );
+            tokTag.title = tokInfo.exact
+              ? `本条约占 ${formatStatNumber(tokInfo.tokens)} Token（酒馆分词器精确统计）`
+              : `本条估算约 ${formatStatNumber(tokInfo.tokens)} Token（本地快估）`;
+            metaBadges.append(tokTag);
+          }
+          if (sortingByTokens) {
+            const gid = groupState.prompts[entry.identifier]?.groupId || '';
+            const gName = gid ? groupNameById.get(gid) || '' : '';
+            if (gName) {
+              metaBadges.append(el('span', 'stm-prompt-tag stm-prompt-group-hint-tag', gName));
+            }
+          }
         }
       }
       mainBtn.append(metaBadges);
@@ -4012,6 +4098,22 @@ export function createPresetDock({
       return itemBox;
     };
 
+    // 按 Token 占用降序排查态：跨分组拉平，将最吃 Token 的条目排到最前，绝不修改实际发送顺序
+    if (sortingByTokens && perEntryTokenMap) {
+      const ranked = visibleEntries
+        .map((entry, idx) => {
+          const info = perEntryTokenMap.get(entry.identifier);
+          const score = !entry.isMarker && info && !info.empty ? info.tokens : -1;
+          return { entry, idx, score };
+        })
+        .sort((a, b) => (b.score !== a.score ? b.score - a.score : a.idx - b.idx));
+      for (const item of ranked) {
+        wrap.append(buildPromptCard(item.entry));
+      }
+      restorePromptListScroll();
+      return;
+    }
+
     // 无分组时：100% 保持原汁原味的清爽平铺列表
     if (!hasGroups) {
       for (const entry of visibleEntries) {
@@ -4113,6 +4215,21 @@ export function createPresetDock({
               ? `${m.enabledCount}/${groupAll.length} · 记${m.rememberedCount}条`
               : `${m.enabledCount}/${groupAll.length}`;
             countSpan.title = '';
+          }
+          if (tokenAuditOpen && perEntryTokenMap) {
+            let enabledGroupTok = 0;
+            let allExact = true;
+            for (const e of groupAll) {
+              if (!e.enabled || e.isMarker) continue;
+              const info = perEntryTokenMap.get(e.identifier);
+              if (info && !info.empty && info.tokens > 0) {
+                enabledGroupTok += info.tokens;
+                if (!info.exact) allExact = false;
+              }
+            }
+            if (enabledGroupTok > 0) {
+              countSpan.textContent += ` · ${allExact ? '' : '~'}${formatStatNumber(enabledGroupTok)}t`;
+            }
           }
           countSpan.classList.toggle('is-filtered', isFilteredSubset);
         }
@@ -6026,7 +6143,20 @@ export function createPresetDock({
     const metricsBar = el('div', 'stm-preset-metrics-bar');
     const countBadge = el('span', 'stm-preset-badge is-subtle', '');
     liveRefs.promptCountSpan = countBadge;
-    const statsLine = el('span', 'stm-preset-stats-line', '');
+    const statsLine = el(
+      'button',
+      `stm-preset-stats-line stm-preset-stats-trigger${tokenAuditOpen ? ' is-active' : ''}`,
+      '',
+    );
+    statsLine.type = 'button';
+    statsLine.setAttribute('aria-pressed', String(tokenAuditOpen));
+    statsLine.addEventListener('click', () => {
+      tokenAuditOpen = !tokenAuditOpen;
+      if (!tokenAuditOpen) {
+        tokenSortDesc = false;
+      }
+      renderPromptListOnly();
+    });
     liveRefs.promptStatsSpan = statsLine;
 
     const lockOrderBtn = el('button', 'stm-preset-lock-btn');
@@ -7162,6 +7292,8 @@ export function createPresetDock({
     vaultBatchMode = false;
     vaultSelectedPresets.clear();
     confirmVaultBatchDelete = false;
+    tokenAuditOpen = false;
+    tokenSortDesc = false;
     stitchWorldbookCache.clear();
     stitchWorldbookLoadingName = '';
     stitchWorldbookError = '';
@@ -7275,7 +7407,11 @@ export function createPresetDock({
   function handlePromptTokensReady() {
     clearNativeTokensPending();
     if (isOpen) {
-      refreshPromptCounterHeader();
+      if (tokenAuditOpen) {
+        renderPromptListOnly();
+      } else {
+        refreshPromptCounterHeader();
+      }
     }
   }
 
