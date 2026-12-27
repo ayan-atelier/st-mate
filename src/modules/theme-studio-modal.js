@@ -403,6 +403,10 @@ export function createThemeStudioModal({
     } else if (dialogEl) {
       dialogEl.removeAttribute('open');
     }
+    listSlotEl?.replaceChildren?.();
+    importBoxSlotEl?.replaceChildren?.();
+    groupMgrSlotEl?.replaceChildren?.();
+    batchBarSlotEl?.replaceChildren?.();
 
     if (wasOpen) {
       onOpenStateChange?.(false);

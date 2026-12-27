@@ -10,9 +10,39 @@ import { detectPlatform } from './env.js?v=1.0.8';
 
 const IDB_NAME = 'st_mate_backdrop_cache_v2';
 const IDB_STORE = 'covers';
-const IDB_MAX_ENTRIES = 45;
+const IDB_MAX_ENTRIES_DESKTOP = 45;
+const IDB_MAX_ENTRIES_IOS = 25;
 const BASE_MAX_EDGE = 2160;
-const IOS_SAFE_MAX_EDGE = 1440;
+const MOBILE_SAFE_MAX_EDGE = 1600;
+const IOS_SAFE_MAX_EDGE = 1280;
+
+/**
+ * 依据当前终端显存红线计算底图 LRU 上限与最大物理边长：
+ * - iOS (尤其 TauriTavern WKWebView 多插件环境) 面临严格 Jetsam 显存上限：压至 2 张 / 1280px（约 2.9x 视网膜仍清晰，单帧降 21%+ RGBA 显存）；
+ * - Android 移动端：3 张 / 1600px（切回旧角色仍由 IndexedDB 毫秒级秒读，单帧降 45% 显存）；
+ * - 桌面端：12 张 / 2160px，保持 2K/4K 屏原画锐度。
+ */
+export function resolveBackdropCacheLimits(platform = {}) {
+  if (platform?.isIOS) {
+    return Object.freeze({
+      lruLimit: 2,
+      targetMaxEdge: IOS_SAFE_MAX_EDGE,
+      idbMaxEntries: IDB_MAX_ENTRIES_IOS,
+    });
+  }
+  if (platform?.isMobile) {
+    return Object.freeze({
+      lruLimit: 3,
+      targetMaxEdge: MOBILE_SAFE_MAX_EDGE,
+      idbMaxEntries: IDB_MAX_ENTRIES_DESKTOP,
+    });
+  }
+  return Object.freeze({
+    lruLimit: 12,
+    targetMaxEdge: BASE_MAX_EDGE,
+    idbMaxEntries: IDB_MAX_ENTRIES_DESKTOP,
+  });
+}
 
 export function clarityToBlurPx(clarity) {
   const c = Number.isFinite(Number(clarity)) ? Math.min(100, Math.max(0, Number(clarity))) : 100;
@@ -86,9 +116,7 @@ export function createBackdropCache({ root = globalThis } = {}) {
   let dbPromise = null;
   const inflightBase = new Map();
   const platform = detectPlatform(root);
-  // iOS WKWebView (尤其 TauriTavern 多插件环境) 存在严格 Jetsam 显存红线：缩减内存位图池与最大边长防闪退
-  const lruLimit = platform.isIOS ? 3 : platform.isMobile ? 6 : 14;
-  const targetMaxEdge = platform.isIOS ? IOS_SAFE_MAX_EDGE : BASE_MAX_EDGE;
+  const { lruLimit, targetMaxEdge, idbMaxEntries } = resolveBackdropCacheLimits(platform);
 
   const revokeUrl = url => {
     if (typeof url === 'string' && url.startsWith('blob:')) {
@@ -170,7 +198,7 @@ export function createBackdropCache({ root = globalThis } = {}) {
 
       const countReq = store.count();
       countReq.onsuccess = () => {
-        const extra = Number(countReq.result || 0) - IDB_MAX_ENTRIES;
+        const extra = Number(countReq.result || 0) - idbMaxEntries;
         if (extra <= 0) return;
         const idx = store.index('updatedAt');
         let removed = 0;
@@ -301,9 +329,8 @@ export function createBackdropCache({ root = globalThis } = {}) {
         await warmDecodeUrl(objectUrl);
         return baseLru.set(rawUrl, {
           objectUrl,
-          blob: idbHit.blob,
-          width: idbHit.width || BASE_MAX_EDGE,
-          height: idbHit.height || BASE_MAX_EDGE,
+          width: idbHit.width || targetMaxEdge,
+          height: idbHit.height || targetMaxEdge,
         });
       }
 
@@ -345,7 +372,7 @@ export function createBackdropCache({ root = globalThis } = {}) {
 
         const objectUrl = root.URL.createObjectURL(blob);
         await warmDecodeUrl(objectUrl);
-        return baseLru.set(rawUrl, { objectUrl, blob, width: tw, height: th });
+        return baseLru.set(rawUrl, { objectUrl, width: tw, height: th });
       } catch {
         return null;
       }

@@ -35516,10 +35516,10 @@ test('v1.0.48 角色卡面板跳世界书全链路直达本卡世界书 + 角色
     assert.ok(cardNames.includes('新导入角色'), `刷新后新导入的角色卡应立即出现在卡库中，当前: ${cardNames.join(', ')}`);
     lib.destroy();
 
-    // 4) index.js 静态守护：补监听 CHARACTER_PAGE_LOADED，确保原生导入也能自动刷新卡库
+    // 4) index.js 静态守护：补监听 CHARACTER_PAGE_LOADED，确保原生导入也能自动刷新卡库，且卡库直连懒加载万能导入器
     const indexSrc = fs.readFileSync(new URL('../index.js', import.meta.url), 'utf8');
     assert.match(indexSrc, /CHARACTER_PAGE_LOADED/);
-    assert.match(indexSrc, /onImportCharacter:\s*\(\)\s*=>\s*smartImporter\?\.openPicker\?\.\(\)/);
+    assert.match(indexSrc, /onImportCharacter:\s*\(\)\s*=>\s*\{[\s\S]*?openSmartImporter\(\)/);
   } finally {
     await new Promise(r => setTimeout(r, 20));
     topbar.destroy();
@@ -46124,4 +46124,296 @@ test('v1.1.26 TT 2.51 power_user.theme_fallback 同步: 全局切换与懒加载
     doc: d2,
   });
   assert.equal(manualCtx.powerUserSettings.theme_fallback, '观月札记 · 浅昼 (WWW)');
+});
+
+test('v1.1.27 冷启动按需懒加载瘦身红线 + 关闭工作台/弹窗即时清空隐藏 DOM 释放内存 + 移动端底图显存收紧', async () => {
+  const { resolveBackdropCacheLimits } = await import('../src/core/backdrop-cache.js');
+  const { inspectAuxChannelSummary } = await import('../src/core/host-bridge.js');
+  const {
+    installWandFallbackEntries,
+    removePureReaderPill,
+    removeWandFallbackEntries,
+    syncPureReaderPill,
+  } = await import('../src/shell/wand-entries.js');
+  const { createCharLibraryModal } = await import('../src/modules/char-library-modal.js');
+  const { createApiDock } = await import('../src/modules/api-dock.js');
+  const { createPresetDock } = await import('../src/modules/preset-dock.js');
+  const { createCharWorldDock } = await import('../src/modules/char-world-dock.js');
+  const { createReaderDock } = await import('../src/shell/reader-dock.js');
+  const { createSettingsDialog } = await import('../src/shell/settings-dialog.js');
+  const { createChatArchiveModal } = await import('../src/modules/chat-archive-modal.js');
+  const { createThemeStudioModal } = await import('../src/modules/theme-studio-modal.js');
+
+  // 1) 静态冷启动依赖图体积与模块数红线（从 3,986 KB / 67 文件砍至 <= 1,300 KB / <= 32 文件）
+  const stMateRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const eagerSeen = new Set();
+  const queue = ['index.js'];
+  let totalBytes = 0;
+  while (queue.length) {
+    const rel = queue.shift();
+    if (eagerSeen.has(rel)) continue;
+    eagerSeen.add(rel);
+    const abs = path.join(stMateRoot, rel);
+    assert.equal(fs.existsSync(abs), true, `启动依赖文件必须存在: ${rel}`);
+    totalBytes += fs.statSync(abs).size;
+    const src = fs.readFileSync(abs, 'utf8');
+    const re = /^\s*(?:import|export)\s+(?:[\s\S]*?\s+from\s+)?['"]([^'"]+)['"]/gm;
+    let m;
+    while ((m = re.exec(src))) {
+      const spec = m[1].split('?')[0];
+      if (!spec.startsWith('.')) continue;
+      const next = path.relative(stMateRoot, path.resolve(path.dirname(abs), spec)).replace(/\\/g, '/');
+      if (!eagerSeen.has(next)) queue.push(next);
+    }
+  }
+  const totalKb = totalBytes / 1024;
+  assert.ok(
+    eagerSeen.size <= 32,
+    `冷启动静态解析模块数应严格 <= 32 个，当前 ${eagerSeen.size} 个`,
+  );
+  assert.ok(
+    totalKb <= 1300,
+    `冷启动静态解析 JS 体积应严格 <= 1300 KB，当前 ${totalKb.toFixed(1)} KB`,
+  );
+
+  const mustStayLazy = [
+    'src/modules/char-world-dock.js',
+    'src/modules/char-world-backend.js',
+    'src/modules/preset-dock.js',
+    'src/modules/api-dock.js',
+    'src/modules/api-backend.js',
+    'src/modules/assistant-core.js',
+    'src/modules/char-library-modal.js',
+    'src/modules/chat-archive-modal.js',
+    'src/modules/theme-studio-modal.js',
+    'src/modules/smart-importer.js',
+    'src/shell/reader-dock.js',
+    'src/shell/settings-dialog.js',
+    'src/shell/welcome-guide.js',
+    'src/shell/reading-tools.js',
+    'src/shell/context-floor-limit.js',
+    'src/shell/float-capsule.js',
+    'src/shell/games-float.js',
+    'src/shell/music-float.js',
+    'src/shell/reroll-confirm.js',
+    'src/core/music-engine.js',
+    'src/core/keep-alive.js',
+    'src/core/companion-kit.js',
+    'src/core/desktop-dock-layout.js',
+    'src/core/file-saver.js',
+  ];
+  for (const modPath of mustStayLazy) {
+    assert.equal(
+      eagerSeen.has(modPath),
+      false,
+      `重型或按需模块 ${modPath} 严禁回流进冷启动静态导入图`,
+    );
+  }
+
+  // 2) 移动端 / iOS 底图显存红线校验
+  const iosLimits = resolveBackdropCacheLimits({ isIOS: true, isMobile: true });
+  const androidLimits = resolveBackdropCacheLimits({ isIOS: false, isMobile: true });
+  const desktopLimits = resolveBackdropCacheLimits({ isIOS: false, isMobile: false });
+  assert.deepEqual(iosLimits, { lruLimit: 2, targetMaxEdge: 1280, idbMaxEntries: 25 });
+  assert.deepEqual(androidLimits, { lruLimit: 3, targetMaxEdge: 1600, idbMaxEntries: 45 });
+  assert.deepEqual(desktopLimits, { lruLimit: 12, targetMaxEdge: 2160, idbMaxEntries: 45 });
+
+  // 3) 轻量同步副通道摘要（无需提前加载 150KB assistant-core + api-backend）
+  const auxSummary = inspectAuxChannelSummary({
+    settings: {
+      auxApi: { mode: 'station', stationId: 'st-1', model: 'gemini-2.5-flash' },
+      apiStudio: {
+        stations: [{ id: 'st-1', name: '轻量副站', source: 'makersuite', model: 'gemini-2.5-pro' }],
+      },
+    },
+    getContext: () => ({ chatCompletionSettings: {} }),
+  });
+  assert.equal(auxSummary.channelType, 'aux');
+  assert.equal(auxSummary.mode, 'station');
+  assert.equal(auxSummary.model, 'gemini-2.5-flash');
+  assert.match(auxSummary.badgeLabel, /副通道 · gemini-2\.5-flash/);
+
+  const mainSummary = inspectAuxChannelSummary({
+    settings: { auxApi: { mode: 'follow_main' }, apiStudio: { stations: [] } },
+    getContext: () => ({
+      chatCompletionSettings: {
+        chat_completion_source: 'claude',
+        claude_model: 'claude-sonnet-4-5',
+      },
+    }),
+  });
+  assert.equal(mainSummary.channelType, 'main');
+  assert.equal(mainSummary.model, 'claude-sonnet-4-5');
+  assert.match(mainSummary.badgeLabel, /主通道 · claude-sonnet-4-5/);
+
+  // 4) 魔法棒入口与纯享 Aa 药丸幂等挂载（重复调用与 readerDock 接管绝不叠加重复点击监听）
+  const harness = createMiniDomHarness();
+  const { doc } = harness;
+  const wandMenu = doc.createElement('div');
+  wandMenu.id = 'extensionsMenu';
+  doc.body.append(wandMenu);
+  const ctx = {
+    characterId: 0,
+    chatId: 'slim-chat',
+    characters: [
+      {
+        name: '林雾',
+        avatar: 'linwu.png',
+        description: '测试角色',
+        first_mes: '你好',
+        data: { name: '林雾', description: '测试角色', first_mes: '你好', extensions: {} },
+      },
+    ],
+    chat: [{ mes: '你好', is_user: false }],
+    extensionSettings: {
+      st_mate: {
+        shellEnabled: true,
+        modules: {
+          reader: true,
+          presets: true,
+          api: true,
+          charWorld: true,
+          charLibrary: true,
+          chatArchive: true,
+          musicPlayer: true,
+        },
+      },
+    },
+    powerUserSettings: { theme: 'Default' },
+    chatCompletionSettings: {
+      preset_settings_openai: 'Default',
+      prompts: [{ identifier: 'main', name: '主提示词', role: 'system', content: 'hi' }],
+      prompt_order: [{ character_id: 100001, order: [{ identifier: 'main', enabled: true }] }],
+    },
+    getWorldInfoNames: () => [],
+    getPresetManager: () => ({
+      apiId: 'openai',
+      getSelectedPresetName: () => 'Default',
+      getPresetList: () => ({ presets: [{}], preset_names: { Default: 0 } }),
+    }),
+    saveSettingsDebounced() {},
+  };
+  const store = createSettingsStore({ getContext: () => ctx });
+  store.hydrate();
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  globalThis.document = doc;
+  globalThis.window = harness.win;
+  try {
+    let settingsClicks = 0;
+    let pillClicks = 0;
+    for (let i = 0; i < 3; i += 1) {
+      installWandFallbackEntries({
+        doc,
+        store,
+        onOpenSettings: () => {
+          settingsClicks += 1;
+        },
+        onOpenReaderDock: () => {},
+        onOpenCharLibrary: () => {},
+        onOpenChatArchive: () => {},
+        onOpenMusicFloat: () => {},
+      });
+      syncPureReaderPill({
+        doc,
+        getContext: () => ctx,
+        store,
+        onToggleReaderDock: () => {
+          pillClicks += 1;
+        },
+      });
+    }
+    doc.getElementById('stm-wand-entry').click();
+    doc.getElementById('stm-pure-aa-pill').click();
+    assert.equal(settingsClicks, 1, '多次安装魔法棒入口不得叠加重复点击回调');
+    assert.equal(pillClicks, 1, '多次同步纯享 Aa 药丸不得叠加重复点击回调');
+
+    // 5) 8 大重型工作台与弹窗：打开有子节点 -> 关闭立即清空隐藏子树释放 DOM/图片内存 -> 再次打开完好重建
+    const charLib = createCharLibraryModal({ getContext: () => ctx, store });
+    charLib.open();
+    const charLibDlg = doc.querySelector('.stm-charlib-dialog');
+    assert.ok(charLibDlg && charLibDlg.children.length > 0, '角色卡库打开后应渲染卡片子树');
+    charLib.close();
+    assert.equal(charLibDlg.children.length, 0, '角色卡库关闭后必须清空全部卡片 DOM 与头像引用');
+    charLib.open();
+    assert.ok(charLibDlg.children.length > 0, '角色卡库再次打开必须完好重建');
+    charLib.destroy();
+
+    const apiDock = createApiDock({ getContext: () => ctx, store });
+    apiDock.open();
+    const apiBody = doc.getElementById('stm-api-dock')?.querySelector('.stm-dock-body');
+    assert.ok(apiBody && apiBody.children.length > 0, 'API 工作台打开后应渲染主体');
+    apiDock.close();
+    assert.equal(apiBody.children.length, 0, 'API 工作台关闭后必须清空主体 DOM');
+    apiDock.open();
+    assert.ok(apiBody.children.length > 0, 'API 工作台再次打开必须完好重建');
+    apiDock.destroy();
+
+    const presetDock = createPresetDock({ getContext: () => ctx, store });
+    presetDock.open();
+    const presetBody = doc.getElementById('stm-preset-dock')?.querySelector('.stm-dock-body');
+    assert.ok(presetBody && presetBody.children.length > 0, '预设馆打开后应渲染条目');
+    presetDock.close();
+    assert.equal(presetBody.children.length, 0, '预设馆关闭后必须清空主体 DOM');
+    presetDock.open();
+    assert.ok(presetBody.children.length > 0, '预设馆再次打开必须完好重建');
+    presetDock.destroy();
+
+    const cwDock = createCharWorldDock({ getContext: () => ctx, store });
+    cwDock.open('char');
+    const cwBody = doc.getElementById('stm-char-world-dock')?.querySelector('.stm-cw-dock-body');
+    assert.ok(cwBody && cwBody.children.length > 0, '角色/世界书工作台打开后应渲染内容');
+    cwDock.close();
+    assert.equal(cwBody.children.length, 0, '角色/世界书工作台关闭后必须清空主体 DOM');
+    cwDock.open('char');
+    assert.ok(cwBody.children.length > 0, '角色/世界书工作台再次打开必须完好重建');
+    cwDock.destroy();
+
+    const readerDock = createReaderDock({ getContext: () => ctx, store });
+    readerDock.open();
+    const readerBody = doc.getElementById('stm-reader-dock')?.querySelector('.stm-dock-body');
+    assert.ok(readerBody && readerBody.children.length > 0, 'Aa 排版面板打开后应渲染控件');
+    // 接管已有 #stm-pure-aa-pill 后点一次只应关闭一次（绝不双触发又重开）
+    doc.getElementById('stm-pure-aa-pill').click();
+    assert.equal(readerDock.isOpen(), false, 'readerDock 接管预挂载 Aa 药丸后点击不得双触发');
+    assert.equal(readerBody.children.length, 0, 'Aa 排版面板关闭后必须清空主体 DOM');
+    readerDock.open();
+    assert.ok(readerBody.children.length > 0, 'Aa 排版面板再次打开必须完好重建');
+    readerDock.destroy();
+
+    const settingsDlg = createSettingsDialog({ getContext: () => ctx, store, stmVersion: '1.1.27' });
+    settingsDlg.open('experience');
+    const settingsBody = doc.getElementById('stm-settings-dialog')?.querySelector('.stm-dialog-body');
+    assert.ok(settingsBody && settingsBody.children.length > 0, '设置中心打开后应渲染主体');
+    settingsDlg.close();
+    assert.equal(settingsBody.children.length, 0, '设置中心关闭后必须清空主体 DOM');
+    settingsDlg.open('experience');
+    assert.ok(settingsBody.children.length > 0, '设置中心再次打开必须完好重建');
+    settingsDlg.destroy();
+
+    const archiveModal = createChatArchiveModal({ getContext: () => ctx, store });
+    archiveModal.open();
+    const archiveBody = doc.querySelector('.stm-archive-body');
+    assert.ok(archiveBody, '存档管理弹窗应挂载列表容器');
+    archiveModal.close();
+    assert.equal(archiveBody.children.length, 0, '存档管理关闭后应清空列表槽');
+    archiveModal.destroy();
+
+    const themeStudio = createThemeStudioModal({ getContext: () => ctx, store });
+    themeStudio.open();
+    const tsList = doc.querySelector('.stm-ts-list');
+    assert.ok(tsList && tsList.children.length > 0, '主题工坊打开后应渲染列表');
+    themeStudio.close();
+    assert.equal(tsList.children.length, 0, '主题工坊关闭后必须清空主题列表 DOM');
+    themeStudio.destroy();
+
+    removeWandFallbackEntries(doc);
+    removePureReaderPill(doc);
+    assert.equal(doc.getElementById('stm-wand-entry'), null);
+    assert.equal(doc.getElementById('stm-pure-aa-pill'), null);
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
 });

@@ -17,7 +17,7 @@ import {
   applySmartThemeVarsImmediate,
   getSessionImportedTheme,
   isSessionThemeRegisteredInHost,
-} from '../core/companion-kit.js?v=1.0.98';
+} from '../core/session-theme-store.js?v=1.1.27';
 import { hasActiveChatSelection } from '../core/env.js?v=1.0.8';
 import {
   MAX_THEME_GROUPS,

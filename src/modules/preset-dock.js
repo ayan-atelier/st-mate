@@ -7166,6 +7166,21 @@ export function createPresetDock({
     stitchWorldbookLoadingName = '';
     stitchWorldbookError = '';
     if (dockEl) dockEl.hidden = true;
+    bodyEl?.replaceChildren?.();
+    liveRefs = {
+      saveBadgeEl: null,
+      paramSummaryEl: null,
+      presetListWrap: null,
+      bindCharListWrap: null,
+      promptCountSpan: null,
+      promptStatsSpan: null,
+      promptGroupBtn: null,
+      promptUndoPillEl: null,
+      promptUndoLabelEl: null,
+      promptRevertBtnEl: null,
+      promptListWrap: null,
+      stitchPanelWrap: null,
+    };
     onOpenStateChange?.(false);
   }
 

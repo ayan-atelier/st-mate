@@ -3042,7 +3042,27 @@ export function createApiDock({
     stationFilterText = '';
     modelDropdownOpen = false;
     auxModelDropdownOpen = false;
+    lastRenderedSignature = '';
     if (dockEl) dockEl.hidden = true;
+    bodyEl?.replaceChildren?.();
+    liveRefs = {
+      stationId: '',
+      activeTriggerNameEl: null,
+      activePillNameEl: null,
+      stationDropdownWrap: null,
+      stationListWrap: null,
+      nameInput: null,
+      urlInput: null,
+      regionInput: null,
+      projectIdInput: null,
+      secretBadgeEl: null,
+      modelDropdownWrap: null,
+      modelInput: null,
+      favStarBtn: null,
+      v1Btn: null,
+      auxModelInput: null,
+      auxModelDropdownWrap: null,
+    };
     onOpenStateChange?.(false);
   }
 

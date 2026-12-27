@@ -11489,6 +11489,9 @@ export function createCharWorldDock({
     if (dockEl) {
       dockEl.hidden = true;
     }
+    worldEntryLibBadgeEl = null;
+    worldEntryLibHostEl = null;
+    bodyEl?.replaceChildren?.();
     onOpenStateChange?.(false);
   }
 

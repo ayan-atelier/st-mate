@@ -660,7 +660,7 @@ async function main() {
       width: 412,
       height: 890,
       verifyFn: async client => {
-        const res = await client.evaluate(`(() => {
+        const res = await client.evaluate(`(async () => {
           // 注入《天气预报》同款高权重顶栏样式：#top-bar fixed + #top-settings-holder 4重ID锁3005
           const weatherStyle = document.createElement('style');
           weatherStyle.textContent =
@@ -680,7 +680,7 @@ async function main() {
 
           // 2) 展开伴侣工作台 (.stm-dock-open) 时：5 重 ID 压过天气预报的 :not(#_a):not(#_b):not(#_c)，图标层仍严格高于底板且可命中
           const rt = globalThis[Symbol.for('yantai.st_mate.runtime.v1')];
-          rt.openApiDock();
+          await rt.openApiDock();
           const dockOpenClass = document.body.classList.contains('stm-dock-open');
           const openBarZ = Number(getComputedStyle(topBar).zIndex || 0);
           const openHolderZ = Number(getComputedStyle(holder).zIndex || 0);
@@ -694,6 +694,7 @@ async function main() {
           pmPopup.style.display = 'none';
           document.querySelector('.stm-api-dock-close')?.click();
           const dockClosedClass = !document.body.classList.contains('stm-dock-open');
+          const apiBodyChildCountAfterClose = document.querySelector('#stm-api-dock .stm-dock-body')?.childElementCount ?? -1;
           weatherStyle.remove();
 
           return {
@@ -703,6 +704,7 @@ async function main() {
             idleHitId: idleHit?.id || idleHit?.className || '',
             dockOpenClass,
             dockClosedClass,
+            apiBodyChildCountAfterClose,
             openBarZ,
             openHolderZ,
             openHitInside: Boolean(openHit && holder.contains(openHit)),
@@ -717,6 +719,7 @@ async function main() {
         assert.equal(res.idleBarZ, 3005, `未展开伴侣工作台时不得强抬 #top-bar 层级，实际: ${res.idleBarZ}`);
         assert.equal(res.dockOpenClass, true, '打开伴侣工作台应自动挂载 body.stm-dock-open');
         assert.equal(res.dockClosedClass, true, '关闭伴侣工作台应自动卸载 body.stm-dock-open');
+        assert.equal(res.apiBodyChildCountAfterClose, 0, '关闭 API 工作台后应清空隐藏子树 DOM 释放内存');
         assert.equal(res.openHitInside, true, `展开伴侣工作台后顶栏图标必须可点，实际命中: ${res.openHitId}`);
         assert.ok(res.openHolderZ > res.openBarZ, `展开工作台时图标层 zIndex (${res.openHolderZ}) 必须严格高于顶栏底板 (${res.openBarZ})`);
         assert.ok(res.popupZ > res.openHolderZ, `原生预设编辑弹窗 zIndex (${res.popupZ}) 必须严格高于 #top-settings-holder (${res.openHolderZ})`);
@@ -753,14 +756,14 @@ async function main() {
       verifyFn: async client => {
         const res = await client.evaluate(`(async () => {
           const rt = globalThis[Symbol.for('yantai.st_mate.runtime.v1')];
-          rt.openSettings('experience');
-          rt.openSettings('regex');
+          await rt.openSettings('experience');
+          await rt.openSettings('regex');
           const settingsOpened = Boolean(document.getElementById('stm-settings-dialog'));
           document.getElementById('stm-settings-dialog')?.close?.();
-          rt.openApiDock();
-          rt.openPresetDock();
-          rt.openCharWorldDock('char');
-          rt.openReaderDock();
+          await rt.openApiDock();
+          await rt.openPresetDock();
+          await rt.openCharWorldDock('char');
+          await rt.openReaderDock();
           const chat = document.getElementById('chat');
           chat.scrollTop = chat.scrollHeight;
           const beforeUp = Math.round(chat.scrollTop);

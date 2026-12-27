@@ -6,7 +6,7 @@
  * 3. 动态高优先级覆盖表 (#stm-page-overrides) 驻留于 document.head 末尾，未调项零覆盖，已调项破除主题锁定即刻生效。
  */
 
-import { clarityToBlurPx, createBackdropCache } from '../core/backdrop-cache.js?v=1.0.8';
+import { clarityToBlurPx, createBackdropCache } from '../core/backdrop-cache.js?v=1.1.27';
 import { loadLocalFontFile } from '../core/local-font-store.js?v=1.1.1';
 import {
   EM_ITALIC_MODES,

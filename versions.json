@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.1.26",
+  "latest": "1.1.27",
   "releases": [
     {
-      "version": "1.1.26",
+      "version": "1.1.27",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "大幅瘦身冷启动内存与移动端显存占用（专为多插件手机端与 iOS/Android TauriTavern 减负防闪退）：① 架构级按需懒加载——将预设馆、角色档案/世界书、API 工作台、Aa 排版面板、设置中心、主题工坊、角色卡库、存档管理、快捷悬浮栏、音乐/小游戏与未开启的可选辅助模块全部改为首次点开或启用时动态 `import()`，冷启动首屏必解析 JS 体积从约 3.99 MB（67 个模块）直降至约 1.15 MB（27 个模块，降幅约 71%）；② 关闭面板即时释放内存——8 个重型工作台与弹窗在关闭落盘后自动清空隐藏子树 DOM 与已解码立绘/头像位图引用，重新点开无缝重建；③ 移动端底图显存池收紧（iOS 2 张 / 1280px、Android 3 张 / 1600px，保留 IndexedDB 秒读缓存），为多插件环境留出更多安全内存余量。"
+    },
+    {
+      "version": "1.1.26",
+      "branch": "release-1.1.26",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "修复在 TauriTavern 2.51+（尤其同时开启柏宝箱 `baibaitt` 等主题懒加载扩展时）切换美化后，刷新页面或进入新角色卡又跳回旧美化的兼容问题：TT 2.51 新增了全局兜底字段 `power_user.theme_fallback`，刷新（`APP_READY`）与切卡（`CHAT_CHANGED`）时均以 `theme_fallback` 为准覆盖 `power_user.theme`，而只改 `power_user.theme` 的懒加载或会话切主题流程会遗漏该字段；伴侣现于全局切换与懒加载落定后自动同步更新 `power_user.theme_fallback` 并即时落盘（同时单卡专属绑定不会覆盖全局兜底）。"

@@ -15,6 +15,14 @@ import {
   resolveDefaultSecretKey,
   sanitizeEndpointUrl,
 } from '../core/schema.js?v=1.0.58';
+import {
+  getCachedHostScriptModule,
+  primeHostScriptModule,
+  readHostOnlineStatus,
+  resolveHostBaseHref,
+} from '../core/host-bridge.js?v=1.1.27';
+
+export { getCachedHostScriptModule, primeHostScriptModule, readHostOnlineStatus };
 
 export const CUSTOM_API_FORMAT_SPECS = Object.freeze({
   openai_compat: Object.freeze({
@@ -1004,45 +1012,8 @@ function resolveEndpointHref(apiPath) {
   return `/${clean}`;
 }
 
-let hostScriptModPromise = null;
-let cachedHostScriptMod = null;
 let hostOpenAiModPromise = null;
 let cachedHostOpenAiMod = null;
-
-function resolveHostBaseHref(doc = globalThis.document) {
-  const candidates = [doc?.baseURI, globalThis.location?.href];
-  for (const raw of candidates) {
-    if (typeof raw === 'string' && /^(?:https?|tauri|capacitor|app):\/\//i.test(raw)) {
-      return raw;
-    }
-  }
-  return '';
-}
-
-/**
- * 惰性加载酒馆核心 `script.js`（用于读取/同步原生 `online_status`、`setOnlineStatus` 与 `resultCheckStatus`，
- * 让伴侣里的连接/拉取模型/测活与酒馆底栏发送按钮、原生 API 面板状态 100% 实时一致）。
- */
-export async function primeHostScriptModule({ doc = globalThis.document } = {}) {
-  if (cachedHostScriptMod) return cachedHostScriptMod;
-  const base = resolveHostBaseHref(doc);
-  if (!base) return null;
-  hostScriptModPromise ||= import(new URL('script.js', base).href)
-    .catch(() => import(new URL('scripts/script.js', base).href))
-    .then(mod => {
-      cachedHostScriptMod = mod || null;
-      return cachedHostScriptMod;
-    })
-    .catch(() => {
-      hostScriptModPromise = null;
-      return null;
-    });
-  return hostScriptModPromise;
-}
-
-export function getCachedHostScriptModule() {
-  return cachedHostScriptMod;
-}
 
 /**
  * 惰性加载酒馆原生 `scripts/openai.js`（用于同步 `proxies` 运行时数组，
@@ -1066,48 +1037,6 @@ export async function primeHostOpenAiProxies({ doc = globalThis.document } = {})
 }
 
 /**
- * 只读检测酒馆底层真实 API 在线状态（严格对照 `ctx.onlineStatus` / `script.online_status` / 原生状态灯），
- * 防止酒馆处于 `no_connection`（发送按钮被隐藏）时伴侣仍误显绿灯「已就绪」。
- */
-export function readHostOnlineStatus({
-  getContext = null,
-  doc = globalThis.document,
-  scriptModule = null,
-} = {}) {
-  const ctx = getContext?.();
-  if (typeof ctx?.onlineStatus === 'string' && ctx.onlineStatus.trim()) {
-    const raw = ctx.onlineStatus.trim();
-    return {
-      known: true,
-      connected: raw !== 'no_connection',
-      rawStatus: raw,
-    };
-  }
-
-  const mod = scriptModule || cachedHostScriptMod;
-  if (typeof mod?.online_status === 'string' && mod.online_status.trim()) {
-    const raw = mod.online_status.trim();
-    return {
-      known: true,
-      connected: raw !== 'no_connection',
-      rawStatus: raw,
-    };
-  }
-
-  const indicator = doc?.querySelector?.('.online_status_indicator');
-  if (indicator && indicator.classList) {
-    const isOnline = Boolean(indicator.classList.contains('success'));
-    return {
-      known: true,
-      connected: isOnline,
-      rawStatus: isOnline ? 'Valid' : 'no_connection',
-    };
-  }
-
-  return { known: false, connected: true, rawStatus: '' };
-}
-
-/**
  * 将伴侣里的连接成功/失败结果同步写回酒馆原生在线状态：
  * - 成功时调用 `setOnlineStatus('Valid')` + `resultCheckStatus()`，立刻点亮原生绿灯并恢复聊天底栏 `#send_but`；
  * - 若运行环境无法动态导入 `script.js`，回退安全更新原生状态指示节点与 `#send_but` 的 `.displayNone`。
@@ -1120,7 +1049,7 @@ export async function syncHostOnlineStatus({
   scriptModule = null,
 } = {}) {
   const nextStatus = connected ? String(label || '').trim() || 'Valid' : 'no_connection';
-  const mod = scriptModule || cachedHostScriptMod || (await primeHostScriptModule({ doc }));
+  const mod = scriptModule || getCachedHostScriptModule() || (await primeHostScriptModule({ doc }));
 
   if (typeof mod?.setOnlineStatus === 'function') {
     try {

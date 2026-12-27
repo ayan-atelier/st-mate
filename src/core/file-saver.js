@@ -10,8 +10,14 @@
  */
 
 import { detectPlatform } from './env.js?v=1.0.8';
+import {
+  closeExportFallbackDialog,
+  isExportFallbackDialogOpen,
+} from './host-bridge.js?v=1.1.27';
 import { createIconNode } from './icons.js?v=1.0.8';
 import { toastMessage } from '../shell/host-actions.js?v=1.0.8';
+
+export { closeExportFallbackDialog, isExportFallbackDialogOpen };
 
 const FALLBACK_DIALOG_ID = 'stm-export-fallback-dialog';
 const FALLBACK_TEXTAREA_PREVIEW_LIMIT = 4000;
@@ -162,27 +168,6 @@ async function copyPlainText(text, textareaEl, doc, root = globalThis) {
     }
   }
   return false;
-}
-
-export function isExportFallbackDialogOpen(doc = globalThis.document) {
-  const dlg = doc?.getElementById?.(FALLBACK_DIALOG_ID);
-  if (!dlg) return false;
-  return Boolean(dlg.open || dlg.hasAttribute?.('open') || dlg.isConnected);
-}
-
-export function closeExportFallbackDialog(doc = globalThis.document, root = globalThis) {
-  const dlg = doc?.getElementById?.(FALLBACK_DIALOG_ID);
-  if (!dlg) return false;
-  try {
-    if (dlg.open && typeof dlg.close === 'function') {
-      dlg.close();
-    }
-  } catch {
-    // ignore
-  }
-  dlg.remove?.();
-  notifyOverlayChange(root);
-  return true;
 }
 
 function openTauriFallbackExportDialog({

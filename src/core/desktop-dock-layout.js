@@ -8,7 +8,10 @@
  * - 超宽屏 (>= 1440px) 支持左右双侧同时展开（如左预设馆 + 右角色/世界书），互不顶关。
  */
 
+import { shouldKeepOtherDockOpen } from './host-bridge.js?v=1.1.27';
 import { svgMarkup } from './icons.js?v=1.0.34';
+
+export { shouldKeepOtherDockOpen };
 
 export const DESKTOP_DOCK_MIN_VIEWPORT = 1200;
 export const DESKTOP_DUAL_SIDE_MIN_VIEWPORT = 1200;
@@ -82,38 +85,6 @@ export function resolveDesktopDockLayout(
       ? Math.round(Number(raw.top))
       : null;
   return { active, vw, vh, mode, pinned, width, height, left, top };
-}
-
-/**
- * 桌面宽屏多面板共存判定：
- * - 在 >= 1200px 桌面宽屏（兼容 125%/150% Windows 缩放笔记本）下：
- *   1) 若对方工作台已「钉住」(otherPinned && otherMode !== 'center')：除非新面板强行停靠在完全相同的左/右边缘墙，
- *      否则一律保留已钉住面板继续常驻（哪怕新面板居中打开或两者都拖成自由浮窗也互不顶关）；
- *   2) 未钉住时：只要两者分别位于互不重叠的左/右侧，或至少一方是自由浮窗（且双方均非居中），同样允许同时并排展开；
- * - 窄屏 (< 1200px) 或同侧重叠时一律互斥收起，绝不堆叠遮挡。
- */
-export function shouldKeepOtherDockOpen({
-  openingDockId,
-  openingMode,
-  otherDockId,
-  otherMode,
-  otherPinned = false,
-  viewportWidth = 0,
-} = {}) {
-  if (!openingDockId || !otherDockId || openingDockId === otherDockId) return false;
-  if (Number(viewportWidth) < DESKTOP_DUAL_SIDE_MIN_VIEWPORT) return false;
-  if (!otherMode || otherMode === 'center') return false;
-  if (otherPinned) {
-    const sameAnchoredWall =
-      (openingMode === 'left' && otherMode === 'left') ||
-      (openingMode === 'right' && otherMode === 'right');
-    return !sameAnchoredWall;
-  }
-  if (!openingMode || openingMode === 'center') return false;
-  if (openingMode === 'left' && otherMode === 'right') return true;
-  if (openingMode === 'right' && otherMode === 'left') return true;
-  if (openingMode === 'float' || otherMode === 'float') return true;
-  return false;
 }
 
 function readMinDrawerTopPx(doc, win) {

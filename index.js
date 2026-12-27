@@ -20,9 +20,11 @@ import {
 } from './src/core/env.js?v=1.1.11';
 import {
   closeExportFallbackDialog,
+  inspectAuxChannelSummary,
+  isCompanionBuiltInThemeName,
   isExportFallbackDialogOpen,
-} from './src/core/file-saver.js?v=1.0.8';
-import { shouldKeepOtherDockOpen } from './src/core/desktop-dock-layout.js?v=1.1.21';
+  shouldKeepOtherDockOpen,
+} from './src/core/host-bridge.js?v=1.1.27';
 import { STM_SCHEMA_VERSION, createSettingsStore } from './src/core/schema.js?v=1.1.25';
 import { CONTROL_REGISTRY_KEY, STM_RUNTIME_KEY, createModuleBridge, ensureControlRegistry } from './src/core/registry.js?v=1.0.94';
 import {
@@ -38,33 +40,24 @@ import {
   installToastSwipeDismiss,
   toastMessage,
 } from './src/shell/host-actions.js?v=1.1.12';
+import {
+  installWandFallbackEntries,
+  removePureReaderPill,
+  removeWandFallbackEntries,
+  syncPureReaderPill,
+} from './src/shell/wand-entries.js?v=1.1.27';
 import { createDrawerBridge } from './src/shell/drawer-bridge.js?v=1.0.8';
 import { createExtensionsTidy } from './src/shell/extensions-tidy.js?v=1.1.15';
 import { createRegexOrganizer } from './src/shell/regex-organizer.js?v=1.0.15';
 import { createChatVision } from './src/shell/chat-vision.js?v=1.0.8';
 import { createComposerExpand } from './src/shell/composer-expand.js?v=1.0.8';
 import { createMobileKeyboardGuard } from './src/shell/mobile-keyboard-guard.js?v=1.0.42';
-import { createFloorActions } from './src/shell/floor-actions.js?v=1.1.14';
-import { createFloatCapsule, scrollToLatestReplyTop } from './src/shell/float-capsule.js?v=1.1.11';
-import { createGamesFloat } from './src/shell/games-float.js?v=1.0.53';
-import { createMusicEngine } from './src/core/music-engine.js?v=1.0.8';
-import { createGenerationKeepAlive } from './src/core/keep-alive.js?v=1.0.72';
-import { createMusicFloat } from './src/shell/music-float.js?v=1.0.8';
-import { createTopbar } from './src/shell/topbar.js?v=1.1.14';
+import { createFloorActions } from './src/shell/floor-actions.js?v=1.1.27';
+import { createTopbar } from './src/shell/topbar.js?v=1.1.27';
 import { createHomeCloak } from './src/shell/home-cloak.js?v=1.1.12';
 import { createTapImmersive } from './src/shell/tap-immersive.js?v=1.1.23';
-import { createRerollConfirmGuard } from './src/shell/reroll-confirm.js?v=1.1.25';
-import { createAtmosphere } from './src/shell/atmosphere.js?v=1.1.16';
+import { createAtmosphere } from './src/shell/atmosphere.js?v=1.1.27';
 import { createPerfEngine, sanitizeStreamingReasoningHeadingIds } from './src/shell/perf-engine.js?v=1.1.16';
-import { createReaderDock } from './src/shell/reader-dock.js?v=1.1.26';
-import { createReadingTools } from './src/shell/reading-tools.js?v=1.0.13';
-import { createContextFloorLimitController } from './src/shell/context-floor-limit.js?v=1.1.9';
-import { readSecretsMap } from './src/modules/api-backend.js?v=1.0.89';
-import {
-  requestAssistantCompletion,
-  resolveAssistantRuntimeChannel,
-} from './src/modules/assistant-core.js?v=1.0.89';
-import { createApiDock } from './src/modules/api-dock.js?v=1.1.21';
 import {
   applyReasoningBindingForPreset,
   clearPresetPromptGroupGuard,
@@ -88,24 +81,10 @@ import {
   syncAppearanceForActiveChat,
   syncDayNightAppearanceIfNeeded,
   syncThemeCompanionsForActiveTheme,
-} from './src/modules/theme-binding.js?v=1.1.26';
-import { createPresetDock } from './src/modules/preset-dock.js?v=1.1.24';
-import {
-  primeHostWorldInfoModule,
-  refreshHostWorldInfoList,
-  syncChatWorldBooksForActiveChat,
-} from './src/modules/char-world-backend.js?v=1.1.24';
-import { createCharWorldDock } from './src/modules/char-world-dock.js?v=1.1.24';
-import { createCharLibraryModal } from './src/modules/char-library-modal.js?v=1.0.88';
-import { createChatArchiveModal } from './src/modules/chat-archive-modal.js?v=1.0.72';
-import { createThemeStudioModal } from './src/modules/theme-studio-modal.js?v=1.1.26';
-import { createSmartImporterController } from './src/modules/smart-importer.js?v=1.1.24';
-import { syncActiveCompanionThemeOnBoot } from './src/core/companion-kit.js?v=1.0.98';
-import { createSettingsDialog } from './src/shell/settings-dialog.js?v=1.1.25';
-import { createWelcomeGuide } from './src/shell/welcome-guide.js?v=1.0.8';
+} from './src/modules/theme-binding.js?v=1.1.27';
 
-const STM_VERSION = '1.1.26';
-const STM_ASSET_REV = '1.1.26';
+const STM_VERSION = '1.1.27';
+const STM_ASSET_REV = '1.1.27';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，
@@ -128,16 +107,23 @@ function ensureFreshStylesheet() {
 
 function createStMateRuntime() {
   let enabled = false;
+  let bootGeneration = 0;
   let cancelBoot = null;
   let bootPollTimer = 0;
   let autoProvisionTimer = 0;
   let bootAutoProvisionTriggered = false;
   const lateGuardTimers = [];
+  const lazyPromises = new Map();
   let safeModeNotified = false;
   let startupNotified = false;
   let unsubscribeStore = null;
   const eventCleanups = [];
   let controlHandle = null;
+
+  let cachedAssistantBackend = null;
+  let cachedCharWorldBackend = null;
+  let cachedCompanionKit = null;
+  let floatCapsuleScrollHelper = null;
 
   const getContext = () => getHostContext(globalThis);
   const store = createSettingsStore({ getContext });
@@ -273,7 +259,22 @@ function createStMateRuntime() {
       if (!hasActiveChatSelection(liveCtx)) return;
       const chatEl = globalThis.document?.getElementById?.('chat');
       if (!chatEl) return;
-      scrollToLatestReplyTop(chatEl, { ctx: liveCtx, smooth: true, win: globalThis });
+      if (floatCapsuleScrollHelper) {
+        floatCapsuleScrollHelper(chatEl, { ctx: liveCtx, smooth: true, win: globalThis });
+      } else {
+        void ensureFloatCapsuleModule().then(mod => {
+          if (!enabled) return;
+          const liveNow = store?.get?.();
+          if (!liveNow?.shellEnabled || !liveNow?.autoScrollReplyTop) return;
+          const curChatEl = globalThis.document?.getElementById?.('chat');
+          if (!curChatEl) return;
+          mod?.scrollToLatestReplyTop?.(curChatEl, {
+            ctx: getContext?.(),
+            smooth: true,
+            win: globalThis,
+          });
+        });
+      }
     }, 140);
   }
 
@@ -486,30 +487,59 @@ function createStMateRuntime() {
     void presetSyncScheduler.schedule(delayMs);
   }
 
+  function hasAnyChatWorldBookBindings() {
+    const ws = store.get()?.worldStudio;
+    if (!ws || typeof ws !== 'object') return false;
+    if (
+      Array.isArray(ws.managedGlobalBooks) &&
+      ws.managedGlobalBooks.some(b => String(b || '').trim())
+    ) {
+      return true;
+    }
+    const bindings = ws.chatBindings;
+    if (bindings && typeof bindings === 'object') {
+      for (const list of Object.values(bindings)) {
+        if (Array.isArray(list) && list.some(b => String(b || '').trim())) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
   /**
    * 切档/启动时幂等挂卸当前存档绑定的「一档多世界书」（绝不干扰玩家永久全局书与记忆插件聊天书槽位）。
+   * 若用户从未配置过任何存档专属世界书，零成本直接跳过，完全不触发 297KB `char-world-backend.js` 加载。
    */
   function scheduleActiveChatWorldBookSync(delayMs = 35) {
     if (worldBookSyncTimer) {
       globalThis.clearTimeout(worldBookSyncTimer);
+      worldBookSyncTimer = 0;
+    }
+    if (!hasAnyChatWorldBookBindings()) {
+      worldBookRetryUsed = false;
+      return;
     }
     worldBookSyncTimer = globalThis.setTimeout(() => {
       worldBookSyncTimer = 0;
-      if (!enabled) return;
-      const res = syncChatWorldBooksForActiveChat({
-        getContext,
-        store,
-        doc: globalThis.document,
+      if (!enabled || !hasAnyChatWorldBookBindings()) return;
+      void ensureCharWorldBackendMod().then(mod => {
+        if (!enabled || !mod?.syncChatWorldBooksForActiveChat) return;
+        const res = mod.syncChatWorldBooksForActiveChat({
+          getContext,
+          store,
+          doc: globalThis.document,
+        });
+        if (res?.changed) {
+          charWorldDock?.refresh();
+        }
+        if (res?.retryNeeded && !worldBookRetryUsed) {
+          worldBookRetryUsed = true;
+          scheduleActiveChatWorldBookSync(450);
+        } else if (!res?.retryNeeded) {
+          worldBookRetryUsed = false;
+        }
       });
-      if (res?.changed) {
-        charWorldDock?.refresh();
-      }
-      if (res?.retryNeeded && !worldBookRetryUsed) {
-        worldBookRetryUsed = true;
-        scheduleActiveChatWorldBookSync(450);
-      } else if (!res?.retryNeeded) {
-        worldBookRetryUsed = false;
-      }
     }, delayMs);
   }
 
@@ -542,12 +572,15 @@ function createStMateRuntime() {
         presetDock?.flushPendingSave?.(),
         charWorldDock?.flushPendingSave?.(),
       ]);
-      syncChatWorldBooksForActiveChat({
-        getContext,
-        store,
-        doc: globalThis.document,
-        forceUnmountAll: true,
-      });
+      if (hasAnyChatWorldBookBindings()) {
+        const cwMod = await ensureCharWorldBackendMod();
+        cwMod?.syncChatWorldBooksForActiveChat?.({
+          getContext,
+          store,
+          doc: globalThis.document,
+          forceUnmountAll: true,
+        });
+      }
       readerDock?.close();
       apiDock?.close();
       presetDock?.close();
@@ -583,6 +616,41 @@ function createStMateRuntime() {
     syncSurfaceOpacityGuard(globalThis);
   }
 
+  function syncOptionalSubsystemsFromSettings({ lightweight = false } = {}) {
+    const s = store.get();
+    const active = Boolean(s?.shellEnabled);
+
+    if (rerollConfirmGuard) {
+      rerollConfirmGuard.refresh();
+    } else if (active && s?.confirmReroll) {
+      void ensureRerollConfirmGuard().then(ctrl => ctrl?.refresh?.());
+    }
+
+    if (generationKeepAlive) {
+      generationKeepAlive.syncEnabled?.();
+    } else if (active && s?.keepAliveDuringGeneration) {
+      void ensureGenerationKeepAlive().then(ctrl => ctrl?.syncEnabled?.());
+    }
+
+    if (floatCapsule) {
+      floatCapsule.refresh({ lightweight });
+    } else if (active && s?.floatCapsuleEnabled) {
+      void ensureFloatCapsule().then(ctrl => ctrl?.refresh?.({ lightweight }));
+    }
+
+    if (musicFloat) {
+      musicFloat.refresh();
+    } else if (active && s?.modules?.musicPlayer === true) {
+      void ensureMusicSubsystem().then(sub => sub?.musicFloat?.refresh?.());
+    }
+
+    if (contextFloorLimit) {
+      contextFloorLimit.refresh();
+    } else if (active && s?.contextFloorLimit?.enabled) {
+      void ensureContextFloorLimit().then(ctrl => ctrl?.refresh?.());
+    }
+  }
+
   function refreshAll({ shouldHydrate = false, skipExtensionReorder = false, lightweight = false } = {}) {
     if (!enabled) return;
     if (shouldHydrate) {
@@ -595,7 +663,6 @@ function createStMateRuntime() {
     perfEngine?.refresh();
     homeCloak?.refresh();
     tapImmersive?.refresh();
-    rerollConfirmGuard?.refresh();
     topbar?.refresh();
     drawerBridge?.sync();
     if (skipExtensionReorder) {
@@ -606,21 +673,35 @@ function createStMateRuntime() {
     regexOrganizer?.sync();
     composerExpand?.refresh();
     mobileKeyboardGuard?.refresh();
-    generationKeepAlive?.syncEnabled?.();
     chatVision?.refresh();
     floorActions?.refresh({ lightweight });
-    floatCapsule?.refresh({ lightweight });
+    syncOptionalSubsystemsFromSettings({ lightweight });
     gamesFloat?.refresh();
-    musicFloat?.refresh();
     atmosphere?.refresh();
-    readerDock?.refresh();
+    if (readerDock) {
+      readerDock.refresh();
+    } else {
+      syncPureReaderPill({
+        doc: globalThis.document,
+        getContext,
+        store,
+        onToggleReaderDock: () => toggleReaderDock(),
+      });
+    }
     apiDock?.refresh();
     presetDock?.refresh();
     charWorldDock?.refresh();
     charLibraryModal?.refresh();
     chatArchiveModal?.refresh();
-    contextFloorLimit?.refresh();
-    settingsDialog?.installFallbackEntries();
+    installWandFallbackEntries({
+      doc: globalThis.document,
+      store,
+      onOpenSettings: () => openSettings(),
+      onOpenReaderDock: () => openReaderDockFromWand(),
+      onOpenCharLibrary: () => openCharLibrary(),
+      onOpenChatArchive: () => openChatArchive(),
+      onOpenMusicFloat: () => openMusicFloat(),
+    });
     settingsDialog?.renderIfOpen();
     syncRootHtmlMirrorClasses(globalThis.document);
   }
@@ -670,15 +751,21 @@ function createStMateRuntime() {
         };
       },
       inspectAuxChannel() {
-        const ch = resolveAssistantRuntimeChannel({ store, getContext });
-        return {
-          available: true,
-          channelType: ch.channelType,
-          mode: ch.mode,
-          model: ch.model || '',
-          badgeLabel: ch.badgeLabel,
-          detailLabel: ch.detailLabel,
-        };
+        if (cachedAssistantBackend?.assistantCore?.resolveAssistantRuntimeChannel) {
+          const ch = cachedAssistantBackend.assistantCore.resolveAssistantRuntimeChannel({
+            store,
+            getContext,
+          });
+          return {
+            available: true,
+            channelType: ch.channelType,
+            mode: ch.mode,
+            model: ch.model || '',
+            badgeLabel: ch.badgeLabel,
+            detailLabel: ch.detailLabel,
+          };
+        }
+        return inspectAuxChannelSummary({ store, getContext });
       },
       async requestAuxCompletion({
         messages = [],
@@ -689,9 +776,16 @@ function createStMateRuntime() {
         stream = true,
         onProgress = null,
       } = {}) {
-        const preview = resolveAssistantRuntimeChannel({ store, getContext });
-        const secretsMap = preview.station?.secretId ? {} : await readSecretsMap({ getContext });
-        return requestAssistantCompletion({
+        const backend = await ensureAssistantBackend();
+        if (!backend) {
+          throw new Error('副通道核心模块加载失败，请刷新页面后重试');
+        }
+        const { assistantCore, apiBackend } = backend;
+        const preview = assistantCore.resolveAssistantRuntimeChannel({ store, getContext });
+        const secretsMap = preview.station?.secretId
+          ? {}
+          : await apiBackend.readSecretsMap({ getContext });
+        return assistantCore.requestAssistantCompletion({
           messages,
           store,
           getContext,
@@ -709,45 +803,45 @@ function createStMateRuntime() {
           apiDock?.close();
           presetDock?.close();
           charWorldDock?.close();
-          readerDock?.open();
+          return openReaderDock();
         } else if (tabId === 'api-dock') {
           readerDock?.close();
           presetDock?.close();
           charWorldDock?.close();
-          apiDock?.open();
+          return openApiDock();
         } else if (tabId === 'preset-dock') {
           readerDock?.close();
           apiDock?.close();
           charWorldDock?.close();
-          presetDock?.open();
+          return openPresetDock();
         } else if (tabId === 'preset-assistant' || tabId === 'assistant') {
           readerDock?.close();
           apiDock?.close();
           charWorldDock?.close();
-          presetDock?.openAssistant();
+          return openPresetAssistant();
         } else if (tabId === 'char-world-dock' || tabId === 'char') {
           readerDock?.close();
           apiDock?.close();
           presetDock?.close();
-          charWorldDock?.open('char');
+          return openCharWorldDock('char');
         } else if (tabId === 'world-dock' || tabId === 'world') {
           readerDock?.close();
           apiDock?.close();
           presetDock?.close();
-          charWorldDock?.open('world');
+          return openCharWorldDock('world');
         } else {
           readerDock?.close();
           apiDock?.close();
           presetDock?.close();
           charWorldDock?.close();
-          settingsDialog?.open(tabId);
+          return openSettings(tabId);
         }
       },
       openWorldBook(bookName = '') {
         readerDock?.close();
         apiDock?.close();
         presetDock?.close();
-        charWorldDock?.open('world', { bookName: String(bookName || '').trim() });
+        return openCharWorldDock('world', { bookName: String(bookName || '').trim() });
       },
       async setEnabled(val) {
         await toggleShell(Boolean(val));
@@ -801,9 +895,9 @@ function createStMateRuntime() {
               presetDock?.close();
               charWorldDock?.close();
               settingsDialog?.close();
-              welcomeGuide?.open();
+              void openWelcomeGuide();
             } else if (cmd === 'import') {
-              smartImporter?.openPicker();
+              void openSmartImporter();
             } else if (cmd === 'topbar' || cmd === 'bar') {
               const nextMode = store.get().topbarMode === 'native' ? 'rp' : 'native';
               store.update({ topbarMode: nextMode });
@@ -819,61 +913,61 @@ function createStMateRuntime() {
               presetDock?.close();
               charWorldDock?.close();
               charLibraryModal?.close();
-              chatArchiveModal?.open();
+              void openChatArchive();
             } else if (cmd === 'music' || cmd === 'bgm') {
               if (!store.get().modules?.musicPlayer) {
                 store.update({ modules: { musicPlayer: true } });
               }
-              musicFloat?.toggle();
+              void toggleMusicFloat();
             } else if (cmd === 'char' || cmd === 'character') {
               readerDock?.close();
               apiDock?.close();
               presetDock?.close();
-              charWorldDock?.open('char');
+              void openCharWorldDock('char');
             } else if (cmd === 'world' || cmd === 'wi' || cmd === 'lorebook') {
               readerDock?.close();
               apiDock?.close();
               presetDock?.close();
-              charWorldDock?.open('world');
+              void openCharWorldDock('world');
             } else if (cmd === 'assistant' || cmd === 'ai' || cmd === 'preset-assistant') {
               readerDock?.close();
               apiDock?.close();
               charWorldDock?.close();
-              presetDock?.openAssistant();
+              void openPresetAssistant();
             } else if (cmd === 'preset' || cmd === 'presets') {
               readerDock?.close();
               apiDock?.close();
               charWorldDock?.close();
-              presetDock?.toggle();
+              void togglePresetDock();
             } else if (cmd === 'api') {
               readerDock?.close();
               presetDock?.close();
               charWorldDock?.close();
-              apiDock?.toggle();
+              void toggleApiDock();
             } else if (cmd === 'reader' || cmd === 'aa') {
               apiDock?.close();
               presetDock?.close();
               charWorldDock?.close();
-              readerDock?.toggle();
+              void toggleReaderDock();
             } else if (cmd === 'limit' || cmd === 'floors') {
               readerDock?.close();
               apiDock?.close();
               presetDock?.close();
               charWorldDock?.close();
-              contextFloorLimit?.open();
+              void openContextLimit();
             } else if (cmd === 'scripts' || cmd === 'script') {
-              settingsDialog?.open('scripts');
+              void openSettings('scripts');
             } else if (cmd === 'theme' || cmd === 'themes') {
               apiDock?.close();
               presetDock?.close();
               charWorldDock?.close();
-              readerDock?.open('themes');
+              void openReaderDock('themes');
             } else {
               readerDock?.close();
               apiDock?.close();
               presetDock?.close();
               charWorldDock?.close();
-              settingsDialog?.open();
+              void openSettings();
             }
             return '';
           },
@@ -903,9 +997,11 @@ function createStMateRuntime() {
     };
 
     subscribe(types.APP_READY, () => {
-      syncActiveCompanionThemeOnBoot({ getContext, doc: globalThis.document });
+      syncCompanionBuiltInThemeIfActive();
       void primeHostOpenAiModule();
-      void primeHostWorldInfoModule();
+      if (hasAnyChatWorldBookBindings()) {
+        void ensureCharWorldBackendMod().then(mod => mod?.primeHostWorldInfoModule?.());
+      }
       void moduleBridge.applyAllFromStore();
       refreshAll({ shouldHydrate: true });
       scheduleActiveChatPresetSync(40);
@@ -913,7 +1009,7 @@ function createStMateRuntime() {
       scheduleActiveChatWorldBookSync(50);
       scheduleActiveChatAppearanceSync(50);
       scheduleSuiteAutoProvision(1200);
-      welcomeGuide?.maybeOpenOnFirstBoot(900);
+      maybeOpenWelcomeGuideOnFirstBoot(900);
     });
 
     subscribe(types.CHAT_CHANGED, () => {
@@ -997,7 +1093,11 @@ function createStMateRuntime() {
       normalReplyGenPending = type !== 'impersonate';
       composerExpand?.setGenerating?.(true);
       mobileKeyboardGuard?.handleGenerationStarted?.();
-      generationKeepAlive?.setGenerating?.(true);
+      if (generationKeepAlive) {
+        generationKeepAlive.setGenerating?.(true);
+      } else if (store.get()?.shellEnabled && store.get()?.keepAliveDuringGeneration) {
+        void ensureGenerationKeepAlive().then(ctrl => ctrl?.setGenerating?.(true));
+      }
       chatVision?.setGenerating?.(true);
       gamesFloat?.setGenerating?.(true);
       scheduleBaibaiGroupGuardCheck(120, { allowPersist: false });
@@ -1057,11 +1157,19 @@ function createStMateRuntime() {
     });
 
     subscribe(types.MESSAGE_SENT || 'message_sent', () => {
-      void contextFloorLimit?.enforceIfActive?.({ silent: true });
+      if (contextFloorLimit) {
+        void contextFloorLimit.enforceIfActive?.({ silent: true });
+      } else if (store.get()?.shellEnabled && store.get()?.contextFloorLimit?.enabled) {
+        void ensureContextFloorLimit().then(ctrl => ctrl?.enforceIfActive?.({ silent: true }));
+      }
     });
 
     subscribe(types.MESSAGE_RECEIVED || 'message_received', () => {
-      void contextFloorLimit?.enforceIfActive?.({ silent: true });
+      if (contextFloorLimit) {
+        void contextFloorLimit.enforceIfActive?.({ silent: true });
+      } else if (store.get()?.shellEnabled && store.get()?.contextFloorLimit?.enabled) {
+        void ensureContextFloorLimit().then(ctrl => ctrl?.enforceIfActive?.({ silent: true }));
+      }
       reconcilePresetGroupsAfterHostEvent({ allowPersist: true });
       scheduleBaibaiGroupGuardCheck(1150, { allowPersist: true, slot: 'debounced' });
     });
@@ -1244,9 +1352,11 @@ function createStMateRuntime() {
     });
 
     subscribe(types.CHARACTERS_IMPORTED, () => {
-      void refreshHostWorldInfoList({ getContext, doc: globalThis.document }).then(() => {
-        refreshAll();
-      });
+      void ensureCharWorldBackendMod()
+        .then(mod => mod?.refreshHostWorldInfoList?.({ getContext, doc: globalThis.document }))
+        .then(() => {
+          if (enabled) refreshAll();
+        });
     });
 
     if (types.CHARACTER_PAGE_LOADED) {
@@ -1315,6 +1425,903 @@ function createStMateRuntime() {
     return true;
   }
 
+  function loadLazy(key, loaderFn) {
+    if (!enabled) return Promise.resolve(null);
+    if (lazyPromises.has(key)) return lazyPromises.get(key);
+    const gen = bootGeneration;
+    const job = Promise.resolve()
+      .then(() => loaderFn(gen))
+      .then(result => {
+        lazyPromises.delete(key);
+        if (!enabled || gen !== bootGeneration) {
+          return null;
+        }
+        return result;
+      })
+      .catch(err => {
+        lazyPromises.delete(key);
+        console.warn(`[SillyTavern 伴侣] 按需加载模块失败 (${key}):`, err);
+        return null;
+      });
+    lazyPromises.set(key, job);
+    return job;
+  }
+
+  function invokeLazy(current, ensureFn, action) {
+    if (current) {
+      return action(current);
+    }
+    return ensureFn().then(ctrl => (ctrl ? action(ctrl) : undefined));
+  }
+
+  function toggleLazy(key, current, ensureFn, action) {
+    if (current) {
+      return action(current);
+    }
+    if (lazyPromises.has(key)) {
+      return lazyPromises.get(key);
+    }
+    return ensureFn().then(ctrl => (ctrl ? action(ctrl) : undefined));
+  }
+
+  function openContextLens(options = {}) {
+    const handle = moduleBridge?.getRegisteredHandle?.('st-context-lens');
+    if (handle && typeof handle.open === 'function') {
+      handle.open(options);
+      return true;
+    }
+    const wandEntry = globalThis.document?.getElementById?.('scl-wand-entry');
+    if (wandEntry && typeof wandEntry.click === 'function') {
+      wandEntry.click();
+      return true;
+    }
+    toastMessage('「Token 查看器」尚未加载，请在伴侣设置 → 配套组件中确认已安装并刷新页面', 'info');
+    return false;
+  }
+
+  function closeConflictingDocks(openingDockId) {
+    const dockEntries = [
+      { id: 'reader', ctrl: readerDock },
+      { id: 'api', ctrl: apiDock },
+      { id: 'preset', ctrl: presetDock },
+      { id: 'charWorld', ctrl: charWorldDock },
+    ];
+    const openingEntry = dockEntries.find(e => e.id === openingDockId);
+    const openingLayout = openingEntry?.ctrl?.getDesktopLayout?.() || {
+      mode: 'center',
+      vw: Number(globalThis.window?.innerWidth || 0),
+    };
+    for (const entry of dockEntries) {
+      if (entry.id === openingDockId || !entry.ctrl?.isOpen?.()) continue;
+      const otherLayout = entry.ctrl.getDesktopLayout?.() || { mode: 'center', pinned: false };
+      const keep = shouldKeepOtherDockOpen({
+        openingDockId,
+        openingMode: openingLayout.mode,
+        otherDockId: entry.id,
+        otherMode: otherLayout.mode,
+        otherPinned: otherLayout.pinned,
+        viewportWidth: openingLayout.vw,
+      });
+      if (!keep) {
+        entry.ctrl.close();
+      }
+    }
+  }
+
+  function syncCompanionDockOpenBodyClass() {
+    const anyOpen = Boolean(
+      readerDock?.isOpen?.() ||
+        apiDock?.isOpen?.() ||
+        presetDock?.isOpen?.() ||
+        charWorldDock?.isOpen?.(),
+    );
+    const doc = globalThis.document;
+    if (doc?.body?.classList && doc.body.classList.contains('stm-dock-open') !== anyOpen) {
+      doc.body.classList?.toggle?.('stm-dock-open', anyOpen);
+    }
+    setClassIfChanged(doc?.documentElement, 'stm-dock-open', anyOpen);
+  }
+
+  function closeUnpinnedDocks() {
+    for (const ctrl of [readerDock, apiDock, presetDock, charWorldDock]) {
+      if (!ctrl?.isOpen?.()) continue;
+      const layout = ctrl.getDesktopLayout?.();
+      if (layout?.active && layout.mode !== 'center' && layout.pinned) continue;
+      ctrl.close();
+    }
+  }
+
+  function ensureCompanionKitMod() {
+    if (cachedCompanionKit) return Promise.resolve(cachedCompanionKit);
+    return loadLazy('companionKit', async gen => {
+      const mod = await import('./src/core/companion-kit.js?v=1.0.98');
+      if (!enabled || gen !== bootGeneration) return null;
+      cachedCompanionKit = mod;
+      return cachedCompanionKit;
+    });
+  }
+
+  function syncCompanionBuiltInThemeIfActive() {
+    const ctx = getContext();
+    const doc = globalThis.document;
+    const activeName = String(
+      ctx?.powerUserSettings?.theme || doc?.getElementById?.('themes')?.value || '',
+    ).trim();
+    if (!isCompanionBuiltInThemeName(activeName)) return;
+    void ensureCompanionKitMod().then(mod => {
+      if (!enabled || !mod?.syncActiveCompanionThemeOnBoot) return;
+      mod.syncActiveCompanionThemeOnBoot({ getContext, doc });
+    });
+  }
+
+  function ensureAssistantBackend() {
+    if (cachedAssistantBackend) return Promise.resolve(cachedAssistantBackend);
+    return loadLazy('assistantBackend', async gen => {
+      const [assistantCore, apiBackend] = await Promise.all([
+        import('./src/modules/assistant-core.js?v=1.0.89'),
+        import('./src/modules/api-backend.js?v=1.1.27'),
+      ]);
+      if (!enabled || gen !== bootGeneration) return null;
+      cachedAssistantBackend = { assistantCore, apiBackend };
+      return cachedAssistantBackend;
+    });
+  }
+
+  function ensureCharWorldBackendMod() {
+    if (cachedCharWorldBackend) return Promise.resolve(cachedCharWorldBackend);
+    return loadLazy('charWorldBackend', async gen => {
+      const mod = await import('./src/modules/char-world-backend.js?v=1.1.27');
+      if (!enabled || gen !== bootGeneration) return null;
+      cachedCharWorldBackend = mod;
+      return cachedCharWorldBackend;
+    });
+  }
+
+  function ensureFloatCapsuleModule() {
+    if (floatCapsuleScrollHelper) {
+      return Promise.resolve({ scrollToLatestReplyTop: floatCapsuleScrollHelper });
+    }
+    return loadLazy('floatCapsuleMod', async gen => {
+      const mod = await import('./src/shell/float-capsule.js?v=1.1.11');
+      if (!enabled || gen !== bootGeneration) return null;
+      if (typeof mod?.scrollToLatestReplyTop === 'function') {
+        floatCapsuleScrollHelper = mod.scrollToLatestReplyTop;
+      }
+      return mod;
+    });
+  }
+
+  function ensureFloatCapsule() {
+    if (floatCapsule) return Promise.resolve(floatCapsule);
+    return loadLazy('floatCapsule', async gen => {
+      const mod = await import('./src/shell/float-capsule.js?v=1.1.11');
+      if (!enabled || gen !== bootGeneration) return null;
+      if (typeof mod?.scrollToLatestReplyTop === 'function') {
+        floatCapsuleScrollHelper = mod.scrollToLatestReplyTop;
+      }
+      if (!floatCapsule) {
+        floatCapsule = mod.createFloatCapsule({
+          root: globalThis,
+          getContext,
+          store,
+          isHomeCloaked: () => Boolean(homeCloak?.isHomeCloaked?.()),
+          onToggleMusic: () => {
+            void toggleMusicFloat();
+          },
+          isMusicPlaying: () => Boolean(musicEngine?.getState?.()?.playing),
+          onOpenStateChange: opened => {
+            if (!opened) {
+              lastDockDismissedAt = Date.now();
+            }
+            ttOverlayBackGuard?.sync();
+          },
+        });
+      }
+      return floatCapsule;
+    });
+  }
+
+  function ensureGamesFloat() {
+    if (gamesFloat) return Promise.resolve(gamesFloat);
+    return loadLazy('gamesFloat', async gen => {
+      const mod = await import('./src/shell/games-float.js?v=1.0.53');
+      if (!enabled || gen !== bootGeneration) return null;
+      if (!gamesFloat) {
+        gamesFloat = mod.createGamesFloat({
+          root: globalThis,
+          store,
+          getContext,
+          onOpenGamesSettings: () => {
+            void openSettings('games');
+          },
+          onOpenStateChange: opened => {
+            if (opened) {
+              syncUiThemeAndSurface();
+            } else {
+              lastDockDismissedAt = Date.now();
+            }
+            ttOverlayBackGuard?.sync();
+            topbar?.refresh();
+          },
+        });
+      }
+      return gamesFloat;
+    });
+  }
+
+  function ensureMusicSubsystem() {
+    if (musicEngine && musicFloat) {
+      return Promise.resolve({ musicEngine, musicFloat });
+    }
+    return loadLazy('musicSubsystem', async gen => {
+      const [engineMod, floatMod] = await Promise.all([
+        import('./src/core/music-engine.js?v=1.0.8'),
+        import('./src/shell/music-float.js?v=1.0.8'),
+      ]);
+      if (!enabled || gen !== bootGeneration) return null;
+      if (!musicEngine) {
+        musicEngine = engineMod.createMusicEngine({
+          root: globalThis,
+          store,
+          getContext,
+        });
+      }
+      if (!musicFloat) {
+        musicFloat = floatMod.createMusicFloat({
+          root: globalThis,
+          store,
+          musicEngine,
+          onOpenStateChange: opened => {
+            if (opened) {
+              syncUiThemeAndSurface();
+            } else {
+              lastDockDismissedAt = Date.now();
+            }
+            ttOverlayBackGuard?.sync();
+          },
+        });
+      }
+      if (!unsubscribeMusic && musicEngine) {
+        unsubscribeMusic = musicEngine.subscribe(() => {
+          generationKeepAlive?.handleExternalAudioChanged?.();
+          floatCapsule?.refresh?.({ lightweight: true });
+        });
+      }
+      return { musicEngine, musicFloat };
+    });
+  }
+
+  function ensureGenerationKeepAlive() {
+    if (generationKeepAlive) return Promise.resolve(generationKeepAlive);
+    return loadLazy('generationKeepAlive', async gen => {
+      const mod = await import('./src/core/keep-alive.js?v=1.0.72');
+      if (!enabled || gen !== bootGeneration) return null;
+      if (!generationKeepAlive) {
+        generationKeepAlive = mod.createGenerationKeepAlive({
+          root: globalThis,
+          isEnabled: () => {
+            const s = store.get();
+            return Boolean(s?.shellEnabled && s?.keepAliveDuringGeneration);
+          },
+          isExternalAudioPlaying: () => Boolean(musicEngine?.getState?.()?.playing),
+        });
+      }
+      return generationKeepAlive;
+    });
+  }
+
+  function ensureRerollConfirmGuard() {
+    if (rerollConfirmGuard) return Promise.resolve(rerollConfirmGuard);
+    return loadLazy('rerollConfirmGuard', async gen => {
+      const mod = await import('./src/shell/reroll-confirm.js?v=1.1.25');
+      if (!enabled || gen !== bootGeneration) return null;
+      if (!rerollConfirmGuard) {
+        rerollConfirmGuard = mod.createRerollConfirmGuard({
+          getContext,
+          store,
+          isBlockedByOverlay: () =>
+            Boolean(charLibraryModal?.isOpen?.()) ||
+            Boolean(themeStudioModal?.isOpen?.()) ||
+            Boolean(charWorldDock?.isOpen()) ||
+            Boolean(presetDock?.isOpen()) ||
+            Boolean(apiDock?.isOpen()) ||
+            Boolean(readerDock?.isOpen()) ||
+            Boolean(readingTools?.isCatalogOpen?.()) ||
+            Boolean(floatCapsule?.isOpen()) ||
+            getOpenNativeDrawerIds().length > 0,
+        });
+      }
+      return rerollConfirmGuard;
+    });
+  }
+
+  function ensureSmartImporter() {
+    if (smartImporter) return Promise.resolve(smartImporter);
+    return loadLazy('smartImporter', async gen => {
+      const mod = await import('./src/modules/smart-importer.js?v=1.1.24');
+      if (!enabled || gen !== bootGeneration) return null;
+      if (!smartImporter) {
+        smartImporter = mod.createSmartImporterController({
+          getContext,
+          store,
+          onAfterImport: () => refreshAll(),
+        });
+      }
+      return smartImporter;
+    });
+  }
+
+  function ensureReadingTools() {
+    if (readingTools) return Promise.resolve(readingTools);
+    return loadLazy('readingTools', async gen => {
+      const mod = await import('./src/shell/reading-tools.js?v=1.0.13');
+      if (!enabled || gen !== bootGeneration) return null;
+      if (!readingTools) {
+        readingTools = mod.createReadingTools({
+          root: globalThis,
+          getContext,
+          perfEngine,
+          onBeforeOpenCatalog: () => {
+            syncUiThemeAndSurface();
+            readerDock?.close();
+            apiDock?.close();
+            presetDock?.close();
+            charWorldDock?.close();
+            charLibraryModal?.close();
+            floatCapsule?.close();
+          },
+          onOpenStateChange: opened => {
+            if (!opened) {
+              lastDockDismissedAt = Date.now();
+            }
+            ttOverlayBackGuard?.sync();
+          },
+          onAutoScrollStateChange: () => {
+            readerDock?.refresh();
+          },
+        });
+      }
+      return readingTools;
+    });
+  }
+
+  function ensureContextFloorLimit() {
+    if (contextFloorLimit) return Promise.resolve(contextFloorLimit);
+    return loadLazy('contextFloorLimit', async gen => {
+      const mod = await import('./src/shell/context-floor-limit.js?v=1.1.9');
+      if (!enabled || gen !== bootGeneration) return null;
+      if (!contextFloorLimit) {
+        contextFloorLimit = mod.createContextFloorLimitController({
+          root: globalThis,
+          getContext,
+          store,
+          notify: toastMessage,
+          onOpenStateChange: opened => {
+            if (opened) {
+              syncUiThemeAndSurface();
+            } else {
+              lastDockDismissedAt = Date.now();
+            }
+            ttOverlayBackGuard?.sync();
+          },
+        });
+      }
+      return contextFloorLimit;
+    });
+  }
+
+  function ensureReaderDock() {
+    if (readerDock) return Promise.resolve(readerDock);
+    return loadLazy('readerDock', async gen => {
+      const mod = await import('./src/shell/reader-dock.js?v=1.1.27');
+      if (!enabled || gen !== bootGeneration) return null;
+      if (!readerDock) {
+        readerDock = mod.createReaderDock({
+          getContext,
+          store,
+          baselineTracker: appearanceBaselineTracker,
+          onPreviewAtmosphere: () => atmosphere?.refresh(),
+          onApplyCustomFont: (url, slot = 'body') => atmosphere?.applyCustomFontNow?.(slot),
+          onAppearanceChanged: handleAppearanceChanged,
+          onDayNightConfigChanged: ({ force = false } = {}) => {
+            syncDayNightWatchers();
+            if (force) {
+              lastDayNightPeriod = '';
+              runDayNightSync({ force: true, silentToast: true });
+            }
+          },
+          onOpenThemeStudio: options => {
+            void openThemeStudio(options);
+          },
+          onToggleAutoScroll: () => {
+            void toggleAutoScroll();
+          },
+          isAutoScrollActive: () => Boolean(readingTools?.isAutoScrollActive?.()),
+          onDesktopLayoutChange: () => {
+            closeConflictingDocks('reader');
+          },
+          onOpenStateChange: opened => {
+            if (opened) {
+              topbar?.syncNativeBarOffset?.();
+              syncUiThemeAndSurface();
+              closeConflictingDocks('reader');
+              charLibraryModal?.close();
+              readingTools?.closeCatalog();
+              floatCapsule?.close();
+            } else {
+              lastDockDismissedAt = Date.now();
+            }
+            syncCompanionDockOpenBodyClass();
+            ttOverlayBackGuard?.sync();
+            topbar?.refresh();
+          },
+        });
+      }
+      return readerDock;
+    });
+  }
+
+  function ensureApiDock() {
+    if (apiDock) return Promise.resolve(apiDock);
+    return loadLazy('apiDock', async gen => {
+      const mod = await import('./src/modules/api-dock.js?v=1.1.27');
+      if (!enabled || gen !== bootGeneration) return null;
+      if (!apiDock) {
+        apiDock = mod.createApiDock({
+          getContext,
+          store,
+          onDesktopLayoutChange: () => {
+            closeConflictingDocks('api');
+          },
+          onBeforeOpen: () => {
+            tapImmersive?.exit();
+            topbar?.syncNativeBarOffset?.();
+            syncUiThemeAndSurface();
+            closeConflictingDocks('api');
+            charLibraryModal?.close();
+            readingTools?.closeCatalog();
+            floatCapsule?.close();
+          },
+          onOpenStateChange: opened => {
+            if (!opened) {
+              lastDockDismissedAt = Date.now();
+            }
+            syncCompanionDockOpenBodyClass();
+            ttOverlayBackGuard?.sync();
+            topbar?.refresh();
+          },
+        });
+      }
+      return apiDock;
+    });
+  }
+
+  function ensurePresetDock() {
+    if (presetDock) return Promise.resolve(presetDock);
+    return loadLazy('presetDock', async gen => {
+      const mod = await import('./src/modules/preset-dock.js?v=1.1.27');
+      if (!enabled || gen !== bootGeneration) return null;
+      if (!presetDock) {
+        presetDock = mod.createPresetDock({
+          getContext,
+          store,
+          onDesktopLayoutChange: () => {
+            closeConflictingDocks('preset');
+          },
+          onBeforeOpen: () => {
+            tapImmersive?.exit();
+            topbar?.syncNativeBarOffset?.();
+            syncUiThemeAndSurface();
+            closeConflictingDocks('preset');
+            charLibraryModal?.close();
+            readingTools?.closeCatalog();
+            floatCapsule?.close();
+          },
+          onOpenStateChange: opened => {
+            if (!opened) {
+              lastDockDismissedAt = Date.now();
+            }
+            syncCompanionDockOpenBodyClass();
+            ttOverlayBackGuard?.sync();
+            topbar?.refresh();
+          },
+          onPresetChanged: () => {
+            topbar?.refresh();
+            charWorldDock?.refresh();
+          },
+          onOpenApiDock: () => {
+            readerDock?.close();
+            charWorldDock?.close();
+            void openApiDock();
+          },
+          onOpenContextLens: openContextLens,
+        });
+      }
+      return presetDock;
+    });
+  }
+
+  function ensureCharLibraryModal() {
+    if (charLibraryModal) return Promise.resolve(charLibraryModal);
+    return loadLazy('charLibraryModal', async gen => {
+      const mod = await import('./src/modules/char-library-modal.js?v=1.1.27');
+      if (!enabled || gen !== bootGeneration) return null;
+      if (!charLibraryModal) {
+        charLibraryModal = mod.createCharLibraryModal({
+          getContext,
+          store,
+          onBeforeOpen: () => {
+            syncUiThemeAndSurface();
+            readerDock?.close();
+            apiDock?.close();
+            presetDock?.close();
+            charWorldDock?.close();
+            readingTools?.closeCatalog();
+            floatCapsule?.close();
+            closeAllNativeDrawers();
+          },
+          onOpenStateChange: opened => {
+            if (!opened) {
+              lastDockDismissedAt = Date.now();
+            }
+            ttOverlayBackGuard?.sync();
+            topbar?.refresh();
+          },
+          onFlushPendingSaves: async () => {
+            apiDock?.flushPendingSave?.();
+            await Promise.allSettled([
+              presetDock?.flushPendingSave?.(),
+              charWorldDock?.flushPendingSave?.(),
+            ]);
+          },
+          onCharacterSwitched: () => {
+            atmosphere?.invalidateCurrentEntityBackdrop();
+            topbar?.refresh();
+          },
+          onImportCharacter: () => {
+            void openSmartImporter();
+          },
+        });
+      }
+      return charLibraryModal;
+    });
+  }
+
+  function ensureChatArchiveModal() {
+    if (chatArchiveModal) return Promise.resolve(chatArchiveModal);
+    return loadLazy('chatArchiveModal', async gen => {
+      const mod = await import('./src/modules/chat-archive-modal.js?v=1.1.27');
+      if (!enabled || gen !== bootGeneration) return null;
+      if (!chatArchiveModal) {
+        chatArchiveModal = mod.createChatArchiveModal({
+          getContext,
+          store,
+          onOpenStateChange: opened => {
+            if (opened) {
+              syncUiThemeAndSurface();
+            } else {
+              lastDockDismissedAt = Date.now();
+            }
+            ttOverlayBackGuard?.sync();
+          },
+          onBeforeSwitchChat: async () => {
+            apiDock?.flushPendingSave?.();
+            await Promise.allSettled([
+              presetDock?.flushPendingSave?.(),
+              charWorldDock?.flushPendingSave?.(),
+            ]);
+          },
+        });
+      }
+      return chatArchiveModal;
+    });
+  }
+
+  function ensureThemeStudioModal() {
+    if (themeStudioModal) return Promise.resolve(themeStudioModal);
+    return loadLazy('themeStudioModal', async gen => {
+      const mod = await import('./src/modules/theme-studio-modal.js?v=1.1.27');
+      if (!enabled || gen !== bootGeneration) return null;
+      if (!themeStudioModal) {
+        themeStudioModal = mod.createThemeStudioModal({
+          getContext,
+          store,
+          baselineTracker: appearanceBaselineTracker,
+          onBeforeOpen: () => {
+            syncUiThemeAndSurface();
+            readerDock?.close();
+            apiDock?.close();
+            presetDock?.close();
+            charWorldDock?.close();
+            charLibraryModal?.close();
+            chatArchiveModal?.close();
+            readingTools?.closeCatalog();
+            floatCapsule?.close();
+            closeAllNativeDrawers();
+          },
+          onOpenStateChange: opened => {
+            if (opened) {
+              syncUiThemeAndSurface();
+            } else {
+              lastDockDismissedAt = Date.now();
+            }
+            ttOverlayBackGuard?.sync();
+            topbar?.refresh();
+          },
+          onAppearanceChanged: handleAppearanceChanged,
+          onOpenApiDock: () => {
+            void openApiDock();
+          },
+        });
+      }
+      return themeStudioModal;
+    });
+  }
+
+  function ensureCharWorldDock() {
+    if (charWorldDock) return Promise.resolve(charWorldDock);
+    return loadLazy('charWorldDock', async gen => {
+      const mod = await import('./src/modules/char-world-dock.js?v=1.1.27');
+      if (!enabled || gen !== bootGeneration) return null;
+      if (!charWorldDock) {
+        charWorldDock = mod.createCharWorldDock({
+          getContext,
+          store,
+          baselineTracker: appearanceBaselineTracker,
+          onDesktopLayoutChange: () => {
+            closeConflictingDocks('charWorld');
+          },
+          onBeforeOpen: () => {
+            tapImmersive?.exit();
+            topbar?.syncNativeBarOffset?.();
+            syncUiThemeAndSurface();
+            closeConflictingDocks('charWorld');
+            charLibraryModal?.close();
+            readingTools?.closeCatalog();
+            floatCapsule?.close();
+          },
+          onOpenCharLibrary: () => {
+            void openCharLibrary();
+          },
+          onImportCharacter: () => {
+            void openSmartImporter();
+          },
+          onOpenContextLens: openContextLens,
+          onOpenStateChange: opened => {
+            if (!opened) {
+              lastDockDismissedAt = Date.now();
+            }
+            syncCompanionDockOpenBodyClass();
+            ttOverlayBackGuard?.sync();
+            topbar?.refresh();
+          },
+          onPresetChanged: () => {
+            topbar?.refresh();
+            presetDock?.refresh();
+          },
+          onAppearanceChanged: handleAppearanceChanged,
+          onCharacterChanged: () => {
+            atmosphere?.invalidateCurrentEntityBackdrop();
+            topbar?.refresh();
+            presetDock?.refresh();
+            charLibraryModal?.refresh();
+          },
+        });
+      }
+      return charWorldDock;
+    });
+  }
+
+  function ensureWelcomeGuide() {
+    if (welcomeGuide) return Promise.resolve(welcomeGuide);
+    return loadLazy('welcomeGuide', async gen => {
+      const mod = await import('./src/shell/welcome-guide.js?v=1.0.8');
+      if (!enabled || gen !== bootGeneration) return null;
+      if (!welcomeGuide) {
+        welcomeGuide = mod.createWelcomeGuide({
+          store,
+          isSafeMode: () => isSafeModeRequested(globalThis),
+          hasBlockingModal: () => Boolean(settingsDialog?.isOpen?.()),
+          onOpenStateChange: () => {
+            ttOverlayBackGuard?.sync();
+          },
+        });
+      }
+      return welcomeGuide;
+    });
+  }
+
+  function maybeOpenWelcomeGuideOnFirstBoot(delayMs = 1100) {
+    if (!enabled || isSafeModeRequested(globalThis)) return;
+    const cur = store.get();
+    if (!cur?.shellEnabled || cur.welcomeGuideDismissed) return;
+    void ensureWelcomeGuide().then(ctrl => {
+      if (!enabled) return;
+      ctrl?.maybeOpenOnFirstBoot?.(delayMs);
+    });
+  }
+
+  function ensureSettingsDialog() {
+    if (settingsDialog) return Promise.resolve(settingsDialog);
+    return loadLazy('settingsDialog', async gen => {
+      const mod = await import('./src/shell/settings-dialog.js?v=1.1.27');
+      if (!enabled || gen !== bootGeneration) return null;
+      if (!settingsDialog) {
+        settingsDialog = mod.createSettingsDialog({
+          getContext,
+          store,
+          moduleBridge,
+          suiteCoordinator,
+          stmVersion: STM_VERSION,
+          onToggleShell: toggleShell,
+          onForcePruneTurbo: () => perfEngine?.refresh?.({ forcePrune: true }),
+          onOpenWelcomeGuide: () => {
+            void openWelcomeGuide();
+          },
+          onBeforeVersionChange: async () => {
+            apiDock?.flushPendingSave?.();
+            await Promise.allSettled([
+              presetDock?.flushPendingSave?.(),
+              charWorldDock?.flushPendingSave?.(),
+            ]);
+          },
+          onPreviewAtmosphere: () => atmosphere?.refresh(),
+          onConfigImported: () => {
+            syncUiThemeAndSurface();
+            syncDayNightWatchers();
+            void moduleBridge.applyAllFromStore();
+            refreshAll();
+            try {
+              void getContext?.()?.saveSettings?.();
+            } catch {
+              // ignore host save errors
+            }
+          },
+          onOpenStateChange: () => {
+            ttOverlayBackGuard?.sync();
+          },
+          onAfterOpenNativeDrawer: () => {
+            topbar?.refresh();
+            ttOverlayBackGuard?.sync();
+          },
+          onOpenPersonaStudio: () => {
+            readerDock?.close();
+            apiDock?.close();
+            presetDock?.close();
+            charWorldDock?.close();
+            topbar?.openPersona?.();
+            topbar?.refresh();
+            ttOverlayBackGuard?.sync();
+          },
+          onOpenReaderDock: () => {
+            void openReaderDockFromWand();
+          },
+          onOpenCharLibrary: () => {
+            void openCharLibrary();
+          },
+          onOpenContextLimit: () => {
+            void openContextLimit();
+          },
+          onOpenChatArchive: () => {
+            void openChatArchive();
+          },
+          onOpenThemeStudio: options => {
+            void openThemeStudio(options);
+          },
+          onOpenGamesFloat: tabId => {
+            void openGamesFloat(tabId);
+          },
+          onCloseGamesFloat: () => {
+            gamesFloat?.close?.();
+          },
+          onOpenMusicFloat: () => {
+            void openMusicFloat();
+          },
+          onPauseMusic: () => {
+            musicEngine?.pause?.();
+            musicFloat?.close?.();
+          },
+          onOpenApiDock: () => {
+            void openApiDock();
+          },
+          onOpenPresetDock: () => {
+            void openPresetDock();
+          },
+          onOpenPresetAssistant: () => {
+            void openPresetAssistant();
+          },
+          onOpenCharWorldDock: tab => {
+            void openCharWorldDock(tab);
+          },
+        });
+      }
+      return settingsDialog;
+    });
+  }
+
+  function openSettings(tab) {
+    return invokeLazy(settingsDialog, ensureSettingsDialog, ctrl => ctrl.open(tab));
+  }
+  function openWelcomeGuide() {
+    return invokeLazy(welcomeGuide, ensureWelcomeGuide, ctrl => ctrl.open());
+  }
+  function openSmartImporter() {
+    return invokeLazy(smartImporter, ensureSmartImporter, ctrl => ctrl.openPicker());
+  }
+  function openReaderDock(tab = '') {
+    return invokeLazy(readerDock, ensureReaderDock, ctrl => ctrl.open(tab));
+  }
+  function openReaderDockFromWand() {
+    apiDock?.close();
+    presetDock?.close();
+    charWorldDock?.close();
+    charLibraryModal?.close();
+    return openReaderDock();
+  }
+  function toggleReaderDock(tab = '') {
+    return toggleLazy('readerDock', readerDock, ensureReaderDock, ctrl => ctrl.toggle(tab));
+  }
+  function openApiDock() {
+    return invokeLazy(apiDock, ensureApiDock, ctrl => ctrl.open());
+  }
+  function toggleApiDock() {
+    return toggleLazy('apiDock', apiDock, ensureApiDock, ctrl => ctrl.toggle());
+  }
+  function openPresetDock() {
+    return invokeLazy(presetDock, ensurePresetDock, ctrl => ctrl.open());
+  }
+  function togglePresetDock() {
+    return toggleLazy('presetDock', presetDock, ensurePresetDock, ctrl => ctrl.toggle());
+  }
+  function openPresetAssistant() {
+    return invokeLazy(presetDock, ensurePresetDock, ctrl => ctrl.openAssistant());
+  }
+  function openCharWorldDock(tab, options) {
+    return invokeLazy(charWorldDock, ensureCharWorldDock, ctrl => ctrl.open(tab, options));
+  }
+  function toggleCharWorldDock() {
+    return toggleLazy('charWorldDock', charWorldDock, ensureCharWorldDock, ctrl => ctrl.toggle());
+  }
+  function openCharLibrary(options) {
+    return invokeLazy(charLibraryModal, ensureCharLibraryModal, ctrl => ctrl.open(options));
+  }
+  function openChatArchive(options) {
+    return invokeLazy(chatArchiveModal, ensureChatArchiveModal, ctrl => ctrl.open(options));
+  }
+  function openThemeStudio(options) {
+    return invokeLazy(themeStudioModal, ensureThemeStudioModal, ctrl => ctrl.open(options));
+  }
+  function openCatalog() {
+    return invokeLazy(readingTools, ensureReadingTools, ctrl => ctrl.openCatalog());
+  }
+  function toggleAutoScroll() {
+    return toggleLazy('readingTools', readingTools, ensureReadingTools, ctrl => ctrl.toggleAutoScroll());
+  }
+  function openContextLimit(options) {
+    return invokeLazy(contextFloorLimit, ensureContextFloorLimit, ctrl => ctrl.open(options));
+  }
+  function openGamesFloat(tabId) {
+    return invokeLazy(gamesFloat, ensureGamesFloat, ctrl => ctrl.open?.(tabId));
+  }
+  function toggleGamesFloat() {
+    return toggleLazy('gamesFloat', gamesFloat, ensureGamesFloat, ctrl => ctrl.toggle());
+  }
+  function openMusicFloat() {
+    return invokeLazy(
+      musicFloat ? { musicEngine, musicFloat } : null,
+      ensureMusicSubsystem,
+      sub => sub?.musicFloat?.open?.(),
+    );
+  }
+  function toggleMusicFloat() {
+    return toggleLazy(
+      'musicSubsystem',
+      musicFloat ? { musicEngine, musicFloat } : null,
+      ensureMusicSubsystem,
+      sub => sub?.musicFloat?.toggle?.(),
+    );
+  }
+
   function initSubsystems() {
     suiteCoordinator = createSuiteCoordinator({
       root: globalThis,
@@ -1340,7 +2347,9 @@ function createStMateRuntime() {
     homeCloak = createHomeCloak({
       getContext,
       store,
-      onOpenSettings: () => settingsDialog?.open(),
+      onOpenSettings: () => {
+        void openSettings();
+      },
       onToggleShell: toggleShell,
       onHomeStateChange: () => {
         tapImmersive?.refresh();
@@ -1348,23 +2357,10 @@ function createStMateRuntime() {
       },
     });
 
-    regexOrganizer = createRegexOrganizer({
-      root: globalThis,
-      getContext,
-      store,
-      notify: toastMessage,
-    });
-
     toastSwipeDismiss = installToastSwipeDismiss({
       doc: globalThis.document,
       win: globalThis.window,
       isEnabled: () => Boolean(enabled && !isSafeModeRequested(globalThis) && store.get().shellEnabled),
-    });
-
-    smartImporter = createSmartImporterController({
-      getContext,
-      store,
-      onAfterImport: () => refreshAll(),
     });
 
     tapImmersive = createTapImmersive({
@@ -1384,487 +2380,15 @@ function createStMateRuntime() {
         Date.now() - lastDockDismissedAt < 320,
     });
 
-    rerollConfirmGuard = createRerollConfirmGuard({
-      getContext,
-      store,
-      isBlockedByOverlay: () =>
-        Boolean(charLibraryModal?.isOpen?.()) ||
-        Boolean(themeStudioModal?.isOpen?.()) ||
-        Boolean(charWorldDock?.isOpen()) ||
-        Boolean(presetDock?.isOpen()) ||
-        Boolean(apiDock?.isOpen()) ||
-        Boolean(readerDock?.isOpen()) ||
-        Boolean(readingTools?.isCatalogOpen?.()) ||
-        Boolean(floatCapsule?.isOpen()) ||
-        getOpenNativeDrawerIds().length > 0,
-    });
-
-    readingTools = createReadingTools({
-      root: globalThis,
-      getContext,
-      perfEngine,
-      onBeforeOpenCatalog: () => {
-        syncUiThemeAndSurface();
-        readerDock?.close();
-        apiDock?.close();
-        presetDock?.close();
-        charWorldDock?.close();
-        charLibraryModal?.close();
-        floatCapsule?.close();
-      },
-      onOpenStateChange: opened => {
-        if (!opened) {
-          lastDockDismissedAt = Date.now();
-        }
-        ttOverlayBackGuard?.sync();
-      },
-      onAutoScrollStateChange: () => {
-        readerDock?.refresh();
-      },
-    });
-
-    contextFloorLimit = createContextFloorLimitController({
-      root: globalThis,
-      getContext,
-      store,
-      notify: toastMessage,
-      onOpenStateChange: opened => {
-        if (opened) {
-          syncUiThemeAndSurface();
-        } else {
-          lastDockDismissedAt = Date.now();
-        }
-        ttOverlayBackGuard?.sync();
-      },
-    });
-
     atmosphere = createAtmosphere({
       getContext,
       store,
       isHomeCloaked: () => homeCloak.isHomeCloaked(),
-      onOpenCatalog: () => readingTools?.openCatalog(),
-      onOpenContextLimit: () => contextFloorLimit?.open(),
-    });
-
-    function closeConflictingDocks(openingDockId) {
-      const dockEntries = [
-        { id: 'reader', ctrl: readerDock },
-        { id: 'api', ctrl: apiDock },
-        { id: 'preset', ctrl: presetDock },
-        { id: 'charWorld', ctrl: charWorldDock },
-      ];
-      const openingEntry = dockEntries.find(e => e.id === openingDockId);
-      const openingLayout = openingEntry?.ctrl?.getDesktopLayout?.() || {
-        mode: 'center',
-        vw: Number(globalThis.window?.innerWidth || 0),
-      };
-      for (const entry of dockEntries) {
-        if (entry.id === openingDockId || !entry.ctrl?.isOpen?.()) continue;
-        const otherLayout = entry.ctrl.getDesktopLayout?.() || { mode: 'center', pinned: false };
-        const keep = shouldKeepOtherDockOpen({
-          openingDockId,
-          openingMode: openingLayout.mode,
-          otherDockId: entry.id,
-          otherMode: otherLayout.mode,
-          otherPinned: otherLayout.pinned,
-          viewportWidth: openingLayout.vw,
-        });
-        if (!keep) {
-          entry.ctrl.close();
-        }
-      }
-    }
-
-    function syncCompanionDockOpenBodyClass() {
-      const anyOpen = Boolean(
-        readerDock?.isOpen?.() ||
-          apiDock?.isOpen?.() ||
-          presetDock?.isOpen?.() ||
-          charWorldDock?.isOpen?.(),
-      );
-      const doc = globalThis.document;
-      if (doc?.body?.classList && doc.body.classList.contains('stm-dock-open') !== anyOpen) {
-        doc.body.classList?.toggle?.('stm-dock-open', anyOpen);
-      }
-      setClassIfChanged(doc?.documentElement, 'stm-dock-open', anyOpen);
-    }
-
-    function closeUnpinnedDocks() {
-      for (const ctrl of [readerDock, apiDock, presetDock, charWorldDock]) {
-        if (!ctrl?.isOpen?.()) continue;
-        const layout = ctrl.getDesktopLayout?.();
-        if (layout?.active && layout.mode !== 'center' && layout.pinned) continue;
-        ctrl.close();
-      }
-    }
-
-    readerDock = createReaderDock({
-      getContext,
-      store,
-      baselineTracker: appearanceBaselineTracker,
-      onPreviewAtmosphere: () => atmosphere?.refresh(),
-      onApplyCustomFont: (url, slot = 'body') => atmosphere?.applyCustomFontNow?.(slot),
-      onAppearanceChanged: handleAppearanceChanged,
-      onDayNightConfigChanged: ({ force = false } = {}) => {
-        syncDayNightWatchers();
-        if (force) {
-          lastDayNightPeriod = '';
-          runDayNightSync({ force: true, silentToast: true });
-        }
-      },
-      onOpenThemeStudio: options => themeStudioModal?.open(options),
-      onToggleAutoScroll: () => readingTools?.toggleAutoScroll(),
-      isAutoScrollActive: () => Boolean(readingTools?.isAutoScrollActive?.()),
-      onDesktopLayoutChange: () => {
-        closeConflictingDocks('reader');
-      },
-      onOpenStateChange: opened => {
-        if (opened) {
-          topbar?.syncNativeBarOffset?.();
-          syncUiThemeAndSurface();
-          closeConflictingDocks('reader');
-          charLibraryModal?.close();
-          readingTools?.closeCatalog();
-          floatCapsule?.close();
-        } else {
-          lastDockDismissedAt = Date.now();
-        }
-        syncCompanionDockOpenBodyClass();
-        ttOverlayBackGuard?.sync();
-        topbar?.refresh();
-      },
-    });
-
-    apiDock = createApiDock({
-      getContext,
-      store,
-      onDesktopLayoutChange: () => {
-        closeConflictingDocks('api');
-      },
-      onBeforeOpen: () => {
-        tapImmersive?.exit();
-        topbar?.syncNativeBarOffset?.();
-        syncUiThemeAndSurface();
-        closeConflictingDocks('api');
-        charLibraryModal?.close();
-        readingTools?.closeCatalog();
-        floatCapsule?.close();
-      },
-      onOpenStateChange: opened => {
-        if (!opened) {
-          lastDockDismissedAt = Date.now();
-        }
-        syncCompanionDockOpenBodyClass();
-        ttOverlayBackGuard?.sync();
-        topbar?.refresh();
-      },
-    });
-
-    const openContextLens = (options = {}) => {
-      const handle = moduleBridge?.getRegisteredHandle?.('st-context-lens');
-      if (handle && typeof handle.open === 'function') {
-        handle.open(options);
-        return true;
-      }
-      const wandEntry = globalThis.document?.getElementById?.('scl-wand-entry');
-      if (wandEntry && typeof wandEntry.click === 'function') {
-        wandEntry.click();
-        return true;
-      }
-      toastMessage('「Token 查看器」尚未加载，请在伴侣设置 → 配套组件中确认已安装并刷新页面', 'info');
-      return false;
-    };
-
-    presetDock = createPresetDock({
-      getContext,
-      store,
-      onDesktopLayoutChange: () => {
-        closeConflictingDocks('preset');
-      },
-      onBeforeOpen: () => {
-        tapImmersive?.exit();
-        topbar?.syncNativeBarOffset?.();
-        syncUiThemeAndSurface();
-        closeConflictingDocks('preset');
-        charLibraryModal?.close();
-        readingTools?.closeCatalog();
-        floatCapsule?.close();
-      },
-      onOpenStateChange: opened => {
-        if (!opened) {
-          lastDockDismissedAt = Date.now();
-        }
-        syncCompanionDockOpenBodyClass();
-        ttOverlayBackGuard?.sync();
-        topbar?.refresh();
-      },
-      onPresetChanged: () => {
-        topbar?.refresh();
-        charWorldDock?.refresh();
-      },
-      onOpenApiDock: () => {
-        readerDock?.close();
-        charWorldDock?.close();
-        apiDock?.open();
-      },
-      onOpenContextLens: openContextLens,
-    });
-
-    charLibraryModal = createCharLibraryModal({
-      getContext,
-      store,
-      onBeforeOpen: () => {
-        syncUiThemeAndSurface();
-        readerDock?.close();
-        apiDock?.close();
-        presetDock?.close();
-        charWorldDock?.close();
-        readingTools?.closeCatalog();
-        floatCapsule?.close();
-        closeAllNativeDrawers();
-      },
-      onOpenStateChange: opened => {
-        if (!opened) {
-          lastDockDismissedAt = Date.now();
-        }
-        ttOverlayBackGuard?.sync();
-        topbar?.refresh();
-      },
-      onFlushPendingSaves: async () => {
-        apiDock?.flushPendingSave?.();
-        await Promise.allSettled([
-          presetDock?.flushPendingSave?.(),
-          charWorldDock?.flushPendingSave?.(),
-        ]);
-      },
-      onCharacterSwitched: () => {
-        atmosphere?.invalidateCurrentEntityBackdrop();
-        topbar?.refresh();
-      },
-      onImportCharacter: () => smartImporter?.openPicker?.(),
-    });
-
-    chatArchiveModal = createChatArchiveModal({
-      getContext,
-      store,
-      onOpenStateChange: opened => {
-        if (opened) {
-          syncUiThemeAndSurface();
-        } else {
-          lastDockDismissedAt = Date.now();
-        }
-        ttOverlayBackGuard?.sync();
-      },
-      onBeforeSwitchChat: async () => {
-        apiDock?.flushPendingSave?.();
-        await Promise.allSettled([
-          presetDock?.flushPendingSave?.(),
-          charWorldDock?.flushPendingSave?.(),
-        ]);
-      },
-    });
-
-    themeStudioModal = createThemeStudioModal({
-      getContext,
-      store,
-      baselineTracker: appearanceBaselineTracker,
-      onBeforeOpen: () => {
-        syncUiThemeAndSurface();
-        readerDock?.close();
-        apiDock?.close();
-        presetDock?.close();
-        charWorldDock?.close();
-        charLibraryModal?.close();
-        chatArchiveModal?.close();
-        readingTools?.closeCatalog();
-        floatCapsule?.close();
-        closeAllNativeDrawers();
-      },
-      onOpenStateChange: opened => {
-        if (opened) {
-          syncUiThemeAndSurface();
-        } else {
-          lastDockDismissedAt = Date.now();
-        }
-        ttOverlayBackGuard?.sync();
-        topbar?.refresh();
-      },
-      onAppearanceChanged: handleAppearanceChanged,
-      onOpenApiDock: () => {
-        apiDock?.open();
-      },
-    });
-
-    musicEngine = createMusicEngine({
-      root: globalThis,
-      store,
-      getContext,
-    });
-
-    generationKeepAlive = createGenerationKeepAlive({
-      root: globalThis,
-      isEnabled: () => {
-        const s = store.get();
-        return Boolean(s?.shellEnabled && s?.keepAliveDuringGeneration);
-      },
-      isExternalAudioPlaying: () => Boolean(musicEngine?.getState?.()?.playing),
-    });
-
-    musicFloat = createMusicFloat({
-      root: globalThis,
-      store,
-      musicEngine,
-      onOpenStateChange: opened => {
-        if (opened) {
-          syncUiThemeAndSurface();
-        } else {
-          lastDockDismissedAt = Date.now();
-        }
-        ttOverlayBackGuard?.sync();
-      },
-    });
-
-    unsubscribeMusic = musicEngine.subscribe(() => {
-      generationKeepAlive?.handleExternalAudioChanged?.();
-      floatCapsule?.refresh?.({ lightweight: true });
-    });
-
-    charWorldDock = createCharWorldDock({
-      getContext,
-      store,
-      baselineTracker: appearanceBaselineTracker,
-      onDesktopLayoutChange: () => {
-        closeConflictingDocks('charWorld');
-      },
-      onBeforeOpen: () => {
-        tapImmersive?.exit();
-        topbar?.syncNativeBarOffset?.();
-        syncUiThemeAndSurface();
-        closeConflictingDocks('charWorld');
-        charLibraryModal?.close();
-        readingTools?.closeCatalog();
-        floatCapsule?.close();
-      },
-      onOpenCharLibrary: () => charLibraryModal?.open(),
-      onImportCharacter: () => smartImporter?.openPicker?.(),
-      onOpenContextLens: openContextLens,
-      onOpenStateChange: opened => {
-        if (!opened) {
-          lastDockDismissedAt = Date.now();
-        }
-        syncCompanionDockOpenBodyClass();
-        ttOverlayBackGuard?.sync();
-        topbar?.refresh();
-      },
-      onPresetChanged: () => {
-        topbar?.refresh();
-        presetDock?.refresh();
-      },
-      onAppearanceChanged: handleAppearanceChanged,
-      onCharacterChanged: () => {
-        atmosphere?.invalidateCurrentEntityBackdrop();
-        topbar?.refresh();
-        presetDock?.refresh();
-        charLibraryModal?.refresh();
-      },
-    });
-
-    welcomeGuide = createWelcomeGuide({
-      store,
-      isSafeMode: () => isSafeModeRequested(globalThis),
-      hasBlockingModal: () => Boolean(settingsDialog?.isOpen?.()),
-      onOpenStateChange: () => {
-        ttOverlayBackGuard?.sync();
-      },
-    });
-
-    settingsDialog = createSettingsDialog({
-      getContext,
-      store,
-      moduleBridge,
-      suiteCoordinator,
-      stmVersion: STM_VERSION,
-      onToggleShell: toggleShell,
-      onForcePruneTurbo: () => perfEngine?.refresh?.({ forcePrune: true }),
-      onOpenWelcomeGuide: () => welcomeGuide?.open(),
-      onBeforeVersionChange: async () => {
-        apiDock?.flushPendingSave?.();
-        await Promise.allSettled([
-          presetDock?.flushPendingSave?.(),
-          charWorldDock?.flushPendingSave?.(),
-        ]);
-      },
-      onPreviewAtmosphere: () => atmosphere?.refresh(),
-      onConfigImported: () => {
-        syncUiThemeAndSurface();
-        syncDayNightWatchers();
-        void moduleBridge.applyAllFromStore();
-        refreshAll();
-        try {
-          void getContext?.()?.saveSettings?.();
-        } catch {
-          // ignore host save errors
-        }
-      },
-      onOpenStateChange: () => {
-        ttOverlayBackGuard?.sync();
-      },
-      onAfterOpenNativeDrawer: () => {
-        topbar?.refresh();
-        ttOverlayBackGuard?.sync();
-      },
-      onOpenPersonaStudio: () => {
-        readerDock?.close();
-        apiDock?.close();
-        presetDock?.close();
-        charWorldDock?.close();
-        topbar?.openPersona?.();
-        topbar?.refresh();
-        ttOverlayBackGuard?.sync();
-      },
-      onOpenReaderDock: () => {
-        apiDock?.close();
-        presetDock?.close();
-        charWorldDock?.close();
-        charLibraryModal?.close();
-        readerDock?.open();
-      },
-      onOpenCharLibrary: () => {
-        charLibraryModal?.open();
+      onOpenCatalog: () => {
+        void openCatalog();
       },
       onOpenContextLimit: () => {
-        contextFloorLimit?.open();
-      },
-      onOpenChatArchive: () => {
-        chatArchiveModal?.open();
-      },
-      onOpenThemeStudio: options => {
-        themeStudioModal?.open(options);
-      },
-      onOpenGamesFloat: tabId => {
-        gamesFloat?.open?.(tabId);
-      },
-      onCloseGamesFloat: () => {
-        gamesFloat?.close?.();
-      },
-      onOpenMusicFloat: () => {
-        musicFloat?.open?.();
-      },
-      onPauseMusic: () => {
-        musicEngine?.pause?.();
-        musicFloat?.close?.();
-      },
-      onOpenApiDock: () => {
-        apiDock?.open();
-      },
-      onOpenPresetDock: () => {
-        presetDock?.open();
-      },
-      onOpenPresetAssistant: () => {
-        presetDock?.openAssistant();
-      },
-      onOpenCharWorldDock: tab => {
-        charWorldDock?.open(tab);
+        void openContextLimit();
       },
     });
 
@@ -1879,14 +2403,14 @@ function createStMateRuntime() {
         apiDock?.close();
         presetDock?.close();
         charWorldDock?.close();
-        settingsDialog?.open(tabId);
+        void openSettings(tabId);
       },
       onOpenVersion: () => {
         readerDock?.close();
         apiDock?.close();
         presetDock?.close();
         charWorldDock?.close();
-        settingsDialog?.open('version');
+        void openSettings('version');
       },
       onToggleShell: toggleShell,
     });
@@ -1928,41 +2452,6 @@ function createStMateRuntime() {
       },
     });
 
-    floatCapsule = createFloatCapsule({
-      root: globalThis,
-      getContext,
-      store,
-      isHomeCloaked: () => homeCloak.isHomeCloaked(),
-      onToggleMusic: () => {
-        musicFloat?.toggle?.();
-      },
-      isMusicPlaying: () => Boolean(musicEngine?.getState?.()?.playing),
-      onOpenStateChange: opened => {
-        if (!opened) {
-          lastDockDismissedAt = Date.now();
-        }
-        ttOverlayBackGuard?.sync();
-      },
-    });
-
-    gamesFloat = createGamesFloat({
-      root: globalThis,
-      store,
-      getContext,
-      onOpenGamesSettings: () => {
-        settingsDialog?.open?.('games');
-      },
-      onOpenStateChange: opened => {
-        if (opened) {
-          syncUiThemeAndSurface();
-        } else {
-          lastDockDismissedAt = Date.now();
-        }
-        ttOverlayBackGuard?.sync();
-        topbar?.refresh();
-      },
-    });
-
     topbar = createTopbar({
       getContext,
       store,
@@ -1973,24 +2462,32 @@ function createStMateRuntime() {
         presetDock?.close();
         charWorldDock?.close();
         charLibraryModal?.close();
-        settingsDialog.open();
+        void openSettings();
       },
-      onToggleCharWorldDock: () => charWorldDock?.toggle(),
+      onToggleCharWorldDock: () => {
+        void toggleCharWorldDock();
+      },
       onOpenCharWorldTab: (tab, opts) => {
-        charWorldDock?.open(tab, opts);
+        void openCharWorldDock(tab, opts);
       },
       onCloseCharWorldDock: () => charWorldDock?.close(),
       getCharWorldActiveTab: () => charWorldDock?.getActiveTab?.() || 'char',
       isCharWorldDockOpen: () => Boolean(charWorldDock?.isOpen()),
-      onTogglePresetDock: () => presetDock?.toggle(),
+      onTogglePresetDock: () => {
+        void togglePresetDock();
+      },
       isPresetDockOpen: () => Boolean(presetDock?.isOpen()),
-      onToggleApiDock: () => apiDock?.toggle(),
+      onToggleApiDock: () => {
+        void toggleApiDock();
+      },
       isApiDockOpen: () => Boolean(apiDock?.isOpen()),
       onToggleReaderDock: (initialTab = '') => {
-        readerDock?.toggle(initialTab);
+        void toggleReaderDock(initialTab);
       },
       isReaderDockOpen: () => Boolean(readerDock?.isOpen()),
-      onToggleGamesFloat: () => gamesFloat?.toggle(),
+      onToggleGamesFloat: () => {
+        void toggleGamesFloat();
+      },
       isGamesFloatOpen: () => Boolean(gamesFloat?.isOpen()),
       onNativeDrawerOpened: () => {
         closeUnpinnedDocks();
@@ -2218,6 +2715,8 @@ function createStMateRuntime() {
   function enable() {
     if (enabled) return;
     enabled = true;
+    bootGeneration += 1;
+    lazyPromises.clear();
 
     runtimeErrorRecorder = createRuntimeErrorRecorder({ root: globalThis, maxEntries: 5 });
     runtimeErrorRecorder.install();
@@ -2247,7 +2746,7 @@ function createStMateRuntime() {
         if (!ctx?.extensionSettings) return false;
 
         store.hydrate();
-        syncActiveCompanionThemeOnBoot({ getContext, doc: globalThis.document });
+        syncCompanionBuiltInThemeIfActive();
         if (!safeModeNotified && isSafeModeRequested(globalThis)) {
           safeModeNotified = true;
           if (store.get().shellEnabled) {
@@ -2281,7 +2780,7 @@ function createStMateRuntime() {
         }, 120);
         lateGuardTimers.push(dnBootTid);
         scheduleSuiteAutoProvision(4500);
-        welcomeGuide?.maybeOpenOnFirstBoot(1100);
+        maybeOpenWelcomeGuideOnFirstBoot(1100);
         return bound;
       };
 
@@ -2301,6 +2800,8 @@ function createStMateRuntime() {
   function disable() {
     if (!enabled) return;
     enabled = false;
+    bootGeneration += 1;
+    lazyPromises.clear();
 
     cancelBoot?.();
     cancelBoot = null;
@@ -2411,6 +2912,8 @@ function createStMateRuntime() {
     toastSwipeDismiss?.destroy();
     welcomeGuide?.destroy();
     settingsDialog?.destroy();
+    removeWandFallbackEntries(globalThis.document);
+    removePureReaderPill(globalThis.document);
 
     chatArchiveModal = null;
     themeStudioModal = null;
@@ -2450,40 +2953,28 @@ function createStMateRuntime() {
     enable,
     disable,
     refresh: refreshAll,
-    openSettings: tab => settingsDialog?.open(tab),
-    openWelcomeGuide: () => welcomeGuide?.open(),
-    openReaderDock: tab => readerDock?.open(tab),
-    openApiDock: () => apiDock?.open(),
-    openPresetDock: () => presetDock?.open(),
-    openPresetAssistant: () => presetDock?.openAssistant(),
-    openCharWorldDock: (tab, options) => charWorldDock?.open(tab, options),
+    openSettings: tab => openSettings(tab),
+    openWelcomeGuide: () => openWelcomeGuide(),
+    openReaderDock: tab => openReaderDock(tab),
+    openApiDock: () => openApiDock(),
+    openPresetDock: () => openPresetDock(),
+    openPresetAssistant: () => openPresetAssistant(),
+    openCharWorldDock: (tab, options) => openCharWorldDock(tab, options),
     openWorldBook: bookName => {
       readerDock?.close();
       apiDock?.close();
       presetDock?.close();
-      charWorldDock?.open('world', { bookName: String(bookName || '').trim() });
+      return openCharWorldDock('world', { bookName: String(bookName || '').trim() });
     },
-    openCharLibrary: options => charLibraryModal?.open(options),
-    openChatArchive: options => chatArchiveModal?.open(options),
-    openThemeStudio: options => themeStudioModal?.open(options),
-    openCatalog: () => readingTools?.openCatalog(),
-    openContextLimit: options => contextFloorLimit?.open(options),
-    openContextLens: options => {
-      const handle = moduleBridge?.getRegisteredHandle?.('st-context-lens');
-      if (handle && typeof handle.open === 'function') {
-        handle.open(options);
-        return true;
-      }
-      const wandEntry = globalThis.document?.getElementById?.('scl-wand-entry');
-      if (wandEntry && typeof wandEntry.click === 'function') {
-        wandEntry.click();
-        return true;
-      }
-      return false;
-    },
-    toggleAutoScroll: () => readingTools?.toggleAutoScroll(),
-    toggleGamesFloat: () => gamesFloat?.toggle(),
-    toggleMusicFloat: () => musicFloat?.toggle(),
+    openCharLibrary: options => openCharLibrary(options),
+    openChatArchive: options => openChatArchive(options),
+    openThemeStudio: options => openThemeStudio(options),
+    openCatalog: () => openCatalog(),
+    openContextLimit: options => openContextLimit(options),
+    openContextLens,
+    toggleAutoScroll: () => toggleAutoScroll(),
+    toggleGamesFloat: () => toggleGamesFloat(),
+    toggleMusicFloat: () => toggleMusicFloat(),
   };
 }
 

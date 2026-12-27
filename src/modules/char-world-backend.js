@@ -106,10 +106,16 @@ export const DEFAULT_WI_ENTRY_TEMPLATE = Object.freeze({
   triggers: [],
 });
 
+import {
+  getCachedHostCoreModule,
+  primeHostCoreModule,
+  resetCachedHostCoreModule,
+} from '../core/host-bridge.js?v=1.1.27';
+
+export { primeHostCoreModule };
+
 let hostWorldInfoModPromise = null;
 let cachedHostWorldInfoMod = null;
-let hostCoreModPromise = null;
-let cachedHostCoreMod = null;
 let hostRegexModPromise = null;
 let cachedHostRegexMod = null;
 
@@ -192,36 +198,9 @@ export function getCachedHostWorldInfoModule() {
 export function resetCachedHostWorldInfoModule() {
   cachedHostWorldInfoMod = null;
   hostWorldInfoModPromise = null;
-  cachedHostCoreMod = null;
-  hostCoreModPromise = null;
+  resetCachedHostCoreModule();
   cachedHostRegexMod = null;
   hostRegexModPromise = null;
-}
-
-/**
- * 按需动态加载酒馆核心 `script.js`（用于第 1 楼替换开场白后原位调用 `updateMessageBlock` 重绘气泡）。
- */
-export async function primeHostCoreModule({
-  coreModule = null,
-  doc = globalThis.document,
-} = {}) {
-  if (coreModule !== undefined && coreModule !== null) {
-    cachedHostCoreMod = coreModule;
-    return cachedHostCoreMod;
-  }
-  if (cachedHostCoreMod) return cachedHostCoreMod;
-  const base = resolveHostBaseHref(doc);
-  if (!base) return null;
-  hostCoreModPromise ||= import(new URL('script.js', base).href)
-    .then(mod => {
-      cachedHostCoreMod = mod || null;
-      return cachedHostCoreMod;
-    })
-    .catch(() => {
-      hostCoreModPromise = null;
-      return null;
-    });
-  return hostCoreModPromise;
 }
 
 /**
@@ -1375,7 +1354,7 @@ export async function applyGreetingToFirstChatFloor(
   // 1. 优先调用酒馆宿主 updateMessageBlock(0, msg0, { rerenderMessage: true })
   //    宿主内部会自动调用 messageFormatting(..., 0) 完成 substituteParams 回写 msg0.mes + isMarkdown:true 正则美化与 HTML 净化
   let renderedViaHost = false;
-  const hostCore = coreModule || cachedHostCoreMod;
+  const hostCore = coreModule || getCachedHostCoreModule();
   const updateFn =
     typeof ctx?.updateMessageBlock === 'function'
       ? ctx.updateMessageBlock.bind(ctx)
@@ -8351,7 +8330,7 @@ async function syncRegexRuntimeAndChat({
       await ctx.reloadCurrentChat();
       return true;
     }
-    const cMod = coreModule || cachedHostCoreMod || (await primeHostCoreModule({ doc }));
+    const cMod = coreModule || getCachedHostCoreModule() || (await primeHostCoreModule({ doc }));
     if (typeof cMod?.reloadCurrentChat === 'function') {
       await cMod.reloadCurrentChat();
       return true;

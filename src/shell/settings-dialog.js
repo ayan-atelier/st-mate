@@ -24,8 +24,12 @@ import {
   syncLocalCustomGamesToServer,
 } from '../core/custom-games-store.js?v=1.0.8';
 import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=1.1.11';
-import { saveExportBlob } from '../core/file-saver.js?v=1.0.8';
+import { saveExportBlob } from '../core/file-saver.js?v=1.1.27';
 import { createIconNode, svgMarkup } from '../core/icons.js?v=1.0.8';
+import {
+  installWandFallbackEntries,
+  removeWandFallbackEntries,
+} from './wand-entries.js?v=1.1.27';
 import {
   DEFAULT_RP_TOPBAR_RIGHT_ICONS,
   NATIVE_TOPBAR_DRAWER_ITEMS,
@@ -369,6 +373,7 @@ export function createSettingsDialog({
     } else if (dialogEl) {
       dialogEl.removeAttribute('open');
     }
+    bodyEl?.replaceChildren?.();
     if (wasOpen) {
       onOpenStateChange?.(false);
     }
@@ -6421,208 +6426,15 @@ export function createSettingsDialog({
   }
 
   function installFallbackEntries() {
-    const doc = globalThis.document;
-    if (!doc) return;
-
-    const wandMenu = doc.getElementById('extensionsMenu');
-    if (wandMenu) {
-      let settingsEntry = doc.getElementById('stm-wand-entry');
-      if (!settingsEntry) {
-        settingsEntry = el('div', 'list-group-item flex-container flexGap5 interactable');
-        settingsEntry.id = 'stm-wand-entry';
-        settingsEntry.tabIndex = 0;
-        settingsEntry.setAttribute('role', 'button');
-        settingsEntry.append(
-          createIconNode(doc, 'settings', 'stm-inline-svg'),
-          el('span', '', 'SillyTavern 伴侣设置'),
-        );
-        const openSettingsFromWand = () => {
-          if (wandMenu.style) wandMenu.style.display = 'none';
-          open();
-        };
-        settingsEntry.addEventListener('click', openSettingsFromWand);
-        settingsEntry.addEventListener('keydown', event => {
-          if (event.key === 'Enter' || event.key === ' ') {
-            event.preventDefault();
-            openSettingsFromWand();
-          }
-        });
-        wandMenu.prepend(settingsEntry);
-      }
-
-      const currentState = store.get();
-      const shouldMountReaderWand = Boolean(
-        currentState.shellEnabled &&
-          currentState.modules?.reader !== false &&
-          typeof onOpenReaderDock === 'function',
-      );
-      if (shouldMountReaderWand) {
-        let readerEntry = doc.getElementById('stm-wand-reader-entry');
-        if (!readerEntry) {
-          readerEntry = el('div', 'list-group-item flex-container flexGap5 interactable');
-          readerEntry.id = 'stm-wand-reader-entry';
-          readerEntry.tabIndex = 0;
-          readerEntry.setAttribute('role', 'button');
-          readerEntry.append(
-            createIconNode(doc, 'palette', 'stm-inline-svg'),
-            el('span', '', '排版与背景'),
-          );
-          const openReaderFromWand = () => {
-            if (wandMenu.style) wandMenu.style.display = 'none';
-            onOpenReaderDock();
-          };
-          readerEntry.addEventListener('click', openReaderFromWand);
-          readerEntry.addEventListener('keydown', event => {
-            if (event.key === 'Enter' || event.key === ' ') {
-              event.preventDefault();
-              openReaderFromWand();
-            }
-          });
-          if (typeof settingsEntry.after === 'function') {
-            settingsEntry.after(readerEntry);
-          } else if (typeof wandMenu.insertBefore === 'function') {
-            wandMenu.insertBefore(readerEntry, settingsEntry.nextSibling || null);
-          } else {
-            wandMenu.appendChild(readerEntry);
-          }
-        }
-      } else {
-        doc.getElementById('stm-wand-reader-entry')?.remove();
-      }
-
-      const shouldMountCharLibWand = Boolean(
-        currentState.shellEnabled &&
-          currentState.modules?.charLibrary !== false &&
-          typeof onOpenCharLibrary === 'function',
-      );
-      doc.body?.classList?.toggle?.('stm-charlib-wand-active', shouldMountCharLibWand);
-      if (shouldMountCharLibWand) {
-        let charLibEntry = doc.getElementById('stm-wand-charlib-entry');
-        if (!charLibEntry) {
-          charLibEntry = el('div', 'list-group-item flex-container flexGap5 interactable');
-          charLibEntry.id = 'stm-wand-charlib-entry';
-          charLibEntry.tabIndex = 0;
-          charLibEntry.setAttribute('role', 'button');
-          charLibEntry.append(
-            createIconNode(doc, 'shelf', 'stm-inline-svg'),
-            el('span', '', '角色卡库'),
-          );
-          const openCharLibFromWand = () => {
-            if (wandMenu.style) wandMenu.style.display = 'none';
-            onOpenCharLibrary();
-          };
-          charLibEntry.addEventListener('click', openCharLibFromWand);
-          charLibEntry.addEventListener('keydown', event => {
-            if (event.key === 'Enter' || event.key === ' ') {
-              event.preventDefault();
-              openCharLibFromWand();
-            }
-          });
-          const anchor = doc.getElementById('stm-wand-reader-entry') || settingsEntry;
-          if (typeof anchor?.after === 'function') {
-            anchor.after(charLibEntry);
-          } else if (typeof wandMenu.insertBefore === 'function') {
-            wandMenu.insertBefore(charLibEntry, anchor?.nextSibling || null);
-          } else {
-            wandMenu.appendChild(charLibEntry);
-          }
-        }
-      } else {
-        doc.getElementById('stm-wand-charlib-entry')?.remove();
-      }
-
-      const shouldMountArchiveWand = Boolean(
-        currentState.shellEnabled &&
-          currentState.modules?.chatArchive !== false &&
-          typeof onOpenChatArchive === 'function',
-      );
-      if (shouldMountArchiveWand) {
-        let archiveEntry = doc.getElementById('stm-wand-archive-entry');
-        if (!archiveEntry) {
-          archiveEntry = el('div', 'list-group-item flex-container flexGap5 interactable');
-          archiveEntry.id = 'stm-wand-archive-entry';
-          archiveEntry.tabIndex = 0;
-          archiveEntry.setAttribute('role', 'button');
-          archiveEntry.append(
-            createIconNode(doc, 'bookmark', 'stm-inline-svg'),
-            el('span', '', '存档管理'),
-          );
-          const openArchiveFromWand = () => {
-            if (wandMenu.style) wandMenu.style.display = 'none';
-            onOpenChatArchive();
-          };
-          archiveEntry.addEventListener('click', openArchiveFromWand);
-          archiveEntry.addEventListener('keydown', event => {
-            if (event.key === 'Enter' || event.key === ' ') {
-              event.preventDefault();
-              openArchiveFromWand();
-            }
-          });
-          const anchor =
-            doc.getElementById('stm-wand-charlib-entry') ||
-            doc.getElementById('stm-wand-reader-entry') ||
-            settingsEntry;
-          if (typeof anchor?.after === 'function') {
-            anchor.after(archiveEntry);
-          } else if (typeof wandMenu.insertBefore === 'function') {
-            wandMenu.insertBefore(archiveEntry, anchor?.nextSibling || null);
-          } else {
-            wandMenu.appendChild(archiveEntry);
-          }
-        }
-      } else {
-        doc.getElementById('stm-wand-archive-entry')?.remove();
-      }
-
-      const shouldMountMusicWand = Boolean(
-        currentState.shellEnabled &&
-          currentState.modules?.musicPlayer === true &&
-          typeof onOpenMusicFloat === 'function',
-      );
-      if (shouldMountMusicWand) {
-        let musicEntry = doc.getElementById('stm-wand-music-entry');
-        if (!musicEntry) {
-          musicEntry = el('div', 'list-group-item flex-container flexGap5 interactable');
-          musicEntry.id = 'stm-wand-music-entry';
-          musicEntry.tabIndex = 0;
-          musicEntry.setAttribute('role', 'button');
-          musicEntry.append(
-            createIconNode(doc, 'music', 'stm-inline-svg'),
-            el('span', '', '背景音乐'),
-          );
-          const openMusicFromWand = () => {
-            if (wandMenu.style) wandMenu.style.display = 'none';
-            onOpenMusicFloat();
-          };
-          musicEntry.addEventListener('click', openMusicFromWand);
-          musicEntry.addEventListener('keydown', event => {
-            if (event.key === 'Enter' || event.key === ' ') {
-              event.preventDefault();
-              openMusicFromWand();
-            }
-          });
-          const anchor =
-            doc.getElementById('stm-wand-archive-entry') ||
-            doc.getElementById('stm-wand-charlib-entry') ||
-            doc.getElementById('stm-wand-reader-entry') ||
-            settingsEntry;
-          if (typeof anchor?.after === 'function') {
-            anchor.after(musicEntry);
-          } else if (typeof wandMenu.insertBefore === 'function') {
-            wandMenu.insertBefore(musicEntry, anchor?.nextSibling || null);
-          } else {
-            wandMenu.appendChild(musicEntry);
-          }
-        }
-      } else {
-        doc.getElementById('stm-wand-music-entry')?.remove();
-      }
-    } else {
-      doc.body?.classList?.remove?.('stm-charlib-wand-active');
-    }
-
-    // 扩展面板顶部的专属大横幅卡片统一由 extensions-tidy.js (#stm-ext-hero-card) 接管，清理旧折叠条防重复
-    doc.getElementById('stm-ext-inline-drawer')?.remove();
+    installWandFallbackEntries({
+      doc: globalThis.document,
+      store,
+      onOpenSettings: () => open(),
+      onOpenReaderDock,
+      onOpenCharLibrary,
+      onOpenChatArchive,
+      onOpenMusicFloat,
+    });
   }
 
   function destroy() {
@@ -6636,14 +6448,7 @@ export function createSettingsDialog({
     tabBarEl = null;
     bodyEl = null;
     statusBadgeEl = null;
-    const doc = globalThis.document;
-    doc?.getElementById('stm-wand-entry')?.remove();
-    doc?.getElementById('stm-wand-reader-entry')?.remove();
-    doc?.getElementById('stm-wand-charlib-entry')?.remove();
-    doc?.getElementById('stm-wand-archive-entry')?.remove();
-    doc?.getElementById('stm-wand-music-entry')?.remove();
-    doc?.body?.classList?.remove?.('stm-charlib-wand-active');
-    doc?.getElementById('stm-ext-inline-drawer')?.remove();
+    removeWandFallbackEntries(globalThis.document);
   }
 
   return {

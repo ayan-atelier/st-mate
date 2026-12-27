@@ -76,6 +76,7 @@ export function createChatArchiveModal({
     } else if (dialogEl) {
       dialogEl.removeAttribute('open');
     }
+    listSlotEl?.replaceChildren?.();
     if (wasOpen) {
       onOpenStateChange?.(false);
     }

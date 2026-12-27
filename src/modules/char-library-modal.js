@@ -2240,6 +2240,8 @@ export function createCharLibraryModal({
     if (backdropEl) {
       backdropEl.hidden = true;
     }
+    dialogEl?.replaceChildren?.();
+    bodyScrollEl = null;
     onOpenStateChange?.(false);
   }
 

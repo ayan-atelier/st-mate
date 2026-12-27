@@ -4860,12 +4860,18 @@ export function createReaderDock({
     purePillBtn.title = '页面排版与背景';
     purePillBtn.setAttribute('aria-label', '页面排版与背景');
     purePillBtn.innerHTML = svgMarkup('typography');
-    purePillBtn.addEventListener('click', evt => {
-      evt.preventDefault();
-      evt.stopPropagation();
-      toggle();
-    });
-    doc.body.append(purePillBtn);
+    purePillBtn.__stmOnToggle = () => toggle();
+    if (!purePillBtn.__stmPurePillBound) {
+      purePillBtn.__stmPurePillBound = true;
+      purePillBtn.addEventListener('click', evt => {
+        evt.preventDefault();
+        evt.stopPropagation();
+        purePillBtn.__stmOnToggle?.();
+      });
+    }
+    if (!purePillBtn.isConnected) {
+      doc.body.append(purePillBtn);
+    }
 
     if (cleanups.length === 0) {
       const onDocPointerDown = evt => {
@@ -4958,7 +4964,9 @@ export function createReaderDock({
     batchAssignGroupId = '';
     expandedMoreTheme = '';
     confirmDeleteTheme = '';
+    lastRenderedSignature = '';
     if (dockEl) dockEl.hidden = true;
+    bodyEl?.replaceChildren?.();
     onOpenStateChange?.(false);
   }
 
