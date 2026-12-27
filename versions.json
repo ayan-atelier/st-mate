@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.1.24",
+  "latest": "1.1.25",
   "releases": [
     {
-      "version": "1.1.24",
+      "version": "1.1.25",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "新增「重Roll 生成前二次确认」防误触开关（默认关闭，可在 `Aa 排版面板 → 其它` 紧挨「右滑重Roll」处一键开关，或在 `伴侣设置 → 体验优化 → 更多聊天与阅读细节` 随时开关）：开启后仅在最新一条 AI 回复的最后分支上右滑或点「>」即将真正发起新一次重Roll 生成时弹出轻量二次确认，彻底杜绝滑屏或手误白烧 Token；左右翻看已有分支（如 1/3 → 2/3）、第 0 楼开场白切换以及「重Roll助手」自动重Roll 均 100% 放行零打扰。"
+    },
+    {
+      "version": "1.1.24",
+      "branch": "release-1.1.24",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "彻底根治 TauriTavern（含桌面端 TT）开启激进/非 compat 面板休眠（`top-settings-panel-parking`）时，在伴侣预设栏切换预设触发 `openai.js:6201 (strip_old_tool_calls)` 异常并导致酒馆助手「预设脚本」与「预设正则」无法自动更新的问题：TT 在原版左侧抽屉关闭时会把包含 `#settings_preset_openai` 的子树从 `document` 摘除，`getHostPresetState` 现优先兜底回捞 `presetManager.select[0]`，并在切预设期间通过临时隐藏桥接节点将该 `<select>` 接回 `document`（零破坏 TT 停放锚点，切完在 `finally` 中 100% 原位放回原父节点），让宿主 `onSettingsPresetChange` 顺利读出目标预设名并完整派发 `OAI_PRESET_CHANGED_AFTER` 与 `PRESET_CHANGED`。"

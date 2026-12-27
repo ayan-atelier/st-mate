@@ -23,7 +23,7 @@ import {
   isExportFallbackDialogOpen,
 } from './src/core/file-saver.js?v=1.0.8';
 import { shouldKeepOtherDockOpen } from './src/core/desktop-dock-layout.js?v=1.1.21';
-import { STM_SCHEMA_VERSION, createSettingsStore } from './src/core/schema.js?v=1.1.20';
+import { STM_SCHEMA_VERSION, createSettingsStore } from './src/core/schema.js?v=1.1.25';
 import { CONTROL_REGISTRY_KEY, STM_RUNTIME_KEY, createModuleBridge, ensureControlRegistry } from './src/core/registry.js?v=1.0.94';
 import {
   createRuntimeErrorRecorder,
@@ -53,9 +53,10 @@ import { createMusicFloat } from './src/shell/music-float.js?v=1.0.8';
 import { createTopbar } from './src/shell/topbar.js?v=1.1.14';
 import { createHomeCloak } from './src/shell/home-cloak.js?v=1.1.12';
 import { createTapImmersive } from './src/shell/tap-immersive.js?v=1.1.23';
+import { createRerollConfirmGuard } from './src/shell/reroll-confirm.js?v=1.1.25';
 import { createAtmosphere } from './src/shell/atmosphere.js?v=1.1.16';
 import { createPerfEngine, sanitizeStreamingReasoningHeadingIds } from './src/shell/perf-engine.js?v=1.1.16';
-import { createReaderDock } from './src/shell/reader-dock.js?v=1.1.24';
+import { createReaderDock } from './src/shell/reader-dock.js?v=1.1.25';
 import { createReadingTools } from './src/shell/reading-tools.js?v=1.0.13';
 import { createContextFloorLimitController } from './src/shell/context-floor-limit.js?v=1.1.9';
 import { readSecretsMap } from './src/modules/api-backend.js?v=1.0.89';
@@ -100,11 +101,11 @@ import { createChatArchiveModal } from './src/modules/chat-archive-modal.js?v=1.
 import { createThemeStudioModal } from './src/modules/theme-studio-modal.js?v=1.1.24';
 import { createSmartImporterController } from './src/modules/smart-importer.js?v=1.1.24';
 import { syncActiveCompanionThemeOnBoot } from './src/core/companion-kit.js?v=1.0.98';
-import { createSettingsDialog } from './src/shell/settings-dialog.js?v=1.1.20';
+import { createSettingsDialog } from './src/shell/settings-dialog.js?v=1.1.25';
 import { createWelcomeGuide } from './src/shell/welcome-guide.js?v=1.0.8';
 
-const STM_VERSION = '1.1.24';
-const STM_ASSET_REV = '1.1.24';
+const STM_VERSION = '1.1.25';
+const STM_ASSET_REV = '1.1.25';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，
@@ -149,6 +150,7 @@ function createStMateRuntime() {
   let homeCloak = null;
   let smartImporter = null;
   let tapImmersive = null;
+  let rerollConfirmGuard = null;
   let drawerBridge = null;
   let extensionsTidy = null;
   let regexOrganizer = null;
@@ -593,6 +595,7 @@ function createStMateRuntime() {
     perfEngine?.refresh();
     homeCloak?.refresh();
     tapImmersive?.refresh();
+    rerollConfirmGuard?.refresh();
     topbar?.refresh();
     drawerBridge?.sync();
     if (skipExtensionReorder) {
@@ -1078,6 +1081,7 @@ function createStMateRuntime() {
             stMateRaw.modules,
             stMateRaw.vibe,
             stMateRaw.autoScrollReplyTop,
+            stMateRaw.confirmReroll,
             stMateRaw.floatCapsuleEnabled,
             stMateRaw.floorActionsBottom,
             stMateRaw.hideHomeComposer,
@@ -1378,6 +1382,21 @@ function createStMateRuntime() {
         Boolean(floatCapsule?.isOpen()) ||
         getOpenNativeDrawerIds().length > 0 ||
         Date.now() - lastDockDismissedAt < 320,
+    });
+
+    rerollConfirmGuard = createRerollConfirmGuard({
+      getContext,
+      store,
+      isBlockedByOverlay: () =>
+        Boolean(charLibraryModal?.isOpen?.()) ||
+        Boolean(themeStudioModal?.isOpen?.()) ||
+        Boolean(charWorldDock?.isOpen()) ||
+        Boolean(presetDock?.isOpen()) ||
+        Boolean(apiDock?.isOpen()) ||
+        Boolean(readerDock?.isOpen()) ||
+        Boolean(readingTools?.isCatalogOpen?.()) ||
+        Boolean(floatCapsule?.isOpen()) ||
+        getOpenNativeDrawerIds().length > 0,
     });
 
     readingTools = createReadingTools({
@@ -2386,6 +2405,7 @@ function createStMateRuntime() {
     regexOrganizer?.destroy();
     drawerBridge?.destroy();
     tapImmersive?.destroy();
+    rerollConfirmGuard?.destroy();
     smartImporter?.destroy();
     homeCloak?.destroy();
     toastSwipeDismiss?.destroy();
@@ -2417,6 +2437,7 @@ function createStMateRuntime() {
     regexOrganizer = null;
     drawerBridge = null;
     tapImmersive = null;
+    rerollConfirmGuard = null;
     smartImporter = null;
     homeCloak = null;
     toastSwipeDismiss = null;

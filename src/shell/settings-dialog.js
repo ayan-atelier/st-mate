@@ -31,7 +31,7 @@ import {
   NATIVE_TOPBAR_DRAWER_ITEMS,
   RP_TOPBAR_ICON_ITEMS,
   parseHexColorInput,
-} from '../core/schema.js?v=1.1.20';
+} from '../core/schema.js?v=1.1.25';
 import {
   batchCheckExtensionUpdates,
   batchDeleteExtensions,
@@ -2732,13 +2732,14 @@ export function createSettingsDialog({
     const moreHead = el('div', 'stm-switch-head');
     const moreActiveTags = [];
     if (current.autoScrollReplyTop) moreActiveTags.push('输出回楼顶');
+    if (current.confirmReroll) moreActiveTags.push('重Roll确认');
     if (current.keepAliveDuringGeneration) moreActiveTags.push('生成防断连');
     const moreBadgeText =
       moreActiveTags.length === 1
         ? `${moreActiveTags[0]}已开`
         : moreActiveTags.length > 1
           ? `${moreActiveTags.length} 项进阶已开`
-          : '6 项细调';
+          : '7 项细调';
     moreHead.append(
       createIconNode(doc, 'sliders', 'stm-row-icon'),
       el('strong', 'stm-switch-title', '更多聊天与阅读细节'),
@@ -2747,7 +2748,7 @@ export function createSettingsDialog({
     );
     moreCopy.append(
       moreHead,
-      el('span', 'stm-exp-more-sub', '输出回楼顶 · 生成防断连 · 楼层底部菜单 · 快捷发图 · 首页底栏 · 防键盘乱弹'),
+      el('span', 'stm-exp-more-sub', '输出回楼顶 · 重Roll确认 · 生成防断连 · 楼层底部菜单 · 快捷发图 · 首页底栏 · 防键盘乱弹'),
     );
     moreBar.append(moreCopy, el('span', 'stm-shortcut-arrow', '›'));
     const openMoreDetails = evt => {
@@ -2859,6 +2860,16 @@ export function createSettingsDialog({
         checked: Boolean(current.autoScrollReplyTop),
         onChange: val => {
           updateStoreFromDialog({ autoScrollReplyTop: val });
+        },
+      }),
+      makeSwitchRow({
+        helpKey: 'confirm_reroll',
+        icon: 'spark',
+        title: '重Roll 生成前二次确认',
+        desc: '默认关闭；开启后在最新一条 AI 回复的末页右滑或点击「>」即将真正发起新一次重Roll 生成前弹出轻量二次确认，避免手机滑屏误触白烧 Token（左右翻看已有分支如 1/3 → 2/3、开场白切换以及自动重Roll 均不打扰；也可在 Aa 面板底部快捷开关）。',
+        checked: Boolean(current.confirmReroll),
+        onChange: val => {
+          updateStoreFromDialog({ confirmReroll: val });
         },
       }),
       makeSwitchRow({

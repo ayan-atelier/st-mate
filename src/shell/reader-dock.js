@@ -4136,7 +4136,28 @@ export function createReaderDock({
       renderBodyPreservingScroll();
     });
 
-    capsGrid.append(fontBtn, hideAvatarBtn, bookFlowBtn, fullWidthBtn, gestureBtn);
+    const confirmRerollOn = Boolean(store.get().confirmReroll);
+    const confirmRerollBtn = el(
+      'button',
+      `stm-wr-cap${confirmRerollOn ? ' is-active' : ''}`,
+      confirmRerollOn ? '重Roll确认·开启' : '重Roll确认',
+    );
+    confirmRerollBtn.type = 'button';
+    confirmRerollBtn.title =
+      '在最新一条 AI 回复末页右滑或点「>」即将新生成一条重Roll 前弹出二次确认，防止误触白耗 Token（翻看已有分支不弹窗）';
+    confirmRerollBtn.addEventListener('click', () => {
+      const next = !Boolean(store.get().confirmReroll);
+      store.update({ confirmReroll: next });
+      toastMessage(
+        next
+          ? '已开启重Roll 生成前二次确认（翻看已有分支不会弹窗）'
+          : '已关闭重Roll 生成前二次确认',
+        'info',
+      );
+      renderBodyPreservingScroll();
+    });
+
+    capsGrid.append(fontBtn, hideAvatarBtn, bookFlowBtn, fullWidthBtn, gestureBtn, confirmRerollBtn);
     if (typeof onToggleAutoScroll === 'function') {
       const autoScrollOn = Boolean(isAutoScrollActive?.());
       const autoScrollBtn = el(

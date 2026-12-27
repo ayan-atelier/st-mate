@@ -196,6 +196,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   composerAutoExpand: true, // 默认开启：平时保持单行瘦身底栏，点进打字或框内有草稿时自动展开为上排满宽输入框 + 下排图标行
   mobileKeyboardGuard: true, // 默认开启（仅移动端生效）：拦截酒馆发送/重生成/切卡后的程序自动抢焦点，告别手机软键盘一伸一缩乱弹
   autoScrollReplyTop: false, // 默认关闭：开启后每当 AI 回复生成结束，自动平滑滚回本条最新回复正文开头，长回复阅读免手动上翻
+  confirmReroll: false, // 默认关闭：开启后在最新一条 AI 回复的末页右滑或点击「>」即将发起新一次重Roll 生成前弹出轻量二次确认，防止滑屏误触白烧 Token
   keepAliveDuringGeneration: false, // 默认关闭：开启后仅在 AI 生成期间启用轻量静音保活与防息屏，降低手机切后台/息屏断连概率，生成完自动释放
   floorActionsBottom: true, // 默认开启：将每楼顶部「··· / 编辑」与长段编辑保存栏挪至楼层底部，并升级为手机看得懂的人话菜单
   floorKeepTopEdit: false, // 默认关闭：开启后在保留楼层底部操作条的同时，也在每楼右上角保留酒馆原版编辑小铅笔
@@ -1738,6 +1739,7 @@ export function normalizeSettings(raw = {}) {
     composerAutoExpand: pickBool(src.composerAutoExpand, DEFAULT_SETTINGS.composerAutoExpand),
     mobileKeyboardGuard: pickBool(src.mobileKeyboardGuard, DEFAULT_SETTINGS.mobileKeyboardGuard),
     autoScrollReplyTop: pickBool(src.autoScrollReplyTop, DEFAULT_SETTINGS.autoScrollReplyTop),
+    confirmReroll: pickBool(src.confirmReroll, DEFAULT_SETTINGS.confirmReroll),
     keepAliveDuringGeneration: pickBool(
       src.keepAliveDuringGeneration,
       DEFAULT_SETTINGS.keepAliveDuringGeneration,

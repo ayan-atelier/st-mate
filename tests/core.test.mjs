@@ -13070,6 +13070,7 @@ test('bookshelf appearance customization: 书架外观归一化与伴侣「角�
       showTags: false,
       showBottomBar: false,
       directOpenLatest: false,
+      floatNewImports: false,
     },
   );
   assert.equal(normalizeAppearance({ desktopCols: 99, mobileCols: 1, cardRadius: 7 }).desktopCols, 0);
@@ -39813,7 +39814,7 @@ test('v1.0.72 生成中后台防断连：默认关闭零开销、生成期静音
     dlg.open('experience');
     const moreBar = harness.doc.querySelector('.stm-exp-more-bar');
     assert.ok(moreBar, '体验优化页应存在「更多聊天与阅读细节」入口');
-    assert.equal(moreBar.querySelector('.stm-badge')?.textContent, '6 项细调');
+    assert.equal(moreBar.querySelector('.stm-badge')?.textContent, '7 项细调');
     assert.ok(
       (moreBar.querySelector('.stm-exp-more-sub')?.textContent || '').includes('生成防断连'),
       '入口文案应体现新增的生成防断连项',
@@ -45861,4 +45862,153 @@ test('v1.1.24 TT 面板休眠摘除 #settings_preset_openai 桥接: 回捞 pm.se
   );
   assert.equal(doc.getElementById('settings_preset_openai'), null, '归还后 document 不得残留临时桥接节点');
   assert.equal(doc.body.querySelector('[data-stm-tt-select-bridge]'), null);
+});
+
+test('v1.1.25 重Roll生成前二次确认: 仅在最新 AI 回复末页右滑/点>即将新生成时拦截弹窗，翻看已有分支/开场白/程序触发零打扰', async () => {
+  const { shouldPromptRerollConfirm, createRerollConfirmGuard } = await import(
+    '../src/shell/reroll-confirm.js'
+  );
+  const { normalizeSettings, DEFAULT_SETTINGS } = await import('../src/core/schema.js');
+  assert.equal(DEFAULT_SETTINGS.confirmReroll, false, '默认关闭保持零打扰');
+  assert.equal(normalizeSettings({ confirmReroll: true }).confirmReroll, true);
+
+  const prevDoc = globalThis.document;
+  const { doc } = createMiniDomHarness();
+  const sheld = doc.createElement('div');
+  sheld.id = 'sheld';
+  const chat = doc.createElement('div');
+  chat.id = 'chat';
+  const lastMes = doc.createElement('div');
+  lastMes.className = 'mes last_mes';
+  const mesText = doc.createElement('div');
+  mesText.className = 'mes_text';
+  const swipeBtn = doc.createElement('div');
+  swipeBtn.className = 'swipe_right';
+  lastMes.append(mesText, swipeBtn);
+  chat.append(lastMes);
+  sheld.append(chat);
+  doc.body.append(sheld);
+
+  let swipeRightCalls = 0;
+  const ctx = {
+    powerUserSettings: { gestures: true },
+    chat: [
+      { is_user: false, mes: '开场白', swipes: ['开场白A', '开场白B'], swipe_id: 1 },
+      { is_user: true, mes: '你好' },
+      { is_user: false, mes: '回复1', swipes: ['回复1', '回复2', '回复3'], swipe_id: 0 },
+    ],
+    swipe: {
+      right() {
+        swipeRightCalls += 1;
+      },
+    },
+  };
+
+  // 1. 翻看已有分支（1/3 -> 2/3）不弹窗
+  assert.equal(
+    shouldPromptRerollConfirm({
+      settings: { shellEnabled: true, confirmReroll: true },
+      ctx,
+      triggerSource: 'swipe',
+      targetEl: mesText,
+      doc,
+    }).shouldPrompt,
+    false,
+  );
+
+  // 2. 切到最后分支（3/3）且开启开关 -> 触发二次确认
+  ctx.chat[2].swipe_id = 2;
+  const atEnd = shouldPromptRerollConfirm({
+    settings: { shellEnabled: true, confirmReroll: true },
+    ctx,
+    triggerSource: 'swipe',
+    targetEl: mesText,
+    doc,
+  });
+  assert.equal(atEnd.shouldPrompt, true);
+  assert.equal(atEnd.swipesLen, 3);
+
+  // 3. 第 0 楼开场白绝不拦截
+  assert.equal(
+    shouldPromptRerollConfirm({
+      settings: { shellEnabled: true, confirmReroll: true },
+      ctx: { ...ctx, chat: [ctx.chat[0]] },
+      triggerSource: 'click',
+      targetEl: swipeBtn,
+      swipeBtnEl: swipeBtn,
+      doc,
+    }).shouldPrompt,
+    false,
+  );
+
+  // 4. 原生滑动手势关闭时，swiped-left 不多事弹窗
+  assert.equal(
+    shouldPromptRerollConfirm({
+      settings: { shellEnabled: true, confirmReroll: true },
+      ctx: { ...ctx, powerUserSettings: { gestures: false } },
+      triggerSource: 'swipe',
+      targetEl: mesText,
+      doc,
+    }).shouldPrompt,
+    false,
+  );
+
+  // 5. 端到端交互验证：拦截 swiped-left 弹确认窗，点取消不生成，再次触发点确认则放行调用 ctx.swipe.right()
+  globalThis.document = doc;
+  const storeState = { shellEnabled: true, confirmReroll: true };
+  const guard = createRerollConfirmGuard({
+    getContext: () => ctx,
+    store: { get: () => storeState },
+  });
+  try {
+    guard.refresh();
+    let bubbleReached = false;
+    doc.addEventListener('swiped-left', () => {
+      bubbleReached = true;
+    });
+
+    const swEvt = {
+      type: 'swiped-left',
+      target: mesText,
+      defaultPrevented: false,
+      stopped: false,
+      preventDefault() {
+        this.defaultPrevented = true;
+      },
+      stopPropagation() {
+        this.stopped = true;
+      },
+      stopImmediatePropagation() {
+        this.stopped = true;
+      },
+    };
+    // 模拟 capture 触发
+    for (const h of doc.listeners.get('swiped-left') || []) {
+      h(swEvt);
+      if (swEvt.stopped) break;
+    }
+    assert.equal(swEvt.defaultPrevented, true, '末页右滑重Roll应被拦截等待二次确认');
+    assert.equal(bubbleReached, false, '拦截后不得冒泡给酒馆原生 swiped-left 监听');
+    assert.equal(guard.isOpen(), true);
+    assert.equal(swipeRightCalls, 0);
+
+    // 点取消：关闭弹窗且不触发生成
+    doc.body.querySelector('.stm-reroll-confirm-cancel').click();
+    assert.equal(guard.isOpen(), false);
+    assert.equal(swipeRightCalls, 0);
+
+    // 再次拦截后点「确认重Roll」：关闭弹窗并真实调用 ctx.swipe.right()
+    for (const h of doc.listeners.get('swiped-left') || []) {
+      h(swEvt);
+      if (swEvt.stopped) break;
+    }
+    assert.equal(guard.isOpen(), true);
+    doc.body.querySelector('.stm-reroll-confirm-ok').click();
+    assert.equal(guard.isOpen(), false);
+    assert.equal(swipeRightCalls, 1, '点确认后应真正放行触发新重Roll生成');
+
+    guard.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+  }
 });
