@@ -295,15 +295,9 @@ html body.stm-shell-active.stm-native-topbar.stm-native-topbar-10 #top-settings-
   }
 }
 
-/* 旧版向原生抽屉内部插入的整行「收起面板 ×」条已退役（v1.1.28 起由伴侣顶栏右侧极简 × 按钮承接） */
+/* 旧版向原生抽屉内部插入的整行「收起面板 ×」条已退役（伴侣顶栏左上角 ‹ 返回、点击高亮图标及点空白区均可直接收起） */
 html body.stm-shell-active .stm-native-drawer-close-bar {
   display: none !important;
-}
-
-.stm-topbar-close-drawer-btn:hover,
-.stm-topbar-close-drawer-btn:focus-visible {
-  color: var(--stm-accent);
-  background: var(--stm-sub-bg);
 }
 
 /* 展开的原生抽屉（含全部 9 个顶栏抽屉双 ID 高权重锁死）统一紧贴新顶栏下方 */

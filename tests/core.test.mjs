@@ -44358,9 +44358,8 @@ test('v1.1.8 原生抽屉顶部关闭条 + 自动藏旧楼恢复可见防复藏�
       'style.css 必须在非 iOS 安卓缩视口键盘聚焦主输入框期间通过 stm-composer-scroll-lock 锁定根视口，并严格排除 iOS',
     );
     assert.ok(
-      styleCss.includes('.stm-topbar-close-drawer-btn') &&
-        styleCss.includes('.stm-native-drawer-close-bar'),
-      'style.css 必须包含伴侣顶栏原生抽屉收起按钮样式并隐藏旧版抽屉内横条',
+      styleCss.includes('.stm-native-drawer-close-bar'),
+      'style.css 必须保留兜底隐藏旧版原生抽屉内横条规则',
     );
 
     const sendTa = doc.createElement('textarea');
@@ -46477,19 +46476,16 @@ test('v1.1.28 伴侣顶栏原生抽屉极简×收起（零抽屉内横条）+ �
       null,
       '展开原生抽屉时绝不可向抽屉内部插入突兀的整行「收起面板」条',
     );
-    const closeBtn = doc.querySelector('.stm-topbar-close-drawer-btn');
-    assert.ok(closeBtn, '伴侣顶栏右侧应存在极简 × 收起按钮');
-    assert.equal(closeBtn.hidden, false, '有未固定原生抽屉展开时顶栏 × 按钮应显示');
+    assert.equal(
+      doc.querySelector('.stm-topbar-close-drawer-btn'),
+      null,
+      '伴侣顶栏右侧保持纯简约原味，不额外插 × 图标挤动右侧按钮',
+    );
+    const backBtn = doc.querySelector('.stm-topbar-back');
+    assert.ok(backBtn && backBtn.hidden === false, '有未固定原生抽屉展开时左上角 ‹ 返回按钮应显示并可直接收起面板');
 
-    closeBtn.click();
-    assert.equal(apiContent.classList.contains('openDrawer'), false, '点顶栏 × 按钮应一键收起原生抽屉');
-    assert.equal(closeBtn.hidden, true, '原生抽屉收起后顶栏 × 按钮应自动隐藏');
-
-    // 固定抽屉（pinnedOpen）不亮 × 按钮
-    apiContent.classList.remove('closedDrawer');
-    apiContent.classList.add('openDrawer', 'pinnedOpen');
-    topbar.refresh();
-    assert.equal(closeBtn.hidden, true, '已固定(pinnedOpen)原生抽屉不显示 × 按钮');
+    backBtn.click();
+    assert.equal(apiContent.classList.contains('openDrawer'), false, '点顶栏左上角 ‹ 返回按钮应一键收起原生抽屉');
     topbar.destroy();
 
     // 2) 预设馆：默认不显示单条 Token（零杂音）；点顶部 Token 统计文字按需展开，支持原顺序/按占用降序，关闭自动复位

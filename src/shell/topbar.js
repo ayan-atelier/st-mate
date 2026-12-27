@@ -305,7 +305,6 @@ export function createTopbar({
   let extDrawerButtons = new Map();
   let lastExtDrawerSig = '';
   let btnSettings = null;
-  let btnCloseNativeDrawer = null;
   let drawerObserver = null;
   let holderChildrenObserver = null;
   let extDrawerAttrObserver = null;
@@ -2103,12 +2102,6 @@ export function createTopbar({
       onOpenSettings?.();
     });
     btnSettings.classList.add('stm-topbar-settings-btn');
-    btnCloseNativeDrawer = makeIconBtn('close', '收起当前面板', () => {
-      closeAllNativeDrawers();
-      syncActiveDrawerHighlights();
-    });
-    btnCloseNativeDrawer.classList.add('stm-topbar-close-drawer-btn');
-    btnCloseNativeDrawer.hidden = true;
 
     right.append(
       btnQuietSide,
@@ -2123,7 +2116,6 @@ export function createTopbar({
       btnFormat,
       extDrawersWrap,
       btnSettings,
-      btnCloseNativeDrawer,
     );
     inner.append(left, right);
     rootEl.append(inner);
@@ -2235,41 +2227,11 @@ export function createTopbar({
     }
   }
 
-  function hasClosableNativeDrawer(doc) {
-    const holder = doc?.getElementById?.('top-settings-holder');
-    if (!holder) return false;
-    const drawers = holder.children || holder.childNodes || [];
-    for (let i = 0; i < drawers.length; i += 1) {
-      const drawer = drawers[i];
-      if (!drawer?.classList?.contains?.('drawer')) continue;
-      const kids = drawer.children || drawer.childNodes || [];
-      for (let j = 0; j < kids.length; j += 1) {
-        const content = kids[j];
-        if (!content?.classList?.contains?.('drawer-content')) continue;
-        const isTakeover =
-          content.classList.contains('ytps-drawer-takeover') ||
-          Boolean(content.querySelector?.('#persona-management-block.ytps-takeover'));
-        if (
-          content.classList.contains('openDrawer') &&
-          !content.classList.contains('pinnedOpen') &&
-          !isTakeover
-        ) {
-          return true;
-        }
-      }
-    }
-    return false;
-  }
-
-  function syncNativeDrawerCloseBars(doc, showTopbarCloseIcon) {
-    if (doc) {
-      // 彻底移除旧版向原生抽屉内部硬插的整行「收起面板 ×」条，保持原生世界书/扩展/API/角色卡面板原貌
-      for (const stale of doc.querySelectorAll?.('.stm-native-drawer-close-bar') || []) {
-        stale?.remove?.();
-      }
-    }
-    if (btnCloseNativeDrawer) {
-      btnCloseNativeDrawer.hidden = !(showTopbarCloseIcon && hasClosableNativeDrawer(doc));
+  function cleanupStaleNativeDrawerCloseBars(doc) {
+    if (!doc) return;
+    // 清理旧版曾向原生抽屉内插的「收起面板」横条；伴侣顶栏已自带左上角 ‹ 返回收起、高亮图标再点收起与点空白收起
+    for (const stale of doc.querySelectorAll?.('.stm-native-drawer-close-bar') || []) {
+      stale?.remove?.();
     }
   }
 
@@ -2462,7 +2424,7 @@ export function createTopbar({
       syncNativeBarOffsetNow(doc);
     }
     syncOpenDrawerGeometry(doc, shellActive);
-    syncNativeDrawerCloseBars(doc, Boolean(shellActive && curSettings.topbarMode !== 'native' && hasOpenDrawer));
+    cleanupStaleNativeDrawerCloseBars(doc);
 
     if (openIds.includes('rightNavHolder')) lastCharDrawerId = 'rightNavHolder';
     if (openIds.includes('WI-SP-button')) lastCharDrawerId = 'WI-SP-button';
@@ -2573,7 +2535,7 @@ export function createTopbar({
       syncNativeTopbarIconHighlights(doc, current);
       syncPersonaTakeoverChrome(doc, false);
       syncOpenDrawerGeometry(doc, false);
-      syncNativeDrawerCloseBars(doc, false);
+      cleanupStaleNativeDrawerCloseBars(doc);
       syncSheldTopHeaderClass(doc, false);
       if (lastHadOpenNativeDrawer) {
         lastHadOpenNativeDrawer = false;
@@ -2735,7 +2697,7 @@ export function createTopbar({
     syncNativeTopbarIconHighlights(doc, { shellEnabled: false });
     syncPersonaTakeoverChrome(doc, false);
     syncOpenDrawerGeometry(doc, false);
-    syncNativeDrawerCloseBars(doc, false);
+    cleanupStaleNativeDrawerCloseBars(doc);
     doc?.getElementById?.('top-settings-holder')?.classList?.remove?.('stm-has-open-drawer');
     doc?.body.classList.remove(
       'stm-shell-active',
@@ -2749,7 +2711,6 @@ export function createTopbar({
     );
     btnHomeCollapse = null;
     btnWorld = null;
-    btnCloseNativeDrawer = null;
     rootEl?.remove();
     rootEl = null;
   }
