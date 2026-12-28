@@ -47107,6 +47107,22 @@ test('v1.1.32: 原生抽屉点顶栏直关不反弹 + 切预设真实落位兜�
     const del = deleteWorldToggleSnapshot(migrated, snap.id);
     assert.equal(del.ok, true);
     assert.equal(del.worldStudio.toggleSnapshots.length, 0);
+
+    // 4) UI 交互回归防线：点击世界书顶部「快照」按钮必须真实展开 .stm-wi-snap-drawer 面板，再次点击收起
+    const { createCharWorldDock } = await import('../src/modules/char-world-dock.js');
+    wStore.update({ shellEnabled: true, modules: { worldBook: true, charCard: true } });
+    const cwDock = createCharWorldDock({ getContext: () => wCtx, store: wStore });
+    cwDock.open('world');
+    const snapBtn = harness.doc.querySelector('.stm-cw-snapshot-btn');
+    assert.ok(snapBtn, '世界书顶部应渲染「快照」按钮');
+    assert.equal(harness.doc.querySelector('.stm-wi-snap-drawer'), null, '默认态快照抽屉应收起');
+    snapBtn.click();
+    assert.ok(harness.doc.querySelector('.stm-wi-snap-drawer'), '点击「快照」按钮后必须展开快照面板');
+    const snapBtnAgain = harness.doc.querySelector('.stm-cw-snapshot-btn');
+    snapBtnAgain.click();
+    assert.equal(harness.doc.querySelector('.stm-wi-snap-drawer'), null, '再次点击「快照」按钮应收起快照面板');
+    cwDock.destroy();
+    await new Promise(resolve => setTimeout(resolve, 0));
   } finally {
     globalThis.document = prevDoc;
     globalThis.window = prevWin;

@@ -8744,7 +8744,6 @@ export function createCharWorldDock({
         libraryOpen = false;
         creatingBookOpen = false;
         reimportBookOpen = false;
-        snapshotPanelOpen = false;
         renamingBookTarget = '';
         renamingSnapshotId = '';
         confirmDeleteSnapshotId = '';
