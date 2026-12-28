@@ -46839,3 +46839,37 @@ test('v1.1.30: 预设馆/世界书跨关开记住滚动位置 + 主题配套背�
     globalThis.requestAnimationFrame = prevRaf;
   }
 });
+
+test('v1.1.31: 世界书条目排序新增酒馆原生「优先级」档位（蓝灯→绿灯→停用，同档按 Order↓ / UID↑）', async () => {
+  const { createSettingsStore, WORLD_ENTRY_SORT_MODES } = await import('../src/core/schema.js');
+  const { WORLD_ENTRY_SORT_OPTIONS, sortWorldInfoEntries } = await import(
+    '../src/modules/char-world-backend.js'
+  );
+
+  assert.ok(WORLD_ENTRY_SORT_MODES.includes('priority'), 'schema 应注册 priority 排序枚举');
+  assert.ok(
+    WORLD_ENTRY_SORT_OPTIONS.some(o => o.id === 'priority' && o.label === '优先级'),
+    'WORLD_ENTRY_SORT_OPTIONS 应包含「优先级」选项',
+  );
+
+  const entries = [
+    { uid: 5, enabled: false, constant: true, order: 999 }, // 已停用蓝灯（应排停用档最前）
+    { uid: 2, enabled: true, constant: false, order: 100 }, // 绿灯 order 100 uid 2
+    { uid: 1, enabled: true, constant: false, order: 100 }, // 绿灯 order 100 uid 1（同 order 应先于 uid 2）
+    { uid: 4, enabled: true, constant: false, order: 250 }, // 绿灯 order 250（应排绿灯最前）
+    { uid: 3, enabled: true, constant: true, order: 50 },   // 蓝灯 order 50
+    { uid: 6, enabled: true, constant: true, order: 200 },  // 蓝灯 order 200（应排全场第一）
+    { uid: 7, enabled: false, constant: false, order: 10 }, // 已停用绿灯 order 10（排最后）
+  ];
+
+  assert.deepEqual(
+    sortWorldInfoEntries(entries, 'priority').map(e => e.uid),
+    [6, 3, 4, 1, 2, 5, 7],
+    'priority 排序应严格遵循 蓝灯→绿灯→停用，同档 Order 降序、UID 升序',
+  );
+
+  const ctx = { extensionSettings: {}, saveSettingsDebounced() {} };
+  const store = createSettingsStore({ getContext: () => ctx });
+  store.update({ worldStudio: { ...store.get().worldStudio, entrySortMode: 'priority' } });
+  assert.equal(store.get().worldStudio.entrySortMode, 'priority', 'priority 排序选择应可持久化保存');
+});

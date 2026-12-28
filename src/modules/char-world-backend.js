@@ -4688,6 +4688,7 @@ export function readWorldInfoEntries(bookData) {
 
 export const WORLD_ENTRY_SORT_OPTIONS = Object.freeze([
   { id: 'default', label: '排序：自定义' },
+  { id: 'priority', label: '优先级' },
   { id: 'uid_asc', label: 'UID ↑' },
   { id: 'uid_desc', label: 'UID ↓' },
   { id: 'order_asc', label: '顺序 ↑' },
@@ -4767,6 +4768,7 @@ const WI_TITLE_COLLATOR =
  * - `'uid_asc'`：条目原始 UID 升序（UID ↑）；
  * - `'uid_desc'`：条目原始 UID 降序（UID ↓）；
  * - `'order_asc'`：插入顺序权重升序（顺序 ↑）；
+ * - `'priority'`：对齐酒馆原生「优先级」排序（蓝灯一直生效 → 绿灯/向量触发 → 已停用，同档按顺序 ↓、再按 UID ↑）；
  * - `'order_desc'`：插入顺序权重降序（顺序 ↓）；
  * - `'title_asc'`：按标题/备注自然顺序（00/01/A-Z/中文）；
  * - `'enabled_first'`：已启用条目置顶（同组内再按顺序 ↑）；
@@ -4800,10 +4802,19 @@ export function sortWorldInfoEntries(entries = [], sortMode = 'default') {
     );
   };
   const cmpOrderAsc = (a, b) => (Number(a.item?.order ?? 100) || 0) - (Number(b.item?.order ?? 100) || 0);
+  const priorityRank = item => {
+    const isDisabled = item?.enabled === false || Boolean(item?.disable);
+    if (isDisabled) return 2;
+    return item?.constant ? 0 : 1;
+  };
 
   indexed.sort((a, b) => {
     let cmp = 0;
-    if (sortMode === 'uid_asc') {
+    if (sortMode === 'priority') {
+      cmp = priorityRank(a.item) - priorityRank(b.item);
+      if (cmp === 0) cmp = cmpOrderAsc(b, a);
+      if (cmp === 0) cmp = cmpUidAsc(a, b);
+    } else if (sortMode === 'uid_asc') {
       cmp = cmpUidAsc(a, b);
     } else if (sortMode === 'uid_desc') {
       cmp = cmpUidAsc(b, a);

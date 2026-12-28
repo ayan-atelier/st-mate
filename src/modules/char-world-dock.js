@@ -185,7 +185,7 @@ import {
   updateWorldInfoBookEntry,
   uploadCharacterGalleryFiles,
   writeCharacterCoverGallery,
-} from './char-world-backend.js?v=1.0.92';
+} from './char-world-backend.js?v=1.1.31';
 import { openCardUpdateDiffModal } from './card-update-diff.js?v=1.1.4';
 
 function appendGroupedBindOptions(doc, select, names, groupsState, { formatLabel, isSelected }) {
@@ -11085,7 +11085,7 @@ export function createCharWorldDock({
       act.missingPrimaryCharBook || '',
       String((act.worldNames || []).length),
       `${embedded.hasEmbedded ? 1 : 0}:${embedded.bookName || ''}:${embedded.matchesExisting ? 1 : 0}:${embedded.entryCount || 0}`,
-      `${ws.entrySort || ''}:${(ws.favoriteBooks || []).join(',')}`,
+      `${ws.entrySortMode || ''}:${(ws.favoriteBooks || []).join(',')}`,
     ];
     if (activeTab === 'char') {
       const profile = readMergedCharProfile(ctx);
