@@ -35,7 +35,7 @@ import {
   selectHostPresetByName,
   setBoundPresetForEntity,
   syncHostPromptManagerAndSettings,
-} from './preset-backend.js?v=1.1.24';
+} from './preset-backend.js?v=1.1.32';
 import {
   formatCompanionSyncToastNote,
   getAppearanceBindingForEntity,
@@ -152,10 +152,14 @@ import {
   reconcileManualGlobalWorldBookToggle,
   refreshHostWorldInfoList,
   reimportEmbeddedCharacterBook,
+  applyWorldToggleSnapshot,
+  captureWorldToggleSnapshot,
+  deleteWorldToggleSnapshot,
   removeTagFromEntity,
   renameHostWorldBook,
   renameWorldBookGroup,
   renameWorldInfoEntryGroup,
+  renameWorldToggleSnapshot,
   reorderWorldInfoBookEntry,
   replaceCharacterCardFromFile,
   replacePrimaryCharacterAvatarFile,
@@ -184,8 +188,9 @@ import {
   undoWorldInfoTransfer,
   updateWorldInfoBookEntry,
   uploadCharacterGalleryFiles,
+  upsertWorldToggleSnapshot,
   writeCharacterCoverGallery,
-} from './char-world-backend.js?v=1.1.31';
+} from './char-world-backend.js?v=1.1.32';
 import { openCardUpdateDiffModal } from './card-update-diff.js?v=1.1.4';
 
 function appendGroupedBindOptions(doc, select, names, groupsState, { formatLabel, isSelected }) {
@@ -410,6 +415,12 @@ export function createCharWorldDock({
   let exportingBookBusy = false;
   let creatingBookOpen = false;
   let newBookNameDraft = '';
+  let snapshotPanelOpen = false;
+  let snapshotNameDraft = '';
+  let renamingSnapshotId = '';
+  let renameSnapshotDraft = '';
+  let confirmDeleteSnapshotId = '';
+  let applyingSnapshotBusy = false;
   let renamingBookTarget = '';
   let renameBookDraft = '';
   let renamingBookBusy = false;
@@ -743,6 +754,7 @@ export function createCharWorldDock({
           ? ws.chatBindings
           : {},
       managedGlobalBooks: Array.isArray(ws?.managedGlobalBooks) ? ws.managedGlobalBooks : [],
+      toggleSnapshots: Array.isArray(ws?.toggleSnapshots) ? ws.toggleSnapshots : [],
     };
   }
 
@@ -8561,6 +8573,7 @@ export function createCharWorldDock({
       libraryOpen = !libraryOpen;
       creatingBookOpen = false;
       reimportBookOpen = false;
+      snapshotPanelOpen = false;
       renamingBookTarget = '';
       confirmDeleteBookName = '';
       confirmBatchDeleteBooks = false;
@@ -8709,11 +8722,37 @@ export function createCharWorldDock({
         libraryOpen = false;
         creatingBookOpen = false;
         reimportBookOpen = false;
+        snapshotPanelOpen = false;
       }
       renderBodyPreservingScroll();
     });
 
-    headRight.append(libBtn, importBookBtn, exportBookBtn, renameBookBtn, newBookBtn);
+    const savedSnapshots = getWorldStudioState().toggleSnapshots || [];
+    const snapshotBtn = el(
+      'button',
+      `stm-cw-mini-btn stm-cw-snapshot-btn${snapshotPanelOpen ? ' is-accent' : ''}`,
+    );
+    snapshotBtn.type = 'button';
+    snapshotBtn.title = '保存或一键恢复当前世界书条目开关与全局世界书开关快照';
+    snapshotBtn.append(
+      createIconNode(doc, 'bookmark', 'stm-inline-svg'),
+      el('span', '', savedSnapshots.length > 0 ? `快照 (${savedSnapshots.length})` : '快照'),
+    );
+    snapshotBtn.addEventListener('click', () => {
+      snapshotPanelOpen = !snapshotPanelOpen;
+      if (snapshotPanelOpen) {
+        libraryOpen = false;
+        creatingBookOpen = false;
+        reimportBookOpen = false;
+        snapshotPanelOpen = false;
+        renamingBookTarget = '';
+        renamingSnapshotId = '';
+        confirmDeleteSnapshotId = '';
+      }
+      renderBodyPreservingScroll();
+    });
+
+    headRight.append(libBtn, importBookBtn, exportBookBtn, renameBookBtn, newBookBtn, snapshotBtn);
 
     if (embeddedInfo.hasEmbedded) {
       const reimportBtn = el(
@@ -8730,6 +8769,7 @@ export function createCharWorldDock({
         reimportBookOpen = !reimportBookOpen;
         libraryOpen = false;
         creatingBookOpen = false;
+        snapshotPanelOpen = false;
         renderBodyPreservingScroll();
       });
       headRight.append(reimportBtn);
@@ -9360,6 +9400,312 @@ export function createCharWorldDock({
       alertActions.append(importNowBtn);
       missingEmbedAlert.append(alertCopy, alertActions);
       topCard.append(missingEmbedAlert);
+    }
+
+    // 内联「世界书开关快照」面板（一键保存/恢复角色或任意世界书条目开关 + 全局世界书开关）
+    if (snapshotPanelOpen) {
+      const snapBar = el('div', 'stm-cw-subdrawer stm-wi-snap-drawer');
+      const snapHead = el('div', 'stm-wi-snap-head');
+      snapHead.append(
+        el('strong', 'stm-cw-sublabel', '世界书开关快照（条目开关 + 全局世界书）'),
+      );
+      const snapCloseBtn = el('button', 'stm-cw-mini-btn', '收起');
+      snapCloseBtn.type = 'button';
+      snapCloseBtn.addEventListener('click', () => {
+        snapshotPanelOpen = false;
+        renamingSnapshotId = '';
+        confirmDeleteSnapshotId = '';
+        renderBodyPreservingScroll();
+      });
+      snapHead.append(snapCloseBtn);
+      snapBar.append(snapHead);
+
+      const hasLoadedCurrentBook = Boolean(
+        selectedWorldBook && loadedBookName === selectedWorldBook && loadedBookData?.entries,
+      );
+      const curEntriesArr = hasLoadedCurrentBook ? Object.values(loadedBookData.entries || {}) : [];
+      const curEnabledEntries = curEntriesArr.filter(e => e && !e.disable).length;
+      const curGlobalCount = Array.isArray(activation.globalBooks) ? activation.globalBooks.length : 0;
+
+      snapBar.append(
+        el(
+          'small',
+          'stm-cw-muted-note',
+          hasLoadedCurrentBook
+            ? `当前将记录：「${selectedWorldBook}」条目开关（${curEnabledEntries}/${curEntriesArr.length} 条启用）+ 全局世界书（${curGlobalCount} 本启用）。`
+            : `当前未载入单本世界书，将记录全局世界书开关（${curGlobalCount} 本启用）；恢复时可自由选择「全部 / 仅条目 / 仅全局」。`,
+        ),
+      );
+
+      const createRow = el('div', 'stm-wi-snap-create-row');
+      const snapNameInput = el('input', 'stm-cw-input stm-wi-snap-input');
+      snapNameInput.type = 'text';
+      snapNameInput.placeholder = '输入快照名（留空自动命名，如 日常态 / 副本态）…';
+      snapNameInput.value = snapshotNameDraft;
+      snapNameInput.addEventListener('input', () => {
+        snapshotNameDraft = snapNameInput.value;
+      });
+      const saveSnapBtn = el('button', 'stm-cw-primary-btn stm-wi-snap-save-btn', '存当前快照');
+      saveSnapBtn.type = 'button';
+      saveSnapBtn.disabled = applyingSnapshotBusy;
+      const doCaptureSnapshot = async () => {
+        if (applyingSnapshotBusy) return;
+        await flushAllPendingSaves();
+        const latestAct = readWorldActivation();
+        const snap = captureWorldToggleSnapshot({
+          name: snapshotNameDraft,
+          bookName: hasLoadedCurrentBook ? selectedWorldBook : '',
+          bookData: hasLoadedCurrentBook ? loadedBookData : null,
+          globalBooks: latestAct.globalBooks,
+        });
+        const res = upsertWorldToggleSnapshot(getWorldStudioState(), snap);
+        if (res.ok) {
+          updateWorldStudioState(res.worldStudio);
+          snapshotNameDraft = '';
+          toastMessage(`已保存世界书开关快照「${snap.name}」`, 'success');
+          renderBodyPreservingScroll();
+        }
+      };
+      saveSnapBtn.addEventListener('click', () => {
+        void doCaptureSnapshot();
+      });
+      snapNameInput.addEventListener('keydown', evt => {
+        if (evt.key === 'Enter') {
+          evt.preventDefault();
+          void doCaptureSnapshot();
+        }
+      });
+      createRow.append(snapNameInput, saveSnapBtn);
+      snapBar.append(createRow);
+
+      const allSnaps = [...(getWorldStudioState().toggleSnapshots || [])].sort((a, b) => {
+        const aMatch = selectedWorldBook && a.bookName === selectedWorldBook ? 1 : 0;
+        const bMatch = selectedWorldBook && b.bookName === selectedWorldBook ? 1 : 0;
+        if (aMatch !== bMatch) return bMatch - aMatch;
+        return (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0);
+      });
+
+      if (allSnaps.length === 0) {
+        snapBar.append(
+          el(
+            'div',
+            'stm-cw-empty-inline',
+            '暂无已存快照。调整好条目开关和全局世界书后点上方「存当前快照」，以后切剧情线/模式可一键还原。',
+          ),
+        );
+      } else {
+        const snapListEl = el('div', 'stm-wi-snap-list');
+        for (const snap of allSnaps) {
+          const isForCurBook = Boolean(selectedWorldBook && snap.bookName === selectedWorldBook);
+          const entryVals = Object.values(snap.entryStates || {});
+          const snapEntryTotal = entryVals.length;
+          const snapEntryOn = entryVals.filter(Boolean).length;
+          const snapGlobalCount = Array.isArray(snap.globalBooks) ? snap.globalBooks.length : 0;
+
+          const card = el(
+            'div',
+            `stm-wi-snap-item${isForCurBook ? ' is-current-book' : ''}`,
+          );
+          const infoRow = el('div', 'stm-wi-snap-item-top');
+
+          if (renamingSnapshotId === snap.id) {
+            const rnInput = el('input', 'stm-cw-input stm-wi-snap-rename-input');
+            rnInput.type = 'text';
+            rnInput.value = renameSnapshotDraft;
+            rnInput.addEventListener('input', () => {
+              renameSnapshotDraft = rnInput.value;
+            });
+            const commitRename = () => {
+              const res = renameWorldToggleSnapshot(getWorldStudioState(), snap.id, renameSnapshotDraft);
+              if (res.ok) {
+                updateWorldStudioState(res.worldStudio);
+                toastMessage('已更新快照名称', 'success');
+              }
+              renamingSnapshotId = '';
+              renameSnapshotDraft = '';
+              renderBodyPreservingScroll();
+            };
+            rnInput.addEventListener('keydown', evt => {
+              if (evt.key === 'Enter') {
+                evt.preventDefault();
+                commitRename();
+              } else if (evt.key === 'Escape') {
+                renamingSnapshotId = '';
+                renameSnapshotDraft = '';
+                renderBodyPreservingScroll();
+              }
+            });
+            const okRnBtn = el('button', 'stm-cw-mini-btn is-accent', '保存');
+            okRnBtn.type = 'button';
+            okRnBtn.addEventListener('click', commitRename);
+            const cancelRnBtn = el('button', 'stm-cw-mini-btn', '取消');
+            cancelRnBtn.type = 'button';
+            cancelRnBtn.addEventListener('click', () => {
+              renamingSnapshotId = '';
+              renameSnapshotDraft = '';
+              renderBodyPreservingScroll();
+            });
+            infoRow.append(rnInput, okRnBtn, cancelRnBtn);
+          } else {
+            const titleWrap = el('div', 'stm-wi-snap-title-wrap');
+            titleWrap.append(el('span', 'stm-wi-snap-name', snap.name));
+            if (isForCurBook) {
+              titleWrap.append(el('span', 'stm-wi-snap-badge is-cur', '当前书'));
+            }
+            const metaParts = [];
+            if (snap.bookName && snapEntryTotal > 0) {
+              metaParts.push(`《${snap.bookName}》${snapEntryOn}/${snapEntryTotal} 条开`);
+            }
+            metaParts.push(`全局 ${snapGlobalCount} 本`);
+            titleWrap.append(el('span', 'stm-wi-snap-meta', metaParts.join(' · ')));
+            infoRow.append(titleWrap);
+
+            const miniOps = el('div', 'stm-wi-snap-mini-ops');
+            const rnBtn = el('button', 'stm-cw-icon-btn');
+            rnBtn.type = 'button';
+            rnBtn.title = '重命名快照';
+            rnBtn.append(createIconNode(doc, 'edit', 'stm-inline-svg'));
+            rnBtn.addEventListener('click', () => {
+              renamingSnapshotId = snap.id;
+              renameSnapshotDraft = snap.name;
+              confirmDeleteSnapshotId = '';
+              renderBodyPreservingScroll();
+            });
+
+            if (confirmDeleteSnapshotId === snap.id) {
+              const delConfirmBtn = el('button', 'stm-cw-mini-btn is-danger', '确认删');
+              delConfirmBtn.type = 'button';
+              delConfirmBtn.addEventListener('click', () => {
+                const res = deleteWorldToggleSnapshot(getWorldStudioState(), snap.id);
+                if (res.ok) {
+                  updateWorldStudioState(res.worldStudio);
+                  toastMessage(`已删除快照「${snap.name}」`, 'info');
+                }
+                confirmDeleteSnapshotId = '';
+                renderBodyPreservingScroll();
+              });
+              const delCancelBtn = el('button', 'stm-cw-mini-btn', '取消');
+              delCancelBtn.type = 'button';
+              delCancelBtn.addEventListener('click', () => {
+                confirmDeleteSnapshotId = '';
+                renderBodyPreservingScroll();
+              });
+              miniOps.append(delConfirmBtn, delCancelBtn);
+            } else {
+              const delBtn = el('button', 'stm-cw-icon-btn');
+              delBtn.type = 'button';
+              delBtn.title = '删除快照';
+              delBtn.append(createIconNode(doc, 'trash', 'stm-inline-svg'));
+              delBtn.addEventListener('click', () => {
+                confirmDeleteSnapshotId = snap.id;
+                renamingSnapshotId = '';
+                renderBodyPreservingScroll();
+              });
+              miniOps.append(rnBtn, delBtn);
+            }
+            infoRow.append(miniOps);
+          }
+          card.append(infoRow);
+
+          const runApply = async mode => {
+            if (applyingSnapshotBusy) return;
+            applyingSnapshotBusy = true;
+            renderBodyPreservingScroll();
+            try {
+              await flushAllPendingSaves();
+              const res = await applyWorldToggleSnapshot(snap, {
+                mode,
+                getContext,
+                doc,
+                loadedBookName,
+                loadedBookData,
+              });
+              if (!res.ok) {
+                toastMessage(
+                  res.bookMissing
+                    ? `未找到世界书「${snap.bookName}」（可能已删除）`
+                    : '恢复快照失败',
+                  'warning',
+                );
+                return;
+              }
+              if (res.updatedBookData && res.bookName && res.bookName === loadedBookName) {
+                loadedBookData = res.updatedBookData;
+              }
+              const summaryBits = [];
+              if (mode === 'both' || mode === 'entries') {
+                if (res.bookMissing) {
+                  summaryBits.push(`未找到《${snap.bookName}》已跳过条目`);
+                } else if (snapEntryTotal > 0) {
+                  summaryBits.push(
+                    res.entriesChanged > 0
+                      ? `调整 ${res.entriesChanged} 条条目开关`
+                      : '条目开关已一致',
+                  );
+                }
+              }
+              if (mode === 'both' || mode === 'global') {
+                if (res.globalEnabledCount > 0 || res.globalDisabledCount > 0) {
+                  summaryBits.push(
+                    `全局开 ${res.globalEnabledCount} / 关 ${res.globalDisabledCount} 本`,
+                  );
+                } else {
+                  summaryBits.push('全局世界书已一致');
+                }
+              }
+              toastMessage(
+                `已恢复快照「${snap.name}」：${summaryBits.join('，')}`,
+                'success',
+              );
+              renderHeader();
+              renderBodyPreservingScroll();
+            } catch (err) {
+              toastMessage(err?.message || '恢复快照失败', 'error');
+            } finally {
+              applyingSnapshotBusy = false;
+              if (isOpen) renderBodyPreservingScroll();
+            }
+          };
+
+          const actRow = el('div', 'stm-wi-snap-actions');
+          const hasEntries = Boolean(snap.bookName && snapEntryTotal > 0);
+          const applyBothBtn = el(
+            'button',
+            'stm-cw-mini-btn is-accent',
+            hasEntries ? '一键恢复全部' : '恢复全局开关',
+          );
+          applyBothBtn.type = 'button';
+          applyBothBtn.disabled = applyingSnapshotBusy;
+          applyBothBtn.addEventListener('click', () => {
+            void runApply(hasEntries ? 'both' : 'global');
+          });
+          actRow.append(applyBothBtn);
+
+          if (hasEntries) {
+            const applyEntriesBtn = el('button', 'stm-cw-mini-btn', '仅恢复条目');
+            applyEntriesBtn.type = 'button';
+            applyEntriesBtn.disabled = applyingSnapshotBusy;
+            applyEntriesBtn.title = `仅恢复《${snap.bookName}》内的条目启用/停用开关，不动全局世界书`;
+            applyEntriesBtn.addEventListener('click', () => {
+              void runApply('entries');
+            });
+
+            const applyGlobalBtn = el('button', 'stm-cw-mini-btn', '仅恢复全局');
+            applyGlobalBtn.type = 'button';
+            applyGlobalBtn.disabled = applyingSnapshotBusy;
+            applyGlobalBtn.title = '仅恢复全局世界书的启用/停用开关，不动单本世界书条目';
+            applyGlobalBtn.addEventListener('click', () => {
+              void runApply('global');
+            });
+            actRow.append(applyEntriesBtn, applyGlobalBtn);
+          }
+
+          card.append(actRow);
+          snapListEl.append(card);
+        }
+        snapBar.append(snapListEl);
+      }
+      topCard.append(snapBar);
     }
 
     // 内联「从角色卡强制重导内嵌世界书」面板（专治同名世界书在酒馆无法覆盖更新的痛点）
@@ -11507,6 +11853,10 @@ export function createCharWorldDock({
     homeDirScrollTop = 0;
     creatingBookOpen = false;
     reimportBookOpen = false;
+    snapshotPanelOpen = false;
+    renamingSnapshotId = '';
+    renameSnapshotDraft = '';
+    confirmDeleteSnapshotId = '';
     quickJumpSearchOpen = false;
     quickJumpSearchQuery = '';
     quickJumpExpandedGroups.clear();
@@ -11570,6 +11920,10 @@ export function createCharWorldDock({
     homeDirScrollTop = 0;
     creatingBookOpen = false;
     reimportBookOpen = false;
+    snapshotPanelOpen = false;
+    renamingSnapshotId = '';
+    renameSnapshotDraft = '';
+    confirmDeleteSnapshotId = '';
     quickJumpSearchOpen = false;
     quickJumpSearchQuery = '';
     quickJumpExpandedGroups.clear();

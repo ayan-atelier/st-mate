@@ -8908,8 +8908,10 @@ test('v0.8.8: 原版顶栏未进卡点角色图标展开伴侣「角色名录」
     nativeBtn.click();
     assert.equal(charWorldDock.isOpen(), false);
     assert.equal(chrContent.classList.contains('openDrawer'), true, '点原生面板仍可无损打开原生抽屉');
-    chrToggle.click(); // re-open dock (will also close open native drawer cleanly!)
-    assert.equal(chrContent.classList.contains('openDrawer'), false, 'closeAllNativeDrawers 穿透关闭原生抽屉');
+    chrToggle.click(); // 点高亮的原生图标先直关已展开的原生抽屉（回到聊天，不反弹打开伴侣面板）
+    assert.equal(chrContent.classList.contains('openDrawer'), false, '点原版顶栏对应图标应直接关闭原生抽屉');
+    assert.equal(charWorldDock.isOpen(), false, '关闭原生抽屉时不反向弹出伴侣面板');
+    chrToggle.click(); // 再次点击即可重新呼出伴侣角色名录
     assert.equal(charWorldDock.isOpen(), true);
 
     // 3. 点击角色行一键进入对应角色对话并收起下拉面板
@@ -46872,4 +46874,242 @@ test('v1.1.31: 世界书条目排序新增酒馆原生「优先级」档位（�
   const store = createSettingsStore({ getContext: () => ctx });
   store.update({ worldStudio: { ...store.get().worldStudio, entrySortMode: 'priority' } });
   assert.equal(store.get().worldStudio.entrySortMode, 'priority', 'priority 排序选择应可持久化保存');
+});
+
+test('v1.1.32: 原生抽屉点顶栏直关不反弹 + 切预设真实落位兜底 + 世界书开关快照(条目+全局)', async () => {
+  const { createSettingsStore } = await import('../src/core/schema.js');
+  const { buildResetSettingsSnapshot } = await import('../src/core/config-backup.js');
+  const { selectHostPresetByName } = await import('../src/modules/preset-backend.js');
+  const {
+    applyWorldToggleSnapshot,
+    captureWorldToggleSnapshot,
+    deleteWorldToggleSnapshot,
+    migrateRenamedWorldBookInStudio,
+    renameWorldToggleSnapshot,
+    upsertWorldToggleSnapshot,
+  } = await import('../src/modules/char-world-backend.js');
+  const { createTopbar } = await import('../src/shell/topbar.js');
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevJq = globalThis.jQuery;
+  const harness = createMiniDomHarness();
+  globalThis.document = harness.doc;
+  globalThis.window = {
+    innerWidth: 390,
+    innerHeight: 820,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+
+  try {
+    // 1) topbar：原版预设抽屉已打开时，无论伴侣顶栏还是原版顶栏，点预设按钮直接关闭原生抽屉，严禁反弹打开伴侣预设馆
+    const holder = harness.doc.createElement('div');
+    holder.id = 'top-settings-holder';
+    const aiDrawer = harness.doc.createElement('div');
+    aiDrawer.id = 'ai-config-button';
+    aiDrawer.className = 'drawer';
+    const aiToggle = harness.doc.createElement('div');
+    aiToggle.className = 'drawer-toggle';
+    const aiIcon = harness.doc.createElement('div');
+    aiIcon.className = 'drawer-icon openIcon';
+    aiToggle.append(aiIcon);
+    const aiContent = harness.doc.createElement('div');
+    aiContent.id = 'left-nav-panel';
+    aiContent.className = 'drawer-content openDrawer';
+    aiToggle.addEventListener('click', () => {
+      aiContent.classList.remove('openDrawer');
+      aiIcon.classList.remove('openIcon');
+      aiIcon.classList.add('closedIcon');
+    });
+    aiDrawer.append(aiToggle, aiContent);
+    holder.append(aiDrawer);
+    harness.doc.body.append(holder);
+
+    const topCtx = {
+      characterId: 0,
+      characters: [{ name: '测试角色', avatar: 't.png' }],
+      extensionSettings: {},
+      saveSettingsDebounced() {},
+    };
+    const topStore = createSettingsStore({ getContext: () => topCtx });
+    topStore.update({ shellEnabled: true, topbarMode: 'companion', modules: { presets: true } });
+
+    let togglePresetDockCalls = 0;
+    const tb = createTopbar({
+      getContext: () => topCtx,
+      store: topStore,
+      moduleBridge: { getRegisteredHandle: () => null },
+      onTogglePresetDock: () => {
+        togglePresetDockCalls += 1;
+      },
+    });
+    tb.refresh();
+
+    // 伴侣顶栏：#left-nav-panel 展开时点预设按钮，直接关闭且不反弹打开伴侣预设馆
+    const presetBtn = harness.doc.querySelector('.stm-topbar-preset');
+    assert.ok(presetBtn, '伴侣顶栏应挂载预设按钮');
+    presetBtn.click();
+    assert.equal(aiContent.classList.contains('openDrawer'), false, '伴侣顶栏点预设钮应关闭已展开的原版预设');
+    assert.equal(togglePresetDockCalls, 0, '关闭原版预设时不得反向弹出伴侣预设馆');
+
+    // 原版顶栏：#left-nav-panel 展开时点 #ai-config-button 同样直接关闭不反弹
+    topStore.update({ topbarMode: 'native' });
+    tb.refresh();
+    aiContent.classList.add('openDrawer');
+    aiIcon.classList.add('openIcon');
+    aiIcon.classList.remove('closedIcon');
+    aiToggle.click();
+    assert.equal(aiContent.classList.contains('openDrawer'), false, '原版顶栏点预设图标应关闭已展开的原版预设');
+    assert.equal(togglePresetDockCalls, 0, '原版顶栏关闭原版预设时不得反向弹出伴侣预设馆');
+    tb.destroy();
+
+    // 2) 切预设防无响应兜底：即便 jQuery 上挂着 change 监听但实际未切换 preset_settings_openai（或 <select> 已失步），也必须走 pm.selectPreset 兜底
+    const selectEl = harness.doc.createElement('select');
+    selectEl.id = 'settings_preset_openai';
+    const optA = harness.doc.createElement('option');
+    optA.value = '0';
+    optA.textContent = '旧预设';
+    optA.selected = true;
+    const optB = harness.doc.createElement('option');
+    optB.value = '1';
+    optB.textContent = '新预设';
+    selectEl.append(optA, optB);
+    selectEl.value = '1'; // 故意制造 <select> 已停在新预设，但 preset_settings_openai 仍停在旧预设的失步状态
+    optA.selected = false;
+    optB.selected = true;
+    harness.doc.body.append(selectEl);
+
+    // 模拟宿主绑着 jQuery change 监听但事件被吞/未更新 preset_settings_openai
+    globalThis.jQuery = {
+      _data: () => ({ change: [{ handler() {} }] }),
+    };
+    let pmCalls = 0;
+    const pCtx = {
+      chatCompletionSettings: { preset_settings_openai: '旧预设' },
+      getPresetManager: () => ({
+        apiId: 'openai',
+        async selectPreset(val) {
+          pmCalls += 1;
+          selectEl.value = String(val);
+          pCtx.chatCompletionSettings.preset_settings_openai = '新预设';
+        },
+      }),
+    };
+    const swRes = await selectHostPresetByName('新预设', { getContext: () => pCtx, doc: harness.doc });
+    assert.equal(swRes.ok, true);
+    assert.equal(swRes.skipped, false, '<select> 失步时绝不可误跳过切换');
+    assert.equal(pmCalls, 1, '原生 change 未真实切动 preset_settings_openai 时必须走 presetManager.selectPreset 兜底');
+    assert.equal(pCtx.chatCompletionSettings.preset_settings_openai, '新预设');
+
+    // 3) 世界书开关快照：保存条目开关 + 全局世界书 -> 修改 -> 分别测仅条目/仅全局/全部恢复 + 改名迁移 + 软重置保留
+    const worldSelect = harness.doc.createElement('select');
+    worldSelect.id = 'world_info';
+    worldSelect.multiple = true;
+    for (const [idx, bName] of ['角色主书', '全局规则A', '全局规则B'].entries()) {
+      const opt = harness.doc.createElement('option');
+      opt.value = String(idx);
+      opt.textContent = bName;
+      opt.selected = bName === '全局规则A';
+      worldSelect.append(opt);
+    }
+    harness.doc.body.append(worldSelect);
+
+    const wiMod = {
+      world_names: ['角色主书', '全局规则A', '全局规则B'],
+      selected_world_info: ['全局规则A'],
+    };
+    const bookData = {
+      entries: {
+        0: { uid: 0, comment: '核心设定', disable: false },
+        1: { uid: 1, comment: '日常事件', disable: false },
+        2: { uid: 2, comment: '副本规则', disable: true },
+      },
+    };
+    const snap = captureWorldToggleSnapshot({
+      name: '日常态',
+      bookName: '角色主书',
+      bookData,
+      globalBooks: ['全局规则A'],
+      now: 1700000000000,
+    });
+    assert.deepEqual(snap.entryStates, { 0: true, 1: true, 2: false });
+    assert.deepEqual(snap.globalBooks, ['全局规则A']);
+
+    const wStore = createSettingsStore({
+      getContext: () => ({ extensionSettings: {}, saveSettingsDebounced() {} }),
+    });
+    const up = upsertWorldToggleSnapshot(wStore.get().worldStudio, snap);
+    assert.equal(up.ok, true);
+    wStore.update({ worldStudio: up.worldStudio });
+    assert.equal(wStore.get().worldStudio.toggleSnapshots.length, 1);
+
+    // 改乱条目与全局开关，并新增一条快照未记录的条目 uid=3
+    bookData.entries[1].disable = true;
+    bookData.entries[2].disable = false;
+    bookData.entries[3] = { uid: 3, comment: '后加的新条目', disable: false };
+    wiMod.selected_world_info = ['全局规则B'];
+    worldSelect.options[1].selected = false;
+    worldSelect.options[2].selected = true;
+
+    let savedBookCalls = 0;
+    const wCtx = {
+      worldInfo: { globalSelect: wiMod.selected_world_info },
+      saveSettingsDebounced() {},
+    };
+
+    // 先测「仅条目」：只还原条目 1/2，保留新条目 3，且不动全局世界书
+    const resEntries = await applyWorldToggleSnapshot(snap, {
+      mode: 'entries',
+      getContext: () => wCtx,
+      worldInfoModule: wiMod,
+      doc: harness.doc,
+      loadedBookName: '角色主书',
+      loadedBookData: bookData,
+      saveBookImpl: async () => {
+        savedBookCalls += 1;
+      },
+    });
+    assert.equal(resEntries.ok, true);
+    assert.equal(resEntries.entriesChanged, 2);
+    assert.equal(savedBookCalls, 1);
+    assert.equal(bookData.entries[1].disable, false);
+    assert.equal(bookData.entries[2].disable, true);
+    assert.equal(bookData.entries[3].disable, false, '快照外新增条目应原样保留');
+    assert.deepEqual(wiMod.selected_world_info, ['全局规则B'], '仅恢复条目模式不得改动全局世界书');
+
+    // 再测「仅全局」：全局从 全局规则B 切回 全局规则A
+    const resGlobal = await applyWorldToggleSnapshot(snap, {
+      mode: 'global',
+      getContext: () => wCtx,
+      worldInfoModule: wiMod,
+      doc: harness.doc,
+    });
+    assert.equal(resGlobal.ok, true);
+    assert.equal(resGlobal.globalEnabledCount, 1);
+    assert.equal(resGlobal.globalDisabledCount, 1);
+    assert.deepEqual(wiMod.selected_world_info, ['全局规则A']);
+
+    // 改名、世界书重命名迁移、软重置保留、删除
+    const rn = renameWorldToggleSnapshot(wStore.get().worldStudio, snap.id, '日常态 v2');
+    assert.equal(rn.ok, true);
+    assert.equal(rn.worldStudio.toggleSnapshots[0].name, '日常态 v2');
+
+    const migrated = migrateRenamedWorldBookInStudio(rn.worldStudio, '角色主书', '角色主书·改名');
+    assert.equal(migrated.toggleSnapshots[0].bookName, '角色主书·改名');
+
+    wStore.update({ worldStudio: migrated });
+    const softReset = buildResetSettingsSnapshot(wStore.get(), { preserveCollections: true });
+    assert.equal(softReset.worldStudio.toggleSnapshots.length, 1, '保留资料重置应保留世界书开关快照');
+    const hardReset = buildResetSettingsSnapshot(wStore.get(), { preserveCollections: false });
+    assert.equal(hardReset.worldStudio.toggleSnapshots.length, 0, '彻底恢复初始化应清空快照');
+
+    const del = deleteWorldToggleSnapshot(migrated, snap.id);
+    assert.equal(del.ok, true);
+    assert.equal(del.worldStudio.toggleSnapshots.length, 0);
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.jQuery = prevJq;
+  }
 });

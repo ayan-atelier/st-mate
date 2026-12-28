@@ -20,7 +20,7 @@ import {
   saveHostPreset,
   syncHostPromptManagerAndSettings,
   togglePromptEntryEnabled,
-} from './preset-backend.js?v=1.1.24';
+} from './preset-backend.js?v=1.1.32';
 
 export const WORLD_INFO_AUTO_SAVE_MS = 300;
 export const CHAR_PROFILE_AUTO_SAVE_MS = 350;
@@ -4929,6 +4929,14 @@ export function migrateRenamedWorldBookInStudio(worldStudio = {}, oldName = '', 
       ? worldStudio.chatBindings
       : {};
   const prevManaged = Array.isArray(worldStudio?.managedGlobalBooks) ? worldStudio.managedGlobalBooks : [];
+  const prevSnapshots = Array.isArray(worldStudio?.toggleSnapshots) ? worldStudio.toggleSnapshots : [];
+  const cloneSnapshots = list =>
+    list.map(snap => ({
+      ...snap,
+      entryStates:
+        snap?.entryStates && typeof snap.entryStates === 'object' ? { ...snap.entryStates } : {},
+      globalBooks: Array.isArray(snap?.globalBooks) ? [...snap.globalBooks] : [],
+    }));
   if (!from || !to || from === to) {
     return {
       ...worldStudio,
@@ -4938,6 +4946,7 @@ export function migrateRenamedWorldBookInStudio(worldStudio = {}, oldName = '', 
         Object.entries(prevChatBindings).map(([k, v]) => [k, Array.isArray(v) ? [...v] : []]),
       ),
       managedGlobalBooks: [...prevManaged],
+      toggleSnapshots: cloneSnapshots(prevSnapshots),
     };
   }
   const renameList = list => [
@@ -4963,12 +4972,272 @@ export function migrateRenamedWorldBookInStudio(worldStudio = {}, oldName = '', 
     }
   }
   const nextManaged = renameList(prevManaged);
+  const nextSnapshots = prevSnapshots.map(snap => ({
+    ...snap,
+    bookName: String(snap?.bookName || '').trim() === from ? to : String(snap?.bookName || '').trim(),
+    entryStates:
+      snap?.entryStates && typeof snap.entryStates === 'object' ? { ...snap.entryStates } : {},
+    globalBooks: renameList(snap?.globalBooks),
+  }));
   return {
     ...worldStudio,
     favoriteBooks: nextFavs,
     bookGroups: nextGroups,
     chatBindings: nextChatBindings,
     managedGlobalBooks: nextManaged,
+    toggleSnapshots: nextSnapshots,
+  };
+}
+
+export const MAX_WORLD_TOGGLE_SNAPSHOTS = 30;
+
+function formatSnapshotDefaultTime(ts) {
+  const dt = new Date(Number.isFinite(Number(ts)) ? Number(ts) : Date.now());
+  const pad = n => String(n).padStart(2, '0');
+  return `${pad(dt.getMonth() + 1)}-${pad(dt.getDate())} ${pad(dt.getHours())}:${pad(dt.getMinutes())}`;
+}
+
+/**
+ * 捕获当前世界书的条目开关状态（`entryStates`）与全部全局世界书开关列表（`globalBooks`），
+ * 仅记录极轻量布尔表与书名数组，零正文冗余，不膨胀 `settings.json`。
+ */
+export function captureWorldToggleSnapshot({
+  name = '',
+  bookName = '',
+  bookData = null,
+  globalBooks = [],
+  now = Date.now(),
+} = {}) {
+  const cleanBook = String(bookName || '').trim().slice(0, 200);
+  const entryStates = {};
+  if (cleanBook && bookData && typeof bookData === 'object' && bookData.entries && typeof bookData.entries === 'object') {
+    let count = 0;
+    for (const [dictKey, raw] of Object.entries(bookData.entries)) {
+      if (!raw || typeof raw !== 'object') continue;
+      const uidKey = String(raw.uid ?? dictKey).trim().slice(0, 64);
+      if (!uidKey) continue;
+      entryStates[uidKey] = !Boolean(raw.disable);
+      count += 1;
+      if (count >= 500) break;
+    }
+  }
+  const cleanGlobal = [
+    ...new Set(
+      (Array.isArray(globalBooks) ? globalBooks : [])
+        .map(n => String(n || '').trim())
+        .filter(Boolean),
+    ),
+  ].slice(0, 200);
+  const ts = Number.isFinite(Number(now)) ? Number(now) : Date.now();
+  const baseLabel = cleanBook ? cleanBook.slice(0, 24) : '全局世界书';
+  const cleanName =
+    String(name || '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 48) || `${baseLabel} · ${formatSnapshotDefaultTime(ts)}`;
+  const id = `wsnap_${ts.toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  return {
+    id,
+    name: cleanName,
+    bookName: cleanBook,
+    entryStates,
+    globalBooks: cleanGlobal,
+    updatedAt: ts,
+  };
+}
+
+export function upsertWorldToggleSnapshot(worldStudio = {}, snapshot) {
+  if (!snapshot || typeof snapshot !== 'object' || !snapshot.id) {
+    return { ok: false, worldStudio };
+  }
+  const prev = Array.isArray(worldStudio?.toggleSnapshots) ? worldStudio.toggleSnapshots : [];
+  const filtered = prev.filter(s => s && s.id !== snapshot.id);
+  const nextList = [snapshot, ...filtered].slice(0, MAX_WORLD_TOGGLE_SNAPSHOTS);
+  return {
+    ok: true,
+    snapshot,
+    worldStudio: {
+      ...worldStudio,
+      toggleSnapshots: nextList,
+    },
+  };
+}
+
+export function renameWorldToggleSnapshot(worldStudio = {}, snapshotId = '', nextName = '') {
+  const id = String(snapshotId || '').trim();
+  const cleanName = String(nextName || '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 48);
+  if (!id || !cleanName) return { ok: false, reason: 'invalid', worldStudio };
+  const prev = Array.isArray(worldStudio?.toggleSnapshots) ? worldStudio.toggleSnapshots : [];
+  let changed = false;
+  const nextList = prev.map(s => {
+    if (s && s.id === id) {
+      changed = true;
+      return { ...s, name: cleanName };
+    }
+    return s;
+  });
+  return {
+    ok: changed,
+    worldStudio: {
+      ...worldStudio,
+      toggleSnapshots: nextList,
+    },
+  };
+}
+
+export function deleteWorldToggleSnapshot(worldStudio = {}, snapshotId = '') {
+  const id = String(snapshotId || '').trim();
+  if (!id) return { ok: false, worldStudio };
+  const prev = Array.isArray(worldStudio?.toggleSnapshots) ? worldStudio.toggleSnapshots : [];
+  const nextList = prev.filter(s => s && s.id !== id);
+  return {
+    ok: nextList.length !== prev.length,
+    worldStudio: {
+      ...worldStudio,
+      toggleSnapshots: nextList,
+    },
+  };
+}
+
+/**
+ * 一键恢复世界书开关快照：
+ * - `mode === 'entries'`：仅恢复快照记录的世界书条目开关（不影响全局世界书勾选）；
+ * - `mode === 'global'`：仅恢复快照记录的全局世界书勾选状态（原子批写，不改动条目开关）；
+ * - `mode === 'both'`：同时恢复目标世界书条目开关 + 全局世界书勾选状态。
+ * 新增但快照里未记录的条目保持原状、已删除条目安全跳过，绝不破坏书内新增内容。
+ */
+export async function applyWorldToggleSnapshot(
+  snapshot,
+  {
+    mode = 'both',
+    getContext,
+    worldInfoModule = null,
+    doc = globalThis.document,
+    loadedBookName = '',
+    loadedBookData = null,
+    loadBookImpl = null,
+    saveBookImpl = null,
+  } = {},
+) {
+  if (!snapshot || typeof snapshot !== 'object') {
+    return { ok: false, reason: 'invalid_snapshot' };
+  }
+  const applyMode = mode === 'entries' || mode === 'global' ? mode : 'both';
+  const wantEntries = applyMode === 'both' || applyMode === 'entries';
+  const wantGlobal = applyMode === 'both' || applyMode === 'global';
+
+  const snapBookName = String(snapshot.bookName || '').trim();
+  const snapEntryStates =
+    snapshot.entryStates && typeof snapshot.entryStates === 'object' ? snapshot.entryStates : {};
+  const snapEntryKeys = Object.keys(snapEntryStates);
+
+  let entriesChanged = 0;
+  let entriesTotal = snapEntryKeys.length;
+  let entriesSkippedMissing = 0;
+  let bookMissing = false;
+  let updatedBookData = null;
+
+  if (wantEntries && snapBookName && snapEntryKeys.length > 0) {
+    let targetBookData =
+      loadedBookName === snapBookName && loadedBookData && typeof loadedBookData === 'object'
+        ? loadedBookData
+        : null;
+    if (!targetBookData) {
+      const loader =
+        typeof loadBookImpl === 'function'
+          ? loadBookImpl
+          : name => loadHostWorldBook(name, { getContext, worldInfoModule, doc });
+      targetBookData = await loader(snapBookName).catch(() => null);
+    }
+
+    if (!targetBookData || typeof targetBookData !== 'object' || !targetBookData.entries) {
+      bookMissing = true;
+    } else {
+      const byUidKey = new Map();
+      for (const [dictKey, raw] of Object.entries(targetBookData.entries)) {
+        if (!raw || typeof raw !== 'object') continue;
+        byUidKey.set(String(dictKey), raw);
+        if (raw.uid !== undefined && raw.uid !== null) {
+          byUidKey.set(String(raw.uid), raw);
+        }
+      }
+      for (const [uidKey, desiredEnabled] of Object.entries(snapEntryStates)) {
+        const entry = byUidKey.get(String(uidKey));
+        if (!entry) {
+          entriesSkippedMissing += 1;
+          continue;
+        }
+        const nextDisable = !Boolean(desiredEnabled);
+        if (Boolean(entry.disable) !== nextDisable) {
+          entry.disable = nextDisable;
+          entriesChanged += 1;
+        }
+      }
+      if (entriesChanged > 0) {
+        const saver =
+          typeof saveBookImpl === 'function'
+            ? saveBookImpl
+            : (name, data) => saveHostWorldBook(name, data, { getContext, worldInfoModule, doc });
+        await saver(snapBookName, targetBookData);
+      }
+      updatedBookData = targetBookData;
+    }
+  }
+
+  let globalEnabledCount = 0;
+  let globalDisabledCount = 0;
+  const globalMissingBooks = [];
+
+  if (wantGlobal) {
+    const activation = resolveWorldInfoActivationState({ getContext, worldInfoModule, doc });
+    const existingWorldSet = new Set(activation.worldNames || []);
+    const currentGlobalSet = new Set(activation.globalBooks || []);
+    const desiredGlobalList = Array.isArray(snapshot.globalBooks) ? snapshot.globalBooks : [];
+    const desiredGlobalSet = new Set();
+
+    for (const bName of desiredGlobalList) {
+      const clean = String(bName || '').trim();
+      if (!clean) continue;
+      if (existingWorldSet.size > 0 && !existingWorldSet.has(clean)) {
+        globalMissingBooks.push(clean);
+        continue;
+      }
+      desiredGlobalSet.add(clean);
+    }
+
+    const batchChanges = [];
+    for (const bName of desiredGlobalSet) {
+      if (!currentGlobalSet.has(bName)) {
+        batchChanges.push({ bookName: bName, enabled: true });
+        globalEnabledCount += 1;
+      }
+    }
+    for (const bName of currentGlobalSet) {
+      if (!desiredGlobalSet.has(bName)) {
+        batchChanges.push({ bookName: bName, enabled: false });
+        globalDisabledCount += 1;
+      }
+    }
+    if (batchChanges.length > 0) {
+      setGlobalWorldBooksBatch(batchChanges, { getContext, worldInfoModule, doc });
+    }
+  }
+
+  return {
+    ok: !(wantEntries && !wantGlobal && bookMissing),
+    mode: applyMode,
+    bookName: snapBookName,
+    bookMissing,
+    updatedBookData,
+    entriesChanged,
+    entriesTotal,
+    entriesSkippedMissing,
+    globalEnabledCount,
+    globalDisabledCount,
+    globalMissingBooks,
   };
 }
 

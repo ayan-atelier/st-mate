@@ -362,6 +362,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
     bookGroups: Object.freeze([]),
     chatBindings: Object.freeze({}), // { [chatKey]: string[] } 一档多世界书专属绑定（不占记忆槽位）
     managedGlobalBooks: Object.freeze([]), // 运行态：当前由「本档绑定」自动挂入全局槽位的书名列表
+    toggleSnapshots: Object.freeze([]), // 世界书条目开关与全局世界书开关轻量快照（最多 30 份）
   }),
   charLibrary: Object.freeze({
     sortMode: 'recent', // recent | chat_size_desc | chat_size_asc | added_desc | added_asc | name_asc | fav_first
@@ -1311,6 +1312,40 @@ export function normalizeWorldStudio(raw = {}) {
     }
   }
   const managedGlobalBooks = cleanStringList(src.managedGlobalBooks, 60, 200);
+  const toggleSnapshots = [];
+  const seenSnapIds = new Set();
+  if (Array.isArray(src.toggleSnapshots)) {
+    for (const item of src.toggleSnapshots) {
+      if (!item || typeof item !== 'object') continue;
+      const id = String(item.id || '').trim().slice(0, 64);
+      const name = String(item.name || '').trim().slice(0, 48);
+      if (!id || !name || seenSnapIds.has(id)) continue;
+      seenSnapIds.add(id);
+      const bookName = String(item.bookName || '').trim().slice(0, 200);
+      const entryStates = {};
+      if (item.entryStates && typeof item.entryStates === 'object' && !Array.isArray(item.entryStates)) {
+        let count = 0;
+        for (const [uidKey, val] of Object.entries(item.entryStates)) {
+          const cleanUid = String(uidKey || '').trim().slice(0, 64);
+          if (!cleanUid) continue;
+          entryStates[cleanUid] = Boolean(val);
+          count += 1;
+          if (count >= 500) break;
+        }
+      }
+      const globalBooks = cleanStringList(item.globalBooks, 200, 200);
+      const updatedAt = Number.isFinite(Number(item.updatedAt)) ? Number(item.updatedAt) : 0;
+      toggleSnapshots.push({
+        id,
+        name,
+        bookName,
+        entryStates,
+        globalBooks,
+        updatedAt,
+      });
+      if (toggleSnapshots.length >= 30) break;
+    }
+  }
 
   return {
     favoriteBooks,
@@ -1318,6 +1353,7 @@ export function normalizeWorldStudio(raw = {}) {
     bookGroups,
     chatBindings,
     managedGlobalBooks,
+    toggleSnapshots,
   };
 }
 

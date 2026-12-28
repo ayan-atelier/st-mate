@@ -546,33 +546,33 @@ export function createTopbar({
 
   function handlePresetClick() {
     const current = store.get();
+    if (getOpenNativeDrawerIds().includes('ai-config-button')) {
+      closeAllNativeDrawers();
+      syncActiveDrawerHighlights();
+      return;
+    }
     if (typeof onTogglePresetDock === 'function' && current.shellEnabled && current.modules.presets) {
       closeAllNativeDrawers();
       onTogglePresetDock();
       return;
     }
     onNativeDrawerOpened?.();
-    const openIds = getOpenNativeDrawerIds();
-    if (openIds.includes('ai-config-button')) {
-      closeAllNativeDrawers();
-      return;
-    }
     openNativeDrawer('ai-config-button', { toggleIfOpen: false, getContext });
   }
 
   function handleApiClick() {
     const current = store.get();
+    if (getOpenNativeDrawerIds().includes('sys-settings-button')) {
+      closeAllNativeDrawers();
+      syncActiveDrawerHighlights();
+      return;
+    }
     if (typeof onToggleApiDock === 'function' && current.shellEnabled && current.modules.api !== false) {
       closeAllNativeDrawers();
       onToggleApiDock();
       return;
     }
     onNativeDrawerOpened?.();
-    const openIds = getOpenNativeDrawerIds();
-    if (openIds.includes('sys-settings-button')) {
-      closeAllNativeDrawers();
-      return;
-    }
     openNativeDrawer('sys-settings-button', { toggleIfOpen: false, getContext });
   }
 
@@ -723,6 +723,12 @@ export function createTopbar({
   function handleCharWorldClick() {
     const current = store.get();
     const charEnabled = Boolean(current.modules.charCard ?? current.modules.charWorld);
+    const openIds = getOpenNativeDrawerIds();
+    if (openIds.includes('rightNavHolder') || ((!btnRightWorld || btnRightWorld.hidden) && openIds.includes('WI-SP-button'))) {
+      closeAllNativeDrawers();
+      syncActiveDrawerHighlights();
+      return;
+    }
     if (
       typeof onToggleCharWorldDock === 'function' &&
       current.shellEnabled &&
@@ -733,7 +739,6 @@ export function createTopbar({
       return;
     }
     onNativeDrawerOpened?.();
-    const openIds = getOpenNativeDrawerIds();
     if (openIds.includes('rightNavHolder') || openIds.includes('WI-SP-button')) {
       closeAllNativeDrawers();
       return;
@@ -744,6 +749,11 @@ export function createTopbar({
   function handleWorldClick() {
     const current = store.get();
     const worldEnabled = Boolean(current.modules.worldBook ?? current.modules.charWorld);
+    if (getOpenNativeDrawerIds().includes('WI-SP-button')) {
+      closeAllNativeDrawers();
+      syncActiveDrawerHighlights();
+      return;
+    }
     if (
       current.shellEnabled &&
       worldEnabled &&
@@ -764,11 +774,6 @@ export function createTopbar({
       return;
     }
     onNativeDrawerOpened?.();
-    const openIds = getOpenNativeDrawerIds();
-    if (openIds.includes('WI-SP-button')) {
-      closeAllNativeDrawers();
-      return;
-    }
     openNativeDrawer('WI-SP-button', { toggleIfOpen: false, getContext });
   }
 
@@ -1756,17 +1761,23 @@ export function createTopbar({
     };
 
     if (drawerId === 'ai-config-button' && current.modules.presets && typeof onTogglePresetDock === 'function') {
+      const wasNativeOpen = getOpenNativeDrawerIds().includes('ai-config-button');
       consume();
       closeAllNativeDrawers();
-      onTogglePresetDock();
+      if (!wasNativeOpen) {
+        onTogglePresetDock();
+      }
       syncActiveDrawerHighlights();
       return;
     }
 
     if (drawerId === 'sys-settings-button' && current.modules.api !== false && typeof onToggleApiDock === 'function') {
+      const wasNativeOpen = getOpenNativeDrawerIds().includes('sys-settings-button');
       consume();
       closeAllNativeDrawers();
-      onToggleApiDock();
+      if (!wasNativeOpen) {
+        onToggleApiDock();
+      }
       syncActiveDrawerHighlights();
       return;
     }
@@ -1793,17 +1804,20 @@ export function createTopbar({
 
     const worldEnabled = Boolean(current.modules.worldBook ?? current.modules.charWorld);
     if (drawerId === 'WI-SP-button' && worldEnabled) {
+      const wasNativeOpen = getOpenNativeDrawerIds().includes('WI-SP-button');
       consume();
       closeAllNativeDrawers();
-      const alreadyWorld =
-        Boolean(isCharWorldDockOpen?.()) && (getCharWorldActiveTab?.() || 'char') === 'world';
-      if (alreadyWorld) {
-        if (typeof onCloseCharWorldDock === 'function') onCloseCharWorldDock();
-        else onToggleCharWorldDock?.();
-      } else if (typeof onOpenCharWorldTab === 'function') {
-        onOpenCharWorldTab('world');
-      } else {
-        onToggleCharWorldDock?.();
+      if (!wasNativeOpen) {
+        const alreadyWorld =
+          Boolean(isCharWorldDockOpen?.()) && (getCharWorldActiveTab?.() || 'char') === 'world';
+        if (alreadyWorld) {
+          if (typeof onCloseCharWorldDock === 'function') onCloseCharWorldDock();
+          else onToggleCharWorldDock?.();
+        } else if (typeof onOpenCharWorldTab === 'function') {
+          onOpenCharWorldTab('world');
+        } else {
+          onToggleCharWorldDock?.();
+        }
       }
       syncActiveDrawerHighlights();
       return;
@@ -1811,17 +1825,20 @@ export function createTopbar({
 
     const charEnabled = Boolean(current.modules.charCard ?? current.modules.charWorld);
     if (drawerId === 'rightNavHolder' && charEnabled) {
+      const wasNativeOpen = getOpenNativeDrawerIds().includes('rightNavHolder');
       consume();
       closeAllNativeDrawers();
-      const alreadyChar =
-        Boolean(isCharWorldDockOpen?.()) && (getCharWorldActiveTab?.() || 'char') === 'char';
-      if (alreadyChar) {
-        if (typeof onCloseCharWorldDock === 'function') onCloseCharWorldDock();
-        else onToggleCharWorldDock?.();
-      } else if (typeof onOpenCharWorldTab === 'function') {
-        onOpenCharWorldTab('char');
-      } else {
-        onToggleCharWorldDock?.();
+      if (!wasNativeOpen) {
+        const alreadyChar =
+          Boolean(isCharWorldDockOpen?.()) && (getCharWorldActiveTab?.() || 'char') === 'char';
+        if (alreadyChar) {
+          if (typeof onCloseCharWorldDock === 'function') onCloseCharWorldDock();
+          else onToggleCharWorldDock?.();
+        } else if (typeof onOpenCharWorldTab === 'function') {
+          onOpenCharWorldTab('char');
+        } else {
+          onToggleCharWorldDock?.();
+        }
       }
       syncActiveDrawerHighlights();
       return;

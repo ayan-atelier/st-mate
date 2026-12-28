@@ -91,7 +91,7 @@ import {
   togglePromptEntryEnabled,
   toggleTtPresetGroupFavorite,
   updatePromptEntryFields,
-} from './preset-backend.js?v=1.1.28';
+} from './preset-backend.js?v=1.1.32';
 import {
   applyDiffItemToCurrent,
   computeLineDiff,

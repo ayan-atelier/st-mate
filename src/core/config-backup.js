@@ -211,6 +211,7 @@ export function buildResetSettingsSnapshot(currentSettings = {}, { preserveColle
       bookGroups: structuredClone(prev.worldStudio?.bookGroups || []),
       chatBindings: structuredClone(prev.worldStudio?.chatBindings || {}),
       managedGlobalBooks,
+      toggleSnapshots: structuredClone(prev.worldStudio?.toggleSnapshots || []),
     },
     gamesConfig: {
       ...base.gamesConfig,

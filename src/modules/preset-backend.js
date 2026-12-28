@@ -1496,7 +1496,10 @@ export async function selectHostPresetByName(
 
   const ctx = getContext?.();
   const state = getHostPresetState({ getContext, doc });
-  if (state.activePreset === target) {
+  const prevLivePreset = cleanPresetName(ctx?.chatCompletionSettings?.preset_settings_openai || '');
+  // 只有当 DOM 下拉框与真实宿主 oai_settings.preset_settings_openai 均已对准目标预设时才跳过，
+  // 防止先前异常切换遗留的 <select> 失步值导致再次点击同一预设被永久跳过（“切换预设没反应”）
+  if (state.activePreset === target && (!prevLivePreset || prevLivePreset === target)) {
     return { ok: true, skipped: true, presetName: target };
   }
 
@@ -1615,15 +1618,32 @@ export async function selectHostPresetByName(
       }
 
       const liveAfterNative = cleanPresetName(ctx?.chatCompletionSettings?.preset_settings_openai || '');
-      const nativeHandled =
-        changeEvt.defaultPrevented ||
-        hasJqChangeHandler ||
-        (nextAppPromise && nextAppPromise !== prevAppPromise) ||
-        liveAfterNative === target;
+      const hasTrackedLivePreset = Boolean(
+        ctx?.chatCompletionSettings &&
+          typeof ctx.chatCompletionSettings.preset_settings_openai === 'string' &&
+          prevLivePreset,
+      );
+      // 真实酒馆中 onSettingsPresetChange 会同步改写 preset_settings_openai 并刷新 presetApplicationPromise；
+      // 若宿主明确追踪了 preset_settings_openai 但仍停留在旧预设且无新应用 Promise，即便绑着 jQuery 监听或曾被拦住，也必须自动兜底走 presetManager.selectPreset！
+      const nativeHandled = hasTrackedLivePreset
+        ? Boolean(liveAfterNative === target || (nextAppPromise && nextAppPromise !== prevAppPromise))
+        : Boolean(
+            changeEvt.defaultPrevented ||
+              hasJqChangeHandler ||
+              (nextAppPromise && nextAppPromise !== prevAppPromise) ||
+              liveAfterNative === target,
+          );
 
       if (!nativeHandled) {
         if (typeof state.presetManager?.selectPreset === 'function') {
           await state.presetManager.selectPreset(optionValue);
+          if (typeof openAiMod?.getPresetApplicationPromise === 'function') {
+            try {
+              await openAiMod.getPresetApplicationPromise();
+            } catch {
+              // ignore
+            }
+          }
         } else if (ctx?.chatCompletionSettings && typeof ctx.chatCompletionSettings === 'object') {
           ctx.chatCompletionSettings.preset_settings_openai = target;
         }
