@@ -340,26 +340,34 @@ export function sanitizeHostWorldBookName(rawName) {
 }
 
 /**
- * 将角色卡/聊天记录里保存的原始世界书名匹配回酒馆 `world_names` 中的真实磁盘书名：
- * 依次尝试：精确匹配 -> 去除 .json -> 服务端 `sanitize-filename` 等价匹配 -> 旧版 `_` 替换等价匹配 -> 忽略大小写匹配。
+ * 将角色卡/聊天记录/下拉菜单里的世界书名匹配回酒馆 `world_names` 中的真实磁盘书名（始终返回 `worldNames` 里的原始未裁剪字符串，
+ * 防止含首尾空格、全角空格或连续空格的书名因 `.trim()` 丢失后向 `/api/worldinfo/get` 查到 `{ entries: {} }` 空壳）：
+ * 依次尝试：精确原串 -> 去首尾空白等价 -> 去 `.json` 等价 -> 服务端 `sanitize-filename` 等价 -> 旧版 `_` 替换等价 -> 忽略大小写/空白折叠等价。
  */
 export function matchExistingWorldBookName(rawName, worldNames = []) {
-  const clean = typeof rawName === 'string' ? rawName.trim() : '';
+  const raw = typeof rawName === 'string' ? rawName : '';
+  const clean = raw.trim();
   if (!clean || !Array.isArray(worldNames) || worldNames.length === 0) return '';
 
-  const list = worldNames
-    .map(item => (typeof item === 'string' ? item.trim() : ''))
-    .filter(Boolean);
-  if (list.length === 0) return '';
+  const rawList = worldNames.filter(item => typeof item === 'string' && item.trim().length > 0);
+  if (rawList.length === 0) return '';
 
-  if (list.includes(clean)) return clean;
+  if (rawList.includes(raw)) return raw;
+
+  const trimmedHit = rawList.find(name => name.trim() === clean);
+  if (trimmedHit) return trimmedHit;
 
   const noExt = clean.replace(/\.json$/i, '').trim();
-  if (noExt && list.includes(noExt)) return noExt;
+  if (noExt) {
+    const noExtHit = rawList.find(
+      name => name === noExt || name.trim() === noExt || name.replace(/\.json$/i, '').trim() === noExt,
+    );
+    if (noExtHit) return noExtHit;
+  }
 
   const hostSanitized = sanitizeHostWorldBookName(clean);
   if (hostSanitized) {
-    const exactSanitized = list.find(
+    const exactSanitized = rawList.find(
       name => name === hostSanitized || sanitizeHostWorldBookName(name) === hostSanitized,
     );
     if (exactSanitized) return exactSanitized;
@@ -367,21 +375,30 @@ export function matchExistingWorldBookName(rawName, worldNames = []) {
 
   const underscoreCleaned = cleanWorldBookName(clean);
   if (underscoreCleaned) {
-    const exactUnderscore = list.find(
+    const exactUnderscore = rawList.find(
       name => name === underscoreCleaned || cleanWorldBookName(name) === underscoreCleaned,
     );
     if (exactUnderscore) return exactUnderscore;
   }
 
   const lowerTarget = (hostSanitized || noExt || clean).toLowerCase();
-  const ciHit = list.find(name => {
-    const lowerName = name.toLowerCase();
+  const ciHit = rawList.find(name => {
+    const lowerName = name.trim().toLowerCase();
     return (
       lowerName === lowerTarget ||
       sanitizeHostWorldBookName(name).toLowerCase() === lowerTarget
     );
   });
-  return ciHit || '';
+  if (ciHit) return ciHit;
+
+  const collapseWs = str => str.replace(/[\s\u3000\u00a0]+/g, ' ').trim().toLowerCase();
+  const collapsedTarget = collapseWs(clean);
+  if (collapsedTarget) {
+    const wsHit = rawList.find(name => collapseWs(name) === collapsedTarget);
+    if (wsHit) return wsHit;
+  }
+
+  return '';
 }
 
 let inFlightWorldListRefresh = null;
@@ -2354,24 +2371,24 @@ function readWorldSelectStateFromDom(doc = globalThis.document) {
     for (let i = 0; i < worldSelect.options.length; i += 1) {
       const opt = worldSelect.options[i];
       const val = String(opt?.value ?? '');
-      const text = String(opt?.textContent ?? opt?.text ?? '').trim();
-      if (val === '' || !text) continue;
-      if (!seen.has(text)) {
-        seen.add(text);
-        names.push(text);
+      const rawText = String(opt?.textContent ?? opt?.text ?? '');
+      if (val === '' || !rawText.trim()) continue;
+      if (!seen.has(rawText)) {
+        seen.add(rawText);
+        names.push(rawText);
       }
-      if (opt.selected && !selectedGlobal.includes(text)) {
-        selectedGlobal.push(text);
+      if (opt.selected && !selectedGlobal.includes(rawText)) {
+        selectedGlobal.push(rawText);
       }
     }
   } else if (editorSelect?.options?.length) {
     for (let i = 0; i < editorSelect.options.length; i += 1) {
       const opt = editorSelect.options[i];
       const val = String(opt?.value ?? '');
-      const text = String(opt?.textContent ?? opt?.text ?? '').trim();
-      if (val === '' || !text || seen.has(text)) continue;
-      seen.add(text);
-      names.push(text);
+      const rawText = String(opt?.textContent ?? opt?.text ?? '');
+      if (val === '' || !rawText.trim() || seen.has(rawText)) continue;
+      seen.add(rawText);
+      names.push(rawText);
     }
   }
 
@@ -2397,14 +2414,14 @@ export function resolveWorldInfoActivationState({
   const wiMod = worldInfoModule || cachedHostWorldInfoMod;
   const domState = readWorldSelectStateFromDom(doc);
 
-  // 1. 汇总全部可用世界书名称库
+  // 1. 汇总全部可用世界书名称库（保留宿主原始未裁剪书名，防止含首尾空格的磁盘书名加载成 0 条目空壳）
   const worldNames = [];
   const seenNames = new Set();
   const pushWorldName = raw => {
-    const name = typeof raw === 'string' ? raw.trim() : '';
-    if (!name || seenNames.has(name)) return;
-    seenNames.add(name);
-    worldNames.push(name);
+    if (typeof raw !== 'string' || !raw.trim()) return;
+    if (seenNames.has(raw)) return;
+    seenNames.add(raw);
+    worldNames.push(raw);
   };
 
   if (Array.isArray(wiMod?.world_names)) {
@@ -3406,8 +3423,50 @@ export async function bindChatWorldBook(
 // 三、世界书读写落盘、新建世界书、蓝绿灯条目 CRUD 与防串书自动持久化队列
 // ============================================================================
 
+function hasNonEmptyWorldEntries(data) {
+  return Boolean(
+    data &&
+      typeof data === 'object' &&
+      data.entries &&
+      typeof data.entries === 'object' &&
+      Object.keys(data.entries).length > 0,
+  );
+}
+
+function collectKnownHostWorldNames({ wiMod = null, ctx = null, doc = globalThis.document } = {}) {
+  const names = [];
+  const seen = new Set();
+  const add = raw => {
+    if (typeof raw !== 'string' || !raw.trim() || seen.has(raw)) return;
+    seen.add(raw);
+    names.push(raw);
+  };
+  if (Array.isArray(wiMod?.world_names)) {
+    for (const n of wiMod.world_names) add(n);
+  }
+  if (typeof ctx?.getWorldInfoNames === 'function') {
+    try {
+      const hostNames = ctx.getWorldInfoNames();
+      if (Array.isArray(hostNames)) {
+        for (const n of hostNames) add(n);
+      }
+    } catch {
+      // ignore
+    }
+  }
+  const domState = readWorldSelectStateFromDom(doc);
+  for (const n of domState.names) add(n);
+  if (Array.isArray(ctx?.worldNames)) {
+    for (const n of ctx.worldNames) add(n);
+  }
+  return names;
+}
+
 /**
- * 读取指定世界书数据（优先走官方 `loadWorldInfo(bookName)` 并深拷贝隔离工作副本，离线回退 `/api/worldinfo/get`）。
+ * 读取指定世界书数据（优先走官方 `loadWorldInfo(bookName)` 并深拷贝隔离工作副本，离线回退 `/api/worldinfo/get`）：
+ * - 严格保留含首尾空格/全角空格/特殊符号的真实磁盘书名；
+ * - 酒馆 `/api/worldinfo/get` 找不到文件时会返回 HTTP 200 `{ entries: {} }` 并写入 `worldInfoCache`，
+ *   因此遇到 0 条目空壳时会继续尝试剩余候选书名，并在必要时绕过 `worldInfoCache` 直查一次 `/api/worldinfo/get` 防止假空！
  */
 export async function loadHostWorldBook(
   bookName,
@@ -3418,19 +3477,20 @@ export async function loadHostWorldBook(
     doc = globalThis.document,
   } = {},
 ) {
-  const target = typeof bookName === 'string' ? bookName.trim() : '';
-  if (!target) return null;
+  const rawInput = typeof bookName === 'string' ? bookName : '';
+  const trimmed = rawInput.trim();
+  if (!trimmed) return null;
 
   const ctx = getContext?.();
   const wiMod =
     worldInfoModule || cachedHostWorldInfoMod || (await primeHostWorldInfoModule({ doc }));
 
-  const knownWorldNames = Array.isArray(wiMod?.world_names) ? wiMod.world_names : [];
-  const matchedTarget = matchExistingWorldBookName(target, knownWorldNames);
-  const sanitizedTarget = sanitizeHostWorldBookName(target);
+  const knownWorldNames = collectKnownHostWorldNames({ wiMod, ctx, doc });
+  const matchedTarget = matchExistingWorldBookName(rawInput, knownWorldNames);
+  const sanitizedTarget = sanitizeHostWorldBookName(trimmed);
   const loadCandidates = [];
-  for (const cand of [matchedTarget, target, sanitizedTarget]) {
-    if (cand && !loadCandidates.includes(cand)) {
+  for (const cand of [matchedTarget, rawInput, trimmed, sanitizedTarget]) {
+    if (cand && cand.trim() && !loadCandidates.includes(cand)) {
       loadCandidates.push(cand);
     }
   }
@@ -3442,6 +3502,8 @@ export async function loadHostWorldBook(
         ? ctx.loadWorldInfo.bind(ctx)
         : null;
 
+  let emptyFallback = null;
+
   if (hostLoadFn) {
     for (const cand of loadCandidates) {
       const loaded = await hostLoadFn(cand);
@@ -3450,38 +3512,65 @@ export async function loadHostWorldBook(
         if (!cloned.entries || typeof cloned.entries !== 'object') {
           cloned.entries = {};
         }
-        return cloned;
+        if (hasNonEmptyWorldEntries(cloned)) {
+          return cloned;
+        }
+        if (!emptyFallback) {
+          emptyFallback = cloned;
+        }
       }
     }
   }
 
-  if (typeof fetchImpl !== 'function') {
-    return null;
+  // 若 hostLoadFn 未命中非空条目（可能是名称差异或宿主 worldInfoCache 曾缓存了 0 条目空壳），直查 `/api/worldinfo/get` 复核
+  if (typeof fetchImpl === 'function') {
+    const headers =
+      typeof ctx?.getRequestHeaders === 'function'
+        ? ctx.getRequestHeaders()
+        : { 'Content-Type': 'application/json' };
+
+    for (const cand of loadCandidates.slice(0, 4)) {
+      let res = null;
+      try {
+        res = await fetchImpl(resolveEndpointHref('api/worldinfo/get', doc), {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ name: cand }),
+          cache: 'no-cache',
+        });
+      } catch {
+        continue;
+      }
+      if (!res?.ok) continue;
+
+      let data = null;
+      try {
+        data = await res.json();
+      } catch {
+        continue;
+      }
+      if (!data || typeof data !== 'object') continue;
+      if (!data.entries || typeof data.entries !== 'object') {
+        data.entries = {};
+      }
+      if (hasNonEmptyWorldEntries(data)) {
+        wiMod?.worldInfoCache?.set?.(cand, structuredClone(data));
+        if (rawInput && rawInput !== cand && wiMod?.worldInfoCache?.has?.(rawInput)) {
+          const cachedRaw = wiMod.worldInfoCache.get(rawInput);
+          if (!hasNonEmptyWorldEntries(cachedRaw)) {
+            wiMod.worldInfoCache.set(rawInput, structuredClone(data));
+          }
+        }
+        return structuredClone(data);
+      }
+      if (!emptyFallback) {
+        emptyFallback = structuredClone(data);
+        wiMod?.worldInfoCache?.set?.(cand, structuredClone(data));
+      }
+    }
   }
 
-  const headers =
-    typeof ctx?.getRequestHeaders === 'function'
-      ? ctx.getRequestHeaders()
-      : { 'Content-Type': 'application/json' };
-
-  const fetchTarget = matchedTarget || sanitizedTarget || target;
-  const res = await fetchImpl(resolveEndpointHref('api/worldinfo/get', doc), {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({ name: fetchTarget }),
-  });
-
-  if (!res?.ok) {
-    return null;
-  }
-
-  const data = await res.json();
-  if (!data || typeof data !== 'object') return null;
-  if (!data.entries || typeof data.entries !== 'object') {
-    data.entries = {};
-  }
-  wiMod?.worldInfoCache?.set?.(fetchTarget, structuredClone(data));
-  return structuredClone(data);
+  return emptyFallback;
 }
 
 /**
@@ -3499,8 +3588,9 @@ export async function saveHostWorldBook(
     doc = globalThis.document,
   } = {},
 ) {
-  const target = typeof bookName === 'string' ? bookName.trim() : '';
-  if (!target || !bookData || typeof bookData !== 'object') {
+  const rawInput = typeof bookName === 'string' ? bookName : '';
+  const trimmed = rawInput.trim();
+  if (!trimmed || !bookData || typeof bookData !== 'object') {
     throw new Error('无效的世界书名称或数据，无法保存');
   }
 
@@ -3512,6 +3602,9 @@ export async function saveHostWorldBook(
   const ctx = getContext?.();
   const wiMod =
     worldInfoModule || cachedHostWorldInfoMod || (await primeHostWorldInfoModule({ doc }));
+
+  const knownWorldNames = collectKnownHostWorldNames({ wiMod, ctx, doc });
+  const target = matchExistingWorldBookName(rawInput, knownWorldNames) || rawInput;
 
   const hostSaveFn =
     typeof wiMod?.saveWorldInfo === 'function'

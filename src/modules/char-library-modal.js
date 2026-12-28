@@ -39,7 +39,7 @@ import {
   renameSharedFolder,
   toggleEntityFavorite,
   toggleEntityPinned,
-} from './char-library-backend.js?v=1.0.88';
+} from './char-library-backend.js?v=1.1.36';
 
 function toastMessage(text, tone = 'info') {
   const toastr = globalThis.toastr;
@@ -1726,7 +1726,14 @@ export function createCharLibraryModal({
         img.decoding = 'async';
         img.setAttribute('data-th-color-preserve', '1');
         img.src = item.thumbUrl;
-        img.addEventListener('error', () => img.remove());
+        img.addEventListener('error', () => {
+          if (item.fallbackThumbUrl && !img.dataset.stmThumbTried && img.src !== item.fallbackThumbUrl) {
+            img.dataset.stmThumbTried = '1';
+            img.src = item.fallbackThumbUrl;
+            return;
+          }
+          img.remove();
+        });
         cover.append(img);
       }
 
@@ -1825,7 +1832,14 @@ export function createCharLibraryModal({
         img.decoding = 'async';
         img.setAttribute('data-th-color-preserve', '1');
         img.src = item.thumbUrl;
-        img.addEventListener('error', () => img.remove());
+        img.addEventListener('error', () => {
+          if (item.fallbackThumbUrl && !img.dataset.stmThumbTried && img.src !== item.fallbackThumbUrl) {
+            img.dataset.stmThumbTried = '1';
+            img.src = item.fallbackThumbUrl;
+            return;
+          }
+          img.remove();
+        });
         thumb.append(img);
       }
 

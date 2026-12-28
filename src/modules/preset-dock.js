@@ -20,7 +20,7 @@ import {
   openNativeDrawer,
   toastMessage,
 } from '../shell/host-actions.js?v=1.0.64';
-import { createPresetAssistantPanel } from './preset-assistant.js?v=1.1.24';
+import { createPresetAssistantPanel } from './preset-assistant.js?v=1.1.36';
 import {
   applyPresetFindReplace,
   createFindReplacePanel,
@@ -108,7 +108,7 @@ import {
 import {
   loadHostWorldBook,
   resolveWorldInfoActivationState,
-} from './char-world-backend.js?v=1.1.24';
+} from './char-world-backend.js?v=1.1.36';
 import {
   ENTRY_LIBRARY_CHANGED_EVENT,
   buildPresetLibraryDraft,

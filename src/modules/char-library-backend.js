@@ -619,16 +619,23 @@ export function buildCharLibraryEntities(
     const avatar = String(ch.avatar || '').trim();
     const name = String(ch.name || avatar.replace(/\.[^.]+$/, '') || '未命名角色').trim();
     const fullPortraitUrl = avatar ? resolveHref(`characters/${encodeURIComponent(avatar)}`, doc) : '';
-    // 与「砚台 · 角色书架」保持一致：网格与预览优先直接走高清原图 + lazy/async 懒解码，
-    // 避免酒馆低分辨率 getThumbnailUrl 缩略图在桌面端与高分屏 3:4 卡片下发糊
-    let thumbUrl = fullPortraitUrl;
-    if (!thumbUrl && avatar && typeof ctx?.getThumbnailUrl === 'function') {
-      try {
-        thumbUrl = ctx.getThumbnailUrl('avatar', avatar) || '';
-      } catch {
-        thumbUrl = '';
+    let nativeThumbnailUrl = '';
+    if (avatar) {
+      if (typeof ctx?.getThumbnailUrl === 'function') {
+        try {
+          nativeThumbnailUrl = ctx.getThumbnailUrl('avatar', avatar) || '';
+        } catch {
+          nativeThumbnailUrl = '';
+        }
+      }
+      if (!nativeThumbnailUrl) {
+        nativeThumbnailUrl = resolveHref(`thumbnail?type=avatar&file=${encodeURIComponent(avatar)}`, doc);
       }
     }
+    // 与「砚台 · 角色书架」保持一致：网格与预览优先直接走高清原图 + lazy/async 懒解码，
+    // 避免酒馆低分辨率 getThumbnailUrl 缩略图在桌面端与高分屏 3:4 卡片下发糊；原图加载失败时再平滑回退缩略图
+    const thumbUrl = fullPortraitUrl || nativeThumbnailUrl;
+    const fallbackThumbUrl = nativeThumbnailUrl && nativeThumbnailUrl !== thumbUrl ? nativeThumbnailUrl : '';
 
     const mappedTagIds = avatar && Array.isArray(tagMap[avatar]) ? tagMap[avatar] : [];
     const resolvedTags = mappedTagIds.map(id => tagLookup.get(String(id)) || '').filter(Boolean);
@@ -660,6 +667,7 @@ export function buildCharLibraryEntities(
       name,
       avatar,
       thumbUrl,
+      fallbackThumbUrl,
       fullPortraitUrl,
       tags: [...new Set(cardTags)],
       version,

@@ -191,7 +191,7 @@ import {
   uploadCharacterGalleryFiles,
   upsertWorldToggleSnapshot,
   writeCharacterCoverGallery,
-} from './char-world-backend.js?v=1.1.34';
+} from './char-world-backend.js?v=1.1.36';
 import { openCardUpdateDiffModal } from './card-update-diff.js?v=1.1.4';
 
 function appendGroupedBindOptions(doc, select, names, groupsState, { formatLabel, isSelected }) {
@@ -1095,7 +1095,7 @@ export function createCharWorldDock({
     bookName,
     { forceReload = false, silentLoading = false } = {},
   ) {
-    const clean = typeof bookName === 'string' ? bookName.trim() : '';
+    const clean = typeof bookName === 'string' && bookName.trim() ? bookName : '';
     if (!clean) {
       loadedBookName = '';
       loadedBookData = null;
@@ -1251,7 +1251,7 @@ export function createCharWorldDock({
   }
 
   async function selectWorldBookAndLoad(nextBookName, { switchToWorldTab = false } = {}) {
-    const clean = typeof nextBookName === 'string' ? nextBookName.trim() : '';
+    const clean = typeof nextBookName === 'string' && nextBookName.trim() ? nextBookName : '';
     await flushAllPendingSaves();
     if (switchToWorldTab && !isTabTakeoverEnabled('world')) {
       close();
