@@ -37,6 +37,7 @@ export function createChatArchiveModal({
   let searchInputEl = null;
   let filterBarEl = null;
   let sortSelectEl = null;
+  let batchToggleBtn = null;
   let listSlotEl = null;
 
   let activeScope = 'current'; // 'current' | 'recent'
@@ -49,6 +50,11 @@ export function createChatArchiveModal({
   let editingSaveKey = '';
   let editDraft = { alias: '', tag: '', note: '', renameDisk: false };
   let confirmDeleteKey = '';
+  let batchMode = false;
+  const selectedSaveKeys = new Set();
+  let confirmBatchDelete = false;
+  let batchDeleting = false;
+  let batchDeleteProgress = '';
   let busyKey = '';
   let loadSeq = 0;
 
@@ -181,6 +187,12 @@ export function createChatArchiveModal({
         btn.classList.toggle('is-active', btn.dataset?.filter === activeFilter);
       }
     }
+    if (batchToggleBtn) {
+      batchToggleBtn.classList.toggle('is-active', batchMode);
+      batchToggleBtn.textContent = batchMode ? '退出多选' : '多选';
+      batchToggleBtn.setAttribute('aria-pressed', String(batchMode));
+      batchToggleBtn.disabled = batchDeleting;
+    }
   }
 
   function renderListOnly() {
@@ -224,19 +236,165 @@ export function createChatArchiveModal({
       return;
     }
 
+    // 清理已失效或当前正在使用的选中键（当前对话严禁被批量误删）
+    const deletableByKey = new Map();
+    for (const item of rawSaves) {
+      if (!item.isActive) deletableByKey.set(item.saveKey, item);
+    }
+    for (const key of [...selectedSaveKeys]) {
+      if (!deletableByKey.has(key)) selectedSaveKeys.delete(key);
+    }
+
+    if (batchMode) {
+      const visibleDeletable = visible.filter(item => !item.isActive);
+      const allVisiblePicked =
+        visibleDeletable.length > 0 && visibleDeletable.every(item => selectedSaveKeys.has(item.saveKey));
+      const selectedCount = selectedSaveKeys.size;
+
+      const batchBar = el('div', 'stm-archive-batch-bar');
+      const batchLeft = el('div', 'stm-archive-batch-left');
+      batchLeft.append(el('span', 'stm-archive-batch-count', `已选 ${selectedCount} 份`));
+
+      const selectAllBtn = el(
+        'button',
+        'stm-row-inline-btn stm-archive-batch-select-all',
+        allVisiblePicked ? '取消全选' : `全选可见 (${visibleDeletable.length})`,
+      );
+      selectAllBtn.type = 'button';
+      selectAllBtn.disabled = batchDeleting || visibleDeletable.length === 0;
+      selectAllBtn.addEventListener('click', () => {
+        confirmBatchDelete = false;
+        if (allVisiblePicked) {
+          for (const item of visibleDeletable) selectedSaveKeys.delete(item.saveKey);
+        } else {
+          for (const item of visibleDeletable) selectedSaveKeys.add(item.saveKey);
+        }
+        renderListOnly();
+      });
+      batchLeft.append(selectAllBtn);
+
+      const batchRight = el('div', 'stm-archive-batch-right');
+      if (confirmBatchDelete && selectedCount > 0) {
+        const confirmDelBtn = el(
+          'button',
+          'stm-row-inline-btn is-danger stm-archive-batch-del-confirm',
+          batchDeleting ? batchDeleteProgress || '正在删除…' : `确认删 ${selectedCount} 份`,
+        );
+        confirmDelBtn.type = 'button';
+        confirmDelBtn.disabled = batchDeleting;
+        confirmDelBtn.addEventListener('click', async () => {
+          if (batchDeleting) return;
+          const targets = rawSaves.filter(item => !item.isActive && selectedSaveKeys.has(item.saveKey));
+          if (targets.length === 0) {
+            confirmBatchDelete = false;
+            renderListOnly();
+            return;
+          }
+          batchDeleting = true;
+          syncHeaderControls();
+          let deletedCount = 0;
+          let failedCount = 0;
+          try {
+            for (let i = 0; i < targets.length; i += 1) {
+              const target = targets[i];
+              batchDeleteProgress = `正在删除 (${i + 1}/${targets.length})…`;
+              renderListOnly();
+              try {
+                await deleteArchiveChatFile({ getContext, store, save: target, fetcher });
+                selectedSaveKeys.delete(target.saveKey);
+                rawSaves = rawSaves.filter(item => item.saveKey !== target.saveKey);
+                deletedCount += 1;
+              } catch {
+                failedCount += 1;
+              }
+            }
+            confirmBatchDelete = false;
+            if (deletedCount > 0 && failedCount === 0) {
+              toastMessage(`已批量删除 ${deletedCount} 份存档`, 'info');
+            } else if (deletedCount > 0 && failedCount > 0) {
+              toastMessage(`已删除 ${deletedCount} 份存档，另有 ${failedCount} 份删除失败`, 'warning');
+            } else if (failedCount > 0) {
+              toastMessage(`批量删除失败（${failedCount} 份未能删除）`, 'error');
+            }
+          } finally {
+            batchDeleting = false;
+            batchDeleteProgress = '';
+            syncHeaderControls();
+            renderListOnly();
+          }
+        });
+        const cancelBatchBtn = el('button', 'stm-row-inline-btn', '取消');
+        cancelBatchBtn.type = 'button';
+        cancelBatchBtn.disabled = batchDeleting;
+        cancelBatchBtn.addEventListener('click', () => {
+          confirmBatchDelete = false;
+          renderListOnly();
+        });
+        batchRight.append(confirmDelBtn, cancelBatchBtn);
+      } else {
+        const delSelectedBtn = el(
+          'button',
+          'stm-row-inline-btn is-danger stm-archive-batch-del-btn',
+          selectedCount > 0 ? `删除所选 (${selectedCount})` : '删除所选',
+        );
+        delSelectedBtn.type = 'button';
+        delSelectedBtn.disabled = batchDeleting || selectedCount === 0;
+        delSelectedBtn.addEventListener('click', () => {
+          if (selectedSaveKeys.size === 0) return;
+          confirmBatchDelete = true;
+          renderListOnly();
+        });
+        batchRight.append(delSelectedBtn);
+      }
+
+      batchBar.append(batchLeft, batchRight);
+      listSlotEl.append(batchBar);
+    }
+
     const listWrap = el('div', 'stm-archive-list');
     for (const save of visible) {
-      const isEditing = editingSaveKey === save.saveKey;
-      const isConfirmDel = confirmDeleteKey === save.saveKey;
+      const isEditing = !batchMode && editingSaveKey === save.saveKey;
+      const isConfirmDel = !batchMode && confirmDeleteKey === save.saveKey;
       const isBusy = busyKey === save.saveKey;
+      const isBatchPicked = batchMode && !save.isActive && selectedSaveKeys.has(save.saveKey);
 
       const card = el(
         'div',
-        `stm-archive-card${save.isActive ? ' is-active' : ''}${save.isPinned ? ' is-pinned' : ''}`,
+        `stm-archive-card${save.isActive ? ' is-active' : ''}${save.isPinned ? ' is-pinned' : ''}${isBatchPicked ? ' is-selected' : ''}${batchMode ? ' is-batch-mode' : ''}`,
       );
       card.dataset.saveKey = save.saveKey;
 
       const topRow = el('div', 'stm-archive-card-top');
+      if (batchMode) {
+        const checkBtn = el(
+          'button',
+          `stm-archive-batch-check${isBatchPicked ? ' is-checked' : ''}`,
+          isBatchPicked ? '✓' : '',
+        );
+        checkBtn.type = 'button';
+        checkBtn.disabled = save.isActive || batchDeleting;
+        checkBtn.setAttribute('aria-pressed', String(isBatchPicked));
+        checkBtn.setAttribute(
+          'aria-label',
+          save.isActive ? '当前正在使用的存档不可批量删除' : `勾选存档「${save.displayTitle}」`,
+        );
+        checkBtn.title = save.isActive ? '当前正在使用，自动保护不参与批量删除' : '勾选或取消勾选';
+        const togglePick = () => {
+          if (save.isActive || batchDeleting) return;
+          confirmBatchDelete = false;
+          if (selectedSaveKeys.has(save.saveKey)) selectedSaveKeys.delete(save.saveKey);
+          else selectedSaveKeys.add(save.saveKey);
+          renderListOnly();
+        };
+        checkBtn.addEventListener('click', evt => {
+          evt.stopPropagation();
+          togglePick();
+        });
+        card.addEventListener('click', () => {
+          if (batchMode) togglePick();
+        });
+        topRow.append(checkBtn);
+      }
       if (activeScope === 'recent' && save.avatarUrl) {
         const av = el('img', 'stm-archive-avatar');
         av.src = save.avatarUrl;
@@ -281,6 +439,15 @@ export function createChatArchiveModal({
 
       topRow.append(info);
       card.append(topRow);
+
+      // 多选模式下隐藏单条操作行，防止误点切入存档
+      if (batchMode) {
+        if (save.isActive) {
+          card.append(el('div', 'stm-archive-batch-protected', '当前正在使用的存档已自动保护，切到其他档后再删'));
+        }
+        listWrap.append(card);
+        continue;
+      }
 
       // 操作行
       const actRow = el('div', 'stm-archive-actions');
@@ -537,6 +704,9 @@ export function createChatArchiveModal({
       activeScope = 'current';
       editingSaveKey = '';
       confirmDeleteKey = '';
+      batchMode = false;
+      selectedSaveKeys.clear();
+      confirmBatchDelete = false;
       syncHeaderControls();
       void reloadSaves();
     });
@@ -547,6 +717,9 @@ export function createChatArchiveModal({
       activeScope = 'recent';
       editingSaveKey = '';
       confirmDeleteKey = '';
+      batchMode = false;
+      selectedSaveKeys.clear();
+      confirmBatchDelete = false;
       syncHeaderControls();
       void reloadSaves();
     });
@@ -594,7 +767,23 @@ export function createChatArchiveModal({
       renderListOnly();
     });
 
-    subRow.append(filterBarEl, sortSelectEl);
+    batchToggleBtn = el('button', 'stm-archive-filter-pill stm-archive-batch-toggle', '多选');
+    batchToggleBtn.type = 'button';
+    batchToggleBtn.title = '批量勾选多余存档一键删除（自动保护当前正在使用的存档）';
+    batchToggleBtn.addEventListener('click', () => {
+      if (batchDeleting) return;
+      batchMode = !batchMode;
+      editingSaveKey = '';
+      confirmDeleteKey = '';
+      confirmBatchDelete = false;
+      if (!batchMode) selectedSaveKeys.clear();
+      syncHeaderControls();
+      renderListOnly();
+    });
+
+    const subRight = el('div', 'stm-archive-subright');
+    subRight.append(batchToggleBtn, sortSelectEl);
+    subRow.append(filterBarEl, subRight);
     controls.append(scopeTabs, searchInputEl, subRow);
 
     listSlotEl = el('div', 'stm-dialog-body stm-archive-body');
@@ -617,6 +806,11 @@ export function createChatArchiveModal({
 
     editingSaveKey = '';
     confirmDeleteKey = '';
+    batchMode = false;
+    selectedSaveKeys.clear();
+    confirmBatchDelete = false;
+    batchDeleting = false;
+    batchDeleteProgress = '';
     syncHeaderControls();
     if (!isOpen()) {
       try {
@@ -639,6 +833,7 @@ export function createChatArchiveModal({
     searchInputEl = null;
     filterBarEl = null;
     sortSelectEl = null;
+    batchToggleBtn = null;
     listSlotEl = null;
   }
 

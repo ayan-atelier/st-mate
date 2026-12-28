@@ -47301,3 +47301,84 @@ test('v1.1.34: 预设条目一键复制正文 + 预设/世界书单条 Token 显
     }
   }
 });
+
+test('v1.1.35: 存档管理浮窗多选批量一键删除（自动保护当前活跃存档 + 全选可见 + 二次确认）', async () => {
+  const { createSettingsStore } = await import('../src/core/schema.js');
+  const { createChatArchiveModal } = await import('../src/modules/chat-archive-modal.js');
+
+  const prevDoc = globalThis.document;
+  const harness = createMiniDomHarness();
+  globalThis.document = harness.doc;
+
+  try {
+    const deletedPayloads = [];
+    const fakeFetcher = async (url, init = {}) => {
+      const u = String(url);
+      if (u.includes('api/chats/search')) {
+        return {
+          ok: true,
+          async json() {
+            return [
+              { file_name: 'active_chat.jsonl', chat_items: 12, last_mes: '2026-12-28 18:00', mes: '正在聊的档' },
+              { file_name: 'old_test_1.jsonl', chat_items: 3, last_mes: '2026-12-26 10:00', mes: '旧测试1' },
+              { file_name: 'old_test_2.jsonl', chat_items: 2, last_mes: '2026-12-25 09:00', mes: '旧测试2' },
+            ];
+          },
+        };
+      }
+      if (u.includes('api/chats/delete')) {
+        deletedPayloads.push(JSON.parse(init.body || '{}'));
+        return { ok: true, async json() { return { ok: true }; } };
+      }
+      return { ok: true, async json() { return {}; } };
+    };
+
+    const ctx = {
+      characterId: 0,
+      chatId: 'active_chat',
+      characters: [{ name: '测试角色', avatar: 'hero.png', chat: 'active_chat' }],
+      extensionSettings: {},
+      getRequestHeaders: () => ({}),
+      saveSettingsDebounced() {},
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    const modal = createChatArchiveModal({ getContext: () => ctx, store, fetcher: fakeFetcher });
+
+    modal.open({ scope: 'current' });
+    await new Promise(resolve => setTimeout(resolve, 25));
+
+    const toggleBtn = harness.doc.querySelector('.stm-archive-batch-toggle');
+    assert.ok(toggleBtn, '存档管理浮窗应渲染「多选」按钮');
+    assert.equal(harness.doc.querySelector('.stm-archive-batch-bar'), null, '默认态不显示批量操作栏');
+
+    // 开启多选模式 -> 全选可见（应自动跳过 active_chat，仅选中 2 份旧存档）
+    toggleBtn.click();
+    assert.ok(harness.doc.querySelector('.stm-archive-batch-bar'), '点多选后应展示批量删除条');
+    const selectAllBtn = harness.doc.querySelector('.stm-archive-batch-select-all');
+    assert.ok(selectAllBtn);
+    assert.equal(selectAllBtn.textContent, '全选可见 (2)', '全选可见应自动排除当前正在使用的存档');
+    selectAllBtn.click();
+
+    const delBtn = harness.doc.querySelector('.stm-archive-batch-del-btn');
+    assert.ok(delBtn);
+    assert.equal(delBtn.textContent, '删除所选 (2)');
+    delBtn.click();
+
+    const confirmBtn = harness.doc.querySelector('.stm-archive-batch-del-confirm');
+    assert.ok(confirmBtn, '点击删除所选应进入二次确认态');
+    confirmBtn.click();
+    await new Promise(resolve => setTimeout(resolve, 30));
+
+    assert.equal(deletedPayloads.length, 2, '应精准删除 2 份非活跃旧存档');
+    assert.deepEqual(
+      deletedPayloads.map(p => p.chatfile).sort(),
+      ['old_test_1.jsonl', 'old_test_2.jsonl'],
+      '当前正在使用的 active_chat 绝不可被批量删除',
+    );
+    assert.equal(harness.doc.querySelectorAll('.stm-archive-card').length, 1, '删除后列表应仅剩受保护的当前活跃存档');
+
+    modal.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});

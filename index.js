@@ -83,8 +83,8 @@ import {
   syncThemeCompanionsForActiveTheme,
 } from './src/modules/theme-binding.js?v=1.1.30';
 
-const STM_VERSION = '1.1.34';
-const STM_ASSET_REV = '1.1.34';
+const STM_VERSION = '1.1.35';
+const STM_ASSET_REV = '1.1.35';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，
@@ -1990,7 +1990,7 @@ function createStMateRuntime() {
   function ensureChatArchiveModal() {
     if (chatArchiveModal) return Promise.resolve(chatArchiveModal);
     return loadLazy('chatArchiveModal', async gen => {
-      const mod = await import('./src/modules/chat-archive-modal.js?v=1.1.27');
+      const mod = await import('./src/modules/chat-archive-modal.js?v=1.1.35');
       if (!enabled || gen !== bootGeneration) return null;
       if (!chatArchiveModal) {
         chatArchiveModal = mod.createChatArchiveModal({

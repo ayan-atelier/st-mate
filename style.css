@@ -28118,3 +28118,86 @@ input[type="checkbox"].stm-param-stream-input:checked {
 .stm-wi-token-bar {
   margin-bottom: 4px;
 }
+
+/* 存档管理浮窗：多选批量删除栏与卡片勾选态 */
+.stm-archive-subright {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.stm-archive-batch-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 10px;
+  margin-bottom: 10px;
+  border-radius: 10px;
+  border: 1px solid var(--stm-border);
+  background: var(--stm-sub-bg);
+}
+
+.stm-archive-batch-left,
+.stm-archive-batch-right {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.stm-archive-batch-count {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--stm-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.stm-archive-card.is-batch-mode:not(.is-active) {
+  cursor: pointer;
+}
+
+.stm-archive-card.is-selected {
+  border-color: var(--stm-accent);
+  background: color-mix(in srgb, var(--stm-accent) 8%, var(--stm-sub-bg));
+}
+
+.stm-archive-batch-check {
+  appearance: none;
+  flex: 0 0 22px;
+  width: 22px;
+  height: 22px;
+  min-width: 22px;
+  min-height: 22px;
+  margin-top: 2px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1.5px solid var(--stm-border);
+  background: var(--stm-panel);
+  color: var(--stm-on-accent, #ffffff);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.stm-archive-batch-check.is-checked {
+  border-color: var(--stm-accent);
+  background: var(--stm-accent);
+}
+
+.stm-archive-batch-check:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.stm-archive-batch-protected {
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--stm-muted);
+}
