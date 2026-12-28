@@ -83,8 +83,8 @@ import {
   syncThemeCompanionsForActiveTheme,
 } from './src/modules/theme-binding.js?v=1.1.30';
 
-const STM_VERSION = '1.1.36';
-const STM_ASSET_REV = '1.1.36';
+const STM_VERSION = '1.1.37';
+const STM_ASSET_REV = '1.1.37';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，
@@ -1582,7 +1582,7 @@ function createStMateRuntime() {
       return Promise.resolve({ scrollToLatestReplyTop: floatCapsuleScrollHelper });
     }
     return loadLazy('floatCapsuleMod', async gen => {
-      const mod = await import('./src/shell/float-capsule.js?v=1.1.11');
+      const mod = await import('./src/shell/float-capsule.js?v=1.1.37');
       if (!enabled || gen !== bootGeneration) return null;
       if (typeof mod?.scrollToLatestReplyTop === 'function') {
         floatCapsuleScrollHelper = mod.scrollToLatestReplyTop;
@@ -1594,7 +1594,7 @@ function createStMateRuntime() {
   function ensureFloatCapsule() {
     if (floatCapsule) return Promise.resolve(floatCapsule);
     return loadLazy('floatCapsule', async gen => {
-      const mod = await import('./src/shell/float-capsule.js?v=1.1.11');
+      const mod = await import('./src/shell/float-capsule.js?v=1.1.37');
       if (!enabled || gen !== bootGeneration) return null;
       if (typeof mod?.scrollToLatestReplyTop === 'function') {
         floatCapsuleScrollHelper = mod.scrollToLatestReplyTop;
@@ -1713,7 +1713,7 @@ function createStMateRuntime() {
   function ensureRerollConfirmGuard() {
     if (rerollConfirmGuard) return Promise.resolve(rerollConfirmGuard);
     return loadLazy('rerollConfirmGuard', async gen => {
-      const mod = await import('./src/shell/reroll-confirm.js?v=1.1.25');
+      const mod = await import('./src/shell/reroll-confirm.js?v=1.1.37');
       if (!enabled || gen !== bootGeneration) return null;
       if (!rerollConfirmGuard) {
         rerollConfirmGuard = mod.createRerollConfirmGuard({

@@ -606,7 +606,7 @@ function extractStableClasses(node) {
     .filter(
       c =>
         c &&
-        !/dragging|open|active|hover|hidden|dark|light|mob|awake|focus|collapsed|expanded|visible|show|hide|^shape-|^dock-|^side-|^is-/i.test(
+        !/dragging|sizing|playing|paused|loading|busy|animat|open|active|hover|hidden|dark|light|mob|awake|focus|collapsed|expanded|visible|show|hide|^shape-|^dock-|^side-|^is-/i.test(
           c,
         ) &&
         !c.startsWith('stm-'),
@@ -903,6 +903,25 @@ function buildClutterDescriptor(
 }
 
 /**
+ * 对具名 Shadow Host 且带稳定类名的悬浮控件指纹做无动态文本归一化（例如 Rainday 手机把当前角色名拼进
+ * `title` / `aria-label`：`打开 Rainday · 某某`），将新旧带文本后缀的指纹统一归并至同一结构基键，
+ * 既防切卡后指纹漂移导致悬浮窗掉出，也防止旧版已存指纹与新版共存出现两个同名收纳项。
+ */
+export function normalizeShadowWidgetBaseKey(widgetKey) {
+  if (typeof widgetKey !== 'string' || !widgetKey.startsWith('shadow:id:')) return '';
+  const sepIdx = widgetKey.indexOf('::sig:');
+  if (sepIdx <= 10) return '';
+  const prefix = widgetKey.slice(0, sepIdx + 6);
+  const rest = widgetKey.slice(sepIdx + 6);
+  const parts = rest.split('|');
+  if (parts.length < 2) return '';
+  const tag = String(parts[0] || '').trim();
+  const stableClasses = String(parts[1] || '').trim();
+  if (!tag || !stableClasses) return '';
+  return `${prefix}${tag}|${stableClasses}|`.slice(0, 210);
+}
+
+/**
  * 为外部野生 `position: fixed` 悬浮挂件（含 Shadow DOM 内部悬浮球、套壳普通球与同源脚本悬浮 iframe）生成稳定可持久化指纹键。
  */
 export function buildFloatingWidgetKey(node, { shadowHost = null } = {}) {
@@ -936,6 +955,10 @@ export function buildFloatingWidgetKey(node, { shadowHost = null } = {}) {
     return '';
   }
 
+  const host = shadowHost || node.__stmShadowHost || null;
+  const hostId = host ? String(host.id || '').trim() : '';
+  const hasNamedShadowHost = Boolean(host && hostId && !/^\d{6,}$/.test(hostId));
+
   const id = String(node.id || '').trim();
   let innerKey = '';
   if (id && !/^\d{6,}$/.test(id)) {
@@ -943,24 +966,42 @@ export function buildFloatingWidgetKey(node, { shadowHost = null } = {}) {
   } else {
     const tag = String(node.tagName).toLowerCase();
     const stableClasses = extractStableClasses(node);
-    const labelSig = String(
-      node.getAttribute?.('aria-label') ||
-        node.getAttribute?.('title') ||
-        readCleanButtonText(node) ||
-        '',
-    )
-      .replace(/\s+/g, '')
-      .slice(0, 24);
+    let omitVolatileShadowLabel = false;
+    if (hasNamedShadowHost && stableClasses) {
+      let duplicateCount = 0;
+      const sr = host.shadowRoot;
+      if (sr && typeof sr.querySelectorAll === 'function') {
+        try {
+          const sel = `${tag}.${stableClasses
+            .split('.')
+            .filter(Boolean)
+            .map(c => c.replace(/[^a-zA-Z0-9_-]/g, '\\$&'))
+            .join('.')}`;
+          duplicateCount = sr.querySelectorAll(sel).length;
+        } catch {
+          duplicateCount = 0;
+        }
+      }
+      omitVolatileShadowLabel = duplicateCount <= 1;
+    }
+    const labelSig = omitVolatileShadowLabel
+      ? ''
+      : String(
+          node.getAttribute?.('aria-label') ||
+            node.getAttribute?.('title') ||
+            readCleanButtonText(node) ||
+            '',
+        )
+          .replace(/\s+/g, '')
+          .slice(0, 24);
     if (stableClasses || labelSig) {
       innerKey = `sig:${tag}|${stableClasses}|${labelSig}`.slice(0, 170);
     }
   }
 
-  const host = shadowHost || node.__stmShadowHost || null;
   if (host) {
-    const hostId = String(host.id || '').trim();
     const hostTag = String(host.tagName || 'host').toLowerCase();
-    const hostSig = hostId && !/^\d{6,}$/.test(hostId) ? `id:${hostId.slice(0, 60)}` : `tag:${hostTag}`;
+    const hostSig = hasNamedShadowHost ? `id:${hostId.slice(0, 60)}` : `tag:${hostTag}`;
     const fallbackInner = innerKey || `sig:${String(node.tagName).toLowerCase()}|orb`;
     return `shadow:${hostSig}::${fallbackInner}`.slice(0, 210);
   }
@@ -2009,15 +2050,44 @@ export function createFloatCapsule({
     return out;
   }
 
+  function isSameShadowWidgetFamily(a, b) {
+    if (!a || !b) return false;
+    if (a === b) return true;
+    const baseA = normalizeShadowWidgetBaseKey(a);
+    return Boolean(baseA && baseA === normalizeShadowWidgetBaseKey(b));
+  }
+
+  function isWidgetKeyInSet(widgetKey, keySet) {
+    if (!widgetKey || !keySet || keySet.size === 0) return false;
+    if (keySet.has(widgetKey)) return true;
+    const baseKey = normalizeShadowWidgetBaseKey(widgetKey);
+    if (!baseKey) return false;
+    for (const stored of keySet) {
+      if (normalizeShadowWidgetBaseKey(stored) === baseKey) return true;
+    }
+    return false;
+  }
+
   function addTuckedWidgetKey(widgetKey) {
     if (!widgetKey) return;
     const curMap = store.get().floatTuckedSelectors || {};
-    const merged = Array.from(getTuckedKeysSetForCurrentChat());
-    if (merged.includes(widgetKey) && Array.isArray(curMap.__global__) && curMap.__global__.includes(widgetKey)) {
-      return;
+    const baseKey = normalizeShadowWidgetBaseKey(widgetKey);
+    const existing = Array.from(getTuckedKeysSetForCurrentChat());
+    const merged = [];
+    for (const k of existing) {
+      if (k === widgetKey) continue;
+      if (baseKey && normalizeShadowWidgetBaseKey(k) === baseKey) continue;
+      merged.push(k);
     }
-    if (!merged.includes(widgetKey)) {
-      merged.push(widgetKey);
+    merged.push(widgetKey);
+    const prevGlobal = Array.isArray(curMap.__global__) ? curMap.__global__ : null;
+    if (
+      prevGlobal &&
+      Object.keys(curMap).length === 1 &&
+      prevGlobal.length === merged.length &&
+      prevGlobal.every((k, i) => k === merged[i])
+    ) {
+      return;
     }
     store.update(
       {
@@ -2035,7 +2105,7 @@ export function createFloatCapsule({
     const nextMap = {};
     for (const [scope, rawKeys] of Object.entries(curMap)) {
       if (!Array.isArray(rawKeys)) continue;
-      const filtered = rawKeys.filter(k => k !== widgetKey);
+      const filtered = rawKeys.filter(k => !isSameShadowWidgetFamily(k, widgetKey));
       if (filtered.length > 0) {
         nextMap[scope] = filtered;
       }
@@ -2126,8 +2196,19 @@ export function createFloatCapsule({
     if (!item || typeof item !== 'object') return item;
     const renameKey = String(item.widgetKey || item.bottomKey || '').trim();
     const rawLabel = String(item.rawLabel || item.label || '').trim();
-    const customName =
+    let customName =
       renameKey && typeof labelsMap[renameKey] === 'string' ? labelsMap[renameKey].trim() : '';
+    if (!customName && renameKey) {
+      const baseKey = normalizeShadowWidgetBaseKey(renameKey);
+      if (baseKey) {
+        for (const [k, v] of Object.entries(labelsMap)) {
+          if (typeof v === 'string' && v.trim() && normalizeShadowWidgetBaseKey(k) === baseKey) {
+            customName = v.trim();
+            break;
+          }
+        }
+      }
+    }
     return {
       ...item,
       renameKey,
@@ -2231,12 +2312,17 @@ export function createFloatCapsule({
         matchedNode = shadowRoot.getElementById?.(innerId) || null;
       }
       if (!matchedNode) {
+        const targetBaseKey = normalizeShadowWidgetBaseKey(widgetKey);
         walkElements(
           shadowRoot,
           sub => {
             if (matchedNode) return false;
             if (!isSafeDirectNode(sub)) return true;
-            if (buildFloatingWidgetKey(sub, { shadowHost: hostEl }) === widgetKey) {
+            const subKey = buildFloatingWidgetKey(sub, { shadowHost: hostEl });
+            if (
+              subKey === widgetKey ||
+              (targetBaseKey && normalizeShadowWidgetBaseKey(subKey) === targetBaseKey)
+            ) {
               matchedNode = sub;
               return false;
             }
@@ -3059,34 +3145,39 @@ export function createFloatCapsule({
     const wildCandidates = discoverWildFloatingWidgets(doc, root);
     const tuckedKeys = getTuckedKeysSetForCurrentChat();
 
-    // 合并通过「点选收纳」捕获到的非标准悬浮球（若原节点仍挂载在页面上且未被常规扫描命中）
+    // 合并通过「点选收纳」捕获到的非标准悬浮球（若原节点仍挂载在页面上且未被常规扫描命中）；
+    // 严格按真实 DOM 节点 (seenWildNodes) 硬去重，防止同一悬浮球因历史动态标题旧指纹与新指纹并存而重复显示两份！
     const seenWildKeys = new Set(wildCandidates.map(w => w.key));
+    const seenWildNodes = new Set(wildCandidates.map(w => w.node).filter(Boolean));
     for (const [pKey, entry] of Array.from(pickedWildMap.entries())) {
       if (!entry?.node || entry.node.isConnected === false) {
         pickedWildMap.delete(pKey);
         continue;
       }
-      if (seenWildKeys.has(pKey)) {
-        if (entry.triggerEl && entry.triggerEl.isConnected !== false) {
-          const matched = wildCandidates.find(w => w.key === pKey);
-          if (matched && !matched.triggerEl) {
-            matched.triggerEl = entry.triggerEl;
-          }
+      if (seenWildNodes.has(entry.node) || seenWildKeys.has(pKey)) {
+        const matched = wildCandidates.find(w => w.node === entry.node || w.key === pKey);
+        if (matched && entry.triggerEl && entry.triggerEl.isConnected !== false && !matched.triggerEl) {
+          matched.triggerEl = entry.triggerEl;
+        }
+        if (matched && matched.key !== pKey) {
+          pickedWildMap.delete(pKey);
         }
         continue;
       }
-      if (tuckedKeys.has(pKey)) {
+      if (isWidgetKeyInSet(pKey, tuckedKeys)) {
         seenWildKeys.add(pKey);
+        seenWildNodes.add(entry.node);
         wildCandidates.push(entry);
       }
     }
 
     // 针对已全局记忆但换卡/刷新后未被常规几何规则命中的持久化 ID / 脚本 iframe 悬浮球执行轻量定向补查
     for (const storedKey of tuckedKeys) {
-      if (seenWildKeys.has(storedKey)) continue;
+      if (isWidgetKeyInSet(storedKey, seenWildKeys)) continue;
       const directHit = resolveTuckedWidgetByStoredKey(doc, storedKey);
-      if (directHit) {
-        seenWildKeys.add(storedKey);
+      if (directHit && !seenWildNodes.has(directHit.node)) {
+        seenWildKeys.add(directHit.key || storedKey);
+        seenWildNodes.add(directHit.node);
         wildCandidates.push(directHit);
       }
     }
@@ -3107,7 +3198,7 @@ export function createFloatCapsule({
         triggerEl: w.triggerEl || null,
       });
       wSeq += 1;
-      if (tuckedKeys.has(w.key)) {
+      if (isWidgetKeyInSet(w.key, tuckedKeys)) {
         allHostNodes.push(w.node);
         tuckedWildHostSet.add(w.node);
         tuckedWildItems.push(desc);
@@ -4177,6 +4268,11 @@ export function createFloatCapsule({
           }
           removeTuckedWidgetKey(item.widgetKey);
           pickedWildMap.delete(item.widgetKey);
+          for (const [pKey, pEntry] of Array.from(pickedWildMap.entries())) {
+            if (pEntry?.node === item.hideHostEl || isSameShadowWidgetFamily(pKey, item.widgetKey)) {
+              pickedWildMap.delete(pKey);
+            }
+          }
           unhideClutterNode(item.hideHostEl);
           toastMessage(`已放出悬浮挂件：${item.label}`, 'info');
           syncClutterNow();

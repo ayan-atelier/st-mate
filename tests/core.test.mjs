@@ -47480,3 +47480,167 @@ test('v1.1.36: 世界书加载保留首尾空格原始书名、跳过 0 条目�
   assert.ok(intentPos >= 0 && snapshotPos > intentPos, '用户诉求必须位于上下文快照之前，避免被长预设 JSON 淹没');
   assert.ok(reinforcePos > snapshotPos, '快照末尾必须再次重申本轮诉求与 JSON 协议');
 });
+
+test('v1.1.37: Rainday 动态标题 Shadow DOM 悬浮窗跨卡稳定指纹与硬去重 + 重Roll确认弹窗防主题顶偏', async () => {
+  const {
+    buildFloatingWidgetKey,
+    createFloatCapsule,
+    normalizeShadowWidgetBaseKey,
+  } = await import('../src/shell/float-capsule.js');
+  const { createRerollConfirmGuard } = await import('../src/shell/reroll-confirm.js');
+
+  // 1) 模拟 Rainday #pocket-phone-v1-root Shadow DOM：切卡改 aria-label/title + 音乐播/停切 class 均产出完全一致的稳定指纹
+  const harness = createMiniDomHarness();
+  const host = harness.doc.createElement('div');
+  host.id = 'pocket-phone-v1-root';
+  host.style.position = 'fixed';
+  host.style.pointerEvents = 'none';
+  const sr = harness.doc.createElement('div');
+  const launcher = harness.doc.createElement('button');
+  launcher.className = 'launcher rd-island60';
+  launcher.setAttribute('aria-label', '打开 Rainday');
+  launcher.title = '打开 Rainday';
+  launcher.style.position = 'fixed';
+  launcher.style.width = '234px';
+  launcher.style.height = '44px';
+  launcher.getBoundingClientRect = () => ({ left: 120, top: 300, width: 234, height: 44, right: 354, bottom: 344 });
+  sr.append(launcher);
+  host.shadowRoot = sr;
+  harness.doc.body.append(host);
+
+  const keyHome = buildFloatingWidgetKey(launcher, { shadowHost: host });
+  assert.equal(keyHome, 'shadow:id:pocket-phone-v1-root::sig:button|launcher.rd-island60|');
+
+  // 模拟切进角色卡 A + 开启播放 + 缩放态
+  launcher.setAttribute('aria-label', '打开 Rainday · 方行简');
+  launcher.title = '打开 Rainday · 方行简';
+  launcher.className = 'launcher rd-island60 is-playing60 island-sizing62';
+  const keyCharA = buildFloatingWidgetKey(launcher, { shadowHost: host });
+  assert.equal(keyCharA, keyHome, '切卡改标题与播放/缩放态绝不能改变 Shadow DOM 悬浮窗指纹');
+
+  // 2) 兼容旧版已存的两份带动态标题历史指纹：不重复显示两项、不会掉出、且继承原自定义改名「Rainday手机」
+  const legacyKey1 = 'shadow:id:pocket-phone-v1-root::sig:button|launcher.rd-island60|打开Rainday';
+  const legacyKey2 = 'shadow:id:pocket-phone-v1-root::sig:button|launcher.rd-island60|打开Rainday·方行简';
+  assert.equal(normalizeShadowWidgetBaseKey(legacyKey1), keyHome);
+  assert.equal(normalizeShadowWidgetBaseKey(legacyKey2), keyHome);
+
+  const chat = harness.doc.createElement('div');
+  chat.id = 'chat';
+  harness.doc.body.append(chat);
+  const ctx = {
+    characterId: 0,
+    characters: [{ avatar: 'fang.png', name: '方行简' }],
+    chat: [{ mes: 'hi', is_user: false }],
+    extensionSettings: {
+      st_mate: {
+        shellEnabled: true,
+        floatCapsuleEnabled: true,
+        floatTuckedSelectors: {
+          __global__: [legacyKey1, legacyKey2],
+        },
+        floatCustomLabels: {
+          [legacyKey1]: 'Rainday手机',
+        },
+      },
+    },
+    saveSettingsDebounced() {},
+  };
+  const store = createSettingsStore({ getContext: () => ctx });
+  const win = {
+    document: harness.doc,
+    innerWidth: 390,
+    innerHeight: 844,
+    getComputedStyle(node) {
+      return {
+        display: node.style.display || 'block',
+        visibility: node.style.visibility || 'visible',
+        opacity: node.style.opacity || '1',
+        position: node.style.position || 'static',
+        pointerEvents: node.style.pointerEvents || 'auto',
+      };
+    },
+    addEventListener() {},
+    removeEventListener() {},
+    requestAnimationFrame: fn => fn(),
+  };
+
+  const cap = createFloatCapsule({ root: win, store, getContext: () => ctx });
+  cap.refresh();
+  assert.equal(launcher.dataset.stmClutterHidden, '1', '仅凭旧版指纹也应稳定保持 Rainday 悬浮窗隐藏，绝不掉出');
+
+  // 打开收纳弹层检查「已收纳」条目：必须只有 1 份「Rainday手机」，绝不重复 2 份
+  cap.open();
+  const wildChips = harness.doc.querySelectorAll('.stm-float-tucked-chip');
+  assert.equal(wildChips.length, 1, '同一个 Rainday 悬浮球即使存过多个历史指纹也只能显示 1 项');
+  assert.equal(
+    wildChips[0].querySelector('.stm-float-item-label')?.textContent,
+    'Rainday手机',
+    '应自动继承用户为旧指纹设置的自定义名称',
+  );
+
+  // 点「×」一次即可彻底放出并清净所有同族历史指纹
+  const releaseBtn = wildChips[0].querySelector('.stm-float-item-release');
+  assert.ok(releaseBtn);
+  releaseBtn.click();
+  assert.equal(launcher.dataset.stmClutterHidden, undefined, '点放出应立即恢复可见');
+  assert.deepEqual(store.get().floatTuckedSelectors, {}, '放出应同步清理所有同族历史旧指纹');
+  cap.destroy();
+
+  // 3) 重Roll 二次确认弹窗：role="dialog" 下移至内层卡片，避免外层遮罩被主题 [role="dialog"] 顶飞
+  const prevDoc = globalThis.document;
+  try {
+    const guardHarness = createMiniDomHarness();
+    globalThis.document = guardHarness.doc;
+    const sheld = guardHarness.doc.createElement('div');
+    sheld.id = 'sheld';
+    const gChat = guardHarness.doc.createElement('div');
+    gChat.id = 'chat';
+    const mes = guardHarness.doc.createElement('div');
+    mes.className = 'mes last_mes';
+    mes.setAttribute('mesid', '1');
+    mes.setAttribute('is_user', 'false');
+    const mesText = guardHarness.doc.createElement('div');
+    mesText.className = 'mes_text';
+    const swipeBtn = guardHarness.doc.createElement('div');
+    swipeBtn.className = 'swipe_right';
+    mes.append(mesText, swipeBtn);
+    gChat.append(mes);
+    sheld.append(gChat);
+    guardHarness.doc.body.append(sheld);
+
+    const guardCtx = {
+      chat: [
+        { mes: 'hello', is_user: true },
+        { mes: 'reply', is_user: false, swipe_id: 0, swipes: ['reply'] },
+      ],
+      powerUserSettings: { gestures: true },
+      swipe: { right() {} },
+    };
+    const guard = createRerollConfirmGuard({
+      getContext: () => guardCtx,
+      store: { get: () => ({ shellEnabled: true, confirmReroll: true }) },
+    });
+    guard.refresh();
+    const swEvt = {
+      type: 'swiped-left',
+      target: mesText,
+      defaultPrevented: false,
+      stopped: false,
+      preventDefault() { this.defaultPrevented = true; },
+      stopImmediatePropagation() { this.stopped = true; },
+      stopPropagation() { this.stopped = true; },
+    };
+    for (const h of guardHarness.doc.listeners.get('swiped-left') || []) {
+      h(swEvt);
+      if (swEvt.stopped) break;
+    }
+    const backdrop = guardHarness.doc.querySelector('.stm-reroll-confirm-backdrop');
+    const card = guardHarness.doc.querySelector('.stm-reroll-confirm-card');
+    assert.ok(backdrop && card);
+    assert.equal(backdrop.getAttribute('role'), null, '全屏遮罩绝不可挂 role="dialog"，防美化主题覆写居中定位');
+    assert.equal(card.getAttribute('role'), 'dialog', '语义 role="dialog" 应挂在内层卡片上');
+    guard.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});

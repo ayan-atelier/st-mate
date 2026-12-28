@@ -143,12 +143,12 @@ export function createRerollConfirmGuard({
 
     const overlay = doc.createElement('div');
     overlay.className = 'stm-reroll-confirm-backdrop';
-    overlay.setAttribute('role', 'dialog');
-    overlay.setAttribute('aria-modal', 'true');
-    overlay.setAttribute('aria-label', '重Roll 生成前确认');
 
     const card = doc.createElement('div');
     card.className = 'stm-reroll-confirm-card';
+    card.setAttribute('role', 'dialog');
+    card.setAttribute('aria-modal', 'true');
+    card.setAttribute('aria-label', '重Roll 生成前确认');
 
     const head = doc.createElement('div');
     head.className = 'stm-reroll-confirm-head';
