@@ -12,6 +12,7 @@ import { createDesktopDockController } from '../core/desktop-dock-layout.js?v=1.
 import { saveExportBlob } from '../core/file-saver.js?v=1.0.8';
 import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=1.0.8';
 import { createIconNode, svgMarkup } from '../core/icons.js?v=1.0.34';
+import { copyTextSafely } from '../core/suite-guard.js?v=1.0.23';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,
@@ -2707,11 +2708,15 @@ export function createPresetDock({
 
       tokLeft.append(sortOrigBtn, sortDescBtn);
 
-      const tokCloseBtn = el('button', 'stm-ghost-link stm-prompt-token-close-btn', '收起');
+      const tokCloseBtn = el('button', 'stm-ghost-link stm-prompt-token-close-btn', '隐藏');
       tokCloseBtn.type = 'button';
       tokCloseBtn.addEventListener('click', () => {
         tokenAuditOpen = false;
         tokenSortDesc = false;
+        updatePresetStudioInStore({
+          ...(store.get().presetStudio || {}),
+          showEntryTokens: false,
+        });
         renderPromptListOnly();
       });
 
@@ -3856,6 +3861,15 @@ export function createPresetDock({
           contentHead.append(el('span', 'stm-cell-label', '提示词正文 (支持 {{char}} / {{user}} 等酒馆宏)'));
           const contentTools = el('div', 'stm-wi-content-tools');
           const charLenSpan = el('span', 'stm-cell-label', `${entry.content.length} 字符`);
+          const copyPromptContentBtn = el('button', 'stm-cw-mini-btn stm-prompt-copy-content-btn');
+          copyPromptContentBtn.type = 'button';
+          copyPromptContentBtn.title = '一键复制当前预设条目正文到剪贴板';
+          copyPromptContentBtn.setAttribute('aria-label', '复制预设条目正文');
+          const copyPromptLabel = el('span', '', '复制正文');
+          copyPromptContentBtn.append(
+            createIconNode(doc, 'copy', 'stm-inline-svg'),
+            copyPromptLabel,
+          );
           const expandPromptBtn = el('button', 'stm-cw-mini-btn stm-fs-expand-btn');
           expandPromptBtn.type = 'button';
           expandPromptBtn.title = '全屏查看与编辑提示词正文';
@@ -3864,13 +3878,36 @@ export function createPresetDock({
             createIconNode(doc, 'maximize', 'stm-inline-svg'),
             el('span', '', '全屏'),
           );
-          contentTools.append(charLenSpan, expandPromptBtn);
+          contentTools.append(charLenSpan, copyPromptContentBtn, expandPromptBtn);
           contentHead.append(contentTools);
 
           const textarea = el('textarea', 'stm-prompt-textarea');
           textarea.rows = Math.min(10, Math.max(5, entry.content.split('\n').length + 1));
           textarea.placeholder = '在此输入提示词内容…';
           textarea.value = entry.content;
+          copyPromptContentBtn.addEventListener('click', async evt => {
+            evt.preventDefault();
+            evt.stopPropagation();
+            const rawText = String(textarea.value || '');
+            if (!rawText.trim()) {
+              toastMessage('当前条目正文为空', 'info');
+              return;
+            }
+            const ok = await copyTextSafely(rawText, globalThis);
+            if (ok) {
+              copyPromptLabel.textContent = '已复制';
+              copyPromptContentBtn.classList.add('is-copied');
+              toastMessage(`已复制条目正文（${rawText.length} 字符）`, 'success');
+              setTimeout(() => {
+                if (copyPromptContentBtn.isConnected) {
+                  copyPromptLabel.textContent = '复制正文';
+                  copyPromptContentBtn.classList.remove('is-copied');
+                }
+              }, 1400);
+            } else {
+              toastMessage('复制失败，请手动全选正文复制', 'warning');
+            }
+          });
           let contentComposing = false;
           const commitContentEdit = () => {
             const nextContent = textarea.value;
@@ -6162,6 +6199,10 @@ export function createPresetDock({
       if (!tokenAuditOpen) {
         tokenSortDesc = false;
       }
+      updatePresetStudioInStore({
+        ...(store.get().presetStudio || {}),
+        showEntryTokens: tokenAuditOpen,
+      });
       renderPromptListOnly();
     });
     liveRefs.promptStatsSpan = statsLine;
@@ -7268,6 +7309,8 @@ export function createPresetDock({
     ensureDom();
     isOpen = true;
     lastOpenedAt = Date.now();
+    tokenAuditOpen = Boolean(store.get()?.presetStudio?.showEntryTokens);
+    tokenSortDesc = false;
     confirmDeletePresetName = '';
     confirmDeletePromptId = '';
     renamingPresetName = '';
@@ -7338,7 +7381,6 @@ export function createPresetDock({
     vaultBatchMode = false;
     vaultSelectedPresets.clear();
     confirmVaultBatchDelete = false;
-    tokenAuditOpen = false;
     tokenSortDesc = false;
     stitchWorldbookCache.clear();
     stitchWorldbookLoadingName = '';

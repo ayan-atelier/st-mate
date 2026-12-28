@@ -154,6 +154,7 @@ import {
   reimportEmbeddedCharacterBook,
   applyWorldToggleSnapshot,
   captureWorldToggleSnapshot,
+  computeWorldBookTokenStats,
   deleteWorldToggleSnapshot,
   removeTagFromEntity,
   renameHostWorldBook,
@@ -190,7 +191,7 @@ import {
   uploadCharacterGalleryFiles,
   upsertWorldToggleSnapshot,
   writeCharacterCoverGallery,
-} from './char-world-backend.js?v=1.1.32';
+} from './char-world-backend.js?v=1.1.34';
 import { openCardUpdateDiffModal } from './card-update-diff.js?v=1.1.4';
 
 function appendGroupedBindOptions(doc, select, names, groupsState, { formatLabel, isSelected }) {
@@ -441,6 +442,7 @@ export function createCharWorldDock({
   let reimportingBookBusy = false;
   let wiSearchQuery = '';
   let wiFilterMode = 'all'; // 'all' | 'constant' | 'keyword' | 'disabled'
+  let wiTokenSortDesc = false;
   let expandedEntryUid = null;
   let confirmDeleteEntryUid = null;
   let wiBatchMode = false;
@@ -755,6 +757,7 @@ export function createCharWorldDock({
           : {},
       managedGlobalBooks: Array.isArray(ws?.managedGlobalBooks) ? ws.managedGlobalBooks : [],
       toggleSnapshots: Array.isArray(ws?.toggleSnapshots) ? ws.toggleSnapshots : [],
+      showEntryTokens: Boolean(ws?.showEntryTokens),
     };
   }
 
@@ -5939,6 +5942,27 @@ export function createCharWorldDock({
         liveRefs.wiFindReplaceBtnEl = findReplacePill;
         filterBarContainer.append(findReplacePill);
 
+        const wiShowTokensNow = Boolean(getWorldStudioState().showEntryTokens);
+        const wiTokenTogglePill = el(
+          'button',
+          `stm-cw-filter-pill stm-wi-token-toggle-btn${wiShowTokensNow ? ' is-active' : ''}`,
+          'Token',
+        );
+        wiTokenTogglePill.type = 'button';
+        wiTokenTogglePill.setAttribute('aria-pressed', String(wiShowTokensNow));
+        wiTokenTogglePill.title = wiShowTokensNow
+          ? '点击隐藏世界书每条条目的单条 Token 显示（记住开关）'
+          : '点击在每条世界书条目右侧显示单条 Token 估算并支持按占用降序（记住开关）';
+        wiTokenTogglePill.addEventListener('click', () => {
+          const nextShow = !Boolean(getWorldStudioState().showEntryTokens);
+          if (!nextShow) {
+            wiTokenSortDesc = false;
+          }
+          updateWorldStudioState({ showEntryTokens: nextShow });
+          renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+        });
+        filterBarContainer.append(wiTokenTogglePill);
+
         if (wiLastDoubleRecUndo && wiLastDoubleRecUndo.bookName === bookName) {
           const undoDoubleRecPill = el(
             'button',
@@ -6143,14 +6167,75 @@ export function createCharWorldDock({
       outNodes.push(gBar);
     }
 
+    const wiShowEntryTokens = Boolean(getWorldStudioState().showEntryTokens);
+    const wiTokenStats = wiShowEntryTokens ? computeWorldBookTokenStats(stats.entries) : null;
+    const sortingByWiTokens = Boolean(wiShowEntryTokens && wiTokenSortDesc);
+
+    if (wiShowEntryTokens && wiTokenStats && stats.totalCount > 0) {
+      const tokBar = el('div', 'stm-prompt-token-bar stm-wi-token-bar');
+      const tokLeft = el('div', 'stm-prompt-token-bar-left');
+      tokLeft.append(
+        el(
+          'span',
+          'stm-prompt-token-bar-label',
+          `约 ${wiTokenStats.totalTokens.toLocaleString()}t（已启 ${wiTokenStats.enabledTokens.toLocaleString()}t）`,
+        ),
+      );
+
+      const sortOrigBtn = el(
+        'button',
+        `stm-mini-pill stm-prompt-token-sort-btn${!wiTokenSortDesc ? ' is-active' : ''}`,
+        '原顺序',
+      );
+      sortOrigBtn.type = 'button';
+      sortOrigBtn.addEventListener('click', () => {
+        if (!wiTokenSortDesc) return;
+        wiTokenSortDesc = false;
+        renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+      });
+
+      const sortDescBtn = el(
+        'button',
+        `stm-mini-pill stm-prompt-token-sort-btn${wiTokenSortDesc ? ' is-active' : ''}`,
+        '按占用降序',
+      );
+      sortDescBtn.type = 'button';
+      sortDescBtn.title = '按单条 Token 从大到小临时排列方便筛选减负（不修改世界书原顺序）';
+      sortDescBtn.addEventListener('click', () => {
+        if (wiTokenSortDesc) return;
+        wiTokenSortDesc = true;
+        renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+      });
+
+      tokLeft.append(sortOrigBtn, sortDescBtn);
+
+      const tokHideBtn = el('button', 'stm-ghost-link stm-prompt-token-close-btn', '隐藏');
+      tokHideBtn.type = 'button';
+      tokHideBtn.addEventListener('click', () => {
+        wiTokenSortDesc = false;
+        updateWorldStudioState({ showEntryTokens: false });
+        renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+      });
+
+      tokBar.append(tokLeft, tokHideBtn);
+      outNodes.push(tokBar);
+    }
+
     const filteredEntries = filterWorldInfoEntries(stats.entries, {
       query: wiSearchQuery,
       filterMode: wiFilterMode,
     });
-    const visibleEntries = sortWorldInfoEntries(
+    const baseSortedEntries = sortWorldInfoEntries(
       filteredEntries,
       getWorldStudioState().entrySortMode,
     );
+    const visibleEntries = sortingByWiTokens
+      ? [...baseSortedEntries].sort((a, b) => {
+          const ta = wiTokenStats?.byUid?.get(String(a.uid)) || 0;
+          const tb = wiTokenStats?.byUid?.get(String(b.uid)) || 0;
+          return tb - ta;
+        })
+      : baseSortedEntries;
 
     if (wiBatchMode && stats.totalCount > 0) {
       const visibleUidKeys = visibleEntries.map(item => String(item.uid));
@@ -7041,6 +7126,7 @@ export function createCharWorldDock({
     const currentSortMode = getWorldStudioState().entrySortMode || 'default';
     const canDragReorderEntries = Boolean(
       currentSortMode === 'default' &&
+        !sortingByWiTokens &&
         !wiBatchMode &&
         !wiSearchQuery.trim() &&
         wiFilterMode === 'all' &&
@@ -7500,6 +7586,17 @@ export function createCharWorldDock({
       });
 
       const headRightGroup = el('div', 'stm-wi-head-right');
+      let entryTokenTagEl = null;
+      if (wiShowEntryTokens && wiTokenStats) {
+        const entryTok = wiTokenStats.byUid.get(uidKey) || 0;
+        entryTokenTagEl = el(
+          'span',
+          `stm-prompt-token-tag stm-wi-token-tag${entryTok >= 1000 ? ' is-heavy' : ''}`,
+          `~${entryTok.toLocaleString()}t`,
+        );
+        entryTokenTagEl.title = `当前条目正文约 ${entryTok.toLocaleString()} Token（本地快估）`;
+        headRightGroup.append(entryTokenTagEl);
+      }
       headRightGroup.append(posBadgeNode, expandBtn);
 
       if (batchCheckBtn) {
@@ -7871,6 +7968,11 @@ export function createCharWorldDock({
           markWorldEntryDirty(bookName, item);
           updateWorldInfoBookEntry(loadedBookData, item.uid, { content: nextVal });
           contentCountSpan.textContent = `正文 ${countUnicodeChars(nextVal)} 字`;
+          if (entryTokenTagEl) {
+            const liveTok = computeWorldBookTokenStats([{ uid: item.uid, content: nextVal }]).totalTokens;
+            entryTokenTagEl.textContent = `~${liveTok.toLocaleString()}t`;
+            entryTokenTagEl.classList.toggle('is-heavy', liveTok >= 1000);
+          }
           worldAutoSaver.schedule(bookName, loadedBookData);
           refreshEditorEmptyKeyAlert();
         };
@@ -8056,7 +8158,7 @@ export function createCharWorldDock({
       return card;
     };
 
-    if (!wiHasGroups) {
+    if (!wiHasGroups || sortingByWiTokens) {
       for (const item of visibleEntries) {
         outNodes.push(buildWorldEntryCard(item));
       }
@@ -11853,6 +11955,7 @@ export function createCharWorldDock({
     creatingBookOpen = false;
     reimportBookOpen = false;
     snapshotPanelOpen = false;
+    wiTokenSortDesc = false;
     renamingSnapshotId = '';
     renameSnapshotDraft = '';
     confirmDeleteSnapshotId = '';
@@ -11920,6 +12023,7 @@ export function createCharWorldDock({
     creatingBookOpen = false;
     reimportBookOpen = false;
     snapshotPanelOpen = false;
+    wiTokenSortDesc = false;
     renamingSnapshotId = '';
     renameSnapshotDraft = '';
     confirmDeleteSnapshotId = '';

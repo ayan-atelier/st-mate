@@ -28110,3 +28110,11 @@ input[type="checkbox"].stm-param-stream-input:checked {
   flex-wrap: wrap;
   gap: 6px;
 }
+
+.stm-wi-token-tag {
+  flex-shrink: 0;
+}
+
+.stm-wi-token-bar {
+  margin-bottom: 4px;
+}

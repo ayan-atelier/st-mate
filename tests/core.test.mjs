@@ -300,6 +300,7 @@ test('schema: 默认设置严格符合产品约定，新用户轻触全屏默认
     archivedPresets: [],
     importedAt: {},
     reasoningBindings: {},
+    showEntryTokens: false,
   });
 });
 
@@ -46580,10 +46581,14 @@ test('v1.1.28 伴侣顶栏原生抽屉极简×收起（零抽屉内横条）+ �
       '按占用降序仅影响查看顺序，严禁篡改真实 prompt_order 发送顺序',
     );
 
-    // 关闭重开自动恢复极简默认态
+    // 关闭重开后自动记住已开启的单条 Token 显示偏好，且自动还原「原顺序」；点隐藏后恢复零杂音默认态
     dock.close();
     dock.open();
-    assert.equal(doc.querySelectorAll('.stm-prompt-token-tag').length, 0, '关闭重开后应恢复零杂音默认态');
+    assert.equal(doc.querySelectorAll('.stm-prompt-token-tag').length, 3, '开启单条 Token 后重开应记住开关偏好');
+    const hideBtn = doc.querySelector('.stm-prompt-token-close-btn');
+    assert.ok(hideBtn, '应提供一键隐藏单条 Token 按钮');
+    hideBtn.click();
+    assert.equal(doc.querySelectorAll('.stm-prompt-token-tag').length, 0, '点隐藏后应恢复零杂音默认态');
     dock.destroy();
   } finally {
     globalThis.document = prevDoc;
@@ -47127,5 +47132,172 @@ test('v1.1.32: 原生抽屉点顶栏直关不反弹 + 切预设真实落位兜�
     globalThis.document = prevDoc;
     globalThis.window = prevWin;
     globalThis.jQuery = prevJq;
+  }
+});
+
+test('v1.1.34: 预设条目一键复制正文 + 预设/世界书单条 Token 显示开关与按占用降序', async () => {
+  const { createSettingsStore } = await import('../src/core/schema.js');
+  const { createPresetDock } = await import('../src/modules/preset-dock.js');
+  const { computeWorldBookTokenStats, estimateWorldEntryTokens } = await import(
+    '../src/modules/char-world-backend.js'
+  );
+  const { createCharWorldDock } = await import('../src/modules/char-world-dock.js');
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevNav = globalThis.navigator;
+  const harness = createMiniDomHarness();
+  globalThis.document = harness.doc;
+  globalThis.window = {
+    innerWidth: 390,
+    innerHeight: 820,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+
+  let copiedClipboard = '';
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: {
+      clipboard: {
+        async writeText(txt) {
+          copiedClipboard = String(txt);
+        },
+      },
+    },
+  });
+
+  try {
+    // 1) 预设条目：展开编辑区新增「复制正文」按钮 + showEntryTokens 默认隐藏、点击记住
+    const oai = {
+      preset_settings_openai: '测试预设',
+      prompts: [
+        { identifier: 'p1', name: '核心文风', role: 'system', content: '保持克制细腻的叙事节奏。' },
+      ],
+      prompt_order: [
+        {
+          character_id: 100001,
+          order: [{ identifier: 'p1', enabled: true }],
+        },
+      ],
+    };
+    const pCtx = {
+      characterId: 0,
+      chatId: 'c-1134',
+      characters: [{ name: '卡A', avatar: 'a.png' }],
+      chat: [{ mes: 'hi', is_user: false }],
+      extensionSettings: {},
+      chatCompletionSettings: oai,
+      getPresetManager: () => ({
+        apiId: 'openai',
+        getSelectedPresetName: () => '测试预设',
+        getAllPresets: () => ['测试预设'],
+        getPresetList: () => ({ presets: [{}], preset_names: { 测试预设: 0 } }),
+      }),
+      saveSettingsDebounced() {},
+    };
+    const pStore = createSettingsStore({ getContext: () => pCtx });
+    pStore.update({ shellEnabled: true, modules: { presets: true, worldBook: true, charCard: true } });
+    assert.equal(pStore.get().presetStudio.showEntryTokens, false, '预设单条 Token 默认应隐藏');
+    assert.equal(pStore.get().worldStudio.showEntryTokens, false, '世界书单条 Token 默认应隐藏');
+
+    const pDock = createPresetDock({ getContext: () => pCtx, store: pStore });
+    pDock.open();
+    const promptRowToggle = harness.doc.querySelector('.stm-prompt-main-btn');
+    assert.ok(promptRowToggle, '应渲染预设条目点击区');
+    promptRowToggle.click();
+    const copyPromptBtn = harness.doc.querySelector('.stm-prompt-copy-content-btn');
+    assert.ok(copyPromptBtn, '展开预设条目后正文工具栏应显示「复制正文」按钮');
+    copyPromptBtn.click();
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.equal(copiedClipboard, '保持克制细腻的叙事节奏。', '点击复制正文应将完整提示词写入剪贴板');
+    pDock.destroy();
+
+    // 2) 世界书单条 Token 估算与统计纯函数
+    assert.equal(estimateWorldEntryTokens({ content: '' }), 0);
+    const sampleWiEntries = [
+      { uid: 1, enabled: true, content: '短条目' },
+      { uid: 2, enabled: true, content: '长设定'.repeat(600) },
+      { uid: 3, enabled: false, content: '停用长条目'.repeat(200) },
+    ];
+    const wiStats = computeWorldBookTokenStats(sampleWiEntries);
+    assert.ok(wiStats.byUid.get('2') > wiStats.byUid.get('1'), '长条目 Token 估算应大于短条目');
+    assert.ok(wiStats.totalTokens > wiStats.enabledTokens, 'totalTokens 应含停用条目，enabledTokens 仅含已启条目');
+
+    // 3) 世界书面板「Token」开关默认隐藏 -> 点开显示每条 ~xxxt 与降序排行 -> 持久化跨关开记住
+    const worldSel = harness.doc.createElement('select');
+    worldSel.id = 'world_info';
+    worldSel.multiple = true;
+    const wOpt = harness.doc.createElement('option');
+    wOpt.value = '0';
+    wOpt.textContent = '设定主书';
+    wOpt.selected = true;
+    worldSel.append(wOpt);
+    harness.doc.body.append(worldSel);
+
+    const fakeBook = {
+      entries: {
+        1: { uid: 1, comment: '短条目', content: '短内容', key: ['短'], constant: true, disable: false, order: 100, displayIndex: 0 },
+        2: { uid: 2, comment: '超大设定', content: '详尽世界观设定。'.repeat(260), key: ['大'], constant: true, disable: false, order: 90, displayIndex: 1 },
+      },
+    };
+    const wCtx = {
+      characterId: 0,
+      characters: [{ name: '卡A', avatar: 'a.png', data: { extensions: { world: '设定主书' } } }],
+      chat: [{ mes: 'hi', is_user: false }],
+      worldInfo: { globalSelect: ['设定主书'] },
+      extensionSettings: {},
+      saveSettingsDebounced() {},
+    };
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = async url => {
+      if (String(url).includes('/api/worldinfo/get')) {
+        return { ok: true, async json() { return structuredClone(fakeBook); } };
+      }
+      return { ok: true, async json() { return {}; } };
+    };
+    try {
+      const cwDock = createCharWorldDock({ getContext: () => wCtx, store: pStore });
+      cwDock.open('world', { bookName: '设定主书' });
+      await new Promise(resolve => setTimeout(resolve, 25));
+
+      assert.equal(harness.doc.querySelectorAll('.stm-wi-token-tag').length, 0, '世界书默认态不显示单条 Token');
+      const wiTokToggle = harness.doc.querySelector('.stm-wi-token-toggle-btn');
+      assert.ok(wiTokToggle, '世界书筛选栏应提供「Token」开关胶囊');
+      wiTokToggle.click();
+
+      assert.equal(pStore.get().worldStudio.showEntryTokens, true, '点击 Token 开关应持久化记录');
+      const wiTags = harness.doc.querySelectorAll('.stm-wi-token-tag');
+      assert.equal(wiTags.length, 2, '开启后每条世界书条目右侧应显示单条 Token 标签');
+      assert.ok(harness.doc.querySelector('.stm-wi-token-bar'), '开启后应展示世界书 Token 汇总与降序切换条');
+
+      const descSortBtn = harness.doc
+        .querySelector('.stm-wi-token-bar')
+        ?.querySelectorAll('.stm-prompt-token-sort-btn')
+        .find(b => b.textContent === '按占用降序');
+      assert.ok(descSortBtn);
+      descSortBtn.click();
+      const orderedUids = harness.doc
+        .querySelectorAll('.stm-wi-entry-card')
+        .map(c => c.dataset.entryUid);
+      assert.deepEqual(orderedUids, ['2', '1'], '按占用降序后大头条目应排最前且不改动原始 displayIndex');
+      assert.equal(fakeBook.entries[1].displayIndex, 0);
+
+      // 关闭重开仍记住显示偏好
+      cwDock.close();
+      cwDock.open('world', { bookName: '设定主书' });
+      await new Promise(resolve => setTimeout(resolve, 25));
+      assert.equal(harness.doc.querySelectorAll('.stm-wi-token-tag').length, 2, '关闭重开后应记住世界书单条 Token 显示开关');
+      cwDock.destroy();
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+    await new Promise(resolve => setTimeout(resolve, 0));
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    if (prevNav !== undefined) {
+      Object.defineProperty(globalThis, 'navigator', { configurable: true, value: prevNav });
+    }
   }
 });

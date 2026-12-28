@@ -335,6 +335,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
     archivedPresets: Object.freeze([]),
     importedAt: Object.freeze({}),
     reasoningBindings: Object.freeze({}),
+    showEntryTokens: false, // 是否在预设条目右侧常显单条 Token（默认隐藏保持极简，点顶部 Token 统计即可切换并记住）
   }),
   appearanceStudio: Object.freeze({
     defaultTheme: '',
@@ -363,6 +364,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
     chatBindings: Object.freeze({}), // { [chatKey]: string[] } 一档多世界书专属绑定（不占记忆槽位）
     managedGlobalBooks: Object.freeze([]), // 运行态：当前由「本档绑定」自动挂入全局槽位的书名列表
     toggleSnapshots: Object.freeze([]), // 世界书条目开关与全局世界书开关轻量快照（最多 30 份）
+    showEntryTokens: false, // 是否在世界书条目右侧常显单条 Token（默认隐藏保持极简，点「Token」胶囊切换并记住）
   }),
   charLibrary: Object.freeze({
     sortMode: 'recent', // recent | chat_size_desc | chat_size_asc | added_desc | added_asc | name_asc | fav_first
@@ -843,6 +845,7 @@ export function normalizePresetStudio(raw = {}) {
     archivedPresets,
     importedAt,
     reasoningBindings,
+    showEntryTokens: Boolean(src.showEntryTokens),
   };
 }
 
@@ -1354,6 +1357,7 @@ export function normalizeWorldStudio(raw = {}) {
     chatBindings,
     managedGlobalBooks,
     toggleSnapshots,
+    showEntryTokens: Boolean(src.showEntryTokens),
   };
 }
 

@@ -12,6 +12,7 @@ import { hasActiveChatSelection } from '../core/env.js?v=1.0.8';
 import { saveExportBlob } from '../core/file-saver.js?v=1.0.8';
 import {
   captureCurrentPresetSnapshot,
+  estimatePresetTokens,
   getChatBindingKey,
   getEntityBindingKey,
   getHostPresetState,
@@ -4684,6 +4685,35 @@ export function readWorldInfoEntries(bookData) {
     emptyKeyWarnCount,
     bothRecursionProtectedCount,
   };
+}
+
+/**
+ * 估算单条世界书条目的正文 Token 占用（复用伴侣统一中英文快估引擎，0ms 不阻塞列表渲染）。
+ */
+export function estimateWorldEntryTokens(entry) {
+  const raw = typeof entry === 'string' ? entry : String(entry?.content || '');
+  const trimmed = raw.trim();
+  if (!trimmed) return 0;
+  return estimatePresetTokens(trimmed);
+}
+
+/**
+ * 计算整本世界书各条目 Token 占用映射与汇总（供世界书列表按需展示单条 Token 与「按占用降序」排查大头）。
+ */
+export function computeWorldBookTokenStats(entries = []) {
+  const byUid = new Map();
+  let totalTokens = 0;
+  let enabledTokens = 0;
+  for (const item of Array.isArray(entries) ? entries : []) {
+    if (!item || typeof item !== 'object') continue;
+    const uidKey = String(item.uid ?? item.dictKey ?? '').trim();
+    const tokens = estimateWorldEntryTokens(item);
+    if (uidKey) byUid.set(uidKey, tokens);
+    totalTokens += tokens;
+    const isEnabled = item.enabled !== undefined ? Boolean(item.enabled) : !Boolean(item.disable);
+    if (isEnabled) enabledTokens += tokens;
+  }
+  return { totalTokens, enabledTokens, byUid };
 }
 
 export const WORLD_ENTRY_SORT_OPTIONS = Object.freeze([
