@@ -48,7 +48,7 @@ import {
 } from './src/shell/wand-entries.js?v=1.1.27';
 import { createDrawerBridge } from './src/shell/drawer-bridge.js?v=1.0.8';
 import { createExtensionsTidy } from './src/shell/extensions-tidy.js?v=1.1.15';
-import { createRegexOrganizer } from './src/shell/regex-organizer.js?v=1.0.15';
+import { createRegexOrganizer } from './src/shell/regex-organizer.js?v=1.1.30';
 import { createChatVision } from './src/shell/chat-vision.js?v=1.0.8';
 import { createComposerExpand } from './src/shell/composer-expand.js?v=1.0.8';
 import { createMobileKeyboardGuard } from './src/shell/mobile-keyboard-guard.js?v=1.0.42';
@@ -81,10 +81,10 @@ import {
   syncAppearanceForActiveChat,
   syncDayNightAppearanceIfNeeded,
   syncThemeCompanionsForActiveTheme,
-} from './src/modules/theme-binding.js?v=1.1.27';
+} from './src/modules/theme-binding.js?v=1.1.30';
 
-const STM_VERSION = '1.1.29';
-const STM_ASSET_REV = '1.1.29';
+const STM_VERSION = '1.1.30';
+const STM_ASSET_REV = '1.1.30';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，
@@ -1738,7 +1738,7 @@ function createStMateRuntime() {
   function ensureSmartImporter() {
     if (smartImporter) return Promise.resolve(smartImporter);
     return loadLazy('smartImporter', async gen => {
-      const mod = await import('./src/modules/smart-importer.js?v=1.1.24');
+      const mod = await import('./src/modules/smart-importer.js?v=1.1.30');
       if (!enabled || gen !== bootGeneration) return null;
       if (!smartImporter) {
         smartImporter = mod.createSmartImporterController({
@@ -1813,7 +1813,7 @@ function createStMateRuntime() {
   function ensureReaderDock() {
     if (readerDock) return Promise.resolve(readerDock);
     return loadLazy('readerDock', async gen => {
-      const mod = await import('./src/shell/reader-dock.js?v=1.1.27');
+      const mod = await import('./src/shell/reader-dock.js?v=1.1.30');
       if (!enabled || gen !== bootGeneration) return null;
       if (!readerDock) {
         readerDock = mod.createReaderDock({
@@ -1864,7 +1864,7 @@ function createStMateRuntime() {
   function ensureApiDock() {
     if (apiDock) return Promise.resolve(apiDock);
     return loadLazy('apiDock', async gen => {
-      const mod = await import('./src/modules/api-dock.js?v=1.1.27');
+      const mod = await import('./src/modules/api-dock.js?v=1.1.30');
       if (!enabled || gen !== bootGeneration) return null;
       if (!apiDock) {
         apiDock = mod.createApiDock({
@@ -1899,7 +1899,7 @@ function createStMateRuntime() {
   function ensurePresetDock() {
     if (presetDock) return Promise.resolve(presetDock);
     return loadLazy('presetDock', async gen => {
-      const mod = await import('./src/modules/preset-dock.js?v=1.1.28');
+      const mod = await import('./src/modules/preset-dock.js?v=1.1.30');
       if (!enabled || gen !== bootGeneration) return null;
       if (!presetDock) {
         presetDock = mod.createPresetDock({
@@ -2020,7 +2020,7 @@ function createStMateRuntime() {
   function ensureThemeStudioModal() {
     if (themeStudioModal) return Promise.resolve(themeStudioModal);
     return loadLazy('themeStudioModal', async gen => {
-      const mod = await import('./src/modules/theme-studio-modal.js?v=1.1.27');
+      const mod = await import('./src/modules/theme-studio-modal.js?v=1.1.30');
       if (!enabled || gen !== bootGeneration) return null;
       if (!themeStudioModal) {
         themeStudioModal = mod.createThemeStudioModal({
@@ -2061,7 +2061,7 @@ function createStMateRuntime() {
   function ensureCharWorldDock() {
     if (charWorldDock) return Promise.resolve(charWorldDock);
     return loadLazy('charWorldDock', async gen => {
-      const mod = await import('./src/modules/char-world-dock.js?v=1.1.27');
+      const mod = await import('./src/modules/char-world-dock.js?v=1.1.30');
       if (!enabled || gen !== bootGeneration) return null;
       if (!charWorldDock) {
         charWorldDock = mod.createCharWorldDock({

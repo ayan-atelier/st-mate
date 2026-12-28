@@ -71,7 +71,7 @@ import {
   toggleThemeCompanionScript,
   toggleThemeInGroup,
   unbindAppearanceForEntity,
-} from '../modules/theme-binding.js?v=1.1.26';
+} from '../modules/theme-binding.js?v=1.1.30';
 import {
   buildActiveThemeSnapshotFromContext,
   deleteThemeFromHost,

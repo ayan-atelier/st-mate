@@ -261,6 +261,10 @@ export function createPresetDock({
   let manualSaveBusy = false;
   let lastRenderedActivePreset = '';
   let lastRenderedSignature = '';
+  // 跨关开面板记住同一预设的滚动位置（仅存 2 个原始字段，零内存负担，保留关闭时 DOM 回收）
+  let lastClosedScrollTop = 0;
+  let lastClosedScrollPreset = '';
+  let openScrollRestoreSeq = 0;
   let pointerInsideDown = false;
   let pendingRefreshAfterPointerUp = false;
   let internalBusy = false;
@@ -1292,6 +1296,9 @@ export function createPresetDock({
       promptSelectedIds.clear();
       promptOpenSnapshot = null;
       promptSearchQuery = '';
+      lastClosedScrollTop = 0;
+      lastClosedScrollPreset = '';
+      openScrollRestoreSeq += 1;
       markNativeTokensPending();
       setSaveState('ok', `已启用预设：${targetName}`);
       onPresetChanged?.();
@@ -7228,7 +7235,28 @@ export function createPresetDock({
     return Boolean(s.shellEnabled && s.modules.presets);
   }
 
-  function open() {
+  function scheduleRestoreOpenScroll(targetTop, expectedPreset) {
+    const cleanTop = Math.max(0, Math.round(Number(targetTop) || 0));
+    if (!bodyEl || cleanTop <= 0) return;
+    const seq = ++openScrollRestoreSeq;
+    const applyScroll = () => {
+      if (!isOpen || !bodyEl || pointerInsideDown || seq !== openScrollRestoreSeq) return;
+      if (expectedPreset && lastRenderedActivePreset && lastRenderedActivePreset !== expectedPreset) {
+        return;
+      }
+      bodyEl.scrollTop = cleanTop;
+    };
+    applyScroll();
+    const req = globalThis.requestAnimationFrame;
+    if (typeof req === 'function') {
+      req(() => {
+        applyScroll();
+        req(applyScroll);
+      });
+    }
+  }
+
+  function open({ resetScroll = false } = {}) {
     if (!isPresetTakeoverEnabled()) {
       openNativeDrawer('ai-config-button', { toggleIfOpen: true, getContext });
       return;
@@ -7272,11 +7300,29 @@ export function createPresetDock({
     }
     syncBoundsToSheldNow();
     renderBody();
+    const curOpenPreset = lastRenderedActivePreset || hostState.activePreset || '';
+    if (
+      !resetScroll &&
+      !assistantOpen &&
+      lastClosedScrollTop > 0 &&
+      curOpenPreset === lastClosedScrollPreset
+    ) {
+      scheduleRestoreOpenScroll(lastClosedScrollTop, curOpenPreset);
+    } else if (bodyEl) {
+      openScrollRestoreSeq += 1;
+      bodyEl.scrollTop = 0;
+    }
     onOpenStateChange?.(true);
   }
 
   function close() {
     if (!isOpen) return;
+    if (bodyEl) {
+      lastClosedScrollTop = Math.max(0, Math.round(Number(bodyEl.scrollTop) || 0));
+      lastClosedScrollPreset =
+        lastRenderedActivePreset || getHostPresetState({ getContext }).activePreset || '';
+    }
+    openScrollRestoreSeq += 1;
     cancelPromptDrag();
     flushTypingSync({ immediateRender: false });
     void autoSaver.flush();
@@ -7332,7 +7378,7 @@ export function createPresetDock({
     }
     assistantOpen = true;
     if (!isOpen) {
-      open();
+      open({ resetScroll: true });
     } else {
       renderBody();
     }

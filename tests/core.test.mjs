@@ -46588,3 +46588,254 @@ test('v1.1.28 伴侣顶栏原生抽屉极简×收起（零抽屉内横条）+ �
     globalThis.window = prevWin;
   }
 });
+
+test('v1.1.30: 预设馆/世界书跨关开记住滚动位置 + 主题配套背景图同步宿主 background_settings 防刷新变空白', async () => {
+  const { createSettingsStore } = await import('../src/core/schema.js');
+  const { createPresetDock } = await import('../src/modules/preset-dock.js');
+  const { createCharWorldDock } = await import('../src/modules/char-world-dock.js');
+  const {
+    buildHostBackgroundCssUrl,
+    formatCompanionSyncToastNote,
+    isTransparentPlaceholderBackground,
+    readCurrentHostBackground,
+    selectHostBackgroundByFile,
+    setThemeCompanionBackground,
+    syncThemeCompanionsForActiveTheme,
+  } = await import('../src/modules/theme-binding.js');
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevRaf = globalThis.requestAnimationFrame;
+  const harness = createMiniDomHarness();
+  globalThis.document = harness.doc;
+  globalThis.window = {
+    innerWidth: 400,
+    innerHeight: 820,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  globalThis.requestAnimationFrame = cb => {
+    cb(0);
+    return 1;
+  };
+
+  try {
+    // 1) 预设馆：滚动到中部 -> 关闭（DOM 依然释放）-> 重开同一预设自动恢复滚动位置
+    const presetSel = harness.doc.getElementById('settings_preset_openai');
+    if (presetSel) {
+      presetSel.replaceChildren();
+      for (const [val, name] of [
+        ['0', '长预设A'],
+        ['1', '长预设B'],
+      ]) {
+        const opt = harness.doc.createElement('option');
+        opt.value = val;
+        opt.textContent = name;
+        presetSel.append(opt);
+      }
+      presetSel.value = '0';
+    }
+    const oai = {
+      preset_settings_openai: '长预设A',
+      prompts: [
+        { identifier: 'p1', name: '条目一', role: 'system', content: 'abc' },
+        { identifier: 'p2', name: '条目二', role: 'system', content: 'def' },
+      ],
+      prompt_order: [
+        {
+          character_id: 100001,
+          order: [
+            { identifier: 'p1', enabled: true },
+            { identifier: 'p2', enabled: true },
+          ],
+        },
+      ],
+    };
+    let activePresetName = '长预设A';
+    const pCtx = {
+      characterId: 0,
+      chatId: 'c-scroll-1',
+      characters: [{ name: '测试卡', avatar: 'c.png' }],
+      chat: [{ mes: 'hi', is_user: false }],
+      extensionSettings: { st_mate: { shellEnabled: true, modules: { presets: true, charCard: true, worldInfo: true } } },
+      chatCompletionSettings: oai,
+      getPresetManager: () => ({
+        apiId: 'openai',
+        getSelectedPresetName: () => activePresetName,
+        getAllPresets: () => ['长预设A', '长预设B'],
+        getPresetList: () => ({
+          presets: [{}, {}],
+          preset_names: { 长预设A: 0, 长预设B: 1 },
+        }),
+      }),
+      saveSettingsDebounced() {},
+    };
+    const pStore = createSettingsStore({ getContext: () => pCtx });
+    pStore.hydrate();
+
+    const pDock = createPresetDock({ getContext: () => pCtx, store: pStore });
+    pDock.open();
+    const pBody = harness.doc.getElementById('stm-preset-dock')?.querySelector('.stm-dock-body');
+    assert.ok(pBody, '预设馆 body 应已渲染');
+    pBody.scrollTop = 740;
+    pDock.close();
+    assert.equal(pBody.children.length, 0, '关闭后仍应释放隐藏子树 DOM 以节省内存');
+
+    // 重开同一预设：必须恢复到 740px
+    pDock.open();
+    assert.equal(pBody.scrollTop, 740, '重开同一预设时应精准恢复关闭前滚动位置');
+
+    // 若外部已切换到另一套预设再重开：不沿用旧预设滚动位置并归零
+    pBody.scrollTop = 520;
+    pDock.close();
+    activePresetName = '长预设B';
+    oai.preset_settings_openai = '长预设B';
+    if (presetSel) presetSel.value = '1';
+    pDock.open();
+    assert.equal(pBody.scrollTop, 0, '切换到另一套预设后重开应保持从顶部开始');
+
+    // 点开预设 AI 助手：强制回到顶部
+    pBody.scrollTop = 410;
+    pDock.close();
+    pDock.openAssistant();
+    assert.equal(pBody.scrollTop, 0, '点开预设 AI 助手时应保持回到顶部');
+    pDock.destroy();
+
+    // 2) 角色/世界书面板：同角色跨关开记住滚动位置
+    const cwDock = createCharWorldDock({ getContext: () => pCtx, store: pStore });
+    cwDock.open('char');
+    const cwBody = harness.doc.getElementById('stm-char-world-dock')?.querySelector('.stm-dock-body');
+    assert.ok(cwBody, '角色档案面板 body 应已渲染');
+    cwBody.scrollTop = 480;
+    cwDock.close();
+    assert.equal(cwBody.children.length, 0, '关闭后仍应释放角色面板 DOM');
+    cwDock.open('char');
+    assert.equal(cwBody.scrollTop, 480, '重开同一角色档案时应恢复关闭前滚动位置');
+    cwDock.destroy();
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    // 3) 主题配套背景图：URL 构建、过滤 __transparent.png、同步真实宿主 background_settings 防 onChatChanged 刷成空白
+    assert.equal(buildHostBackgroundCssUrl('starry_night.png'), 'url("backgrounds/starry_night.png")');
+    assert.equal(
+      buildHostBackgroundCssUrl('backgrounds/夜空 #1.png'),
+      'url("backgrounds/%E5%A4%9C%E7%A9%BA%20%231.png")',
+    );
+    assert.equal(buildHostBackgroundCssUrl('user/images/bg 1.png'), 'url("user/images/bg%201.png")');
+    assert.equal(isTransparentPlaceholderBackground('__transparent.png'), true);
+    assert.equal(isTransparentPlaceholderBackground('real_bg.jpg'), false);
+
+    const bg1 = harness.doc.createElement('div');
+    bg1.id = 'bg1';
+    bg1.style.backgroundImage = 'url("backgrounds/__transparent.png")';
+    harness.doc.body.append(bg1);
+
+    const themesSel = harness.doc.createElement('select');
+    themesSel.id = 'themes';
+    for (const tName of ['无背景脚本主题', '绑定背景主题']) {
+      const opt = harness.doc.createElement('option');
+      opt.value = tName;
+      opt.textContent = tName;
+      themesSel.append(opt);
+    }
+    themesSel.value = '无背景脚本主题';
+    harness.doc.body.append(themesSel);
+
+    // 模拟酒馆真实 scripts/backgrounds.js 模块状态（ctx.backgroundSettings 不存在！）
+    const fakeHostBgMod = {
+      background_settings: {
+        name: '__transparent.png',
+        url: 'url("backgrounds/__transparent.png")',
+      },
+    };
+    const emittedBgUrls = [];
+    const bgCtx = {
+      characterId: 0,
+      characters: [{ avatar: 'a.png', name: 'A' }],
+      powerUserSettings: { theme: '无背景脚本主题' },
+      extensionSettings: {},
+      eventTypes: { BACKGROUND_CHANGED: 'background_changed' },
+      eventSource: {
+        emit(evt, val) {
+          if (evt === 'background_changed') emittedBgUrls.push(val);
+        },
+      },
+      saveSettingsDebounced() {},
+    };
+
+    assert.equal(
+      readCurrentHostBackground({ getContext: () => bgCtx, doc: harness.doc }),
+      '',
+      '酒馆空白占位图 __transparent.png 不得被当作有效壁纸读取',
+    );
+
+    // 场景 A：缩略图不在 #bg_menu_content（例如背景在文件夹内或抽屉未展开），走兜底同步真实 background_settings
+    const resFallback = selectHostBackgroundByFile('folder_bg.png', {
+      getContext: () => bgCtx,
+      doc: harness.doc,
+      backgroundsMod: fakeHostBgMod,
+    });
+    assert.equal(resFallback.ok, true);
+    assert.equal(resFallback.changed, true);
+    assert.equal(resFallback.method, 'fallback_bg1');
+    assert.equal(bg1.style.backgroundImage, 'url("backgrounds/folder_bg.png")');
+    assert.equal(fakeHostBgMod.background_settings.name, 'folder_bg.png');
+    assert.equal(fakeHostBgMod.background_settings.url, 'url("backgrounds/folder_bg.png")');
+    assert.deepEqual(emittedBgUrls, ['url("backgrounds/folder_bg.png")']);
+
+    // 模拟配套脚本/正则触发 reloadCurrentChat -> ST onChatChanged 执行 showBackgroundImage(background_settings.url)
+    bg1.style.backgroundImage = fakeHostBgMod.background_settings.url;
+    assert.equal(
+      bg1.style.backgroundImage,
+      'url("backgrounds/folder_bg.png")',
+      '聊天重载触发 onChatChanged 后不得将 #bg1 刷回 __transparent.png 空白',
+    );
+
+    // 场景 B：#bg_menu_content 里有匹配缩略图，但点击未生效（如处于批量勾选模式/缺失 data-url），应自动落入兜底生效
+    const bgMenu = harness.doc.createElement('div');
+    bgMenu.id = 'bg_menu_content';
+    const brokenTile = harness.doc.createElement('div');
+    brokenTile.className = 'bg_example';
+    brokenTile.setAttribute('bgfile', 'broken_tile.jpg');
+    // 故意不改 bg1.style.backgroundImage
+    bgMenu.append(brokenTile);
+    harness.doc.body.append(bgMenu);
+    const resBrokenTile = selectHostBackgroundByFile('broken_tile.jpg', {
+      getContext: () => bgCtx,
+      doc: harness.doc,
+      backgroundsMod: fakeHostBgMod,
+    });
+    assert.equal(resBrokenTile.method, 'fallback_bg1', '原生缩略图点击未真实更新 #bg1 时应自动走兜底补全');
+    assert.equal(bg1.style.backgroundImage, 'url("backgrounds/broken_tile.jpg")');
+    assert.equal(fakeHostBgMod.background_settings.name, 'broken_tile.jpg');
+
+    // 场景 C：历史残留 defaultBackground='__transparent.png' 时，切到未绑背景的主题不得刷白屏或误报「同步切换配套背景图」
+    const bgStore = createSettingsStore({ getContext: () => bgCtx });
+    const boundRes = setThemeCompanionBackground(
+      bgStore.get().appearanceStudio,
+      '绑定背景主题',
+      'folder_bg.png',
+    );
+    bgStore.update({
+      shellEnabled: true,
+      appearanceStudio: {
+        ...boundRes.appearanceStudio,
+        defaultBackground: '__transparent.png',
+      },
+    });
+    bg1.style.backgroundImage = 'url("backgrounds/script_bg.jpg")';
+    const syncClean = syncThemeCompanionsForActiveTheme({
+      getContext: () => bgCtx,
+      store: bgStore,
+      doc: harness.doc,
+      activeThemeOverride: '无背景脚本主题',
+    });
+    assert.equal(syncClean.backgroundChanged, false, '残留 __transparent.png 不应触发伪背景切换');
+    assert.equal(bg1.style.backgroundImage, 'url("backgrounds/script_bg.jpg")', '不得将脚本或当前有效背景刷成空白');
+    assert.equal(bgStore.get().appearanceStudio.defaultBackground, '', '残留的 __transparent.png 应被静默清理');
+    assert.equal(formatCompanionSyncToastNote(syncClean), '', '未发生真实切换时不应弹出「同步切换配套背景图」');
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.requestAnimationFrame = prevRaf;
+  }
+});

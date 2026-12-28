@@ -1734,7 +1734,7 @@ export function applyGlobalRegexStates(
 function extractBgFileFromCssUrl(cssBgImage) {
   const raw = String(cssBgImage || '').trim();
   if (!raw || raw === 'none') return '';
-  const match = raw.match(/backgrounds\/([^"')?#\s]+)/i);
+  const match = raw.match(/backgrounds\/([^"')?#]+)/i);
   if (!match) return '';
   try {
     return decodeURIComponent(match[1]).trim();
@@ -1743,25 +1743,96 @@ function extractBgFileFromCssUrl(cssBgImage) {
   }
 }
 
-/**
- * 读取当前酒馆生效的原生全局背景图文件名（优先读取酒馆选中缩略图 / #bg1 / backgroundSettings）。
- */
-export function readCurrentHostBackground({ getContext, doc = globalThis.document } = {}) {
-  const ctx = typeof getContext === 'function' ? getContext() : null;
+export function isTransparentPlaceholderBackground(bgFile) {
+  const clean = String(bgFile || '').trim().toLowerCase();
+  return !clean || clean === '__transparent.png' || clean.endsWith('/__transparent.png');
+}
+
+export function buildHostBackgroundCssUrl(bgFile) {
+  const target = String(bgFile || '').trim();
+  if (!target) return '';
+  if (/^(?:https?:|data:|blob:)/i.test(target)) {
+    return `url("${target}")`;
+  }
+  if (target.startsWith('user/') || target.startsWith('/')) {
+    return `url("${encodeURI(target)}")`;
+  }
+  const stripped = target.replace(/^backgrounds\//i, '');
+  const encoded = stripped
+    .split('/')
+    .map(seg => encodeURIComponent(seg))
+    .join('/');
+  return `url("backgrounds/${encoded}")`;
+}
+
+let hostBackgroundsModPromise = null;
+let cachedHostBackgroundsMod = null;
+let bgFallbackSyncSeq = 0;
+
+async function primeHostBackgroundsModule({ doc = globalThis.document } = {}) {
+  if (cachedHostBackgroundsMod) return cachedHostBackgroundsMod;
+  const base = doc?.baseURI || globalThis.location?.href || '';
+  if (!base || !/^(?:https?|tauri|capacitor|app):\/\//i.test(base)) return null;
   try {
-    const bgMenu = doc?.getElementById?.('bg_menu_content');
-    const nodes = bgMenu?.querySelectorAll?.('.bg_example') || [];
-    const selectedEl = Array.from(nodes).find(n => n?.classList?.contains?.('selected-background'));
-    const selectedFile = String(selectedEl?.getAttribute?.('bgfile') || '').trim();
-    if (selectedFile) return selectedFile;
+    if (!hostBackgroundsModPromise) {
+      hostBackgroundsModPromise = import(new URL('scripts/backgrounds.js', base).href)
+        .then(mod => {
+          if (mod && typeof mod.background_settings === 'object') {
+            cachedHostBackgroundsMod = mod;
+            return mod;
+          }
+          return null;
+        })
+        .catch(() => null);
+    }
+    return await hostBackgroundsModPromise;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 读取当前酒馆生效的原生全局背景图文件名（优先读取实际渲染中的 #bg1，避免被过期高亮缩略图误导；默认过滤酒馆空白占位 `__transparent.png`）。
+ */
+export function readCurrentHostBackground({
+  getContext,
+  doc = globalThis.document,
+  includeTransparent = false,
+} = {}) {
+  const ctx = typeof getContext === 'function' ? getContext() : null;
+  const accept = name => {
+    const clean = String(name || '').trim();
+    if (!clean) return '';
+    if (!includeTransparent && isTransparentPlaceholderBackground(clean)) return '';
+    return clean;
+  };
+
+  const bg1 = doc?.getElementById?.('bg1');
+  const rawBg1Style = String(bg1?.style?.backgroundImage || '').trim();
+  const fromBg1 = extractBgFileFromCssUrl(rawBg1Style);
+  if (fromBg1) {
+    if (accept(fromBg1)) return fromBg1;
+    // #bg1 明确处于空白透明占位时直接返回空，不回退到旧缩略图高亮导致误判“仍显示旧壁纸”
+    if (!includeTransparent && isTransparentPlaceholderBackground(fromBg1)) return '';
+  }
+
+  try {
+    for (const menuId of ['bg_menu_content', 'bg_custom_content']) {
+      const bgMenu = doc?.getElementById?.(menuId);
+      const nodes = bgMenu?.querySelectorAll?.('.bg_example') || [];
+      const selectedEl = Array.from(nodes).find(n =>
+        n?.classList?.contains?.('selected-background'),
+      );
+      const selectedFile = accept(selectedEl?.getAttribute?.('bgfile'));
+      if (selectedFile) return selectedFile;
+    }
   } catch {
     // ignore DOM query error
   }
-  const bg1 = doc?.getElementById?.('bg1');
-  const fromBg1 = extractBgFileFromCssUrl(bg1?.style?.backgroundImage);
-  if (fromBg1) return fromBg1;
-  const fromSettings = String(ctx?.backgroundSettings?.name || ctx?.background_settings?.name || '').trim();
-  return fromSettings;
+
+  const fromMod = accept(cachedHostBackgroundsMod?.background_settings?.name);
+  if (fromMod) return fromMod;
+  return accept(ctx?.backgroundSettings?.name || ctx?.background_settings?.name);
 }
 
 /**
@@ -1775,7 +1846,7 @@ export function readHostBackgroundLibraryFromDom({ doc = globalThis.document } =
     const nodes = bgMenu?.querySelectorAll?.('.bg_example') || [];
     for (const node of nodes) {
       const file = String(node?.getAttribute?.('bgfile') || '').trim();
-      if (!file || seen.has(file)) continue;
+      if (!file || isTransparentPlaceholderBackground(file) || seen.has(file)) continue;
       seen.add(file);
       out.push(file);
     }
@@ -1797,7 +1868,7 @@ export async function fetchHostBackgroundLibrary({
   const list = [];
   const pushFile = raw => {
     const clean = String(raw || '').trim();
-    if (!clean || seen.has(clean)) return;
+    if (!clean || isTransparentPlaceholderBackground(clean) || seen.has(clean)) return;
     seen.add(clean);
     list.push(clean);
   };
@@ -1846,31 +1917,45 @@ export async function fetchHostBackgroundLibrary({
 }
 
 /**
- * 幂等切换酒馆原生全局背景图：优先复用原生 `.bg_example[bgfile]` 点击流程，兜底直接更新 `#bg1` 与设置。
+ * 幂等切换酒馆原生全局背景图：优先复用原生 `.bg_example[bgfile]` 点击流程并校验实际生效，
+ * 兜底直接更新 `#bg1` 并同步酒馆真实 `scripts/backgrounds.js` 的 `background_settings`（杜绝配套脚本/正则触发重载聊天后被 `onChatChanged` 刷回 `__transparent.png` 变白屏）。
  */
 export function selectHostBackgroundByFile(
   bgFile,
-  { getContext, doc = globalThis.document, force = false } = {},
+  { getContext, doc = globalThis.document, force = false, backgroundsMod = null } = {},
 ) {
   const target = String(bgFile || '').trim();
   if (!target) {
     return { ok: false, changed: false, skipped: true, reason: 'empty_target', background: '' };
   }
 
-  const currentBg = readCurrentHostBackground({ getContext, doc });
+  const currentBg = readCurrentHostBackground({
+    getContext,
+    doc,
+    includeTransparent: isTransparentPlaceholderBackground(target),
+  });
   if (!force && currentBg && currentBg === target) {
     return { ok: true, changed: false, skipped: true, background: target };
   }
 
   const ctx = typeof getContext === 'function' ? getContext() : null;
+  const cssUrl = buildHostBackgroundCssUrl(target);
+  const chatLocked = Boolean(ctx?.chatMetadata?.custom_background);
+  const bg1 = doc?.getElementById?.('bg1');
+  const normalizedTarget = target.replace(/^backgrounds\//i, '');
 
   // 1) 优先匹配酒馆原生图库缩略图触发官方选图逻辑（同步 background_settings、#bg1、高亮与落盘）
   try {
-    const bgMenu = doc?.getElementById?.('bg_menu_content');
-    const nodes = bgMenu?.querySelectorAll?.('.bg_example') || [];
-    const matched = Array.from(nodes).find(
-      node => String(node?.getAttribute?.('bgfile') || '').trim() === target,
-    );
+    let matched = null;
+    for (const menuId of ['bg_menu_content', 'bg_custom_content']) {
+      const bgMenu = doc?.getElementById?.(menuId);
+      const nodes = bgMenu?.querySelectorAll?.('.bg_example') || [];
+      matched =
+        Array.from(nodes).find(
+          node => String(node?.getAttribute?.('bgfile') || '').trim() === target,
+        ) || null;
+      if (matched) break;
+    }
     if (matched) {
       const jq = globalThis.jQuery || globalThis.$ || null;
       if (typeof jq === 'function') {
@@ -1878,16 +1963,31 @@ export function selectHostBackgroundByFile(
       } else if (typeof matched.click === 'function') {
         matched.click();
       }
-      return { ok: true, changed: true, skipped: false, background: target, method: 'native_tile' };
+      // 校验原生点击是否真的更新了 #bg1（若酒馆处于批量勾选模式或懒加载缩略图缺失 data-url，则自动走下方兜底补全）
+      const appliedBg = extractBgFileFromCssUrl(bg1?.style?.backgroundImage);
+      const clickTookEffect =
+        chatLocked ||
+        !bg1?.style ||
+        bg1.style.backgroundImage === cssUrl ||
+        appliedBg === target ||
+        appliedBg === normalizedTarget;
+      if (clickTookEffect) {
+        return {
+          ok: true,
+          changed: true,
+          skipped: false,
+          background: target,
+          method: 'native_tile',
+          chatLocked,
+        };
+      }
     }
   } catch {
     // fallback below
   }
 
-  // 2) 兜底：若目标背景在文件夹内或背景抽屉尚未加载，直接同步 #bg1（尊重单聊锁定背景）与设置
-  const cssUrl = `url("backgrounds/${encodeURIComponent(target)}")`;
-  const chatLocked = Boolean(ctx?.chatMetadata?.custom_background);
-  const bg1 = doc?.getElementById?.('bg1');
+  // 2) 兜底：若目标背景在文件夹内、背景抽屉尚未加载或原生缩略图点击未生效，
+  //    直接同步 #bg1、ctx.backgroundSettings 与真实宿主 `scripts/backgrounds.js` 的 `background_settings`
   if (bg1?.style && !chatLocked) {
     bg1.style.backgroundImage = cssUrl;
   }
@@ -1896,8 +1996,61 @@ export function selectHostBackgroundByFile(
     bgSettings.name = target;
     bgSettings.url = cssUrl;
   }
-  ctx?.saveSettingsDebounced?.();
-  return { ok: true, changed: true, skipped: false, background: target, method: 'fallback_bg1' };
+
+  const syncHostBgModState = mod => {
+    const hostSettings = mod?.background_settings;
+    if (hostSettings && typeof hostSettings === 'object') {
+      hostSettings.name = target;
+      hostSettings.url = cssUrl;
+    }
+    if (bg1?.style && !chatLocked && bg1.style.backgroundImage !== cssUrl) {
+      bg1.style.backgroundImage = cssUrl;
+    }
+    try {
+      const bgMenu = doc?.getElementById?.('bg_menu_content');
+      const nodes = bgMenu?.querySelectorAll?.('.bg_example') || [];
+      for (const node of nodes) {
+        const isMatch = String(node?.getAttribute?.('bgfile') || '').trim() === target;
+        node?.classList?.toggle?.('selected-background', isMatch);
+      }
+    } catch {
+      // ignore highlight error
+    }
+    try {
+      const bgEvt = ctx?.eventTypes?.BACKGROUND_CHANGED || 'background_changed';
+      ctx?.eventSource?.emit?.(bgEvt, cssUrl);
+    } catch {
+      // ignore event emit error
+    }
+    ctx?.saveSettingsDebounced?.();
+  };
+
+  const seq = ++bgFallbackSyncSeq;
+  const syncMod = backgroundsMod || cachedHostBackgroundsMod;
+  if (syncMod) {
+    syncHostBgModState(syncMod);
+  } else {
+    try {
+      const bgEvt = ctx?.eventTypes?.BACKGROUND_CHANGED || 'background_changed';
+      ctx?.eventSource?.emit?.(bgEvt, cssUrl);
+    } catch {
+      // ignore event emit error
+    }
+    ctx?.saveSettingsDebounced?.();
+    void primeHostBackgroundsModule({ doc }).then(mod => {
+      if (!mod || seq !== bgFallbackSyncSeq) return;
+      syncHostBgModState(mod);
+    });
+  }
+
+  return {
+    ok: true,
+    changed: true,
+    skipped: false,
+    background: target,
+    method: 'fallback_bg1',
+    chatLocked,
+  };
 }
 
 /**
@@ -1991,30 +2144,42 @@ export function syncThemeCompanionsForActiveTheme({
 
   let backgroundChanged = false;
   let backgroundName = '';
-  if (desiredBg) {
+  let backgroundRestored = false;
+  let backgroundChatLocked = false;
+  const validDesiredBg = !isTransparentPlaceholderBackground(desiredBg) ? desiredBg : '';
+  const validDefaultBg = !isTransparentPlaceholderBackground(studio.defaultBackground)
+    ? studio.defaultBackground
+    : '';
+
+  if (validDesiredBg) {
     const curBg = readCurrentHostBackground({ getContext, doc });
-    if (!studio.defaultBackground && curBg && curBg !== desiredBg) {
+    if (!validDefaultBg && curBg && curBg !== validDesiredBg) {
       store.update(
         { appearanceStudio: normalizeAppearanceStudio({ ...studio, defaultBackground: curBg }) },
         { silent: true },
       );
     }
-    const bgRes = selectHostBackgroundByFile(desiredBg, { getContext, doc });
+    const bgRes = selectHostBackgroundByFile(validDesiredBg, { getContext, doc });
     if (bgRes.ok && bgRes.changed) {
       backgroundChanged = true;
-      backgroundName = desiredBg;
+      backgroundName = validDesiredBg;
+      backgroundChatLocked = Boolean(bgRes.chatLocked);
     }
   } else if (studio.defaultBackground && (anyThemeHasBg || explicitRestoreBackground)) {
-    const restoreBg = studio.defaultBackground;
-    const bgRes = selectHostBackgroundByFile(restoreBg, { getContext, doc });
+    if (validDefaultBg) {
+      const bgRes = selectHostBackgroundByFile(validDefaultBg, { getContext, doc });
+      if (bgRes.ok && bgRes.changed) {
+        backgroundChanged = true;
+        backgroundName = validDefaultBg;
+        backgroundRestored = true;
+        backgroundChatLocked = Boolean(bgRes.chatLocked);
+      }
+    }
+    // 无论原记录是有效壁纸还是旧版残留的 `__transparent.png`，还原/清理后一律清空 defaultBackground
     store.update(
       { appearanceStudio: normalizeAppearanceStudio({ ...studio, defaultBackground: '' }) },
       { silent: true },
     );
-    if (bgRes.ok && bgRes.changed) {
-      backgroundChanged = true;
-      backgroundName = restoreBg;
-    }
   }
 
   return {
@@ -2030,6 +2195,8 @@ export function syncThemeCompanionsForActiveTheme({
     disabledRegexNames: regexRes.disabledNames || [],
     backgroundChanged,
     backgroundName,
+    backgroundRestored,
+    backgroundChatLocked,
   };
 }
 
@@ -2053,7 +2220,8 @@ export function formatCompanionSyncToastNote(syncRes) {
   else if (rOff > 0) parts.push(`关闭 ${rOff} 条旧主题正则`);
 
   if (syncRes.backgroundChanged) {
-    parts.push('同步切换配套背景图');
+    const bgLabel = syncRes.backgroundRestored ? '已还原原默认背景图' : '同步切换配套背景图';
+    parts.push(syncRes.backgroundChatLocked ? `${bgLabel}（当前对话已锁背景）` : bgLabel);
   }
 
   return parts.join('，');

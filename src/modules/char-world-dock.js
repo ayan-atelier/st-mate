@@ -43,7 +43,7 @@ import {
   reapplyBoundAppearanceForEntity,
   resolveEffectiveThemeGroups,
   setBoundThemeForEntity,
-} from './theme-binding.js?v=1.0.62';
+} from './theme-binding.js?v=1.1.30';
 import {
   bindQrSetToScope,
   createAndBindQrSet,
@@ -11313,6 +11313,34 @@ export function createCharWorldDock({
     }
   }
 
+  const lastClosedTabScroll = {
+    char: { key: '', top: 0 },
+    world: { key: '', top: 0 },
+  };
+  let openScrollRestoreSeq = 0;
+
+  function scheduleRestoreOpenScroll(tab, expectedKey, targetTop) {
+    const cleanTop = Math.max(0, Math.round(Number(targetTop) || 0));
+    if (!bodyEl || cleanTop <= 0) return;
+    const seq = ++openScrollRestoreSeq;
+    const applyScroll = () => {
+      if (!isOpen || !bodyEl || pointerInsideDown || seq !== openScrollRestoreSeq) return;
+      if (activeTab !== tab) return;
+      const curKey =
+        tab === 'world' ? selectedWorldBook || '' : computeChatSessionKey(getContext?.()) || '';
+      if (curKey !== expectedKey) return;
+      bodyEl.scrollTop = cleanTop;
+    };
+    applyScroll();
+    const req = globalThis.requestAnimationFrame;
+    if (typeof req === 'function') {
+      req(() => {
+        applyScroll();
+        req(applyScroll);
+      });
+    }
+  }
+
   function open(initialTab = null, options = {}) {
     const normalizedTab =
       initialTab === 'world' ? 'world' : initialTab === 'char' ? 'char' : null;
@@ -11429,6 +11457,22 @@ export function createCharWorldDock({
     syncBoundsToSheldNow();
     renderHeader();
     renderBody();
+    if (!requestedBook && bodyEl) {
+      const curKey =
+        activeTab === 'world'
+          ? selectedWorldBook || ''
+          : computeChatSessionKey(getContext?.()) || '';
+      const saved = lastClosedTabScroll[activeTab];
+      if (saved && saved.top > 0 && saved.key === curKey) {
+        scheduleRestoreOpenScroll(activeTab, curKey, saved.top);
+      } else {
+        openScrollRestoreSeq += 1;
+        bodyEl.scrollTop = 0;
+      }
+    } else if (bodyEl) {
+      openScrollRestoreSeq += 1;
+      bodyEl.scrollTop = 0;
+    }
     if (activeTab === 'world' && selectedWorldBook) {
       void ensureWorldBookLoaded(selectedWorldBook, {
         forceReload: shouldForceFreshWorld,
@@ -11441,6 +11485,18 @@ export function createCharWorldDock({
   function close() {
     closePortraitLightbox();
     if (!isOpen) return;
+    if (bodyEl) {
+      const savedTop = Math.max(0, Math.round(Number(bodyEl.scrollTop) || 0));
+      if (activeTab === 'world') {
+        lastClosedTabScroll.world = { key: selectedWorldBook || '', top: savedTop };
+      } else if (activeTab === 'char') {
+        lastClosedTabScroll.char = {
+          key: computeChatSessionKey(getContext?.()) || '',
+          top: savedTop,
+        };
+      }
+    }
+    openScrollRestoreSeq += 1;
     void flushAllPendingSaves();
     isOpen = false;
     renamingCharName = false;
