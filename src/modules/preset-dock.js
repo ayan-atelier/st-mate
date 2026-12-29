@@ -37,6 +37,7 @@ import {
   applyPresetSnapshotToHost,
   applyReasoningBindingForPreset,
   assignPromptToGroup,
+  batchAssignPromptsToGroup,
   captureCurrentPresetSnapshot,
   cleanupEmptyStitchGroup,
   computePerPromptTokenMap,
@@ -92,7 +93,7 @@ import {
   togglePromptEntryEnabled,
   toggleTtPresetGroupFavorite,
   updatePromptEntryFields,
-} from './preset-backend.js?v=1.1.39';
+} from './preset-backend.js?v=1.1.42';
 import {
   applyPresetSceneSnapshot,
   capturePresetSceneSnapshot,
@@ -217,6 +218,9 @@ export function createPresetDock({
   let confirmDeletePromptId = '';
   let promptBatchMode = false;
   const promptSelectedIds = new Set();
+  let promptBatchAnchorId = '';
+  let promptBatchCreateGroupOpen = false;
+  let promptBatchNewGroupDraft = '';
   let promptGroupManageOpen = false;
   let newPromptGroupDraft = '';
   let renamingPromptGroupId = '';
@@ -600,6 +604,9 @@ export function createPresetDock({
     expandedPromptId = '';
     confirmDeletePromptId = '';
     promptSelectedIds.clear();
+    promptBatchAnchorId = '';
+    promptBatchCreateGroupOpen = false;
+    promptBatchNewGroupDraft = '';
     promptOpenSnapshot = null;
     promptGroupManageOpen = false;
     stitchPanelOpen = false;
@@ -627,6 +634,9 @@ export function createPresetDock({
     expandedPromptId = '';
     confirmDeletePromptId = '';
     promptSelectedIds.clear();
+    promptBatchAnchorId = '';
+    promptBatchCreateGroupOpen = false;
+    promptBatchNewGroupDraft = '';
     promptOpenSnapshot = null;
     promptGroupManageOpen = false;
     presetFindReplacePanel.resetForTargetChange();
@@ -2820,17 +2830,112 @@ export function createPresetDock({
       query: promptSearchQuery,
       filterMode: promptFilterMode,
     });
+    const orderLocked = Boolean(store.get()?.presetOrderLocked);
+    wrap.classList?.toggle?.('is-order-locked', orderLocked);
+    const sortingByTokens = Boolean(tokenAuditOpen && tokenSortDesc);
+    const hasGroups = groupState.groups.length > 0;
+    const isSearchingPrompts = Boolean(promptSearchQuery.trim());
+
+    // 计算当前屏幕从上到下实际可见的条目顺序（用于「全选 / 连选中间 / Shift 连选」，跳过已折叠分组内的隐藏条目）
+    const computeVisibleVisualIds = () => {
+      if (sortingByTokens && perEntryTokenMap) {
+        return visibleEntries
+          .map((entry, idx) => {
+            const info = perEntryTokenMap.get(entry.identifier);
+            const score = !entry.isMarker && info && !info.empty ? info.tokens : -1;
+            return { id: entry.identifier, idx, score };
+          })
+          .sort((a, b) => (b.score !== a.score ? b.score - a.score : a.idx - b.idx))
+          .map(x => x.id);
+      }
+      if (!hasGroups) {
+        return visibleEntries.map(e => e.identifier);
+      }
+      const visByGrp = new Map();
+      const visSet = new Set(visibleEntries.map(e => e.identifier));
+      for (const g of groupState.groups) visByGrp.set(g.id, []);
+      for (const e of visibleEntries) {
+        const gid = groupState.prompts[e.identifier]?.groupId || '';
+        if (gid && visByGrp.has(gid)) visByGrp.get(gid).push(e.identifier);
+      }
+      const out = [];
+      const emitted = new Set();
+      const grpById = new Map(groupState.groups.map(g => [g.id, g]));
+      for (const e of entries) {
+        const gid = groupState.prompts[e.identifier]?.groupId || '';
+        if (gid && grpById.has(gid)) {
+          if (emitted.has(gid)) continue;
+          emitted.add(gid);
+          const g = grpById.get(gid);
+          const oKey = `${activePresetName}::${g.id}`;
+          const isCollapsed = promptGroupCollapseOverrides.has(oKey)
+            ? Boolean(promptGroupCollapseOverrides.get(oKey))
+            : Boolean(g.collapsed);
+          if (isSearchingPrompts || !isCollapsed) {
+            for (const pid of visByGrp.get(gid) || []) out.push(pid);
+          }
+        } else if (visSet.has(e.identifier)) {
+          out.push(e.identifier);
+        }
+      }
+      return out;
+    };
+
+    const visibleVisualIds = promptBatchMode ? computeVisibleVisualIds() : [];
+
+    const handleBatchToggleEntry = (identifier, { shiftKey = false } = {}) => {
+      if (shiftKey && promptBatchAnchorId && promptBatchAnchorId !== identifier) {
+        const aIdx = visibleVisualIds.indexOf(promptBatchAnchorId);
+        const bIdx = visibleVisualIds.indexOf(identifier);
+        if (aIdx >= 0 && bIdx >= 0) {
+          const [lo, hi] = aIdx < bIdx ? [aIdx, bIdx] : [bIdx, aIdx];
+          for (let i = lo; i <= hi; i += 1) {
+            promptSelectedIds.add(visibleVisualIds[i]);
+          }
+          promptBatchAnchorId = identifier;
+          renderPromptListOnly();
+          return;
+        }
+      }
+      if (promptSelectedIds.has(identifier)) {
+        promptSelectedIds.delete(identifier);
+      } else {
+        promptSelectedIds.add(identifier);
+      }
+      promptBatchAnchorId = identifier;
+      renderPromptListOnly();
+    };
 
     if (promptBatchMode) {
-      const validNonMarkerIds = new Set(entries.filter(e => !e.isMarker).map(e => e.identifier));
+      const validIds = new Set(entries.map(e => e.identifier));
       for (const pid of Array.from(promptSelectedIds)) {
-        if (!validNonMarkerIds.has(pid)) promptSelectedIds.delete(pid);
+        if (!validIds.has(pid)) promptSelectedIds.delete(pid);
       }
-      const selectableVisible = visibleEntries.filter(e => !e.isMarker);
-      const visibleSelectableIds = selectableVisible.map(e => e.identifier);
+      const visibleSelectableIds = visibleVisualIds;
       const allVisibleSelected =
         visibleSelectableIds.length > 0 && visibleSelectableIds.every(id => promptSelectedIds.has(id));
       const selCount = promptSelectedIds.size;
+      if (selCount === 0) {
+        promptBatchCreateGroupOpen = false;
+      }
+
+      // 计算首末已选条目之间未勾选的可见条目数，移动端无需 Shift 键也可一键「连选中间」
+      let gapIds = [];
+      if (selCount >= 2 && visibleSelectableIds.length >= 3) {
+        let firstSel = -1;
+        let lastSel = -1;
+        for (let i = 0; i < visibleSelectableIds.length; i += 1) {
+          if (promptSelectedIds.has(visibleSelectableIds[i])) {
+            if (firstSel < 0) firstSel = i;
+            lastSel = i;
+          }
+        }
+        if (firstSel >= 0 && lastSel - firstSel > 1) {
+          gapIds = visibleSelectableIds
+            .slice(firstSel + 1, lastSel)
+            .filter(id => !promptSelectedIds.has(id));
+        }
+      }
 
       const batchBar = el('div', 'stm-wi-batch-bar stm-prompt-batch-bar');
       const batchLeft = el('div', 'stm-wi-batch-group stm-wi-batch-lead');
@@ -2850,6 +2955,7 @@ export function createPresetDock({
           } else {
             for (const id of visibleSelectableIds) promptSelectedIds.add(id);
           }
+          promptBatchAnchorId = '';
           renderPromptListOnly();
         });
         batchLeft.append(selAllBtn);
@@ -2857,24 +2963,141 @@ export function createPresetDock({
 
       if (selCount > 0) {
         batchLeft.append(el('span', 'stm-wi-batch-count', `已选 ${selCount} 条`));
+        if (gapIds.length > 0) {
+          const fillRangeBtn = el(
+            'button',
+            'stm-cw-mini-btn is-accent stm-prompt-batch-fill-range',
+            `连选中间 (+${gapIds.length})`,
+          );
+          fillRangeBtn.type = 'button';
+          fillRangeBtn.title = '一键勾选首条与末条已选条目之间的全部可见条目（手机端免按 Shift 键连选）';
+          fillRangeBtn.addEventListener('click', () => {
+            for (const id of gapIds) promptSelectedIds.add(id);
+            renderPromptListOnly();
+          });
+          batchLeft.append(fillRangeBtn);
+        }
         const clearBtn = el('button', 'stm-ghost-link stm-wi-batch-clear', '清空');
         clearBtn.type = 'button';
         clearBtn.addEventListener('click', () => {
           promptSelectedIds.clear();
+          promptBatchAnchorId = '';
+          promptBatchCreateGroupOpen = false;
           renderPromptListOnly();
         });
         batchLeft.append(clearBtn);
       } else {
-        batchLeft.append(el('span', 'stm-wi-batch-hint', '勾选提示词条目批量存进条目库或开关'));
+        batchLeft.append(el('span', 'stm-wi-batch-hint', '勾选条目批量分组、存进条目库或开关（点首尾可连选）'));
       }
 
       const batchRight = el('div', 'stm-wi-batch-group stm-wi-batch-actions');
+
+      // 批量移入分组 / 移出分组 / 现场新建分组并移入
+      const batchGroupSelect = el('select', 'stm-cw-mini-select stm-prompt-batch-group-select');
+      batchGroupSelect.disabled = selCount === 0;
+      batchGroupSelect.title = '将已选提示词条目一键移入指定分组、新建分组或移出分组';
+      batchGroupSelect.setAttribute('aria-label', '批量分组');
+
+      const grpPhOpt = el('option', '', '分组…');
+      grpPhOpt.value = '__placeholder__';
+      grpPhOpt.selected = true;
+      batchGroupSelect.append(grpPhOpt);
+
+      for (const g of groupState.groups) {
+        const opt = el('option', '', `移入：${g.name}`);
+        opt.value = g.id;
+        batchGroupSelect.append(opt);
+      }
+
+      if (hasGroups) {
+        const unOpt = el('option', '', '移出分组（未分组）');
+        unOpt.value = '__ungrouped__';
+        batchGroupSelect.append(unOpt);
+      }
+
+      const createGrpOpt = el('option', '', '+ 新建分组并移入…');
+      createGrpOpt.value = '__create_new__';
+      batchGroupSelect.append(createGrpOpt);
+
+      const applyBatchGroupMove = (targetGid, targetName, { preSnapOverride = null, createdNew = false } = {}) => {
+        flushTypingSync({ immediateRender: false });
+        const preSnap = preSnapOverride || captureOaiStructureSnapshot(oai, { mode: 'orderAndGroups' });
+        const targetIds = Array.from(promptSelectedIds);
+        const res = batchAssignPromptsToGroup(oai, targetIds, targetGid, { fallbackPreset });
+        if (!res?.ok) return;
+        const cleanedNames = [];
+        for (const prevGid of res.prevGroupIds || []) {
+          if (!prevGid || prevGid === targetGid) continue;
+          const cleaned = cleanupEmptyStitchGroup(oai, prevGid, { fallbackPreset });
+          if (cleaned.cleaned) {
+            promptGroupCollapseOverrides.delete(`${activePresetName}::${cleaned.groupId}`);
+            cleanedNames.push(cleaned.groupName);
+          }
+        }
+        if (targetGid) {
+          promptGroupCollapseOverrides.set(`${activePresetName}::${targetGid}`, false);
+          setPresetPromptGroupCollapsed(oai, targetGid, false, { fallbackPreset });
+        }
+        if (createdNew || res.updatedCount > 0) {
+          const actionLabel = createdNew
+            ? `新建分组「${targetName}」并归入 ${res.updatedCount} 条`
+            : targetGid
+              ? `批量归入分组「${targetName}」(${res.updatedCount} 条)`
+              : `批量移出分组 (${res.updatedCount} 条)`;
+          pushPresetEditUndoStep(oai, activePresetName, actionLabel, {
+            structureSnap: preSnap,
+            expandedId: '',
+          });
+          promptSelectedIds.clear();
+          promptBatchAnchorId = '';
+          promptBatchCreateGroupOpen = false;
+          promptBatchNewGroupDraft = '';
+          void syncHostPromptsIfLive({ immediateRender: false });
+          scheduleAutoPersist();
+          const cleanedSuffix = cleanedNames.length
+            ? `，并自动清理空分组「${cleanedNames.join('、')}」`
+            : '';
+          if (createdNew) {
+            toastMessage(
+              `已新建分组「${targetName}」并归入 ${res.updatedCount} 条条目${cleanedSuffix}`,
+              'success',
+            );
+          } else if (targetGid) {
+            toastMessage(
+              `已将 ${res.updatedCount} 条条目归入分组「${targetName}」${cleanedSuffix}`,
+              'success',
+            );
+          } else {
+            toastMessage(`已将 ${res.updatedCount} 条条目移出分组${cleanedSuffix}`, 'success');
+          }
+        } else {
+          toastMessage(
+            targetGid ? '所选条目已全部在该分组中' : '所选条目均已处于未分组状态',
+            'info',
+          );
+        }
+        renderPromptListOnly();
+      };
+
+      batchGroupSelect.addEventListener('change', () => {
+        const val = batchGroupSelect.value;
+        if (!val || val === '__placeholder__' || promptSelectedIds.size === 0) return;
+        if (val === '__create_new__') {
+          promptBatchCreateGroupOpen = true;
+          batchGroupSelect.value = '__placeholder__';
+          renderPromptListOnly();
+          return;
+        }
+        const targetGid = val === '__ungrouped__' ? '' : val;
+        const targetGrp = targetGid ? groupState.groups.find(g => g.id === targetGid) : null;
+        applyBatchGroupMove(targetGid, targetGrp?.name || '');
+      });
 
       const batchSaveLibBtn = el('button', 'stm-cw-mini-btn stm-prompt-batch-save-lib-btn');
       batchSaveLibBtn.type = 'button';
       batchSaveLibBtn.disabled = selCount === 0;
       batchSaveLibBtn.title =
-        '将已选提示词条目批量存进通用条目库（已存在则自动更新内容），随时塞进任意预设或世界书';
+        '将已选提示词条目批量存进通用条目库（自动跳过系统占位槽；已存在则更新内容），随时塞进任意预设或世界书';
       batchSaveLibBtn.append(
         createIconNode(doc, 'star', 'stm-inline-svg'),
         el('span', '', '存进条目库'),
@@ -2883,8 +3106,13 @@ export function createPresetDock({
         if (promptSelectedIds.size === 0) return;
         flushTypingSync({ immediateRender: false });
         const orderedDrafts = [];
+        let skippedMarkers = 0;
         for (const e of entries) {
-          if (e.isMarker || !promptSelectedIds.has(e.identifier)) continue;
+          if (!promptSelectedIds.has(e.identifier)) continue;
+          if (e.isMarker) {
+            skippedMarkers += 1;
+            continue;
+          }
           const fresh =
             (Array.isArray(oai.prompts)
               ? oai.prompts.find(p => p && p.identifier === e.identifier)
@@ -2892,15 +3120,27 @@ export function createPresetDock({
           const draft = buildPresetLibraryDraft(fresh, activePresetName);
           if (draft) orderedDrafts.push(draft);
         }
+        if (orderedDrafts.length === 0) {
+          toastMessage(
+            skippedMarkers > 0
+              ? '系统占位槽不支持存入条目库，请勾选自定义提示词条目'
+              : '所选条目无可存入内容',
+            'info',
+          );
+          return;
+        }
         const res = upsertEntryLibraryItemsBatch(store, orderedDrafts, { doc });
         if (res.ok) {
           promptSelectedIds.clear();
+          promptBatchAnchorId = '';
+          promptBatchCreateGroupOpen = false;
+          const skipSuffix = skippedMarkers > 0 ? `（已跳过 ${skippedMarkers} 个系统槽）` : '';
           const msg =
             res.addedCount > 0 && res.updatedCount > 0
-              ? `已批量存进条目库（新增 ${res.addedCount} 条，更新 ${res.updatedCount} 条）`
+              ? `已批量存进条目库（新增 ${res.addedCount} 条，更新 ${res.updatedCount} 条）${skipSuffix}`
               : res.updatedCount > 0
-                ? `已批量更新条目库中的 ${res.updatedCount} 条提示词条目`
-                : `已批量存进条目库 ${res.addedCount} 条提示词条目`;
+                ? `已批量更新条目库中的 ${res.updatedCount} 条提示词条目${skipSuffix}`
+                : `已批量存进条目库 ${res.addedCount} 条提示词条目${skipSuffix}`;
           toastMessage(msg, 'success');
           renderPromptListOnly();
         } else {
@@ -2966,9 +3206,73 @@ export function createPresetDock({
         }
       });
 
-      batchRight.append(batchSaveLibBtn, batchEnableBtn, batchDisableBtn);
+      batchRight.append(batchGroupSelect, batchSaveLibBtn, batchEnableBtn, batchDisableBtn);
       batchBar.append(batchLeft, batchRight);
       wrap.append(batchBar);
+
+      if (promptBatchCreateGroupOpen && selCount > 0) {
+        const createRow = el('div', 'stm-entry-group-bar stm-prompt-batch-create-group');
+        const gNameInput = el('input', 'stm-api-input stm-compact-input stm-entry-group-input');
+        gNameInput.type = 'text';
+        gNameInput.placeholder = `输入新分组名，将已选 ${selCount} 条条目一键归入…`;
+        gNameInput.value = promptBatchNewGroupDraft;
+        gNameInput.addEventListener('input', () => {
+          promptBatchNewGroupDraft = gNameInput.value;
+        });
+
+        const commitBatchCreateGroup = () => {
+          const clean = String(promptBatchNewGroupDraft || gNameInput.value || '').trim();
+          if (!clean) {
+            toastMessage('请先输入分组名称', 'warning');
+            return;
+          }
+          flushTypingSync({ immediateRender: false });
+          const preSnap = captureOaiStructureSnapshot(oai, { mode: 'orderAndGroups' });
+          const createRes = createPresetPromptGroup(oai, clean, { fallbackPreset });
+          if (createRes?.ok && createRes.group) {
+            applyBatchGroupMove(createRes.group.id, createRes.group.name, {
+              preSnapOverride: preSnap,
+              createdNew: true,
+            });
+          }
+        };
+
+        gNameInput.addEventListener('keydown', evt => {
+          if (evt.key === 'Enter' && !evt.isComposing) {
+            evt.preventDefault();
+            commitBatchCreateGroup();
+          } else if (evt.key === 'Escape') {
+            evt.preventDefault();
+            promptBatchCreateGroupOpen = false;
+            renderPromptListOnly();
+          }
+        });
+
+        const confirmCreateBtn = el(
+          'button',
+          'stm-cw-mini-btn is-accent stm-prompt-batch-create-confirm-btn',
+          '新建并移入',
+        );
+        confirmCreateBtn.type = 'button';
+        confirmCreateBtn.addEventListener('click', commitBatchCreateGroup);
+
+        const cancelCreateBtn = el(
+          'button',
+          'stm-cw-mini-btn stm-prompt-batch-create-cancel-btn',
+          '取消',
+        );
+        cancelCreateBtn.type = 'button';
+        cancelCreateBtn.addEventListener('click', () => {
+          promptBatchCreateGroupOpen = false;
+          renderPromptListOnly();
+        });
+
+        createRow.append(gNameInput, confirmCreateBtn, cancelCreateBtn);
+        wrap.append(createRow);
+        queueMicrotask(() => {
+          if (gNameInput.isConnected) gNameInput.focus?.({ preventScroll: true });
+        });
+      }
     }
 
     if (visibleEntries.length === 0) {
@@ -2980,16 +3284,12 @@ export function createPresetDock({
       return;
     }
 
-    const orderLocked = Boolean(store.get()?.presetOrderLocked);
-    wrap.classList?.toggle?.('is-order-locked', orderLocked);
-    const sortingByTokens = Boolean(tokenAuditOpen && tokenSortDesc);
     const canReorderDirectly =
       !orderLocked &&
       !promptBatchMode &&
       !sortingByTokens &&
       !promptSearchQuery.trim() &&
       promptFilterMode === 'all';
-    const hasGroups = groupState.groups.length > 0;
     const groupNameById = new Map(groupState.groups.map(g => [g.id, g.name]));
     const cardHandles = new Map();
     const groupHandles = new Map();
@@ -3319,7 +3619,7 @@ export function createPresetDock({
 
     const buildPromptCard = entry => {
       let cardExpanded = !promptBatchMode && expandedPromptId === entry.identifier;
-      const isBatchSelectable = promptBatchMode && !entry.isMarker;
+      const isBatchSelectable = promptBatchMode;
       const isBatchSelected = isBatchSelectable && promptSelectedIds.has(entry.identifier);
       const itemBox = el(
         'div',
@@ -3338,18 +3638,13 @@ export function createPresetDock({
         batchCheckBtn.type = 'button';
         batchCheckBtn.setAttribute('role', 'checkbox');
         batchCheckBtn.setAttribute('aria-checked', String(isBatchSelected));
-        batchCheckBtn.title = isBatchSelected ? '取消勾选此条目' : '勾选此条目';
+        batchCheckBtn.title = isBatchSelected ? '取消勾选此条目' : '勾选此条目（支持 Shift 连选）';
         if (isBatchSelected) {
           batchCheckBtn.innerHTML = svgMarkup('check');
         }
         batchCheckBtn.addEventListener('click', evt => {
           evt.stopPropagation();
-          if (promptSelectedIds.has(entry.identifier)) {
-            promptSelectedIds.delete(entry.identifier);
-          } else {
-            promptSelectedIds.add(entry.identifier);
-          }
-          renderPromptListOnly();
+          handleBatchToggleEntry(entry.identifier, { shiftKey: Boolean(evt?.shiftKey) });
         });
       }
 
@@ -3450,18 +3745,9 @@ export function createPresetDock({
       }
       mainBtn.append(metaBadges);
 
-      mainBtn.addEventListener('click', () => {
+      mainBtn.addEventListener('click', evt => {
         if (promptBatchMode) {
-          if (entry.isMarker) {
-            toastMessage('系统占位槽不支持存入条目库', 'info');
-            return;
-          }
-          if (promptSelectedIds.has(entry.identifier)) {
-            promptSelectedIds.delete(entry.identifier);
-          } else {
-            promptSelectedIds.add(entry.identifier);
-          }
-          renderPromptListOnly();
+          handleBatchToggleEntry(entry.identifier, { shiftKey: Boolean(evt?.shiftKey) });
           return;
         }
         setExpandedPromptInPlace(cardExpanded ? '' : entry.identifier);
@@ -6927,10 +7213,13 @@ export function createPresetDock({
       promptBatchMode ? '退出多选' : '多选',
     );
     promptBatchBtn.type = 'button';
-    promptBatchBtn.title = '进入多选模式：勾选多条提示词条目一键批量存进条目库，或批量启用/停用';
+    promptBatchBtn.title = '进入多选模式：勾选多条提示词条目一键批量分组、存进条目库或启用/停用';
     promptBatchBtn.addEventListener('click', () => {
       promptBatchMode = !promptBatchMode;
       promptSelectedIds.clear();
+      promptBatchAnchorId = '';
+      promptBatchCreateGroupOpen = false;
+      promptBatchNewGroupDraft = '';
       if (promptBatchMode) {
         expandedPromptId = '';
         promptOpenSnapshot = null;

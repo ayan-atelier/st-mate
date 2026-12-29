@@ -44796,7 +44796,7 @@ test('v1.1.13 通用条目库多选批量收录：upsertEntryLibraryItemsBatch �
 
     assert.ok(pDock.querySelector('.stm-prompt-batch-bar'), '进入多选模式后应展开批量操作栏');
     const selAllBtn = pDock.querySelector('.stm-prompt-batch-select-all');
-    assert.ok(selAllBtn && selAllBtn.textContent.includes('2'), '全选应仅统计 2 条非系统槽提示词');
+    assert.ok(selAllBtn && selAllBtn.textContent.includes('3'), '全选应统计当前全部 3 条可见条目（含系统槽以便批量分组）');
     selAllBtn.click();
 
     const saveLibBtn = pDock.querySelector('.stm-prompt-batch-save-lib-btn');
@@ -44805,6 +44805,11 @@ test('v1.1.13 通用条目库多选批量收录：upsertEntryLibraryItemsBatch �
     assert.ok(
       readEntryLibraryItems(store).some(it => it.title === '文风准则' && it.sourceName === '测试预设'),
       '预设多选批量收录应写入通用条目库',
+    );
+    assert.equal(
+      readEntryLibraryItems(store).some(it => it.title === '聊天记录' || it.id === 'chatHistory'),
+      false,
+      '批量存进条目库应自动跳过系统占位槽',
     );
     presetDock.destroy();
 
@@ -48542,5 +48547,163 @@ test('v1.1.41 扩展批量更新支持随时点「停止更新」中止挂起请
     dlg.destroy();
     globalThis.document = prevDoc;
     globalThis.fetch = prevFetch;
+  }
+});
+
+test('v1.1.42 预设馆多选一键批量分组（移入/移出/新建并移入）与免 Shift「连选中间」', async () => {
+  const {
+    batchAssignPromptsToGroup,
+    createPresetPromptGroup,
+    readOrderedPromptEntries,
+    readPresetPromptGroups,
+  } = await import('../src/modules/preset-backend.js');
+  const { createPresetDock } = await import('../src/modules/preset-dock.js');
+  const { createSettingsStore } = await import('../src/core/schema.js');
+
+  const makePreset = () => ({
+    prompts: [
+      { identifier: 'p1', name: '世界观设定', role: 'system', content: 'A' },
+      { identifier: 'p2', name: '文风要求', role: 'system', content: 'B' },
+      { identifier: 'chatHistory', name: '聊天记录', marker: true, role: 'system', content: '' },
+      { identifier: 'p3', name: '动作细节', role: 'system', content: 'C' },
+      { identifier: 'p4', name: '状态栏规范', role: 'system', content: 'D' },
+      { identifier: 'p5', name: '结尾约束', role: 'system', content: 'E' },
+    ],
+    prompt_order: [
+      {
+        character_id: 100001,
+        order: [
+          { identifier: 'p1', enabled: true },
+          { identifier: 'p2', enabled: true },
+          { identifier: 'chatHistory', enabled: true },
+          { identifier: 'p3', enabled: true },
+          { identifier: 'p4', enabled: true },
+          { identifier: 'p5', enabled: true },
+        ],
+      },
+    ],
+    extensions: {},
+  });
+
+  // 1) 底层 batchAssignPromptsToGroup：归入空分组自动按首条锚点收拢连续，归入已有分组紧跟其后，且保留原相对顺序
+  const oai1 = makePreset();
+  const gA = createPresetPromptGroup(oai1, '文风组');
+  assert.equal(gA.ok, true);
+  const res1 = batchAssignPromptsToGroup(oai1, ['p4', 'p2'], gA.group.id);
+  assert.equal(res1.ok, true);
+  assert.equal(res1.updatedCount, 2);
+  assert.equal(res1.movedInOrder, true);
+  assert.deepEqual(
+    readOrderedPromptEntries(oai1).entries.map(e => e.identifier),
+    ['p1', 'p2', 'p4', 'chatHistory', 'p3', 'p5'],
+    '移入空分组应按原相对顺序 (p2->p4) 以首条锚点收拢连续',
+  );
+
+  // 追加移入已有成员的分组：紧跟最后一条旧成员 (p4) 之后
+  const res2 = batchAssignPromptsToGroup(oai1, ['p5', 'chatHistory'], gA.group.id);
+  assert.equal(res2.ok, true);
+  assert.equal(res2.updatedCount, 2);
+  assert.deepEqual(
+    readOrderedPromptEntries(oai1).entries.map(e => e.identifier),
+    ['p1', 'p2', 'p4', 'chatHistory', 'p5', 'p3'],
+    '追加归入已有分组应整体紧跟最后一条旧成员之后并保持原相对顺序',
+  );
+
+  // 批量移出分组
+  const res3 = batchAssignPromptsToGroup(oai1, ['p4', 'p5'], '');
+  assert.equal(res3.ok, true);
+  assert.equal(res3.updatedCount, 2);
+  const grpStateAfterRemove = readPresetPromptGroups(oai1);
+  assert.equal(grpStateAfterRemove.prompts.p4, undefined);
+  assert.equal(grpStateAfterRemove.prompts.p5, undefined);
+  assert.equal(grpStateAfterRemove.prompts.p2?.groupId, gA.group.id);
+
+  // 2) 预设馆 UI 端到端实测：多选首尾 -> 点「连选中间」-> 「+ 新建分组并移入…」 -> 一键撤回恢复未分组
+  const { doc } = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  globalThis.document = doc;
+  try {
+    const oaiUi = makePreset();
+    const sel = doc.createElement('select');
+    sel.id = 'settings_preset_openai';
+    const opt = doc.createElement('option');
+    opt.value = '0';
+    opt.textContent = '分组测试预设';
+    sel.appendChild(opt);
+    sel.value = '0';
+    doc.body.appendChild(sel);
+
+    const ctx = {
+      chatCompletionSettings: oaiUi,
+      extensionSettings: { st_mate: { shellEnabled: true, modules: { presets: true } } },
+      saveSettingsDebounced() {},
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+
+    const presetDock = createPresetDock({ getContext: () => ctx, store });
+    presetDock.open();
+    const pDock = doc.getElementById('stm-preset-dock');
+
+    // 进入多选模式
+    pDock.querySelector('.stm-prompt-batch-btn').click();
+    assert.ok(pDock.querySelector('.stm-prompt-batch-group-select'), '多选操作栏应渲染「分组…」批量归组菜单');
+
+    // 勾选第 2 条 (p2) 与第 5 条 (p4)，验证自动出现「连选中间 (+2)」按钮（中间含 chatHistory 和 p3）
+    const checks = pDock.querySelectorAll('.stm-prompt-batch-check');
+    assert.equal(checks.length, 6, '全部 6 条条目（含系统槽）均可勾选以便归组');
+    checks[1].click(); // p2
+    pDock.querySelectorAll('.stm-prompt-batch-check')[4].click(); // p4
+
+    const fillRangeBtn = pDock.querySelector('.stm-prompt-batch-fill-range');
+    assert.ok(fillRangeBtn, '勾选首尾非连续条目后应自动出现「连选中间」按钮');
+    assert.equal(fillRangeBtn.textContent, '连选中间 (+2)');
+    fillRangeBtn.click();
+    assert.equal(
+      pDock.querySelector('.stm-wi-batch-count')?.textContent,
+      '已选 4 条',
+      '点击「连选中间」应把 p2 ~ p4 共 4 条一键全勾上',
+    );
+
+    // 选择「+ 新建分组并移入…」并在内联输入框创建「核心模块」
+    const grpSel = pDock.querySelector('.stm-prompt-batch-group-select');
+    grpSel.value = '__create_new__';
+    grpSel.dispatchEvent({ type: 'change' });
+
+    const createRow = pDock.querySelector('.stm-prompt-batch-create-group');
+    assert.ok(createRow, '选择「+ 新建分组并移入…」应展开内联新建分组微条');
+    const nameInput = createRow.querySelector('.stm-entry-group-input');
+    nameInput.value = '核心模块';
+    nameInput.dispatchEvent({ type: 'input' });
+    createRow.querySelector('.stm-prompt-batch-create-confirm-btn').click();
+
+    const stateAfterCreate = readPresetPromptGroups(oaiUi);
+    assert.equal(stateAfterCreate.groups.length, 1);
+    assert.equal(stateAfterCreate.groups[0].name, '核心模块');
+    const newGid = stateAfterCreate.groups[0].id;
+    for (const pid of ['p2', 'chatHistory', 'p3', 'p4']) {
+      assert.equal(stateAfterCreate.prompts[pid]?.groupId, newGid, `${pid} 应已一键归入新分组「核心模块」`);
+    }
+    assert.equal(stateAfterCreate.prompts.p1, undefined);
+    assert.equal(stateAfterCreate.prompts.p5, undefined);
+
+    // 再把 p1 勾选并移入已存在的「核心模块」
+    pDock.querySelectorAll('.stm-prompt-batch-check')[0].click(); // p1
+    const grpSel2 = pDock.querySelector('.stm-prompt-batch-group-select');
+    grpSel2.value = newGid;
+    grpSel2.dispatchEvent({ type: 'change' });
+    assert.equal(readPresetPromptGroups(oaiUi).prompts.p1?.groupId, newGid, '应支持一键移入已有分组');
+
+    // 再批量移出分组
+    pDock.querySelectorAll('.stm-prompt-batch-check')[0].click();
+    const grpSel3 = pDock.querySelector('.stm-prompt-batch-group-select');
+    grpSel3.value = '__ungrouped__';
+    grpSel3.dispatchEvent({ type: 'change' });
+    const afterUngroupCount = Object.keys(readPresetPromptGroups(oaiUi).prompts).length;
+    assert.equal(afterUngroupCount, 4, '应支持一键批量移出分组');
+
+    presetDock.destroy();
+  } finally {
+    globalThis.document = prevDoc;
   }
 });

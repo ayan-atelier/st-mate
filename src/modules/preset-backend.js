@@ -5227,6 +5227,185 @@ export function assignPromptToGroup(
 }
 
 /**
+ * 批量将多条提示词条目一键归入指定分组或移出分组：
+ * - 严格保持已选条目原本的相对发送顺序；
+ * - 移入已有成员的目标分组时，整体紧跟目标分组最后一条成员之后；
+ * - 移入空分组（如现场新建的分组）且包含 2 条以上条目时，以首条选中条目为锚点顺次收拢成连续区间，
+ *   确保真实发送顺序、可视化分组与柏宝箱 / entryGrouping 格式 100% 一致，且全批只写盘一次。
+ */
+export function batchAssignPromptsToGroup(
+  oaiSettings,
+  identifiers = [],
+  groupId = '',
+  {
+    fallbackPreset = null,
+    promptManager = cachedHostOpenAiMod?.promptManager ?? null,
+    syncPromptOrder = true,
+  } = {},
+) {
+  if (!oaiSettings || typeof oaiSettings !== 'object') {
+    return { ok: false, reason: 'invalid_preset', updatedCount: 0, skippedCount: 0, prevGroupIds: [] };
+  }
+  const rawList = Array.isArray(identifiers) ? identifiers : Array.from(identifiers || []);
+  const targetSet = new Set();
+  for (const raw of rawList) {
+    const clean = String(raw || '').trim();
+    if (clean) targetSet.add(clean);
+  }
+  if (targetSet.size === 0) {
+    return { ok: false, reason: 'empty_selection', updatedCount: 0, skippedCount: 0, prevGroupIds: [] };
+  }
+
+  const state = readPresetPromptGroups(oaiSettings, { fallbackPreset, promptManager });
+  const cleanGid = String(groupId || '').trim();
+  if (cleanGid && !state.groups.some(g => g.id === cleanGid)) {
+    return { ok: false, reason: 'group_not_found', updatedCount: 0, skippedCount: 0, prevGroupIds: [] };
+  }
+
+  // 按当前真实发送顺序排列目标条目，确保批量归组不打乱原有相对顺序
+  const currentOrdered = readOrderedPromptEntries(oaiSettings, { promptManager }).entries.map(
+    e => e.identifier,
+  );
+  const orderedTargets = [];
+  const seenTargets = new Set();
+  for (const pid of currentOrdered) {
+    if (targetSet.has(pid) && !seenTargets.has(pid)) {
+      seenTargets.add(pid);
+      orderedTargets.push(pid);
+    }
+  }
+  for (const pid of targetSet) {
+    if (!seenTargets.has(pid)) {
+      seenTargets.add(pid);
+      orderedTargets.push(pid);
+    }
+  }
+
+  const prevGroupIds = new Set();
+  const changedIds = [];
+  const toMoveSet = new Set();
+  for (const pid of orderedTargets) {
+    const prevGid = state.prompts[pid]?.groupId || '';
+    if (prevGid && prevGid !== cleanGid) {
+      prevGroupIds.add(prevGid);
+    }
+    if (!cleanGid) {
+      if (prevGid) {
+        delete state.prompts[pid];
+        changedIds.push(pid);
+      }
+    } else if (prevGid !== cleanGid) {
+      toMoveSet.add(pid);
+      changedIds.push(pid);
+    }
+  }
+
+  let movedInOrder = false;
+  if (cleanGid && syncPromptOrder && toMoveSet.size > 0) {
+    const bucket = resolveActivePromptOrderBucket(oaiSettings, { promptManager, ensureIfMissing: false });
+    if (bucket && Array.isArray(bucket.order) && bucket.order.length > 1) {
+      const existingMemberIds = new Set();
+      for (const [pid, meta] of Object.entries(state.prompts)) {
+        if (!toMoveSet.has(pid) && meta?.groupId === cleanGid) {
+          existingMemberIds.add(pid);
+        }
+      }
+
+      if (existingMemberIds.size > 0) {
+        // 目标分组已有成员：按原相对顺序抽出所有新入组条目，整体插到最后一条旧成员之后
+        const movedItems = [];
+        const remaining = [];
+        for (const item of bucket.order) {
+          if (item && toMoveSet.has(item.identifier)) {
+            movedItems.push(item);
+          } else {
+            remaining.push(item);
+          }
+        }
+        if (movedItems.length > 0) {
+          let lastMemberIdx = -1;
+          for (let i = 0; i < remaining.length; i += 1) {
+            if (remaining[i] && existingMemberIds.has(remaining[i].identifier)) {
+              lastMemberIdx = i;
+            }
+          }
+          if (lastMemberIdx >= 0) {
+            remaining.splice(lastMemberIdx + 1, 0, ...movedItems);
+            bucket.order.splice(0, bucket.order.length, ...remaining);
+            movedInOrder = true;
+          }
+        }
+      } else if (toMoveSet.size > 1) {
+        // 目标分组为空且一次归入多条：以第一条选中条目位置为锚点，其余选中条目按原顺序紧随其后形成连续块
+        const firstIdx = bucket.order.findIndex(item => item && toMoveSet.has(item.identifier));
+        if (firstIdx >= 0) {
+          const anchorId = bucket.order[firstIdx].identifier;
+          const followers = [];
+          const remaining = [];
+          for (const item of bucket.order) {
+            if (item && toMoveSet.has(item.identifier) && item.identifier !== anchorId) {
+              followers.push(item);
+            } else {
+              remaining.push(item);
+            }
+          }
+          const newAnchorIdx = remaining.findIndex(item => item && item.identifier === anchorId);
+          if (newAnchorIdx >= 0 && followers.length > 0) {
+            remaining.splice(newAnchorIdx + 1, 0, ...followers);
+            bucket.order.splice(0, bucket.order.length, ...remaining);
+            movedInOrder = true;
+          }
+        }
+      }
+    }
+  }
+
+  if (cleanGid) {
+    for (const pid of toMoveSet) {
+      state.prompts[pid] = { groupId: cleanGid };
+    }
+  }
+
+  if (changedIds.length > 0) {
+    const orderedAfter = readOrderedPromptEntries(oaiSettings, { promptManager }).entries.map(
+      e => e.identifier,
+    );
+    const groupNameById = new Map(state.groups.map(g => [g.id, g.name]));
+    for (const pid of changedIds) {
+      syncEntryGroupingMembershipOnTarget(
+        oaiSettings,
+        pid,
+        cleanGid,
+        orderedAfter,
+        state.prompts,
+        groupNameById,
+      );
+      if (fallbackPreset && fallbackPreset !== oaiSettings) {
+        syncEntryGroupingMembershipOnTarget(
+          fallbackPreset,
+          pid,
+          cleanGid,
+          orderedAfter,
+          state.prompts,
+          groupNameById,
+        );
+      }
+    }
+  }
+
+  const saved = writePresetPromptGroups(oaiSettings, state, { fallbackPreset, promptManager });
+  return {
+    ok: true,
+    updatedCount: changedIds.length,
+    skippedCount: orderedTargets.length - changedIds.length,
+    nextGroupId: cleanGid,
+    prevGroupIds: Array.from(prevGroupIds),
+    movedInOrder,
+    state: saved,
+  };
+}
+
+/**
  * 面向拖拽排序的一步落位引擎：
  * - 拖到某条提示词的上方/下方 (`{ kind: 'entry', targetId, position: 'before' | 'after' }`)：
  *   原子更新 `prompt_order` 真实发送位置，并自动继承目标条目的分组归属（如把缝入文风直接拖到「香气·止」上方即可一步入组＋精准落位）；
