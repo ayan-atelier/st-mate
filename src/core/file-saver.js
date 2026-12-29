@@ -348,7 +348,9 @@ export async function saveExportBlob(
 
     if (shareFile && canShareFiles) {
       try {
-        await nav.share({ files: [shareFile], title: safeName });
+        // 仅传 { files }，切勿附带 title/text：iOS 系统分享面板（UIActivityViewController）
+        // 会把 title 当作第二个纯文本条目一并存进「文件」App，导致导出时莫名多出一个几十字节的文件名文本！
+        await nav.share({ files: [shareFile] });
         return { ok: true, cancelled: false, mode: 'web-share', fileName: safeName };
       } catch (err) {
         if (err?.name === 'AbortError' || /abort|cancel/i.test(String(err?.message || ''))) {

@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.1.39",
+  "latest": "1.1.40",
   "releases": [
     {
-      "version": "1.1.39",
+      "version": "1.1.40",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "三项稳定性与体验修复：①【修复与小白X（LittleWhiteBox）等扩展共存时底栏反复上下滑动的问题】给 `tap-immersive.js` 的 `ResizeObserver` 补齐 100ms 稳定防抖、重叠迟滞阈值与 1.5 秒防乒乓振荡熔断器，彻底斩断 `--stm-composer-space` 与第三方布局注入之间的反馈环；②【修复 iOS TauriTavern 导出预设/世界书/备份时多出一个多余文件的问题】调用系统 `navigator.share` 时仅传 `{ files }`、去掉引发 iOS 分享面板多存一个纯文本项的 `title` 字段；③【同步提升 `砚台 · 重Roll助手` 推荐兼容水位线至 v1.3.7】方便 TT 用户在伴侣「配套组件」页一键发现并升级重Roll助手修复历史楼层翻页。"
+    },
+    {
+      "version": "1.1.39",
+      "branch": "release-1.1.39",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "预设馆新增「预设场景快照」（一键保存与切换不同状态栏 / 小手机组合）：① 核心记录当前预设的提示词条目开关与预设内置正则开关，并可自由勾选同时打包「全局世界书开关 / 全局正则开关 / 酒馆助手全局脚本开关」；② 支持一键恢复全部或仅恢复预设条目（跨预设时自动切回对应预设）、重命名、二次确认删除，以及预设重命名时自动跟随迁移；③ 仅存极轻量开关 ID 不存全文，自动随「一键配置导出/导入」完整备份迁移，并在「仅重置界面与开关」时安全保留。"

@@ -9,14 +9,27 @@
 import { hasActiveChatSelection } from '../core/env.js?v=1.0.8';
 import { shouldTogglePureReading } from '../core/tap-guard.js?v=1.0.64';
 
+const COMPOSER_DEBOUNCE_MS = 100;
+const COMPOSER_INFLOW_OVERLAP_MIN_PX = 6;
+const COMPOSER_HEIGHT_DELTA_MIN_PX = 4;
+const COMPOSER_PINGPONG_WINDOW_MS = 1500;
+const COMPOSER_PINGPONG_MAX_WRITES = 4;
+const COMPOSER_PINGPONG_LOCK_MS = 12000;
+
 export function createTapImmersive({ getContext, store, isHomeCloaked, shouldSuppressTap }) {
   let active = false;
   let pointerState = null;
   let composerObserver = null;
   let composerRaf = 0;
+  let composerDebounceTimer = 0;
   let observedComposer = null;
   let observedSendForm = null;
   let lastComposerHeight = 0;
+  let composerWriteWindowStart = 0;
+  let composerWriteCount = 0;
+  let prevComposerStateSig = '';
+  let lastComposerStateSig = '';
+  let composerLockUntil = 0;
   const cleanups = [];
 
   function dismissFloatingMenus(doc) {
@@ -40,20 +53,53 @@ export function createTapImmersive({ getContext, store, isHomeCloaked, shouldSup
     return Boolean(isHomeCloaked?.() || doc?.body?.classList?.contains?.('stm-native-home'));
   }
 
-  function syncComposerClearance() {
+  function resetComposerOscillationGuard() {
+    composerWriteWindowStart = 0;
+    composerWriteCount = 0;
+    prevComposerStateSig = '';
+    lastComposerStateSig = '';
+    composerLockUntil = 0;
+  }
+
+  function clearScheduledComposerSync() {
+    if (composerDebounceTimer) {
+      clearTimeout(composerDebounceTimer);
+      composerDebounceTimer = 0;
+    }
+    if (composerRaf) {
+      if (typeof globalThis.cancelAnimationFrame === 'function') {
+        globalThis.cancelAnimationFrame(composerRaf);
+      } else {
+        clearTimeout(composerRaf);
+      }
+      composerRaf = 0;
+    }
+  }
+
+  function syncComposerClearance({ fromObserver = false } = {}) {
     const doc = globalThis.document;
     if (!doc) return;
     const sheld = doc.getElementById('sheld');
     const formSheld = doc.getElementById('form_sheld');
     if (!sheld || !formSheld) return;
 
-    if (!store.get().shellEnabled || isOnHomeView(doc)) {
+    if (
+      !store.get().shellEnabled ||
+      isOnHomeView(doc) ||
+      doc.body?.classList?.contains?.('movingUI')
+    ) {
       setBodyClassIfChanged(doc, 'stm-composer-overlap', false);
       setBodyClassIfChanged(doc, 'stm-composer-inflow', false);
       if (lastComposerHeight !== 0) {
         lastComposerHeight = 0;
         sheld.style.removeProperty('--stm-composer-space');
       }
+      resetComposerOscillationGuard();
+      return;
+    }
+
+    const now = Date.now();
+    if (fromObserver && composerLockUntil > now) {
       return;
     }
 
@@ -81,10 +127,14 @@ export function createTapImmersive({ getContext, store, isHomeCloaked, shouldSup
         ? chatEl.getBoundingClientRect()
         : null;
 
-    // 兼容高权重美化主题（如《天气预报·雪》强锁 #form_sheld 为 position:relative 留在文档流占位）：
-    // 若外层 #form_sheld 与里层 #send_form 均在文档流中且未侵入 #chat 底部，则底栏已自行占位，绝不重复垫空白；
-    // 若主题把 #send_form 悬浮为 fixed/absolute 或通过负 margin/transform 上浮压住了 #chat 底边（遮挡开场白 < > 切换箭头），
-    // 则精确测算被遮挡高度并垫足 --stm-composer-space！
+    // 计算本轮目标态：
+    // - 文档流底栏（未悬浮）：仅当底栏切实侵入 #chat 底边 >= 6px 时才垫高，否则严格 0px；
+    // - 悬浮底栏：按实际覆盖高度垫足 --stm-composer-space。
+    let nextOverlap = false;
+    let nextInflow = false;
+    let nextSpaceVal = null; // null = 不改写；number >= 0 = 写入 px
+    let nextHeightMarker = lastComposerHeight;
+
     if (isFormInFlow && !isSendFloating) {
       let overlap = 0;
       if (chatRect?.height > 0) {
@@ -98,60 +148,110 @@ export function createTapImmersive({ getContext, store, isHomeCloaked, shouldSup
                 : Infinity;
         if (Number.isFinite(composerTop)) {
           const rawOverlap = Math.round(chatRect.bottom - composerTop);
-          if (rawOverlap >= 4 && rawOverlap < 260) {
+          if (rawOverlap >= COMPOSER_INFLOW_OVERLAP_MIN_PX && rawOverlap < 260) {
             overlap = rawOverlap;
           }
         }
       }
       if (overlap > 0) {
-        setBodyClassIfChanged(doc, 'stm-composer-overlap', true);
-        setBodyClassIfChanged(doc, 'stm-composer-inflow', false);
-        if (Math.abs(overlap - lastComposerHeight) >= 2) {
-          lastComposerHeight = overlap;
-          sheld.style.setProperty('--stm-composer-space', `${overlap}px`);
+        nextOverlap = true;
+        nextInflow = false;
+        if (lastComposerHeight <= 0 || Math.abs(overlap - lastComposerHeight) >= COMPOSER_HEIGHT_DELTA_MIN_PX) {
+          nextSpaceVal = overlap;
+          nextHeightMarker = overlap;
         }
       } else {
-        setBodyClassIfChanged(doc, 'stm-composer-overlap', false);
-        setBodyClassIfChanged(doc, 'stm-composer-inflow', true);
+        nextOverlap = false;
+        nextInflow = true;
         if (lastComposerHeight !== -1) {
+          nextSpaceVal = 0;
+          nextHeightMarker = -1;
+        }
+      }
+    } else {
+      const activeRect = isSendFloating && sendRect?.height > 0 ? sendRect : formRect;
+      let h = Math.round(
+        (isSendFloating && sendForm?.offsetHeight) || formSheld.offsetHeight || activeRect?.height || 0,
+      );
+      if (sheldRect?.height > 0 && activeRect?.height > 0) {
+        const bottomGap = Math.max(0, Math.round(sheldRect.bottom - activeRect.bottom));
+        if (bottomGap > 0 && bottomGap < 240) {
+          h = Math.max(h, Math.round(activeRect.height + bottomGap));
+        }
+        if (sendRect?.height > 0) {
+          const sendCover = Math.round(sheldRect.bottom - sendRect.top);
+          if (sendCover > h && sendCover < 260) {
+            h = sendCover;
+          }
+        }
+      }
+      nextInflow = false;
+      nextOverlap = h > 0;
+      if (h > 0 && (lastComposerHeight <= 0 || Math.abs(h - lastComposerHeight) >= COMPOSER_HEIGHT_DELTA_MIN_PX)) {
+        nextSpaceVal = h;
+        nextHeightMarker = h;
+      }
+    }
+
+    const curOverlap = Boolean(doc.body?.classList?.contains?.('stm-composer-overlap'));
+    const curInflow = Boolean(doc.body?.classList?.contains?.('stm-composer-inflow'));
+    const willMutate =
+      curOverlap !== nextOverlap || curInflow !== nextInflow || nextSpaceVal !== null;
+    if (!willMutate) return;
+
+    const nextSig = `${nextOverlap ? 1 : 0}:${nextInflow ? 1 : 0}:${nextHeightMarker}`;
+
+    // 防乒乓振荡熔断：当第三方扩展（如 LittleWhiteBox / 小白X）向 #chat / #form_sheld 注入元素
+    // 导致修改 padding-bottom 后反向触发 ResizeObserver 构成 A -> B -> A 不收敛振荡环时，
+    // 立即锁定稳定态（文档流锁回 0px，悬浮态锁住较大高度），彻底杜绝底栏反复上下滑动。
+    if (fromObserver) {
+      if (!composerWriteWindowStart || now - composerWriteWindowStart > COMPOSER_PINGPONG_WINDOW_MS) {
+        composerWriteWindowStart = now;
+        composerWriteCount = 0;
+      }
+      const isBounceBack =
+        Boolean(prevComposerStateSig) &&
+        nextSig === prevComposerStateSig &&
+        nextSig !== lastComposerStateSig;
+      composerWriteCount += 1;
+      if (isBounceBack || composerWriteCount >= COMPOSER_PINGPONG_MAX_WRITES) {
+        composerLockUntil = now + COMPOSER_PINGPONG_LOCK_MS;
+        if (isFormInFlow && !isSendFloating) {
+          setBodyClassIfChanged(doc, 'stm-composer-overlap', false);
+          setBodyClassIfChanged(doc, 'stm-composer-inflow', true);
           lastComposerHeight = -1;
           sheld.style.setProperty('--stm-composer-space', '0px');
         }
+        return;
       }
-      return;
     }
 
-    const activeRect = isSendFloating && sendRect?.height > 0 ? sendRect : formRect;
-    let h = Math.round(
-      (isSendFloating && sendForm?.offsetHeight) || formSheld.offsetHeight || activeRect?.height || 0,
-    );
-    if (sheldRect?.height > 0 && activeRect?.height > 0) {
-      const bottomGap = Math.max(0, Math.round(sheldRect.bottom - activeRect.bottom));
-      if (bottomGap > 0 && bottomGap < 240) {
-        h = Math.max(h, Math.round(activeRect.height + bottomGap));
-      }
-      if (sendRect?.height > 0) {
-        const sendCover = Math.round(sheldRect.bottom - sendRect.top);
-        if (sendCover > h && sendCover < 260) {
-          h = sendCover;
-        }
-      }
-    }
-    setBodyClassIfChanged(doc, 'stm-composer-inflow', false);
-    setBodyClassIfChanged(doc, 'stm-composer-overlap', h > 0);
-    if (h > 0 && Math.abs(h - lastComposerHeight) >= 2) {
-      lastComposerHeight = h;
-      sheld.style.setProperty('--stm-composer-space', `${h}px`);
+    prevComposerStateSig = lastComposerStateSig;
+    lastComposerStateSig = nextSig;
+
+    setBodyClassIfChanged(doc, 'stm-composer-overlap', nextOverlap);
+    setBodyClassIfChanged(doc, 'stm-composer-inflow', nextInflow);
+    if (nextSpaceVal !== null) {
+      lastComposerHeight = nextHeightMarker;
+      sheld.style.setProperty('--stm-composer-space', `${nextSpaceVal}px`);
     }
   }
 
   function scheduleComposerClearance() {
-    if (composerRaf) return;
-    const req = globalThis.requestAnimationFrame || (fn => setTimeout(fn, 16));
-    composerRaf = req(() => {
-      composerRaf = 0;
-      syncComposerClearance();
-    });
+    if (composerLockUntil > Date.now()) return;
+    if (composerDebounceTimer) {
+      clearTimeout(composerDebounceTimer);
+      composerDebounceTimer = 0;
+    }
+    composerDebounceTimer = setTimeout(() => {
+      composerDebounceTimer = 0;
+      if (composerRaf) return;
+      const req = globalThis.requestAnimationFrame || (fn => setTimeout(fn, 16));
+      composerRaf = req(() => {
+        composerRaf = 0;
+        syncComposerClearance({ fromObserver: true });
+      });
+    }, COMPOSER_DEBOUNCE_MS);
   }
 
   function observeComposer() {
@@ -295,6 +395,7 @@ export function createTapImmersive({ getContext, store, isHomeCloaked, shouldSup
   function refresh() {
     mount();
     syncTapPureEnabledClass();
+    resetComposerOscillationGuard();
     observeComposer();
     const current = store.get();
     if (!current.shellEnabled || !current.tapPureReading || isOnHomeView(globalThis.document)) {
@@ -305,14 +406,8 @@ export function createTapImmersive({ getContext, store, isHomeCloaked, shouldSup
   }
 
   function destroy() {
-    if (composerRaf) {
-      if (typeof globalThis.cancelAnimationFrame === 'function') {
-        globalThis.cancelAnimationFrame(composerRaf);
-      } else {
-        clearTimeout(composerRaf);
-      }
-      composerRaf = 0;
-    }
+    clearScheduledComposerSync();
+    resetComposerOscillationGuard();
     composerObserver?.disconnect();
     composerObserver = null;
     observedComposer = null;

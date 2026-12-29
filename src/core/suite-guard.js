@@ -43,7 +43,7 @@ export const COMPANION_PLUGINS = Object.freeze([
     folderName: 'yantai-echoes',
     displayName: '砚台 · 重Roll助手',
     repoUrl: 'https://github.com/ayan-atelier/yantai-echoes',
-    minVersion: '1.1.0',
+    minVersion: '1.3.7',
     defaultEnabled: false,
     legacyDomSelector: '#yte-setting-enabled, .yte-bar',
   },

@@ -31,7 +31,7 @@ import {
   createRuntimeErrorRecorder,
   createSuiteCoordinator,
   isSafeModeRequested,
-} from './src/core/suite-guard.js?v=1.1.10';
+} from './src/core/suite-guard.js?v=1.1.40';
 import {
   closeAllNativeDrawers,
   closeNativeOptionsMenu,
@@ -55,7 +55,7 @@ import { createMobileKeyboardGuard } from './src/shell/mobile-keyboard-guard.js?
 import { createFloorActions } from './src/shell/floor-actions.js?v=1.1.38';
 import { createTopbar } from './src/shell/topbar.js?v=1.1.32';
 import { createHomeCloak } from './src/shell/home-cloak.js?v=1.1.12';
-import { createTapImmersive } from './src/shell/tap-immersive.js?v=1.1.23';
+import { createTapImmersive } from './src/shell/tap-immersive.js?v=1.1.40';
 import { createAtmosphere } from './src/shell/atmosphere.js?v=1.1.27';
 import { createPerfEngine, sanitizeStreamingReasoningHeadingIds } from './src/shell/perf-engine.js?v=1.1.16';
 import {
@@ -83,8 +83,8 @@ import {
   syncThemeCompanionsForActiveTheme,
 } from './src/modules/theme-binding.js?v=1.1.30';
 
-const STM_VERSION = '1.1.39';
-const STM_ASSET_REV = '1.1.39';
+const STM_VERSION = '1.1.40';
+const STM_ASSET_REV = '1.1.40';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，
@@ -1899,7 +1899,7 @@ function createStMateRuntime() {
   function ensurePresetDock() {
     if (presetDock) return Promise.resolve(presetDock);
     return loadLazy('presetDock', async gen => {
-      const mod = await import('./src/modules/preset-dock.js?v=1.1.39');
+      const mod = await import('./src/modules/preset-dock.js?v=1.1.40');
       if (!enabled || gen !== bootGeneration) return null;
       if (!presetDock) {
         presetDock = mod.createPresetDock({
@@ -2144,7 +2144,7 @@ function createStMateRuntime() {
   function ensureSettingsDialog() {
     if (settingsDialog) return Promise.resolve(settingsDialog);
     return loadLazy('settingsDialog', async gen => {
-      const mod = await import('./src/shell/settings-dialog.js?v=1.1.39');
+      const mod = await import('./src/shell/settings-dialog.js?v=1.1.40');
       if (!enabled || gen !== bootGeneration) return null;
       if (!settingsDialog) {
         settingsDialog = mod.createSettingsDialog({

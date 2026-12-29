@@ -9,7 +9,7 @@
  */
 
 import { hasActiveChatSelection } from '../core/env.js?v=1.0.8';
-import { saveExportBlob } from '../core/file-saver.js?v=1.0.8';
+import { saveExportBlob } from '../core/file-saver.js?v=1.1.40';
 import {
   captureCurrentPresetSnapshot,
   estimatePresetTokens,

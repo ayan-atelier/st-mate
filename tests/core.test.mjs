@@ -6945,7 +6945,7 @@ test('v0.8.0 settings overhaul: SillyTavern 伴侣权威命名 + 双卡顶栏选
       ['third-party/st-mate', { type: 'local', version: '0.8.0' }],
       ['third-party/yantai-bookshelf', { type: 'local', version: '1.5.14', isUpToDate: false }],
       ['third-party/yantai-persona-studio', { type: 'local', version: '1.2.5', isUpToDate: true }],
-      ['third-party/yantai-echoes', { type: 'local', version: '1.1.0', isUpToDate: true }],
+      ['third-party/yantai-echoes', { type: 'local', version: '1.3.7', isUpToDate: true }],
       ['third-party/yantai-memory', { type: 'local', version: '0.4.4', isUpToDate: true }],
       ['third-party/st-context-lens', { type: 'local', version: '1.0.1', isUpToDate: true }],
     ]);
@@ -48090,4 +48090,142 @@ test('v1.1.39: 预设场景快照（预设条目+内置正则+全局世界书/�
   const delRes = deletePresetSceneSnapshot(store.get().presetStudio, snap.id);
   assert.equal(delRes.ok, true);
   assert.equal(delRes.presetStudio.sceneSnapshots.length, 0);
+});
+
+test('v1.1.40: tap-immersive 底栏防乒乓振荡熔断 + iOS TT 导出单文件不带 title + 重Roll助手水位线 1.3.7', async () => {
+  const { createTapImmersive } = await import('../src/shell/tap-immersive.js');
+  const { saveExportBlob } = await import('../src/core/file-saver.js');
+  const { COMPANION_PLUGINS } = await import('../src/core/suite-guard.js');
+
+  // 1) 重Roll助手推荐水位线升至 1.3.7
+  const echoesSpec = COMPANION_PLUGINS.find(p => p.moduleKey === 'echoes');
+  assert.equal(echoesSpec?.minVersion, '1.3.7');
+
+  // 2) iOS TauriTavern 导出文件调用 navigator.share 时严禁附带 title/text，防止 iOS 多存第二个文件名文本文件
+  const sharedPayloads = [];
+  class MockFile extends Blob {
+    constructor(parts, name, opts) {
+      super(parts, opts);
+      this.name = name;
+    }
+  }
+  const iosTauriRoot = {
+    __TAURI__: {},
+    File: MockFile,
+    navigator: {
+      userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X)',
+      canShare: ({ files }) => Array.isArray(files) && files.length === 1,
+      share: async payload => {
+        sharedPayloads.push(payload);
+      },
+    },
+  };
+  const presetBlob = new Blob(['{"prompts":[]}'], { type: 'application/json' });
+  const shareRes = await saveExportBlob(presetBlob, '我的预设.json', {
+    doc: createMiniDomHarness().doc,
+    root: iosTauriRoot,
+  });
+  assert.equal(shareRes.ok, true);
+  assert.equal(shareRes.mode, 'web-share');
+  assert.equal(sharedPayloads.length, 1);
+  assert.equal(sharedPayloads[0].files.length, 1);
+  assert.equal(sharedPayloads[0].files[0].name, '我的预设.json');
+  assert.equal('title' in sharedPayloads[0], false, 'iOS Web Share 绝不可附带 title 避免生成第二个多余文件');
+  assert.equal('text' in sharedPayloads[0], false, 'iOS Web Share 绝不可附带 text');
+
+  // 3) tap-immersive ResizeObserver 100ms 防抖 + 防乒乓振荡熔断（模拟小白X注入引起 A -> B -> A 反复重叠反馈环）
+  const prevDoc = globalThis.document;
+  const prevCs = globalThis.getComputedStyle;
+  const prevRo = globalThis.ResizeObserver;
+  const prevRaf = globalThis.requestAnimationFrame;
+  const prevCancelRaf = globalThis.cancelAnimationFrame;
+
+  try {
+    const harness = createMiniDomHarness();
+    const { doc } = harness;
+    globalThis.document = doc;
+    globalThis.requestAnimationFrame = fn => {
+      fn();
+      return 1;
+    };
+    globalThis.cancelAnimationFrame = () => {};
+
+    const sheld = doc.createElement('div');
+    sheld.id = 'sheld';
+    const chat = doc.createElement('div');
+    chat.id = 'chat';
+    const formSheld = doc.createElement('div');
+    formSheld.id = 'form_sheld';
+    const sendForm = doc.createElement('div');
+    sendForm.id = 'send_form';
+    formSheld.append(sendForm);
+    sheld.append(chat, formSheld);
+    doc.body.append(sheld);
+
+    let spaceWrites = 0;
+    const origSetProp = sheld.style.setProperty.bind(sheld.style);
+    sheld.style.setProperty = (k, v) => {
+      if (k === '--stm-composer-space') spaceWrites += 1;
+      return origSetProp(k, v);
+    };
+
+    // 模拟小白X布局反馈环：当伴侣垫高 (stm-composer-overlap) 时重叠消失(0px)，一归零又变回重叠(28px)
+    chat.getBoundingClientRect = () => ({ top: 0, bottom: 720, height: 720 });
+    const getOscillatingRect = () =>
+      doc.body.classList.contains('stm-composer-overlap')
+        ? { top: 720, bottom: 780, height: 60 }
+        : { top: 692, bottom: 780, height: 88 };
+    formSheld.getBoundingClientRect = getOscillatingRect;
+    sendForm.getBoundingClientRect = getOscillatingRect;
+    sheld.getBoundingClientRect = () => ({ top: 0, bottom: 780, height: 780 });
+
+    globalThis.getComputedStyle = () => ({ position: 'relative' });
+
+    const roCallbacks = [];
+    globalThis.ResizeObserver = class MockRO {
+      constructor(cb) {
+        roCallbacks.push(cb);
+      }
+      observe() {}
+      disconnect() {}
+    };
+
+    const tap = createTapImmersive({
+      getContext: () => ({}),
+      store: { get: () => ({ shellEnabled: true, tapPureReading: false }) },
+      isHomeCloaked: () => false,
+      shouldSuppressTap: () => false,
+    });
+
+    tap.refresh();
+    // 初始同步命中 28px 重叠 -> 设置 stm-composer-overlap
+    assert.equal(doc.body.classList.contains('stm-composer-overlap'), true);
+    assert.equal(sheld.style.getPropertyValue('--stm-composer-space'), '28px');
+
+    // 连续触发 5 次 ResizeObserver 反馈环（每次等防抖 115ms 落地）
+    for (let i = 0; i < 5; i += 1) {
+      roCallbacks[0]?.();
+      await new Promise(r => setTimeout(r, 115));
+    }
+
+    // 触发 A -> B -> A 振荡后必须立即熔断：锁回文档流稳定态 0px 且不再继续递增写入
+    assert.equal(doc.body.classList.contains('stm-composer-overlap'), false, '振荡熔断后文档流底栏应锁定为非重叠稳定态');
+    assert.equal(doc.body.classList.contains('stm-composer-inflow'), true);
+    assert.equal(sheld.style.getPropertyValue('--stm-composer-space'), '0px');
+    const writesAfterLock = spaceWrites;
+    assert.ok(writesAfterLock <= 4, `防乒乓熔断应迅速止住写入循环，实际写入 ${writesAfterLock} 次`);
+
+    // 锁定期间再触发 ResizeObserver 应零写入
+    roCallbacks[0]?.();
+    await new Promise(r => setTimeout(r, 115));
+    assert.equal(spaceWrites, writesAfterLock, '熔断锁定期内 ResizeObserver 不得再改写 --stm-composer-space');
+
+    tap.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.getComputedStyle = prevCs;
+    globalThis.ResizeObserver = prevRo;
+    globalThis.requestAnimationFrame = prevRaf;
+    globalThis.cancelAnimationFrame = prevCancelRaf;
+  }
 });
