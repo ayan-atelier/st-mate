@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.1.37",
+  "latest": "1.1.38",
   "releases": [
     {
-      "version": "1.1.37",
+      "version": "1.1.38",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "三项界面兼容与楼层交互升级：①【修复《素页 · Folio》等美化下「Aa 排版与背景」滑块白条盖住「默认」文字】为伴侣全部滑块（字号/边距/行距透明拖拽层与亮度/清晰度滑轨）补齐高权重隔离护盾，彻底免疫全局 `input[type=\"range\"] !important` 样式覆写；②【加固《柏宝绘》等第三方楼层按钮适配】同步扫描 `.extraMesButtons` 与 `.mes_buttons` 直系第三方按钮（含调色板图标识别），并免疫悬停前继承 `visibility: hidden` 与美化一刀切隐藏规则导致的按钮吞没；③【最新 AI 楼层「···」菜单新增「重Roll此楼」直达入口】一键保留当前回复并新生成一条重Roll 分支（即使停在 1/3、关闭右滑重Roll 或主题隐藏了 `>` 箭头也可直达）。"
+    },
+    {
+      "version": "1.1.37",
+      "branch": "release-1.1.37",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "两项精细体验修复：①【修复重Roll 生成前二次确认弹窗在部分美化下顶到屏幕外的问题】将 `role=\"dialog\"` 下移至内层确认卡片，并对全屏遮罩层与卡片加上防主题覆盖居中锁死与安全区留白，兼容 `Baby Doll` 等改写了 `[role=\"dialog\"]` 定位的美化主题；②【修复 Rainday 等动态标题 Shadow DOM 悬浮窗收纳后切卡重复出现与偶发掉出的问题】具名 Shadow Host 悬浮控件优先采用不含动态角色名的稳定结构指纹（兼容旧版已存指纹自动归并与保留自定义改名），并在收纳扫描层按真实 DOM 节点硬去重，彻底杜绝同一悬浮球出现两个条目或切卡后弹回屏幕。"

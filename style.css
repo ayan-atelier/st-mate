@@ -2434,6 +2434,21 @@ dialog.stm-dialog[open] {
   accent-color: var(--stm-accent);
 }
 
+/* 彻底隔离《素页 · Folio》等全局 `html body input[type="range"] !important` 主题覆写，防止设置弹窗滑块变形 */
+html body :is(.stm-dialog, #stm-reader-dock, #stm-preset-dock, #stm-api-dock, #stm-char-world-dock) input[type="range"].stm-range-input {
+  height: auto !important;
+  min-height: 0 !important;
+  max-height: none !important;
+  margin: 2px 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  background: transparent !important;
+  background-image: none !important;
+  box-shadow: none !important;
+  opacity: 1 !important;
+  accent-color: var(--stm-accent) !important;
+}
+
 .stm-action-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -4338,6 +4353,78 @@ body.stm-shell-active.stm-pure-reading .stm-reader-dock {
   z-index: 3;
 }
 
+/* 彻底屏蔽《素页 · Folio》等全局 `html body input[type="range"]:not(...) { opacity: 1 !important; ... }` 对透明触控层 `.stm-wr-range` 的强行显形与白块遮挡 */
+html body #stm-reader-dock .stm-wr-pill input[type="range"].stm-wr-range,
+html body .stm-reader-dock .stm-wr-pill input[type="range"].stm-wr-range {
+  position: absolute !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  max-height: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  background-color: transparent !important;
+  background-image: none !important;
+  box-shadow: none !important;
+  outline: none !important;
+  opacity: 0 !important;
+  -webkit-appearance: none !important;
+  appearance: none !important;
+  cursor: pointer !important;
+  z-index: 3 !important;
+}
+
+html body #stm-reader-dock .stm-wr-pill input[type="range"].stm-wr-range::-webkit-slider-runnable-track,
+html body .stm-reader-dock .stm-wr-pill input[type="range"].stm-wr-range::-webkit-slider-runnable-track {
+  height: 100% !important;
+  background: transparent !important;
+  background-image: none !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  opacity: 0 !important;
+}
+
+html body #stm-reader-dock .stm-wr-pill input[type="range"].stm-wr-range::-moz-range-track,
+html body .stm-reader-dock .stm-wr-pill input[type="range"].stm-wr-range::-moz-range-track {
+  height: 100% !important;
+  background: transparent !important;
+  background-image: none !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  opacity: 0 !important;
+}
+
+html body #stm-reader-dock .stm-wr-pill input[type="range"].stm-wr-range::-webkit-slider-thumb,
+html body .stm-reader-dock .stm-wr-pill input[type="range"].stm-wr-range::-webkit-slider-thumb {
+  -webkit-appearance: none !important;
+  appearance: none !important;
+  width: 24px !important;
+  height: 24px !important;
+  margin: 0 !important;
+  border: 0 !important;
+  background: transparent !important;
+  background-image: none !important;
+  box-shadow: none !important;
+  opacity: 0 !important;
+}
+
+html body #stm-reader-dock .stm-wr-pill input[type="range"].stm-wr-range::-moz-range-thumb,
+html body .stm-reader-dock .stm-wr-pill input[type="range"].stm-wr-range::-moz-range-thumb {
+  width: 24px !important;
+  height: 24px !important;
+  margin: 0 !important;
+  border: 0 !important;
+  background: transparent !important;
+  background-image: none !important;
+  box-shadow: none !important;
+  opacity: 0 !important;
+}
+
 .stm-wr-thumb-badge {
   position: absolute;
   left: clamp(20px, var(--stm-wr-pct, 0%), calc(100% - 20px));
@@ -4573,6 +4660,82 @@ body.stm-shell-active.stm-pure-reading .stm-reader-dock {
   border-radius: 50%;
   background: var(--stm-ink);
   border: 2px solid var(--stm-surface);
+}
+
+/* 锁定亮度/清晰度条形滑块的高权重护盾，防止《素页 · Folio》等全局 range 规则改写轨道高度、虚线底纹与滑块形状 */
+html body #stm-reader-dock input[type="range"].stm-mufy-range,
+html body .stm-reader-dock input[type="range"].stm-mufy-range,
+html body .stm-dialog input[type="range"].stm-mufy-range {
+  -webkit-appearance: none !important;
+  appearance: none !important;
+  width: 100% !important;
+  height: 4px !important;
+  min-height: 0 !important;
+  max-height: 4px !important;
+  margin: 3px 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 99px !important;
+  box-shadow: none !important;
+  background: linear-gradient(
+    to right,
+    var(--stm-accent) var(--stm-fill, 50%),
+    rgba(128, 128, 128, 0.28) var(--stm-fill, 50%)
+  ) !important;
+  opacity: 1 !important;
+  cursor: pointer !important;
+}
+
+html body #stm-reader-dock input[type="range"].stm-mufy-range.stm-flat-range,
+html body .stm-reader-dock input[type="range"].stm-mufy-range.stm-flat-range {
+  margin: 0 !important;
+}
+
+html body #stm-reader-dock input[type="range"].stm-mufy-range::-webkit-slider-runnable-track,
+html body .stm-reader-dock input[type="range"].stm-mufy-range::-webkit-slider-runnable-track,
+html body .stm-dialog input[type="range"].stm-mufy-range::-webkit-slider-runnable-track {
+  height: 4px !important;
+  background: transparent !important;
+  background-image: none !important;
+  border: 0 !important;
+  box-shadow: none !important;
+}
+
+html body #stm-reader-dock input[type="range"].stm-mufy-range::-moz-range-track,
+html body .stm-reader-dock input[type="range"].stm-mufy-range::-moz-range-track,
+html body .stm-dialog input[type="range"].stm-mufy-range::-moz-range-track {
+  height: 4px !important;
+  background: transparent !important;
+  background-image: none !important;
+  border: 0 !important;
+  box-shadow: none !important;
+}
+
+html body #stm-reader-dock input[type="range"].stm-mufy-range::-webkit-slider-thumb,
+html body .stm-reader-dock input[type="range"].stm-mufy-range::-webkit-slider-thumb,
+html body .stm-dialog input[type="range"].stm-mufy-range::-webkit-slider-thumb {
+  -webkit-appearance: none !important;
+  appearance: none !important;
+  width: 14px !important;
+  height: 14px !important;
+  margin-top: -5px !important;
+  border-radius: 50% !important;
+  background: var(--stm-ink) !important;
+  border: 2px solid var(--stm-surface) !important;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4) !important;
+  opacity: 1 !important;
+}
+
+html body #stm-reader-dock input[type="range"].stm-mufy-range::-moz-range-thumb,
+html body .stm-reader-dock input[type="range"].stm-mufy-range::-moz-range-thumb,
+html body .stm-dialog input[type="range"].stm-mufy-range::-moz-range-thumb {
+  width: 12px !important;
+  height: 12px !important;
+  border-radius: 50% !important;
+  background: var(--stm-ink) !important;
+  border: 2px solid var(--stm-surface) !important;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4) !important;
+  opacity: 1 !important;
 }
 
 /* 第三区：文字样式（经典搭配 + 正文 · 对话 · 内心内联色板与装饰款式） */

@@ -29,6 +29,23 @@ const KNOWN_EXTRA_CLASSES = Object.freeze([
   'mes_copy',
 ]);
 
+const KNOWN_MES_BUTTON_CLASSES = Object.freeze([
+  'mes_edit',
+  'extraMesButtonsHint',
+  'extraMesButtonsIcon',
+  'extraMesButtonsToggle',
+  'extraMesButtons',
+  'mes_more_btn',
+  'mes_bookmark',
+  'mes_edit_buttons',
+  'mes_edit_done',
+  'mes_edit_cancel',
+  'mes_edit_delete',
+  'mes_edit_up',
+  'mes_edit_down',
+  'mes_edit_add_reasoning',
+]);
+
 const LOW_FREQ_NATIVE_DEFS = Object.freeze([
   { selector: '.mes_embed', label: '附文件', icon: 'file', eventType: 'click' },
   { selector: '.mes_translate', label: '翻译', icon: 'globe', eventType: 'click' },
@@ -48,6 +65,53 @@ function isNodeEffectivelyVisible(el, win) {
     try {
       const cs = win.getComputedStyle(el);
       if (cs?.display === 'none' || cs?.visibility === 'hidden') return false;
+    } catch {
+      // ignore mock DOM
+    }
+  }
+  return true;
+}
+
+/**
+ * 判断位于 `.extraMesButtons` 或 `.mes_buttons` 内的按钮本身是否可用：
+ * - 显式检查按钮自身的 `hidden` / `.displayNone` / `.hidden` / 内联 `display:none` / 内联 `visibility:hidden`；
+ * - 避开从父容器 `.mes_buttons` / `.extraMesButtons` 继承而来的悬停隐藏 `visibility: hidden`
+ *   （许多美化在悬停前把 `.mes_buttons` 设为 `visibility: hidden`，导致第三方楼层按钮如《柏宝绘》被误判隐藏而吞掉）；
+ * - 对直接插入 `.mes_buttons` 的第三方带标签按钮，允许穿透主题对 `.mes_buttons > .mes_button:not(.mes_edit, ...)` 的一刀切 `display: none` 隐藏规则。
+ */
+function isFloorActionNodeVisible(
+  el,
+  container = null,
+  win = globalThis,
+  { allowThemeHiddenDirectButton = false } = {},
+) {
+  if (!el) return false;
+  if (el.hidden) return false;
+  if (
+    el.classList?.contains?.('displayNone') ||
+    el.classList?.contains?.('hidden') ||
+    el.classList?.contains?.('is-hidden')
+  ) {
+    return false;
+  }
+  const inlineDisplay = String(el.style?.display || '').trim().toLowerCase();
+  if (inlineDisplay === 'none') return false;
+  const inlineVisibility = String(el.style?.visibility || '').trim().toLowerCase();
+  if (inlineVisibility === 'hidden') return false;
+
+  if (typeof win?.getComputedStyle === 'function') {
+    try {
+      const cs = win.getComputedStyle(el);
+      if (cs?.display === 'none' && !allowThemeHiddenDirectButton) return false;
+      if (cs?.visibility === 'hidden') {
+        const parentCs = container ? win.getComputedStyle(container) : null;
+        const mesBtnsEl = el.closest?.('.mes_buttons') || null;
+        const mesBtnsCs =
+          mesBtnsEl && mesBtnsEl !== container ? win.getComputedStyle(mesBtnsEl) : null;
+        const inheritedHidden =
+          parentCs?.visibility === 'hidden' || mesBtnsCs?.visibility === 'hidden';
+        if (!inheritedHidden) return false;
+      }
     } catch {
       // ignore mock DOM
     }
@@ -224,36 +288,188 @@ export async function copyFloorTextReliably(
   }
 }
 
+function extractThirdPartyFloorLabel(child) {
+  let cleanLabel = String(
+    child.getAttribute?.('title') ||
+      child.getAttribute?.('aria-label') ||
+      child.dataset?.tooltip ||
+      child.getAttribute?.('data-tooltip') ||
+      child.textContent ||
+      child.dataset?.i18n ||
+      child.getAttribute?.('data-i18n') ||
+      '',
+  )
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (cleanLabel.length > 14) {
+    const stripped = cleanLabel.replace(/[（(][^）)]*[）)]\s*$/, '').trim();
+    if (stripped.length >= 2) cleanLabel = stripped;
+  }
+  if (!cleanLabel && child.classList?.contains?.('bbi-tag-action')) {
+    return '生成生图 tag';
+  }
+  return cleanLabel ? cleanLabel.slice(0, 18) : '扩展操作';
+}
+
+function resolveThirdPartyFloorIcon(child, label = '') {
+  if (
+    child?.classList?.contains?.('bbi-tag-action') ||
+    child?.classList?.contains?.('fa-palette')
+  ) {
+    return 'palette';
+  }
+  if (
+    child?.classList?.contains?.('fa-image') ||
+    child?.classList?.contains?.('fa-images') ||
+    /(?:生图|配图|插图|画图|image|draw)/i.test(String(label || ''))
+  ) {
+    return 'image';
+  }
+  return 'spark';
+}
+
+function isActionableDirectMesButton(child) {
+  if (!child || !child.classList) return false;
+  const tag = String(child.tagName || '').toUpperCase();
+  if (tag === 'BUTTON' || tag === 'A') return true;
+  if (String(child.getAttribute?.('role') || '').toLowerCase() === 'button') return true;
+  if (
+    child.classList.contains('mes_button') ||
+    child.classList.contains('menu_button') ||
+    child.classList.contains('bbi-tag-action')
+  ) {
+    return true;
+  }
+  const clsStr = String(child.className || '');
+  if (/\bfa-(?:solid|regular|brands|light|thin|duotone)\b/.test(clsStr)) return true;
+  if (
+    child.getAttribute?.('title') ||
+    child.getAttribute?.('aria-label') ||
+    child.dataset?.tooltip ||
+    child.getAttribute?.('data-tooltip')
+  ) {
+    return true;
+  }
+  return false;
+}
+
 /**
- * 探测当前楼层 `.extraMesButtons` 中由第三方扩展注入的自定义按钮（排除已知原生 13 项，绝不吞掉外部扩展入口）。
+ * 探测当前楼层 `.extraMesButtons` 与 `.mes_buttons` 直系中由第三方扩展（如《柏宝绘》楼层生图）注入的自定义按钮：
+ * - 自动排除酒馆已知原生按钮与伴侣自身节点，绝不重复也不吞掉外部扩展入口；
+ * - 免疫美化主题对 `.mes_buttons` / `.extraMesButtons` 悬停前设置的继承 `visibility: hidden`，
+ *   以及部分美化对 `.mes_buttons > .mes_button:not(.mes_edit, ...)` 的一刀切隐藏。
  */
 export function discoverThirdPartyFloorButtons(mesEl, win = globalThis) {
-  const extraBox = mesEl?.querySelector?.('.extraMesButtons');
-  if (!extraBox) return [];
+  if (!mesEl) return [];
   const out = [];
-  const children = extraBox.children ? [...extraBox.children] : [];
-  for (const child of children) {
-    if (!child || !child.classList) continue;
-    const isKnownNative = KNOWN_EXTRA_CLASSES.some(cls => child.classList.contains(cls));
-    if (isKnownNative) continue;
-    if (!isNodeEffectivelyVisible(child, win)) continue;
-    let cleanLabel = String(
-      child.getAttribute?.('title') ||
-        child.getAttribute?.('aria-label') ||
-        child.dataset?.tooltip ||
-        child.textContent ||
-        '',
-    )
-      .replace(/\s+/g, ' ')
-      .trim();
-    if (cleanLabel.length > 14) {
-      const stripped = cleanLabel.replace(/[（(][^）)]*[）)]\s*$/, '').trim();
-      if (stripped.length >= 2) cleanLabel = stripped;
+  const seen = new Set();
+
+  const collectFromContainer = (container, { isDirectMesButtons = false } = {}) => {
+    if (!container) return;
+    const children = container.children ? [...container.children] : [];
+    for (const child of children) {
+      if (!child || !child.classList || seen.has(child)) continue;
+      const clsStr = String(child.className || '');
+      if (/\bstm-[a-z0-9_-]+/i.test(clsStr)) continue;
+      if (KNOWN_EXTRA_CLASSES.some(cls => child.classList.contains(cls))) continue;
+      if (KNOWN_MES_BUTTON_CLASSES.some(cls => child.classList.contains(cls))) continue;
+
+      if (isDirectMesButtons && !isActionableDirectMesButton(child)) continue;
+
+      const hasExplicitLabel = Boolean(
+        String(
+          child.getAttribute?.('title') ||
+            child.getAttribute?.('aria-label') ||
+            child.dataset?.tooltip ||
+            child.getAttribute?.('data-tooltip') ||
+            '',
+        ).trim(),
+      );
+      const visible = isFloorActionNodeVisible(child, container, win, {
+        allowThemeHiddenDirectButton: Boolean(
+          isDirectMesButtons &&
+            hasExplicitLabel &&
+            (child.classList.contains('mes_button') ||
+              String(child.tagName || '').toUpperCase() === 'BUTTON' ||
+              String(child.getAttribute?.('role') || '').toLowerCase() === 'button'),
+        ),
+      });
+      if (!visible) continue;
+
+      seen.add(child);
+      const label = extractThirdPartyFloorLabel(child);
+      const icon = resolveThirdPartyFloorIcon(child, label);
+      out.push({ el: child, label, icon });
     }
-    const label = cleanLabel ? cleanLabel.slice(0, 18) : '扩展操作';
-    out.push({ el: child, label });
-  }
+  };
+
+  collectFromContainer(mesEl.querySelector?.('.extraMesButtons'), { isDirectMesButtons: false });
+  collectFromContainer(mesEl.querySelector?.('.mes_buttons'), { isDirectMesButtons: true });
   return out;
+}
+
+/**
+ * 判断当前楼层是否支持通过楼底 `···` 菜单直接发起「重Roll此楼（另生成一条新分支）」：
+ * 仅限最新一条非开场白 AI 回复（`last_mes` 且 `mesid > 0`、非用户楼、非系统楼）。
+ */
+export function canRerollFloor(mesEl, ctx = null) {
+  if (!mesEl || isSystemNoticeFloor(mesEl)) return false;
+  if (!mesEl.classList?.contains?.('last_mes')) return false;
+  if (String(mesEl.getAttribute?.('is_user') || '').trim().toLowerCase() === 'true') {
+    return false;
+  }
+  const rawMesId = mesEl.getAttribute?.('mesid') ?? mesEl.getAttribute?.('mesId');
+  const mesId =
+    rawMesId !== null && rawMesId !== undefined && String(rawMesId).trim() !== ''
+      ? Number(rawMesId)
+      : NaN;
+  if (!Number.isInteger(mesId) || mesId <= 0) return false;
+  const chat = Array.isArray(ctx?.chat) ? ctx.chat : null;
+  if (chat) {
+    const msg = chat[mesId];
+    if (!msg || msg.is_user || msg.is_system) return false;
+  }
+  return true;
+}
+
+/**
+ * 为最新一条 AI 回复直接发起一条新的重Roll 分支（保留现有回复绝不覆盖）：
+ * - 即使当前正停留在历史分支（如 1/3）也能直达末尾新增第 4 条分支；
+ * - 即使美化主题隐藏了原生 `>` 箭头或玩家关闭了右滑重Roll 手势依然 100% 可用。
+ */
+export function triggerFloorReroll(mesEl, { getContext = null, root = globalThis } = {}) {
+  const ctx = typeof getContext === 'function' ? getContext() : null;
+  if (!canRerollFloor(mesEl, ctx)) return false;
+
+  if (ctx?.swipe && typeof ctx.swipe.isAllowed === 'function' && !ctx.swipe.isAllowed()) {
+    toastMessage('当前正在生成或暂不可重Roll，请稍后再试', 'info');
+    return false;
+  }
+
+  const rawMesId = mesEl.getAttribute?.('mesid') ?? mesEl.getAttribute?.('mesId');
+  const mesId = Number(rawMesId);
+  const chat = Array.isArray(ctx?.chat) ? ctx.chat : null;
+  const msg = chat && Number.isInteger(mesId) ? chat[mesId] : null;
+  const swipesLen = Array.isArray(msg?.swipes) ? Math.max(1, msg.swipes.length) : 1;
+
+  if (typeof ctx?.swipe?.to === 'function') {
+    void ctx.swipe.to(null, 'right', {
+      forceMesId: mesId,
+      forceSwipeId: swipesLen,
+    });
+    return true;
+  }
+  if (typeof ctx?.swipe?.right === 'function') {
+    void ctx.swipe.right();
+    return true;
+  }
+
+  const rightBtn = mesEl.querySelector?.('.swipe_right') || null;
+  if (rightBtn) {
+    return triggerNativeFloorButton(rightBtn, 'click', root);
+  }
+  toastMessage('当前楼层暂未检测到酒馆重Roll 接口', 'warning');
+  return false;
 }
 
 export function createFloorActions({
@@ -496,6 +712,9 @@ export function createFloorActions({
     menuEl.replaceChildren();
 
     const hiddenFromAi = isMessageHiddenFromAi(mesEl);
+    const ctx = getContext?.() || null;
+    const extraBox = mesEl.querySelector?.('.extraMesButtons') || null;
+    const canReroll = canRerollFloor(mesEl, ctx);
     const nativeBranch = mesEl.querySelector?.('.mes_create_branch');
     const nativeBookmarkCreate = mesEl.querySelector?.('.mes_create_bookmark');
     const nativeBookmarkOpen = mesEl.querySelector?.('.mes_bookmark');
@@ -505,10 +724,12 @@ export function createFloorActions({
     const nativeHide = mesEl.querySelector?.('.mes_hide');
     const nativeUnhide = mesEl.querySelector?.('.mes_unhide');
     const nativePrompt = mesEl.querySelector?.('.mes_prompt');
-    const hasPrompt = Boolean(nativePrompt && isNodeEffectivelyVisible(nativePrompt, root));
+    const hasPrompt = Boolean(
+      nativePrompt && isFloorActionNodeVisible(nativePrompt, extraBox, root),
+    );
     const nativeSwipePicker = mesEl.querySelector?.('.mes_swipe_picker');
     const hasSwipePicker = Boolean(
-      nativeSwipePicker && isNodeEffectivelyVisible(nativeSwipePicker, root),
+      nativeSwipePicker && isFloorActionNodeVisible(nativeSwipePicker, extraBox, root),
     );
 
     const makeMenuItem = ({
@@ -544,6 +765,20 @@ export function createFloorActions({
     };
 
     const primaryList = el('div', 'stm-floor-menu-group');
+
+    if (canReroll) {
+      primaryList.append(
+        makeMenuItem({
+          icon: 'refresh',
+          label: '重Roll此楼',
+          sub: '保留当前回复，另生成一条新分支',
+          actionKey: 'reroll',
+          onClick: targetMes => {
+            triggerFloorReroll(targetMes, { getContext, root });
+          },
+        }),
+      );
+    }
 
     if (nativeBranch) {
       primaryList.append(
@@ -615,12 +850,12 @@ export function createFloorActions({
       );
     }
 
-    // 透传外部第三方扩展往 .extraMesButtons 注入的自定义按钮
+    // 透传外部第三方扩展往 .extraMesButtons / .mes_buttons 注入的自定义按钮（如《柏宝绘》楼层生图）
     const thirdPartyButtons = discoverThirdPartyFloorButtons(mesEl, root);
     for (const extItem of thirdPartyButtons) {
       primaryList.append(
         makeMenuItem({
-          icon: 'spark',
+          icon: extItem.icon || 'spark',
           label: extItem.label,
           actionKey: 'third_party',
           onClick: () => triggerNativeFloorButton(extItem.el, 'click', root),
@@ -650,7 +885,7 @@ export function createFloorActions({
     const availableLowFreq = LOW_FREQ_NATIVE_DEFS.map(def => ({
       ...def,
       node: mesEl.querySelector?.(def.selector) || null,
-    })).filter(item => item.node && isNodeEffectivelyVisible(item.node, root));
+    })).filter(item => item.node && isFloorActionNodeVisible(item.node, extraBox, root));
 
     if (availableLowFreq.length > 0) {
       menuEl.append(el('div', 'stm-floor-menu-divider'));

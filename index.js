@@ -52,7 +52,7 @@ import { createRegexOrganizer } from './src/shell/regex-organizer.js?v=1.1.30';
 import { createChatVision } from './src/shell/chat-vision.js?v=1.0.8';
 import { createComposerExpand } from './src/shell/composer-expand.js?v=1.0.8';
 import { createMobileKeyboardGuard } from './src/shell/mobile-keyboard-guard.js?v=1.0.42';
-import { createFloorActions } from './src/shell/floor-actions.js?v=1.1.27';
+import { createFloorActions } from './src/shell/floor-actions.js?v=1.1.38';
 import { createTopbar } from './src/shell/topbar.js?v=1.1.32';
 import { createHomeCloak } from './src/shell/home-cloak.js?v=1.1.12';
 import { createTapImmersive } from './src/shell/tap-immersive.js?v=1.1.23';
@@ -83,8 +83,8 @@ import {
   syncThemeCompanionsForActiveTheme,
 } from './src/modules/theme-binding.js?v=1.1.30';
 
-const STM_VERSION = '1.1.37';
-const STM_ASSET_REV = '1.1.37';
+const STM_VERSION = '1.1.38';
+const STM_ASSET_REV = '1.1.38';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，

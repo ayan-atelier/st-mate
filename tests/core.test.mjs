@@ -47644,3 +47644,191 @@ test('v1.1.37: Rainday 动态标题 Shadow DOM 悬浮窗跨卡稳定指纹与硬
     globalThis.document = prevDoc;
   }
 });
+
+test('v1.1.38: 柏宝绘/第三方楼层按钮免疫悬停继承隐藏与直系扫描 + 最新AI楼「重Roll此楼」直达新分支 + 素页滑块护盾', async () => {
+  const { readFileSync } = await import('node:fs');
+  const {
+    canRerollFloor,
+    createFloorActions,
+    discoverThirdPartyFloorButtons,
+    triggerFloorReroll,
+  } = await import('../src/shell/floor-actions.js');
+
+  // 1) CSS 护盾：必须对 .stm-wr-range 与 .stm-mufy-range 具备高于 Folio 全局 input[type="range"] 的 #stm-reader-dock !important 隔离规则
+  const cssText = readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  assert.ok(
+    cssText.includes('html body #stm-reader-dock .stm-wr-pill input[type="range"].stm-wr-range') &&
+      cssText.includes('opacity: 0 !important;'),
+    '字号/边距/行距透明拖拽层必须具备高权重 opacity: 0 !important 隔离护盾',
+  );
+  assert.ok(
+    cssText.includes('html body #stm-reader-dock input[type="range"].stm-mufy-range::-webkit-slider-runnable-track'),
+    '亮度/清晰度滑轨必须锁定 runnable-track 高度防止素页撑高',
+  );
+
+  // 2) 第三方楼层按钮探测：免疫父级 .mes_buttons 悬停前 visibility:hidden 继承 + 同时发现直系紧挨小铅笔的按钮
+  const harness = createMiniDomHarness();
+  const { doc } = harness;
+  const chat = doc.createElement('div');
+  chat.id = 'chat';
+  doc.body.append(chat);
+
+  const makeFloor = ({ mesid, isUser = false, isLast = false }) => {
+    const mes = doc.createElement('div');
+    mes.className = isLast ? 'mes last_mes' : 'mes';
+    mes.setAttribute('mesid', String(mesid));
+    mes.setAttribute('is_user', isUser ? 'true' : 'false');
+    const block = doc.createElement('div');
+    block.className = 'mes_block';
+    const chName = doc.createElement('div');
+    chName.className = 'ch_name';
+    const mesBtns = doc.createElement('div');
+    mesBtns.className = 'mes_buttons';
+    const editBtn = doc.createElement('div');
+    editBtn.className = 'mes_button mes_edit fa-solid fa-pencil';
+    const hintBtn = doc.createElement('div');
+    hintBtn.className = 'extraMesButtonsHint fa-solid fa-ellipsis';
+    const extraBtns = doc.createElement('div');
+    extraBtns.className = 'extraMesButtons';
+    const branchBtn = doc.createElement('div');
+    branchBtn.className = 'mes_button mes_create_branch';
+    extraBtns.append(branchBtn);
+    mesBtns.append(extraBtns, hintBtn, editBtn);
+    chName.append(mesBtns);
+    const mesText = doc.createElement('div');
+    mesText.className = 'mes_text';
+    mesText.textContent = `楼层 ${mesid}`;
+    block.append(chName, mesText);
+    mes.append(block);
+    chat.append(mes);
+    return { mes, block, mesBtns, extraBtns };
+  };
+
+  const floor0 = makeFloor({ mesid: 0, isUser: false, isLast: false });
+  const floor1 = makeFloor({ mesid: 1, isUser: true, isLast: false });
+  const floor2 = makeFloor({ mesid: 2, isUser: false, isLast: true });
+
+  let bbiClicks = 0;
+  const bbiBtn = doc.createElement('div');
+  bbiBtn.className = 'mes_button fa-solid fa-palette bbi-tag-action';
+  bbiBtn.setAttribute('title', '生成生图 tag（已有 tag 时重新生成）');
+  bbiBtn.addEventListener('click', () => {
+    bbiClicks += 1;
+  });
+  floor2.extraBtns.append(bbiBtn);
+
+  let directGenClicks = 0;
+  const directGenBtn = doc.createElement('div');
+  directGenBtn.className = 'mes_button fa-solid fa-image bbi-direct-floor-gen';
+  directGenBtn.setAttribute('title', '楼层生图');
+  directGenBtn.addEventListener('click', () => {
+    directGenClicks += 1;
+  });
+  floor2.mesBtns.append(directGenBtn);
+
+  // 模拟美化主题：悬停前 .mes_buttons / .extraMesButtons 整块 visibility: hidden，且素页把 .mes_buttons > .mes_button:not(.mes_edit) 设为 display: none
+  const win = {
+    document: doc,
+    innerWidth: 390,
+    innerHeight: 844,
+    getComputedStyle(node) {
+      if (node === floor2.mesBtns || node === floor2.extraBtns || node === bbiBtn) {
+        return { display: node === floor2.extraBtns ? 'none' : 'flex', visibility: 'hidden' };
+      }
+      if (node === directGenBtn) {
+        return { display: 'none', visibility: 'hidden' };
+      }
+      return { display: 'block', visibility: 'visible' };
+    },
+    addEventListener() {},
+    removeEventListener() {},
+    requestAnimationFrame: fn => fn(),
+  };
+
+  const found = discoverThirdPartyFloorButtons(floor2.mes, win);
+  assert.equal(found.length, 2, '应同时发现 .extraMesButtons 中的柏宝绘按钮与 .mes_buttons 直系第三方按钮');
+  assert.equal(found[0].label, '生成生图 tag');
+  assert.equal(found[0].icon, 'palette');
+  assert.equal(found[1].label, '楼层生图');
+  assert.equal(found[1].icon, 'image');
+
+  // 3) 最新 AI 楼层「重Roll此楼」边界判断与执行
+  const swipeCalls = [];
+  const ctx = {
+    chat: [
+      { is_user: false, mes: '开场白' },
+      { is_user: true, mes: '用户发言' },
+      { is_user: false, mes: '回复1', swipe_id: 0, swipes: ['回复1', '回复2', '回复3'] },
+    ],
+    swipe: {
+      isAllowed: () => true,
+      to(ev, dir, opts) {
+        swipeCalls.push({ dir, opts });
+      },
+      right() {
+        swipeCalls.push({ dir: 'right-fallback' });
+      },
+    },
+    extensionSettings: { st_mate: { shellEnabled: true, floorActionsBottom: true } },
+    saveSettingsDebounced() {},
+  };
+
+  assert.equal(canRerollFloor(floor0.mes, ctx), false, '第 0 楼开场白绝不显示重Roll此楼');
+  assert.equal(canRerollFloor(floor1.mes, ctx), false, '用户楼层绝不显示重Roll此楼');
+  assert.equal(canRerollFloor(floor2.mes, ctx), true, '最新一条 AI 回复应显示重Roll此楼');
+
+  const store = createSettingsStore({ getContext: () => ctx });
+  store.hydrate();
+  const fa = createFloorActions({ root: win, getContext: () => ctx, store });
+  fa.refresh();
+
+  // 打开最新 AI 楼的「···」菜单：验证重Roll此楼、柏宝绘按钮与直系按钮均在列且可点击触发
+  const moreBtn2 = floor2.block.querySelector('.stm-floor-more-btn');
+  assert.ok(moreBtn2);
+  moreBtn2.click();
+  const menu = doc.getElementById('stm-floor-menu');
+  const rerollItem = menu.findAll(n => n.dataset?.floorAction === 'reroll')[0] || null;
+  assert.ok(rerollItem, '最新 AI 楼层「···」菜单应包含「重Roll此楼」');
+  const extItems = menu.findAll(n => n.dataset?.floorAction === 'third_party');
+  assert.equal(extItems.length, 2, '菜单中应完整透传两个第三方楼层生图按钮');
+
+  // 点击柏宝绘按钮 -> 触发原按钮 click
+  extItems[0].click();
+  assert.equal(bbiClicks, 1);
+
+  // 再开菜单点击直系生图按钮
+  moreBtn2.click();
+  menu.findAll(n => n.dataset?.floorAction === 'third_party')[1].click();
+  assert.equal(directGenClicks, 1);
+
+  // 再开菜单点击「重Roll此楼」：即使正停留在 1/3 也能直接跳到末尾生成第 4 条新分支
+  moreBtn2.click();
+  menu.findAll(n => n.dataset?.floorAction === 'reroll')[0].click();
+  assert.equal(swipeCalls.length, 1);
+  assert.equal(swipeCalls[0].dir, 'right');
+  assert.deepEqual(swipeCalls[0].opts, { forceMesId: 2, forceSwipeId: 3 });
+
+  // 打开第 0 楼开场白的「···」菜单：确认没有「重Roll此楼」
+  floor0.block.querySelector('.stm-floor-more-btn').click();
+  assert.equal(
+    menu.findAll(n => n.dataset?.floorAction === 'reroll').length,
+    0,
+    '开场白菜单绝不出现重Roll此楼',
+  );
+
+  // 无 swipe.to 时优雅回退 swipe.right()
+  const fallbackCalls = [];
+  assert.equal(
+    triggerFloorReroll(floor2.mes, {
+      getContext: () => ({
+        chat: ctx.chat,
+        swipe: { right: () => fallbackCalls.push('right') },
+      }),
+      root: win,
+    }),
+    true,
+  );
+  assert.deepEqual(fallbackCalls, ['right']);
+
+  fa.destroy();
+});

@@ -220,9 +220,9 @@ function buildHarnessHtml({
         </div>
         <div class="jd-card" style="height:260px;margin-top:16px;background:rgba(255,255,255,0.06);border-radius:10px;">角色卡片</div>
       </div>`
-          : `<div class="mes" mesid="0"><div class="mes_text">第一楼开场白</div></div>
-      <div class="mes" mesid="1"><div class="mes_text">第二楼正文内容</div></div>
-      <div class="mes last_mes" mesid="2"><div class="mes_text">最新一楼长回复正文</div></div>`
+          : `<div class="mes" mesid="0" is_user="false"><div class="mes_block"><div class="ch_name"><div class="mes_buttons"><div class="extraMesButtons"><div class="mes_button mes_create_branch"></div></div><div class="extraMesButtonsHint"></div><div class="mes_button mes_edit"></div></div></div><div class="mes_text">第一楼开场白</div></div></div>
+      <div class="mes" mesid="1" is_user="true"><div class="mes_block"><div class="ch_name"><div class="mes_buttons"><div class="extraMesButtons"><div class="mes_button mes_create_branch"></div></div><div class="extraMesButtonsHint"></div><div class="mes_button mes_edit"></div></div></div><div class="mes_text">第二楼正文内容</div></div></div>
+      <div class="mes last_mes" mesid="2" is_user="false"><div class="mes_block"><div class="ch_name"><div class="mes_buttons"><div class="extraMesButtons"><div class="mes_button mes_create_branch"></div></div><div class="extraMesButtonsHint"></div><div class="mes_button mes_edit"></div></div></div><div class="mes_text">最新一楼长回复正文</div></div></div>`
       }
     </div>
     <div id="form_sheld">
@@ -902,11 +902,57 @@ async function main() {
           rogueStyle.textContent = 'button { min-width: 44px; min-height: 44px; }';
           document.getElementById('chat')?.appendChild(rogueStyle);
 
+          // 注入《素页 · Folio》同款高权重全局 input[type="range"] 与悬停隐藏/直系隐藏规则，验证伴侣护盾完全免疫
+          const folioStyle = document.createElement('style');
+          folioStyle.id = 'custom-style';
+          folioStyle.textContent =
+            'html body input[type="range"]:not(.folio-native-ui *) { -webkit-appearance: none !important; appearance: none !important; width: 100% !important; height: 20px !important; background: linear-gradient(to right, #999, #999) !important; margin: 4px 0 !important; opacity: 1 !important; }' +
+            'input[type="range"]::-webkit-slider-runnable-track { height: 20px !important; background: transparent !important; }' +
+            'html body input[type="range"]:not(.folio-native-ui *)::-webkit-slider-thumb { width: 16px !important; height: 10px !important; background: #ececf0 !important; opacity: 1 !important; }' +
+            'body #chat .mes .mes_buttons { visibility: hidden !important; }' +
+            'body #chat .mes .mes_buttons > .mes_button:not(.mes_edit, .extraMesButtonsHint) { display: none !important; }';
+          document.head.appendChild(folioStyle);
+
+          // 模拟《柏宝绘》向 .extraMesButtons 注入调色板按钮，以及向 .mes_buttons 直系注入楼层生图按钮
+          const lastMes = document.querySelector('#chat .mes.last_mes');
+          let bbiClicked = 0;
+          let directClicked = 0;
+          if (lastMes) {
+            const bbi = document.createElement('div');
+            bbi.className = 'mes_button fa-solid fa-palette bbi-tag-action';
+            bbi.title = '生成生图 tag（已有 tag 时重新生成）';
+            bbi.addEventListener('click', () => { bbiClicked += 1; });
+            lastMes.querySelector('.extraMesButtons')?.appendChild(bbi);
+
+            const directBtn = document.createElement('div');
+            directBtn.className = 'mes_button fa-solid fa-image bbi-direct-gen';
+            directBtn.title = '楼层生图';
+            directBtn.addEventListener('click', () => { directClicked += 1; });
+            lastMes.querySelector('.mes_buttons')?.appendChild(directBtn);
+          }
+
           const aaBtn = document.querySelector('#stm-topbar .stm-topbar-reader-btn');
           aaBtn?.click();
           await new Promise(r => setTimeout(r, 160));
 
           const dock = document.getElementById('stm-reader-dock');
+          const wrRange = dock?.querySelector('.stm-wr-range');
+          const flatRange = dock?.querySelector('.stm-mufy-range.stm-flat-range');
+          const folioWrOpacity = wrRange ? getComputedStyle(wrRange).opacity : '';
+          const folioWrBgImg = wrRange ? getComputedStyle(wrRange).backgroundImage : '';
+          const folioFlatRangeH = flatRange ? Math.round(flatRange.getBoundingClientRect().height) : 0;
+
+          // 打开最新 AI 楼层底部的「···」菜单，校验「重Roll此楼」与柏宝绘两颗按钮均可见且可触发
+          lastMes?.querySelector('.stm-floor-more-btn')?.click();
+          await new Promise(r => setTimeout(r, 40));
+          const floorMenu = document.getElementById('stm-floor-menu');
+          const hasRerollEntry = Boolean(floorMenu?.querySelector('[data-floor-action="reroll"]'));
+          const extMenuBtns = Array.from(floorMenu?.querySelectorAll('[data-floor-action="third_party"]') || []);
+          const extLabels = extMenuBtns.map(b => b.querySelector('.stm-floor-menu-label')?.textContent || '');
+          extMenuBtns[0]?.click();
+          lastMes?.querySelector('.stm-floor-more-btn')?.click();
+          await new Promise(r => setTimeout(r, 20));
+          document.getElementById('stm-floor-menu')?.querySelectorAll('[data-floor-action="third_party"]')?.[1]?.click();
           const indentToggle = Array.from(dock?.querySelectorAll('.stm-toggle-pill') || []).find(
             el => (el.textContent || '').trim() === '缩进',
           );
@@ -961,6 +1007,13 @@ async function main() {
             desktopBarH: desktopBar ? Math.round(desktopBar.getBoundingClientRect().height) : 0,
             bottomHandleH: bottomHandle ? Math.round(bottomHandle.getBoundingClientRect().height) : 0,
             mobWiOk: mPillR.height <= 30 && mMainR.top >= mRightR.bottom - 1 && mTitleR.right <= mCardR.right + 1 && mRightR.right <= mCardR.right + 1,
+            folioWrOpacity,
+            folioWrBgImg,
+            folioFlatRangeH,
+            hasRerollEntry,
+            extLabels,
+            bbiClicked,
+            directClicked,
           };
         })()`);
 
@@ -974,7 +1027,14 @@ async function main() {
         assert.equal(res.desktopBarH, 0, '手机端严禁展示桌面端工具条');
         assert.equal(res.bottomHandleH, 0, '手机端严禁展示桌面端底边缩放手柄');
         assert.equal(res.mobWiOk, true, '手机端世界书条目在全局 44px button 规则下仍应双行零溢出零重叠');
-        return `pillH=${res.togglePill.h}px, step=${res.indentBtn.w}x${res.indentBtn.h}px, wr=${res.wrStep.w}px, colorH=${res.colorTrigger.h}px, slot=${res.floatSlot.w}px, mobWi=ok`;
+        assert.equal(res.folioWrOpacity, '0', `素页全局 input[type="range"] 不得让 .stm-wr-range 显形盖住默认标签: opacity=${res.folioWrOpacity}`);
+        assert.equal(res.folioWrBgImg, 'none', `素页全局 range 渐变底纹不得渗入 .stm-wr-range: ${res.folioWrBgImg}`);
+        assert.ok(res.folioFlatRangeH > 0 && res.folioFlatRangeH <= 6, `亮度/清晰度滑轨高度应锁定 4px，不被素页撑到 20px: ${res.folioFlatRangeH}px`);
+        assert.equal(res.hasRerollEntry, true, '最新 AI 楼层底部「···」菜单应提供「重Roll此楼」入口');
+        assert.deepEqual(res.extLabels, ['生成生图 tag', '楼层生图'], '素页+悬停隐藏下仍应完整透传柏宝绘与直系楼层生图按钮');
+        assert.equal(res.bbiClicked, 1, '点击「···」菜单中的柏宝绘按钮应触发原按钮 click');
+        assert.equal(res.directClicked, 1, '点击「···」菜单中的直系楼层生图按钮应触发原按钮 click');
+        return `pillH=${res.togglePill.h}px, wrOpacity=${res.folioWrOpacity}, flatH=${res.folioFlatRangeH}px, reroll=ok, ext=${res.extLabels.join('/')}`;
       },
     });
 
