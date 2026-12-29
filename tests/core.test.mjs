@@ -301,6 +301,7 @@ test('schema: 默认设置严格符合产品约定，新用户轻触全屏默认
     importedAt: {},
     reasoningBindings: {},
     showEntryTokens: false,
+    sceneSnapshots: [],
   });
 });
 
@@ -47831,4 +47832,262 @@ test('v1.1.38: 柏宝绘/第三方楼层按钮免疫悬停继承隐藏与直系�
   assert.deepEqual(fallbackCalls, ['right']);
 
   fa.destroy();
+});
+
+test('v1.1.39: 预设场景快照（预设条目+内置正则+全局世界书/全局正则/助手脚本）全链路与一键导出备份往返', async () => {
+  const {
+    applyPresetSceneSnapshot,
+    capturePresetSceneSnapshot,
+    deletePresetSceneSnapshot,
+    renamePresetSceneSnapshot,
+    upsertPresetSceneSnapshot,
+  } = await import('../src/modules/preset-scene-snapshots.js');
+  const { renamePresetReferences } = await import('../src/modules/preset-backend.js');
+  const {
+    applyCompanionConfigBackup,
+    buildCompanionConfigBackup,
+    buildResetSettingsSnapshot,
+  } = await import('../src/core/config-backup.js');
+
+  const harness = createMiniDomHarness();
+  const { doc } = harness;
+
+  // 构造预设下拉框、世界书全局开关下拉框与原生全局正则容器
+  const presetSel = doc.createElement('select');
+  presetSel.id = 'settings_preset_openai';
+  for (const name of ['砚台叙事预设', '备用预设']) {
+    const opt = doc.createElement('option');
+    opt.value = name;
+    opt.textContent = name;
+    opt.selected = name === '砚台叙事预设';
+    presetSel.append(opt);
+  }
+  presetSel.value = '砚台叙事预设';
+  doc.body.append(presetSel);
+
+  const wiSel = doc.createElement('select');
+  wiSel.id = 'world_info';
+  for (const [idx, title, selected] of [
+    ['0', '小手机世界书', false],
+    ['1', '通用规则书', true],
+  ]) {
+    const opt = doc.createElement('option');
+    opt.value = idx;
+    opt.textContent = title;
+    opt.selected = selected;
+    wiSel.append(opt);
+  }
+  doc.body.append(wiSel);
+
+  let helperTrees = [
+    { id: 'sc_phone', name: '小手机脚本', enabled: false },
+    { id: 'sc_status_a', name: '状态栏A脚本', enabled: true },
+    { id: 'sc_daily', name: '后续新装日常脚本', enabled: true },
+  ];
+  const mockRoot = {
+    TavernHelper: {
+      getScriptTrees: () => structuredClone(helperTrees),
+      updateScriptTreesWith(fn) {
+        helperTrees = fn(structuredClone(helperTrees));
+      },
+    },
+  };
+
+  const oaiSettings = {
+    prompts: [
+      { identifier: 'main', name: '主提示词', role: 'system', content: 'hi' },
+      { identifier: 'status_a', name: '状态栏A', role: 'system', content: 'A' },
+      { identifier: 'status_b', name: '状态栏B', role: 'system', content: 'B' },
+      { identifier: 'phone_rule', name: '小手机规则', role: 'system', content: 'phone' },
+    ],
+    prompt_order: [
+      {
+        character_id: 100001,
+        order: [
+          { identifier: 'main', enabled: true },
+          { identifier: 'status_a', enabled: true },
+          { identifier: 'status_b', enabled: false },
+          { identifier: 'phone_rule', enabled: false },
+        ],
+      },
+    ],
+    extensions: {
+      regex_scripts: [
+        { id: 'prx_status_a', scriptName: '状态栏A样式', disabled: false },
+        { id: 'prx_phone', scriptName: '小手机隐藏', disabled: true },
+      ],
+    },
+  };
+
+  const globalRegexList = [
+    { id: 'grx_a', scriptName: '全局状态栏A', disabled: false },
+    { id: 'grx_b', scriptName: '全局状态栏B', disabled: true },
+  ];
+
+  const worldInfoMod = {
+    world_names: ['小手机世界书', '通用规则书'],
+    selected_world_info: ['通用规则书'],
+    onWorldInfoChange() {},
+  };
+
+  const ctx = {
+    mainApi: 'openai',
+    chatCompletionSettings: oaiSettings,
+    extensionSettings: {
+      st_mate: {
+        shellEnabled: true,
+        presetStudio: { showEntryTokens: true },
+        worldStudio: {
+          toggleSnapshots: [
+            { id: 'wsnap_1', name: '副本态', bookName: '通用规则书', entryStates: { '0': true }, globalBooks: ['通用规则书'], updatedAt: 1000 },
+          ],
+        },
+      },
+      regex: globalRegexList,
+    },
+    saveSettingsDebounced() {},
+  };
+
+  // 1) 捕获当前全量场景快照（预设条目 + 预设正则 + 全局世界书 + 全局正则 + 酒馆助手脚本）
+  const snap = capturePresetSceneSnapshot({
+    name: '无小手机 · 状态栏A',
+    presetName: '砚台叙事预设',
+    oaiSettings,
+    includeGlobalWorlds: true,
+    includeGlobalRegex: true,
+    includeGlobalScripts: true,
+    getContext: () => ctx,
+    doc,
+    root: mockRoot,
+    worldInfoModule: worldInfoMod,
+    now: 1798541000000,
+  });
+  assert.equal(snap.presetName, '砚台叙事预设');
+  assert.deepEqual(snap.promptStates, { main: true, status_a: true, status_b: false, phone_rule: false });
+  assert.deepEqual(snap.presetRegexStates, { prx_status_a: true, prx_phone: false });
+  assert.deepEqual(snap.globalBooks, ['通用规则书']);
+  assert.deepEqual(snap.globalRegexStates, { grx_a: true, grx_b: false });
+  assert.deepEqual(snap.globalScriptStates, { sc_phone: false, sc_status_a: true, sc_daily: true });
+
+  // 2) 写入 store、重命名快照、预设重命名跟随迁移
+  const store = createSettingsStore({ getContext: () => ctx });
+  store.hydrate();
+  const upRes = upsertPresetSceneSnapshot(store.get().presetStudio, snap);
+  assert.equal(upRes.ok, true);
+  const rnSnapRes = renamePresetSceneSnapshot(upRes.presetStudio, snap.id, '无小手机 · 极简A');
+  assert.equal(rnSnapRes.ok, true);
+  assert.equal(rnSnapRes.presetStudio.sceneSnapshots[0].name, '无小手机 · 极简A');
+  store.update({ presetStudio: rnSnapRes.presetStudio }, { silent: true });
+
+  // 预设重命名时同步迁移 sceneSnapshots 里的 presetName 且保留 showEntryTokens
+  const migratedPs = renamePresetReferences(store.get().presetStudio, '砚台叙事预设', '砚台叙事预设 v2');
+  assert.equal(migratedPs.showEntryTokens, true, '预设重命名绝不丢 showEntryTokens');
+  assert.equal(migratedPs.sceneSnapshots[0].presetName, '砚台叙事预设 v2', '预设重命名应同步更新快照绑定的预设名');
+
+  // 3) 一键配置导出/导入完整包含预设场景快照与世界书快照，且「仅重置界面与开关」完整保留
+  const backup = buildCompanionConfigBackup({ store, getContext: () => ctx, stmVersion: '1.1.39' });
+  assert.equal(backup.stMate.presetStudio.sceneSnapshots.length, 1, '一键导出必须包含预设场景快照');
+  assert.equal(backup.stMate.worldStudio.toggleSnapshots.length, 1, '一键导出必须包含世界书快照');
+
+  const freshCtx = { extensionSettings: { st_mate: {} }, saveSettingsDebounced() {} };
+  const freshStore = createSettingsStore({ getContext: () => freshCtx });
+  freshStore.hydrate();
+  const impRes = applyCompanionConfigBackup(JSON.stringify(backup), {
+    store: freshStore,
+    getContext: () => freshCtx,
+  });
+  assert.equal(impRes.ok, true);
+  assert.equal(impRes.summary.presetSnapshotsCount, 1);
+  assert.equal(impRes.summary.worldSnapshotsCount, 1);
+  assert.equal(freshStore.get().presetStudio.sceneSnapshots[0].name, '无小手机 · 极简A');
+  assert.deepEqual(freshStore.get().presetStudio.sceneSnapshots[0].globalScriptStates, snap.globalScriptStates);
+
+  const uiReset = buildResetSettingsSnapshot(freshStore.get(), { preserveCollections: true });
+  assert.equal(uiReset.presetStudio.sceneSnapshots.length, 1, '仅重置界面与开关应完整保留预设场景快照');
+  assert.equal(uiReset.worldStudio.toggleSnapshots.length, 1, '仅重置界面与开关应完整保留世界书快照');
+
+  const fullReset = buildResetSettingsSnapshot(freshStore.get(), { preserveCollections: false });
+  assert.equal(fullReset.presetStudio.sceneSnapshots.length, 0, '彻底初始化应清空预设场景快照');
+
+  // 4) 篡改当前状态（换到备用预设、打开状态栏B/小手机、关掉状态栏A、打开小手机世界书/全局正则B/小手机脚本 + 新安装一条脚本）
+  presetSel.value = '备用预设';
+  for (const o of presetSel.children) o.selected = o.value === '备用预设';
+  oaiSettings.prompt_order[0].order = [
+    { identifier: 'main', enabled: true },
+    { identifier: 'status_a', enabled: false },
+    { identifier: 'status_b', enabled: true },
+    { identifier: 'phone_rule', enabled: true },
+    { identifier: 'brand_new_prompt', enabled: true },
+  ];
+  oaiSettings.extensions.regex_scripts[0].disabled = true;
+  oaiSettings.extensions.regex_scripts[1].disabled = false;
+  worldInfoMod.selected_world_info = ['小手机世界书'];
+  globalRegexList[0].disabled = true;
+  globalRegexList[1].disabled = false;
+  globalRegexList.push({ id: 'grx_new', scriptName: '新装全局正则', disabled: false });
+  helperTrees = [
+    { id: 'sc_phone', name: '小手机脚本', enabled: true },
+    { id: 'sc_status_a', name: '状态栏A脚本', enabled: false },
+    { id: 'sc_daily', name: '后续新装日常脚本', enabled: true },
+    { id: 'sc_brand_new', name: '快照之后新装脚本', enabled: true },
+  ];
+
+  // 4a) 先测 scope='preset_only'：仅切回预设与还原预设条目/预设正则，绝不动全局世界书/全局正则/脚本
+  const switchedNames = [];
+  const savedNames = [];
+  const onlyPresetRes = await applyPresetSceneSnapshot(snap, {
+    scope: 'preset_only',
+    getContext: () => ctx,
+    store,
+    doc,
+    root: mockRoot,
+    worldInfoModule: worldInfoMod,
+    selectPresetImpl: async name => {
+      switchedNames.push(name);
+      presetSel.value = name;
+      for (const o of presetSel.children) o.selected = o.value === name;
+      return { ok: true };
+    },
+    savePresetImpl: async name => {
+      savedNames.push(name);
+      return { ok: true };
+    },
+  });
+  assert.equal(onlyPresetRes.ok, true);
+  assert.equal(onlyPresetRes.switchedPreset, true);
+  assert.deepEqual(switchedNames, ['砚台叙事预设']);
+  assert.equal(onlyPresetRes.promptsChanged, 3);
+  assert.equal(onlyPresetRes.presetRegexChanged, 2);
+  assert.equal(oaiSettings.prompt_order[0].order.find(x => x.identifier === 'brand_new_prompt').enabled, true, '快照未收录的新条目不受影响');
+  assert.deepEqual(worldInfoMod.selected_world_info, ['小手机世界书'], 'preset_only 模式不动全局世界书');
+  assert.equal(helperTrees.find(s => s.id === 'sc_phone').enabled, true, 'preset_only 模式不动酒馆助手脚本');
+
+  // 4b) 再测 scope='all'：一键恢复全局世界书 + 全局正则 + 酒馆助手脚本（保留快照后新装项）
+  const allRes = await applyPresetSceneSnapshot(snap, {
+    scope: 'all',
+    getContext: () => ctx,
+    store,
+    doc,
+    root: mockRoot,
+    worldInfoModule: worldInfoMod,
+    savePresetImpl: async name => {
+      savedNames.push(name);
+      return { ok: true };
+    },
+  });
+  assert.equal(allRes.ok, true);
+  assert.equal(allRes.globalWorldEnabled, 1);
+  assert.equal(allRes.globalWorldDisabled, 1);
+  assert.deepEqual(worldInfoMod.selected_world_info, ['通用规则书']);
+  assert.equal(globalRegexList[0].disabled, false, '全局状态栏A已恢复启用');
+  assert.equal(globalRegexList[1].disabled, true, '全局状态栏B已恢复停用');
+  assert.equal(globalRegexList[2].disabled, false, '新装全局正则保持原状绝不误关');
+  assert.equal(helperTrees.find(s => s.id === 'sc_phone').enabled, false, '小手机脚本已按快照关闭');
+  assert.equal(helperTrees.find(s => s.id === 'sc_status_a').enabled, true, '状态栏A脚本已按快照开启');
+  assert.equal(helperTrees.find(s => s.id === 'sc_brand_new').enabled, true, '快照之后新装脚本保持原状绝不误关');
+
+  // 5) 删除快照
+  const delRes = deletePresetSceneSnapshot(store.get().presetStudio, snap.id);
+  assert.equal(delRes.ok, true);
+  assert.equal(delRes.presetStudio.sceneSnapshots.length, 0);
 });

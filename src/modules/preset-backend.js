@@ -871,14 +871,19 @@ export function renamePresetReferences(presetStudio, oldName, newName) {
   for (const [name, entry] of Object.entries(base.reasoningBindings || {})) {
     nextReasoningBindings[name === from ? to : name] = entry;
   }
+  const nextSceneSnapshots = (base.sceneSnapshots || []).map(snap =>
+    snap && snap.presetName === from ? { ...snap, presetName: to } : snap,
+  );
 
   return normalizePresetStudio({
+    ...base,
     defaultPreset: nextDefault,
     charBindings: nextBindings,
     chatBindings: nextChatBindings,
     archivedPresets: nextArchived,
     importedAt: nextImportedAt,
     reasoningBindings: nextReasoningBindings,
+    sceneSnapshots: nextSceneSnapshots,
   });
 }
 
@@ -910,6 +915,7 @@ export function cleanupDeletedPresetReferences(presetStudio, deletedName) {
   delete nextReasoningBindings[target];
 
   return normalizePresetStudio({
+    ...base,
     defaultPreset: nextDefault,
     charBindings: nextBindings,
     chatBindings: nextChatBindings,

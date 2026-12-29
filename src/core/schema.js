@@ -336,6 +336,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
     importedAt: Object.freeze({}),
     reasoningBindings: Object.freeze({}),
     showEntryTokens: false, // 是否在预设条目右侧常显单条 Token（默认隐藏保持极简，点顶部 Token 统计即可切换并记住）
+    sceneSnapshots: Object.freeze([]), // 预设场景快照（预设条目/内置正则 + 可选全局世界书/全局正则/酒馆助手脚本开关，最多 30 份）
   }),
   appearanceStudio: Object.freeze({
     defaultTheme: '',
@@ -838,6 +839,61 @@ export function normalizePresetStudio(raw = {}) {
     }
   }
 
+  const normalizeBoolStateMap = (rawMap, maxEntries = 300, maxKeyLen = 120) => {
+    const out = {};
+    if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap)) return out;
+    let count = 0;
+    for (const [k, v] of Object.entries(rawMap)) {
+      const cleanKey = String(k || '').trim().slice(0, maxKeyLen);
+      if (!cleanKey) continue;
+      out[cleanKey] = Boolean(v);
+      count += 1;
+      if (count >= maxEntries) break;
+    }
+    return out;
+  };
+
+  const sceneSnapshots = [];
+  const seenSnapIds = new Set();
+  if (Array.isArray(src.sceneSnapshots)) {
+    for (const item of src.sceneSnapshots) {
+      if (!item || typeof item !== 'object') continue;
+      const id = String(item.id || '').trim().slice(0, 64);
+      const name = String(item.name || '').trim().slice(0, 48);
+      if (!id || !name || seenSnapIds.has(id)) continue;
+      seenSnapIds.add(id);
+      const presetName = sanitizeStoredPresetName(item.presetName);
+      const promptStates = normalizeBoolStateMap(item.promptStates, 600, 120);
+      const presetRegexStates = normalizeBoolStateMap(item.presetRegexStates, 200, 120);
+      const includeGlobalWorlds = Boolean(item.includeGlobalWorlds);
+      const globalBooks = includeGlobalWorlds ? cleanStringList(item.globalBooks, 200, 200) : [];
+      const includeGlobalRegex = Boolean(item.includeGlobalRegex);
+      const globalRegexStates = includeGlobalRegex
+        ? normalizeBoolStateMap(item.globalRegexStates, 300, 120)
+        : {};
+      const includeGlobalScripts = Boolean(item.includeGlobalScripts);
+      const globalScriptStates = includeGlobalScripts
+        ? normalizeBoolStateMap(item.globalScriptStates, 300, 120)
+        : {};
+      const updatedAt = Number.isFinite(Number(item.updatedAt)) ? Number(item.updatedAt) : 0;
+      sceneSnapshots.push({
+        id,
+        name,
+        presetName,
+        promptStates,
+        presetRegexStates,
+        includeGlobalWorlds,
+        globalBooks,
+        includeGlobalRegex,
+        globalRegexStates,
+        includeGlobalScripts,
+        globalScriptStates,
+        updatedAt,
+      });
+      if (sceneSnapshots.length >= 30) break;
+    }
+  }
+
   return {
     defaultPreset,
     charBindings,
@@ -846,6 +902,7 @@ export function normalizePresetStudio(raw = {}) {
     importedAt,
     reasoningBindings,
     showEntryTokens: Boolean(src.showEntryTokens),
+    sceneSnapshots,
   };
 }
 

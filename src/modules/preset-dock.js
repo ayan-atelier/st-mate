@@ -92,7 +92,18 @@ import {
   togglePromptEntryEnabled,
   toggleTtPresetGroupFavorite,
   updatePromptEntryFields,
-} from './preset-backend.js?v=1.1.32';
+} from './preset-backend.js?v=1.1.39';
+import {
+  applyPresetSceneSnapshot,
+  capturePresetSceneSnapshot,
+  deletePresetSceneSnapshot,
+  renamePresetSceneSnapshot,
+  upsertPresetSceneSnapshot,
+} from './preset-scene-snapshots.js?v=1.1.39';
+import {
+  readHostGlobalRegexScripts,
+  readHostTavernHelperGlobalScripts,
+} from './theme-binding.js?v=1.1.30';
 import {
   applyDiffItemToCurrent,
   computeLineDiff,
@@ -256,6 +267,17 @@ export function createPresetDock({
   let presetEditUndoStack = []; // { id, presetName, label, structureSnap, expandedId }[]
   let promptOpenSnapshot = null; // { presetName, identifier, promptClone, structureSnap, undoStepId, dirty }
   let presetUndoStepSeq = 0;
+
+  // 预设场景快照面板状态（预设条目 + 预设内置正则 + 可选全局世界书 / 全局正则 / 酒馆助手全局脚本）
+  let sceneSnapshotPanelOpen = false;
+  let sceneSnapshotNameDraft = '';
+  let snapIncludeGlobalWorlds = true;
+  let snapIncludeGlobalRegex = true;
+  let snapIncludeGlobalScripts = true;
+  let renamingSceneSnapId = '';
+  let renameSceneSnapDraft = '';
+  let confirmDeleteSceneSnapId = '';
+  let applyingSceneSnapBusy = false;
 
   // 防白改 & 防跨预设串写自动持久化状态机（绑定修改时刻的目标预设名与快照）
   let saveState = { tone: 'idle', text: '保存' };
@@ -6940,6 +6962,26 @@ export function createPresetDock({
     liveRefs.findReplaceBtnEl = findReplaceBtn;
     filterPills.append(findReplaceBtn);
 
+    const savedSceneSnaps = Array.isArray(ps?.sceneSnapshots) ? ps.sceneSnapshots : [];
+    const sceneSnapBtn = el(
+      'button',
+      `stm-mini-pill stm-ps-snap-trigger-btn${sceneSnapshotPanelOpen ? ' is-active' : ''}`,
+    );
+    sceneSnapBtn.type = 'button';
+    sceneSnapBtn.setAttribute('aria-expanded', String(sceneSnapshotPanelOpen));
+    sceneSnapBtn.title = '保存或一键恢复预设场景快照（预设条目开关 + 可选全局世界书 / 全局正则 / 酒馆助手脚本）';
+    sceneSnapBtn.append(
+      createIconNode(doc, 'save', 'stm-inline-svg'),
+      el('span', '', savedSceneSnaps.length > 0 ? `快照 (${savedSceneSnaps.length})` : '快照'),
+    );
+    sceneSnapBtn.addEventListener('click', () => {
+      sceneSnapshotPanelOpen = !sceneSnapshotPanelOpen;
+      renamingSceneSnapId = '';
+      confirmDeleteSceneSnapId = '';
+      renderBodyPreservingVaultScroll();
+    });
+    filterPills.append(sceneSnapBtn);
+
     const addPromptBtn = el('button', 'stm-mini-pill stm-prompt-add-pill stm-prompt-add-btn');
     addPromptBtn.type = 'button';
     addPromptBtn.title = '在当前预设末尾新增一条自定义提示词';
@@ -7013,6 +7055,389 @@ export function createPresetDock({
     liveRefs.findReplaceSlotEl = findReplaceSlot;
     secPrompts.append(findReplaceSlot);
     presetFindReplacePanel.mountInto(findReplaceSlot);
+
+    // 内联「预设场景快照」面板（一键保存/恢复预设条目开关 + 可选全局世界书 / 全局正则 / 酒馆助手全局脚本）
+    if (sceneSnapshotPanelOpen) {
+      const snapBar = el('div', 'stm-cw-subdrawer stm-wi-snap-drawer stm-ps-snap-drawer');
+      const snapHead = el('div', 'stm-wi-snap-head');
+      snapHead.append(
+        el('strong', 'stm-cw-sublabel', '预设场景快照（预设条目 + 可选世界书 / 正则 / 脚本）'),
+      );
+      const snapCloseBtn = el('button', 'stm-cw-mini-btn', '收起');
+      snapCloseBtn.type = 'button';
+      snapCloseBtn.addEventListener('click', () => {
+        sceneSnapshotPanelOpen = false;
+        renamingSceneSnapId = '';
+        confirmDeleteSceneSnapId = '';
+        renderBodyPreservingVaultScroll();
+      });
+      snapHead.append(snapCloseBtn);
+      snapBar.append(snapHead);
+
+      const curTargetSnap = resolveActiveEditTarget(getContext?.(), doc);
+      const curOaiForSnap = curTargetSnap?.targetObj || null;
+      const curTargetPresetName = curTargetSnap?.presetName || editingPresetName || activePreset || '';
+      const curOrderedRes = curOaiForSnap ? readOrderedPromptEntries(curOaiForSnap) : null;
+      const curOrderedForSnap = Array.isArray(curOrderedRes)
+        ? curOrderedRes
+        : Array.isArray(curOrderedRes?.entries)
+          ? curOrderedRes.entries
+          : [];
+      const curEnabledPrompts = curOrderedForSnap.filter(e => e && e.enabled).length;
+      const curPresetRegexLen = Array.isArray(curOaiForSnap?.extensions?.regex_scripts)
+        ? curOaiForSnap.extensions.regex_scripts.filter(r => r && r.id).length
+        : 0;
+      const hostWorldAct = resolveWorldInfoActivationState({ getContext, doc });
+      const curGlobalWorldCount = Array.isArray(hostWorldAct?.globalBooks)
+        ? hostWorldAct.globalBooks.length
+        : 0;
+      const hostRegexInfo = readHostGlobalRegexScripts({ getContext });
+      const curGlobalRegexTotal = hostRegexInfo.regexes?.length || 0;
+      const curGlobalRegexOn = (hostRegexInfo.regexes || []).filter(r => r.enabled).length;
+      const hostScriptsInfo = readHostTavernHelperGlobalScripts({ root: globalThis, getContext });
+      const curGlobalScriptsTotal = hostScriptsInfo.scripts?.length || 0;
+      const curGlobalScriptsOn = (hostScriptsInfo.scripts || []).filter(s => s.enabled).length;
+
+      const scopeChecksRow = el('div', 'stm-ps-snap-checks');
+      const makeScopeToggle = ({ label, checked, disabled = false, title = '', onChange }) => {
+        const lbl = el('label', `stm-ps-snap-check${checked ? ' is-checked' : ''}${disabled ? ' is-disabled' : ''}`);
+        if (title) lbl.title = title;
+        const cb = el('input', 'stm-ps-snap-check-input');
+        cb.type = 'checkbox';
+        cb.checked = Boolean(checked);
+        cb.disabled = Boolean(disabled);
+        cb.addEventListener('change', () => {
+          onChange(Boolean(cb.checked));
+          renderBodyPreservingVaultScroll();
+        });
+        lbl.append(cb, el('span', '', label));
+        return lbl;
+      };
+      scopeChecksRow.append(
+        makeScopeToggle({
+          label: `全局世界书 (${curGlobalWorldCount}本开)`,
+          checked: snapIncludeGlobalWorlds,
+          title: '保存并同步还原当前勾选的全局世界书开关',
+          onChange: val => {
+            snapIncludeGlobalWorlds = val;
+          },
+        }),
+        makeScopeToggle({
+          label: `全局正则 (${curGlobalRegexOn}/${curGlobalRegexTotal}开)`,
+          checked: snapIncludeGlobalRegex,
+          title: '保存并同步还原酒馆全局正则的启用/停用状态（适合不同状态栏切换）',
+          onChange: val => {
+            snapIncludeGlobalRegex = val;
+          },
+        }),
+        makeScopeToggle({
+          label: hostScriptsInfo.available
+            ? `酒馆助手脚本 (${curGlobalScriptsOn}/${curGlobalScriptsTotal}开)`
+            : '酒馆助手脚本 (未检测到)',
+          checked: snapIncludeGlobalScripts && hostScriptsInfo.available,
+          disabled: !hostScriptsInfo.available,
+          title: hostScriptsInfo.available
+            ? '保存并同步还原酒馆助手全局脚本开关（如小手机 / 状态栏 / 悬浮窗脚本）'
+            : '当前环境未检测到酒馆助手 (JS-Slash-Runner)',
+          onChange: val => {
+            snapIncludeGlobalScripts = val;
+          },
+        }),
+      );
+      snapBar.append(scopeChecksRow);
+
+      const willRecordParts = [
+        `「${curTargetPresetName || '当前预设'}」条目开关（${curEnabledPrompts}/${curOrderedForSnap.length} 条开${curPresetRegexLen > 0 ? ` · ${curPresetRegexLen} 条预设正则` : ''}）`,
+      ];
+      if (snapIncludeGlobalWorlds) willRecordParts.push(`全局世界书 ${curGlobalWorldCount} 本`);
+      if (snapIncludeGlobalRegex) willRecordParts.push(`全局正则 ${curGlobalRegexTotal} 条`);
+      if (snapIncludeGlobalScripts && hostScriptsInfo.available) {
+        willRecordParts.push(`助手脚本 ${curGlobalScriptsTotal} 个`);
+      }
+      snapBar.append(
+        el(
+          'small',
+          'stm-cw-muted-note',
+          `将记录：${willRecordParts.join(' + ')}。仅存开关 ID，不存全文，也会随伴侣一键导出备份。`,
+        ),
+      );
+
+      const createRow = el('div', 'stm-wi-snap-create-row');
+      const snapNameInput = el('input', 'stm-cw-input stm-wi-snap-input stm-ps-snap-input');
+      snapNameInput.type = 'text';
+      snapNameInput.placeholder = '输入快照名（如 状态栏A / 关小手机 / 极简纯文）…';
+      snapNameInput.value = sceneSnapshotNameDraft;
+      snapNameInput.addEventListener('input', () => {
+        sceneSnapshotNameDraft = snapNameInput.value;
+      });
+      const saveSnapBtn = el('button', 'stm-cw-primary-btn stm-wi-snap-save-btn stm-ps-snap-save-btn', '存当前快照');
+      saveSnapBtn.type = 'button';
+      saveSnapBtn.disabled = applyingSceneSnapBusy;
+      const doCaptureSceneSnap = async () => {
+        if (applyingSceneSnapBusy) return;
+        await flushPendingPersistIfAny();
+        const latestTarget = resolveActiveEditTarget(getContext?.(), doc);
+        const snap = capturePresetSceneSnapshot({
+          name: sceneSnapshotNameDraft,
+          presetName: latestTarget?.presetName || activePreset,
+          oaiSettings: latestTarget?.targetObj || null,
+          includeGlobalWorlds: snapIncludeGlobalWorlds,
+          includeGlobalRegex: snapIncludeGlobalRegex,
+          includeGlobalScripts: Boolean(snapIncludeGlobalScripts && hostScriptsInfo.available),
+          getContext,
+          doc,
+          root: globalThis,
+        });
+        const res = upsertPresetSceneSnapshot(store.get().presetStudio || {}, snap);
+        if (res.ok) {
+          updatePresetStudioInStore(res.presetStudio);
+          sceneSnapshotNameDraft = '';
+          toastMessage(`已保存预设场景快照「${snap.name}」`, 'success');
+          renderBodyPreservingVaultScroll();
+        }
+      };
+      saveSnapBtn.addEventListener('click', () => {
+        void doCaptureSceneSnap();
+      });
+      snapNameInput.addEventListener('keydown', evt => {
+        if (evt.key === 'Enter') {
+          evt.preventDefault();
+          void doCaptureSceneSnap();
+        }
+      });
+      createRow.append(snapNameInput, saveSnapBtn);
+      snapBar.append(createRow);
+
+      const allSnaps = [...savedSceneSnaps].sort((a, b) => {
+        const aMatch = curTargetPresetName && a.presetName === curTargetPresetName ? 1 : 0;
+        const bMatch = curTargetPresetName && b.presetName === curTargetPresetName ? 1 : 0;
+        if (aMatch !== bMatch) return bMatch - aMatch;
+        return (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0);
+      });
+
+      if (allSnaps.length === 0) {
+        snapBar.append(
+          el(
+            'div',
+            'stm-cw-empty-inline',
+            '暂无已存预设场景快照。调好预设条目、状态栏正则或小手机脚本开关后点上方「存当前快照」，以后可一键切换不同玩法组合。',
+          ),
+        );
+      } else {
+        const snapListEl = el('div', 'stm-wi-snap-list');
+        for (const snap of allSnaps) {
+          const isForCurPreset = Boolean(curTargetPresetName && snap.presetName === curTargetPresetName);
+          const pVals = Object.values(snap.promptStates || {});
+          const pTotal = pVals.length;
+          const pOn = pVals.filter(Boolean).length;
+          const pRxTotal = Object.keys(snap.presetRegexStates || {}).length;
+          const hasAnyGlobal = Boolean(
+            snap.includeGlobalWorlds || snap.includeGlobalRegex || snap.includeGlobalScripts,
+          );
+
+          const card = el(
+            'div',
+            `stm-wi-snap-item stm-ps-snap-item${isForCurPreset ? ' is-current-book' : ''}`,
+          );
+          const infoRow = el('div', 'stm-wi-snap-item-top');
+
+          if (renamingSceneSnapId === snap.id) {
+            const rnInput = el('input', 'stm-cw-input stm-wi-snap-rename-input');
+            rnInput.type = 'text';
+            rnInput.value = renameSceneSnapDraft;
+            rnInput.addEventListener('input', () => {
+              renameSceneSnapDraft = rnInput.value;
+            });
+            const commitRename = () => {
+              const res = renamePresetSceneSnapshot(
+                store.get().presetStudio || {},
+                snap.id,
+                renameSceneSnapDraft,
+              );
+              if (res.ok) {
+                updatePresetStudioInStore(res.presetStudio);
+                toastMessage('已更新快照名称', 'success');
+              }
+              renamingSceneSnapId = '';
+              renameSceneSnapDraft = '';
+              renderBodyPreservingVaultScroll();
+            };
+            rnInput.addEventListener('keydown', evt => {
+              if (evt.key === 'Enter') {
+                evt.preventDefault();
+                commitRename();
+              } else if (evt.key === 'Escape') {
+                renamingSceneSnapId = '';
+                renameSceneSnapDraft = '';
+                renderBodyPreservingVaultScroll();
+              }
+            });
+            const okRnBtn = el('button', 'stm-cw-mini-btn is-accent', '保存');
+            okRnBtn.type = 'button';
+            okRnBtn.addEventListener('click', commitRename);
+            const cancelRnBtn = el('button', 'stm-cw-mini-btn', '取消');
+            cancelRnBtn.type = 'button';
+            cancelRnBtn.addEventListener('click', () => {
+              renamingSceneSnapId = '';
+              renameSceneSnapDraft = '';
+              renderBodyPreservingVaultScroll();
+            });
+            infoRow.append(rnInput, okRnBtn, cancelRnBtn);
+          } else {
+            const titleWrap = el('div', 'stm-wi-snap-title-wrap');
+            titleWrap.append(el('span', 'stm-wi-snap-name', snap.name));
+            if (isForCurPreset) {
+              titleWrap.append(el('span', 'stm-wi-snap-badge is-cur', '当前预设'));
+            } else if (snap.presetName) {
+              titleWrap.append(el('span', 'stm-wi-snap-badge', snap.presetName));
+            }
+            const metaParts = [];
+            if (pTotal > 0) metaParts.push(`条目 ${pOn}/${pTotal}开`);
+            if (pRxTotal > 0) metaParts.push(`预设正则 ${pRxTotal}`);
+            if (snap.includeGlobalWorlds) metaParts.push(`全局书 ${snap.globalBooks?.length || 0}`);
+            if (snap.includeGlobalRegex) {
+              const gRxVals = Object.values(snap.globalRegexStates || {});
+              metaParts.push(`全局正则 ${gRxVals.filter(Boolean).length}/${gRxVals.length}`);
+            }
+            if (snap.includeGlobalScripts) {
+              const gScVals = Object.values(snap.globalScriptStates || {});
+              metaParts.push(`脚本 ${gScVals.filter(Boolean).length}/${gScVals.length}`);
+            }
+            titleWrap.append(el('span', 'stm-wi-snap-meta', metaParts.join(' · ')));
+            infoRow.append(titleWrap);
+
+            const miniOps = el('div', 'stm-wi-snap-mini-ops');
+            const rnBtn = el('button', 'stm-cw-icon-btn');
+            rnBtn.type = 'button';
+            rnBtn.title = '重命名快照';
+            rnBtn.append(createIconNode(doc, 'edit', 'stm-inline-svg'));
+            rnBtn.addEventListener('click', () => {
+              renamingSceneSnapId = snap.id;
+              renameSceneSnapDraft = snap.name;
+              confirmDeleteSceneSnapId = '';
+              renderBodyPreservingVaultScroll();
+            });
+
+            if (confirmDeleteSceneSnapId === snap.id) {
+              const delConfirmBtn = el('button', 'stm-cw-mini-btn is-danger', '确认删');
+              delConfirmBtn.type = 'button';
+              delConfirmBtn.addEventListener('click', () => {
+                const res = deletePresetSceneSnapshot(store.get().presetStudio || {}, snap.id);
+                if (res.ok) {
+                  updatePresetStudioInStore(res.presetStudio);
+                  toastMessage(`已删除快照「${snap.name}」`, 'info');
+                }
+                confirmDeleteSceneSnapId = '';
+                renderBodyPreservingVaultScroll();
+              });
+              const delCancelBtn = el('button', 'stm-cw-mini-btn', '取消');
+              delCancelBtn.type = 'button';
+              delCancelBtn.addEventListener('click', () => {
+                confirmDeleteSceneSnapId = '';
+                renderBodyPreservingVaultScroll();
+              });
+              miniOps.append(delConfirmBtn, delCancelBtn);
+            } else {
+              const delBtn = el('button', 'stm-cw-icon-btn');
+              delBtn.type = 'button';
+              delBtn.title = '删除快照';
+              delBtn.append(createIconNode(doc, 'trash', 'stm-inline-svg'));
+              delBtn.addEventListener('click', () => {
+                confirmDeleteSceneSnapId = snap.id;
+                renamingSceneSnapId = '';
+                renderBodyPreservingVaultScroll();
+              });
+              miniOps.append(rnBtn, delBtn);
+            }
+            infoRow.append(miniOps);
+          }
+          card.append(infoRow);
+
+          const runApplyScene = async scope => {
+            if (applyingSceneSnapBusy) return;
+            applyingSceneSnapBusy = true;
+            renderBodyPreservingVaultScroll();
+            try {
+              await flushPendingPersistIfAny();
+              const res = await applyPresetSceneSnapshot(snap, {
+                scope,
+                getContext,
+                store,
+                doc,
+                root: globalThis,
+                syncHostPromptsImpl: opts => syncHostPromptsIfLive(opts),
+              });
+              if (!res.ok) {
+                toastMessage(
+                  res.presetMissing
+                    ? `未找到预设「${snap.presetName}」（可能已删除）`
+                    : '恢复预设场景快照失败',
+                  'warning',
+                );
+                return;
+              }
+              const bits = [];
+              if (res.switchedPreset) bits.push(`已切至「${res.presetName}」`);
+              if (res.presetMissing) bits.push(`未找到预设「${res.presetName}」已跳过条目`);
+              else if (res.promptsChanged > 0) bits.push(`条目调整 ${res.promptsChanged} 条`);
+              if (res.presetRegexChanged > 0) bits.push(`预设正则 ${res.presetRegexChanged} 条`);
+              if (res.globalWorldEnabled > 0 || res.globalWorldDisabled > 0) {
+                bits.push(`全局书开${res.globalWorldEnabled}/关${res.globalWorldDisabled}`);
+              }
+              if (res.globalRegexEnabled > 0 || res.globalRegexDisabled > 0) {
+                bits.push(`全局正则开${res.globalRegexEnabled}/关${res.globalRegexDisabled}`);
+              }
+              if (res.globalScriptEnabled > 0 || res.globalScriptDisabled > 0) {
+                bits.push(`脚本开${res.globalScriptEnabled}/关${res.globalScriptDisabled}`);
+              } else if (res.globalScriptUnavailable) {
+                bits.push('未检测到酒馆助手已跳过脚本');
+              }
+              toastMessage(
+                bits.length > 0
+                  ? `已恢复快照「${snap.name}」：${bits.join('，')}`
+                  : `快照「${snap.name}」与当前状态已一致`,
+                'success',
+              );
+              inspectingPresetName = '';
+              renderBodyPreservingVaultScroll();
+            } catch (err) {
+              toastMessage(err?.message || '恢复快照失败', 'error');
+            } finally {
+              applyingSceneSnapBusy = false;
+              if (isOpen) renderBodyPreservingVaultScroll();
+            }
+          };
+
+          const actRow = el('div', 'stm-wi-snap-actions');
+          const applyAllBtn = el(
+            'button',
+            'stm-cw-mini-btn is-accent stm-ps-snap-apply-btn',
+            hasAnyGlobal ? '一键恢复全部' : '一键恢复',
+          );
+          applyAllBtn.type = 'button';
+          applyAllBtn.disabled = applyingSceneSnapBusy;
+          applyAllBtn.addEventListener('click', () => {
+            void runApplyScene('all');
+          });
+          actRow.append(applyAllBtn);
+
+          if (hasAnyGlobal && pTotal > 0) {
+            const applyPresetOnlyBtn = el('button', 'stm-cw-mini-btn', '仅恢复预设条目');
+            applyPresetOnlyBtn.type = 'button';
+            applyPresetOnlyBtn.disabled = applyingSceneSnapBusy;
+            applyPresetOnlyBtn.addEventListener('click', () => {
+              void runApplyScene('preset_only');
+            });
+            actRow.append(applyPresetOnlyBtn);
+          }
+
+          card.append(actRow);
+          snapListEl.append(card);
+        }
+        snapBar.append(snapListEl);
+      }
+      secPrompts.append(snapBar);
+    }
 
     const promptListWrap = el('div', 'stm-prompt-list');
     liveRefs.promptListWrap = promptListWrap;

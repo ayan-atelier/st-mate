@@ -6,7 +6,7 @@
  * 3. 导入时全量经由 normalizeSettings() 校验归一化，保留当前设备的 suiteProvisioned / suiteSync 状态，绝不破坏宿主环境。
  */
 
-import { STM_SCHEMA_VERSION, normalizeSettings } from './schema.js?v=1.1.25';
+import { STM_SCHEMA_VERSION, normalizeSettings } from './schema.js?v=1.1.39';
 
 export const CONFIG_BACKUP_FORMAT = 'st-mate-config-backup-v1';
 
@@ -147,6 +147,8 @@ export function applyCompanionConfigBackup(rawInput, { store, getContext } = {})
       Object.keys(normalized.presetStudio?.charBindings || {}).length +
       Object.keys(normalized.presetStudio?.chatBindings || {}).length,
     chatWorldBindingsCount: Object.keys(normalized.worldStudio?.chatBindings || {}).length,
+    presetSnapshotsCount: normalized.presetStudio?.sceneSnapshots?.length || 0,
+    worldSnapshotsCount: normalized.worldStudio?.toggleSnapshots?.length || 0,
     restoredBookshelf,
   };
 

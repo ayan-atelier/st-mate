@@ -1099,6 +1099,24 @@ async function main() {
           const centerRight = sampleCard.querySelector('.stm-wi-head-right').getBoundingClientRect();
           sampleCard.remove();
 
+          // 打开预设馆并展开「快照」内联面板，实测勾选框、保存快照与按钮尺寸正常渲染
+          document.querySelector('#stm-topbar .stm-topbar-preset')?.click();
+          await new Promise(r => setTimeout(r, 180));
+          const presetDock = document.getElementById('stm-preset-dock');
+          const psSnapTrigger = presetDock?.querySelector('.stm-ps-snap-trigger-btn');
+          psSnapTrigger?.click();
+          await new Promise(r => setTimeout(r, 80));
+          const psSnapDrawer = presetDock?.querySelector('.stm-ps-snap-drawer');
+          const psSnapChecks = psSnapDrawer ? psSnapDrawer.querySelectorAll('.stm-ps-snap-check').length : 0;
+          const psSnapInput = psSnapDrawer?.querySelector('.stm-ps-snap-input');
+          if (psSnapInput) {
+            psSnapInput.value = '无小手机 · 极简';
+            psSnapInput.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+          psSnapDrawer?.querySelector('.stm-ps-snap-save-btn')?.click();
+          await new Promise(r => setTimeout(r, 80));
+          const psSnapCards = presetDock?.querySelectorAll('.stm-ps-snap-item')?.length || 0;
+
           return {
             leftTop: Math.round(dockRect?.top || 0),
             barBottom: Math.round(barRect?.bottom || 0),
@@ -1106,6 +1124,8 @@ async function main() {
             btnH: Math.round(btnRect?.height || 0),
             sideRowWrapOk: sideMain.top >= sideRight.bottom - 1 && sideTitle.right <= sideCard.right + 1,
             centerNoOverlapOk: centerTitle.right <= centerRight.left + 1 && centerMain.right <= centerRight.left + 1,
+            psSnapChecks,
+            psSnapCards,
           };
         })()`);
 
@@ -1114,7 +1134,9 @@ async function main() {
         assert.ok(res.segBottom <= res.barBottom + 1, `桌面工具条分段框底边 (${res.segBottom}) 不得凸出顶栏底边 (${res.barBottom})`);
         assert.equal(res.sideRowWrapOk, true, '侧边停靠态世界书条目应规整双行排布且标题不越界');
         assert.equal(res.centerNoOverlapOk, true, '居中单行态世界书超长标题不得向右溢出覆盖 ↓角色后 徽章');
-        return `leftTop=${res.leftTop}px, btnH=${res.btnH}px, seg<=bar(${res.segBottom}<=${res.barBottom}), noOverlap=ok`;
+        assert.equal(res.psSnapChecks, 3, '预设场景快照面板应展示 3 项可选联动勾选（全局世界书/全局正则/酒馆助手脚本）');
+        assert.equal(res.psSnapCards, 1, '点击「存当前快照」应立即生成并渲染预设场景快照卡片');
+        return `leftTop=${res.leftTop}px, btnH=${res.btnH}px, seg<=bar(${res.segBottom}<=${res.barBottom}), psSnap=${res.psSnapCards}`;
       },
     });
 

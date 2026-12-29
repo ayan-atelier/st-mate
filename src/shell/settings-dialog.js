@@ -13,7 +13,7 @@ import {
   applyCompanionConfigBackup,
   buildCompanionConfigBackup,
   resetCompanionSettings,
-} from '../core/config-backup.js?v=1.1.32';
+} from '../core/config-backup.js?v=1.1.39';
 import {
   BUILTIN_MINI_GAMES,
   CUSTOM_GAME_AI_PROMPT,
@@ -35,7 +35,7 @@ import {
   NATIVE_TOPBAR_DRAWER_ITEMS,
   RP_TOPBAR_ICON_ITEMS,
   parseHexColorInput,
-} from '../core/schema.js?v=1.1.32';
+} from '../core/schema.js?v=1.1.39';
 import {
   batchCheckExtensionUpdates,
   batchDeleteExtensions,
@@ -3752,6 +3752,8 @@ export function createSettingsDialog({
           if (s.entryLibraryCount > 0) parts.push(`${s.entryLibraryCount} 条条目库`);
           if (s.themeGroupsCount > 0) parts.push(`${s.themeGroupsCount} 个主题分组`);
           if (s.stationsCount > 0) parts.push(`${s.stationsCount} 个 API 站子`);
+          const totalSnaps = (s.presetSnapshotsCount || 0) + (s.worldSnapshotsCount || 0);
+          if (totalSnaps > 0) parts.push(`${totalSnaps} 份场景快照`);
           if (s.restoredBookshelf) parts.push('书架设置');
           toastMessage(
             parts.length > 0
@@ -3853,7 +3855,7 @@ export function createSettingsDialog({
         el(
           'div',
           'stm-switch-help-pop',
-          '一键导出、导入或重置 SillyTavern 伴侣配置（含顶栏与体验偏好、Aa 排版字体、条目库、美化分组与联动、预设/书架绑定及界面收纳清单）。导出绝不含 API 明文密钥；点「重置」可选择仅还原界面与开关（保留站子/条目库/分组），或彻底初始化全部伴侣配置。',
+          '一键导出、导入或重置 SillyTavern 伴侣配置（含顶栏与体验偏好、Aa 排版字体、条目库、预设场景快照、世界书开关快照、美化分组与联动、预设/书架绑定及界面收纳清单）。导出绝不含 API 明文密钥；点「重置」可选择仅还原界面与开关（保留站子/条目库/快照/分组），或彻底初始化全部伴侣配置。',
         ),
       );
     }
