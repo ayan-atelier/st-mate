@@ -13,7 +13,7 @@ import {
   applyCompanionConfigBackup,
   buildCompanionConfigBackup,
   resetCompanionSettings,
-} from '../core/config-backup.js?v=1.1.39';
+} from '../core/config-backup.js?v=1.1.41';
 import {
   BUILTIN_MINI_GAMES,
   CUSTOM_GAME_AI_PROMPT,
@@ -23,7 +23,7 @@ import {
   saveCustomGameHtml,
   syncLocalCustomGamesToServer,
 } from '../core/custom-games-store.js?v=1.0.8';
-import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=1.1.11';
+import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=1.1.41';
 import { saveExportBlob } from '../core/file-saver.js?v=1.1.40';
 import { createIconNode, svgMarkup } from '../core/icons.js?v=1.0.8';
 import {
@@ -35,14 +35,14 @@ import {
   NATIVE_TOPBAR_DRAWER_ITEMS,
   RP_TOPBAR_ICON_ITEMS,
   parseHexColorInput,
-} from '../core/schema.js?v=1.1.39';
+} from '../core/schema.js?v=1.1.41';
 import {
   batchCheckExtensionUpdates,
   batchDeleteExtensions,
   batchSetExtensionsEnabled,
   batchUpdateExtensions,
   discoverThirdPartyExtensions,
-} from '../core/extension-batch-manager.js?v=1.0.94';
+} from '../core/extension-batch-manager.js?v=1.1.41';
 import {
   TAVERN_HELPER_SCRIPT_SCOPES,
   batchDeleteTavernHelperScripts,
@@ -2739,12 +2739,13 @@ export function createSettingsDialog({
     if (current.autoScrollReplyTop) moreActiveTags.push('输出回楼顶');
     if (current.confirmReroll) moreActiveTags.push('重Roll确认');
     if (current.keepAliveDuringGeneration) moreActiveTags.push('生成防断连');
+    if (current.lockRootScroll) moreActiveTags.push('防底栏滑动');
     const moreBadgeText =
       moreActiveTags.length === 1
         ? `${moreActiveTags[0]}已开`
         : moreActiveTags.length > 1
           ? `${moreActiveTags.length} 项进阶已开`
-          : '7 项细调';
+          : '8 项细调';
     moreHead.append(
       createIconNode(doc, 'sliders', 'stm-row-icon'),
       el('strong', 'stm-switch-title', '更多聊天与阅读细节'),
@@ -2753,7 +2754,7 @@ export function createSettingsDialog({
     );
     moreCopy.append(
       moreHead,
-      el('span', 'stm-exp-more-sub', '输出回楼顶 · 重Roll确认 · 生成防断连 · 楼层底部菜单 · 快捷发图 · 首页底栏 · 防键盘乱弹'),
+      el('span', 'stm-exp-more-sub', '输出回楼顶 · 重Roll确认 · 生成防断连 · 楼层底部菜单 · 快捷发图 · 首页底栏 · 防键盘乱弹 · 防底栏滑动'),
     );
     moreBar.append(moreCopy, el('span', 'stm-shortcut-arrow', '›'));
     const openMoreDetails = evt => {
@@ -2778,7 +2779,7 @@ export function createSettingsDialog({
         el(
           'div',
           'stm-switch-help-pop',
-          '收纳 6 项进阶细节开关（输出完自动回楼顶、生成中后台防断连、楼层底部操作与右上角铅笔、底栏快捷发图、首页隐藏底栏、移动端防键盘乱弹）；默认都已配成最顺手的状态，平时无需折腾，需要时点进来微调即可。',
+          '收纳 8 项进阶细节开关（输出完自动回楼顶、重Roll 生成前二次确认、生成中后台防断连、楼层底部操作与右上角铅笔、底栏快捷发图、首页隐藏底栏、移动端防键盘乱弹、锁定页面防底栏滑动）；默认都已配成最顺手的状态，平时无需折腾，需要时点进来微调即可。',
         ),
       );
     }
@@ -2982,6 +2983,16 @@ export function createSettingsDialog({
         checked: current.mobileKeyboardGuard !== false,
         onChange: val => {
           updateStoreFromDialog({ mobileKeyboardGuard: val });
+        },
+      }),
+      makeSwitchRow({
+        helpKey: 'lock_root_scroll',
+        icon: 'shield',
+        title: '锁定页面防底栏滑动',
+        desc: '默认关闭；当第三方扩展的悬浮或快捷面板溢出撑高页面、导致拖动底栏时整页跟着上下平移时，开启此项可锁定根页面纵向滚动并自动归零偏移（在可移动 UI、原版首页以及手机浮层软键盘打字时自动放行；日常若希望安卓浏览器上滑自动隐藏地址栏则保持关闭即可）。',
+        checked: Boolean(current.lockRootScroll),
+        onChange: val => {
+          updateStoreFromDialog({ lockRootScroll: val });
         },
       }),
     );
@@ -4340,11 +4351,12 @@ export function createSettingsDialog({
     const runBatchUpdate = async targetItems => {
       if (extMgrUi.busyAction || targetItems.length === 0) return;
       const controller = new AbortController();
+      const prevStates = new Map(targetItems.map(it => [it.fullName, it.updateState]));
       extMgrUi.abortController = controller;
       extMgrUi.busyAction = 'updating';
       extMgrUi.confirmDelete = false;
       extMgrUi.error = '';
-      extMgrUi.notice = `正在批量更新 ${targetItems.length} 个扩展，完成后统一刷新生效…`;
+      extMgrUi.notice = `正在批量更新 ${targetItems.length} 个扩展，完成后统一刷新生效（若网络卡住可随时点「停止更新」）…`;
       renderExtDynamicParts();
 
       try {
@@ -4365,11 +4377,16 @@ export function createSettingsDialog({
             } else if (entry.outcome === 'skipped') {
               item.updateState = 'non_git';
               item.statusText = entry.statusText;
+            } else if (entry.outcome === 'cancelled') {
+              item.updateState = prevStates.get(item.fullName) === 'outdated' ? 'outdated' : 'idle';
+              item.statusText = entry.statusText || '已停止等待';
             } else {
               item.updateState = 'error';
               item.statusText = entry.statusText;
             }
-            extMgrUi.notice = `正在更新（${progress.index}/${progress.total}）：${item.displayName}`;
+            if (entry.outcome !== 'cancelled') {
+              extMgrUi.notice = `正在更新（${progress.index}/${progress.total}）：${item.displayName}`;
+            }
             renderExtDynamicParts();
           },
         });
@@ -4381,16 +4398,29 @@ export function createSettingsDialog({
         if (res.upToDate > 0) parts.push(`${res.upToDate} 个已是最新`);
         if (res.skipped > 0) parts.push(`跳过 ${res.skipped} 个本地安装`);
         if (res.failed > 0) parts.push(`失败 ${res.failed} 个`);
-        extMgrUi.notice = `批量更新完成：${parts.join('，')}。${
-          res.needsReload ? '点击上方「立即刷新酒馆」即可一次性应用全部更新。' : ''
-        }`;
-        toastMessage(
-          res.updated > 0 ? `已更新 ${res.updated} 个扩展，刷新后统一生效` : '选中扩展均无需更新',
-          res.failed > 0 ? 'warning' : 'success',
-        );
+        if (res.aborted) {
+          extMgrUi.notice = `已停止等待更新${parts.length ? `（${parts.join('，')}）` : ''}。提示：若酒馆后台仍在拉取，可稍等片刻后点「刷新」核对，请勿在拉取中途强关酒馆服务端。${
+            res.needsReload ? ' 已完成的更新可点击上方「立即刷新酒馆」生效。' : ''
+          }`;
+          toastMessage('已停止等待扩展更新', 'info');
+        } else {
+          extMgrUi.notice = `批量更新完成：${parts.join('，')}。${
+            res.needsReload ? '点击上方「立即刷新酒馆」即可一次性应用全部更新。' : ''
+          }`;
+          toastMessage(
+            res.updated > 0 ? `已更新 ${res.updated} 个扩展，刷新后统一生效` : '选中扩展均无需更新',
+            res.failed > 0 ? 'warning' : 'success',
+          );
+        }
       } catch (err) {
         extMgrUi.error = err?.message || '批量更新失败，请稍后重试。';
       } finally {
+        for (const item of targetItems) {
+          if (item.statusText === '更新中…') {
+            item.updateState = prevStates.get(item.fullName) === 'outdated' ? 'outdated' : 'idle';
+            item.statusText = '';
+          }
+        }
         extMgrUi.busyAction = '';
         extMgrUi.abortController = null;
         renderExtDynamicParts();
@@ -4611,14 +4641,19 @@ export function createSettingsDialog({
       }
 
       const batchRight = el('div', 'stm-extmgr-batch-group');
+      const isUpdating = extMgrUi.busyAction === 'updating';
       const batchUpdateBtn = el(
         'button',
-        'stm-pill-btn is-primary stm-extmgr-batch-update-btn',
-        extMgrUi.busyAction === 'updating' ? '更新中…' : '批量更新',
+        `stm-pill-btn ${isUpdating ? 'is-danger is-active' : 'is-primary'} stm-extmgr-batch-update-btn`,
+        isUpdating ? '停止更新' : '批量更新',
       );
       batchUpdateBtn.type = 'button';
-      batchUpdateBtn.disabled = busyNow || selCount === 0;
+      batchUpdateBtn.disabled = isUpdating ? false : busyNow || selCount === 0;
       batchUpdateBtn.addEventListener('click', () => {
+        if (extMgrUi.busyAction === 'updating') {
+          extMgrUi.abortController?.abort?.();
+          return;
+        }
         void runBatchUpdate(getSelectedItems());
       });
 

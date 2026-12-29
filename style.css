@@ -52,6 +52,15 @@ html body.stm-shell-active:not(.movingUI):not(.stm-native-home) {
   }
 }
 
+/* 可选「锁定页面防底栏滑动」护盾（默认关闭，按需在「体验优化 → 更多聊天与阅读细节」开启）：
+   拦截第三方外挂 fixed 溢出面板把根文档 scrollHeight 撑高后引起的底栏/整页刚性平移；
+   在可移动 UI (.movingUI)、原版首页 (.stm-native-home) 或浮层软键盘聚焦打字期间 (.stm-root-scroll-typing-yield) 自动放行 */
+html.stm-shell-active.stm-lock-root-scroll:not(.movingUI):not(.stm-native-home):not(.stm-root-scroll-typing-yield),
+html body.stm-shell-active.stm-lock-root-scroll:not(.movingUI):not(.stm-native-home):not(.stm-root-scroll-typing-yield) {
+  overflow: hidden !important;
+  overscroll-behavior-y: none !important;
+}
+
 /* 防止对话内正则/状态栏/开场白未隔离的 `<style>body{display:flex;align-items:center}</style>` 污染宿主 <body>，
    导致酒馆原生 mobile-styles.css 未写 top:0 的 #top-bar / #top-settings-holder 被纵向居中拖到屏幕正中 */
 html body.stm-shell-active {

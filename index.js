@@ -17,7 +17,7 @@ import {
   syncRootHtmlMirrorClasses,
   syncSurfaceOpacityGuard,
   syncTauriSafeAreaGuard,
-} from './src/core/env.js?v=1.1.11';
+} from './src/core/env.js?v=1.1.41';
 import {
   closeExportFallbackDialog,
   inspectAuxChannelSummary,
@@ -25,7 +25,7 @@ import {
   isExportFallbackDialogOpen,
   shouldKeepOtherDockOpen,
 } from './src/core/host-bridge.js?v=1.1.27';
-import { STM_SCHEMA_VERSION, createSettingsStore } from './src/core/schema.js?v=1.1.39';
+import { STM_SCHEMA_VERSION, createSettingsStore } from './src/core/schema.js?v=1.1.41';
 import { CONTROL_REGISTRY_KEY, STM_RUNTIME_KEY, createModuleBridge, ensureControlRegistry } from './src/core/registry.js?v=1.0.94';
 import {
   createRuntimeErrorRecorder,
@@ -52,6 +52,7 @@ import { createRegexOrganizer } from './src/shell/regex-organizer.js?v=1.1.30';
 import { createChatVision } from './src/shell/chat-vision.js?v=1.0.8';
 import { createComposerExpand } from './src/shell/composer-expand.js?v=1.0.8';
 import { createMobileKeyboardGuard } from './src/shell/mobile-keyboard-guard.js?v=1.0.42';
+import { createRootScrollGuard } from './src/shell/root-scroll-guard.js?v=1.1.41';
 import { createFloorActions } from './src/shell/floor-actions.js?v=1.1.38';
 import { createTopbar } from './src/shell/topbar.js?v=1.1.32';
 import { createHomeCloak } from './src/shell/home-cloak.js?v=1.1.12';
@@ -83,8 +84,8 @@ import {
   syncThemeCompanionsForActiveTheme,
 } from './src/modules/theme-binding.js?v=1.1.30';
 
-const STM_VERSION = '1.1.40';
-const STM_ASSET_REV = '1.1.40';
+const STM_VERSION = '1.1.41';
+const STM_ASSET_REV = '1.1.41';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，
@@ -143,6 +144,7 @@ function createStMateRuntime() {
   let chatVision = null;
   let composerExpand = null;
   let mobileKeyboardGuard = null;
+  let rootScrollGuard = null;
   let floorActions = null;
   let floatCapsule = null;
   let gamesFloat = null;
@@ -673,6 +675,7 @@ function createStMateRuntime() {
     regexOrganizer?.sync();
     composerExpand?.refresh();
     mobileKeyboardGuard?.refresh();
+    rootScrollGuard?.refresh();
     chatVision?.refresh();
     floorActions?.refresh({ lightweight });
     syncOptionalSubsystemsFromSettings({ lightweight });
@@ -1194,6 +1197,7 @@ function createStMateRuntime() {
             stMateRaw.floorActionsBottom,
             stMateRaw.hideHomeComposer,
             stMateRaw.mobileKeyboardGuard,
+            stMateRaw.lockRootScroll,
             stMateRaw.appearanceStudio?.colorSchemeLock,
             stMateRaw.appearanceStudio?.dayNightAuto?.mode,
           ]);
@@ -2144,7 +2148,7 @@ function createStMateRuntime() {
   function ensureSettingsDialog() {
     if (settingsDialog) return Promise.resolve(settingsDialog);
     return loadLazy('settingsDialog', async gen => {
-      const mod = await import('./src/shell/settings-dialog.js?v=1.1.40');
+      const mod = await import('./src/shell/settings-dialog.js?v=1.1.41');
       if (!enabled || gen !== bootGeneration) return null;
       if (!settingsDialog) {
         settingsDialog = mod.createSettingsDialog({
@@ -2439,6 +2443,11 @@ function createStMateRuntime() {
     });
 
     mobileKeyboardGuard = createMobileKeyboardGuard({
+      root: globalThis,
+      store,
+    });
+
+    rootScrollGuard = createRootScrollGuard({
       root: globalThis,
       store,
     });
@@ -2901,6 +2910,7 @@ function createStMateRuntime() {
     musicEngine?.destroy();
     composerExpand?.destroy();
     mobileKeyboardGuard?.destroy();
+    rootScrollGuard?.destroy();
     chatVision?.destroy();
     extensionsTidy?.destroy();
     regexOrganizer?.destroy();
@@ -2935,6 +2945,7 @@ function createStMateRuntime() {
     musicEngine = null;
     composerExpand = null;
     mobileKeyboardGuard = null;
+    rootScrollGuard = null;
     chatVision = null;
     extensionsTidy = null;
     regexOrganizer = null;

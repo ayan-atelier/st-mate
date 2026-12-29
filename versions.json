@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.1.40",
+  "latest": "1.1.41",
   "releases": [
     {
-      "version": "1.1.40",
+      "version": "1.1.41",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "两项精细防护与交互升级：①【体验优化 → 更多聊天与阅读细节新增「锁定页面防底栏滑动」可选开关（默认关闭）】开启后在移动端同步锁定根页面纵向滚动（overflow: hidden + overscroll-behavior-y: none）并附带 rAF 熔断归零兜底，彻底挡住第三方外挂 fixed 快捷面板溢出撑高页面导致的整页与底栏刚性平移；在可移动 UI、原版首页与浮层软键盘聚焦打字时自动放行，不开启则零监听零干预，完整保留手机浏览器地址栏上滑隐藏体验；②【扩展批量管理更新中支持随时点「停止更新」】当 Termux 或弱网环境拉取扩展卡住时，不再灰掉按钮干等 90 秒，点击「停止更新」立即中止等待并清晰复位状态（区分用户手动取消与请求超时，同时提示切勿强关酒馆服务端）。"
+    },
+    {
+      "version": "1.1.40",
+      "branch": "release-1.1.40",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "三项稳定性与体验修复：①【修复与小白X（LittleWhiteBox）等扩展共存时底栏反复上下滑动的问题】给 `tap-immersive.js` 的 `ResizeObserver` 补齐 100ms 稳定防抖、重叠迟滞阈值与 1.5 秒防乒乓振荡熔断器，彻底斩断 `--stm-composer-space` 与第三方布局注入之间的反馈环；②【修复 iOS TauriTavern 导出预设/世界书/备份时多出一个多余文件的问题】调用系统 `navigator.share` 时仅传 `{ files }`、去掉引发 iOS 分享面板多存一个纯文本项的 `title` 字段；③【同步提升 `砚台 · 重Roll助手` 推荐兼容水位线至 v1.3.7】方便 TT 用户在伴侣「配套组件」页一键发现并升级重Roll助手修复历史楼层翻页。"

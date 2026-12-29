@@ -366,12 +366,17 @@ export async function batchUpdateExtensions(
     upToDate: 0,
     skipped: 0,
     failed: 0,
+    cancelled: 0,
+    aborted: false,
     needsReload: false,
     results: [],
   };
 
   for (let i = 0; i < queue.length; i += 1) {
-    if (signal?.aborted) break;
+    if (signal?.aborted) {
+      summary.aborted = true;
+      break;
+    }
     const item = queue[i];
     const folderName = stripThirdPartyPrefix(item?.folderName || item?.fullName);
     const isGlobal = Boolean(item?.isGlobal ?? item?.type === 'global');
@@ -392,9 +397,16 @@ export async function batchUpdateExtensions(
     onItemUpdate?.(item, { outcome: 'running', statusText: '正在更新…' }, { index: i + 1, total });
 
     const controller = new AbortController();
+    let timedOut = false;
     const onOuterAbort = () => controller.abort();
     if (signal) signal.addEventListener('abort', onOuterAbort, { once: true });
-    const timer = timeoutMs > 0 ? globalThis.setTimeout(() => controller.abort(), timeoutMs) : 0;
+    const timer =
+      timeoutMs > 0
+        ? globalThis.setTimeout(() => {
+            timedOut = true;
+            controller.abort();
+          }, timeoutMs)
+        : 0;
 
     try {
       const resp = await fetcher(buildApiUrl('/api/extensions/update', apiRoot), {
@@ -443,11 +455,24 @@ export async function batchUpdateExtensions(
         }
       }
     } catch (err) {
+      if (signal?.aborted && !timedOut) {
+        const entry = {
+          fullName: item.fullName,
+          folderName,
+          outcome: 'cancelled',
+          statusText: '已停止等待',
+        };
+        summary.cancelled += 1;
+        summary.aborted = true;
+        summary.results.push(entry);
+        onItemUpdate?.(item, entry, { index: i + 1, total });
+        break;
+      }
       const entry = {
         fullName: item.fullName,
         folderName,
         outcome: 'failed',
-        statusText: err?.name === 'AbortError' ? '更新超时' : err?.message || '更新失败',
+        statusText: timedOut || err?.name === 'AbortError' ? '更新超时' : err?.message || '更新失败',
       };
       summary.failed += 1;
       summary.results.push(entry);

@@ -39818,7 +39818,7 @@ test('v1.0.72 生成中后台防断连：默认关闭零开销、生成期静音
     dlg.open('experience');
     const moreBar = harness.doc.querySelector('.stm-exp-more-bar');
     assert.ok(moreBar, '体验优化页应存在「更多聊天与阅读细节」入口');
-    assert.equal(moreBar.querySelector('.stm-badge')?.textContent, '7 项细调');
+    assert.equal(moreBar.querySelector('.stm-badge')?.textContent, '8 项细调');
     assert.ok(
       (moreBar.querySelector('.stm-exp-more-sub')?.textContent || '').includes('生成防断连'),
       '入口文案应体现新增的生成防断连项',
@@ -48227,5 +48227,320 @@ test('v1.1.40: tap-immersive 底栏防乒乓振荡熔断 + iOS TT 导出单文�
     globalThis.ResizeObserver = prevRo;
     globalThis.requestAnimationFrame = prevRaf;
     globalThis.cancelAnimationFrame = prevCancelRaf;
+  }
+});
+
+test('v1.1.41 可选「锁定页面防底栏滑动」(lockRootScroll) 护盾与设置中心接入', async () => {
+  const { DEFAULT_SETTINGS, normalizeSettings, createSettingsStore } = await import('../src/core/schema.js');
+  const { createRootScrollGuard } = await import('../src/shell/root-scroll-guard.js');
+  const { createSettingsDialog } = await import('../src/shell/settings-dialog.js');
+
+  assert.equal(DEFAULT_SETTINGS.lockRootScroll, false, '防底栏滑动根滚动锁默认必须关闭，保留手机浏览器地址栏自动隐藏');
+  assert.equal(normalizeSettings({}).lockRootScroll, false);
+  assert.equal(normalizeSettings({ lockRootScroll: true }).lockRootScroll, true);
+
+  const harness = createMiniDomHarness();
+  const doc = harness.doc;
+  const textarea = doc.createElement('textarea');
+  textarea.id = 'send_textarea';
+  doc.body.append(textarea);
+
+  let scrollY = 0;
+  let scrollToCalls = 0;
+  const listeners = new Map();
+  const vvListeners = new Map();
+  let mockIsIOS = false;
+  let mockInnerH = 800;
+  let mockVvH = 800;
+
+  const mockRoot = {
+    document: doc,
+    get scrollY() {
+      return scrollY;
+    },
+    get innerHeight() {
+      return mockInnerH;
+    },
+    get innerWidth() {
+      return 390;
+    },
+    navigator: {
+      get userAgent() {
+        return mockIsIOS
+          ? 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15'
+          : 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36';
+      },
+      maxTouchPoints: 5,
+    },
+    visualViewport: {
+      get height() {
+        return mockVvH;
+      },
+      addEventListener(type, fn) {
+        if (!vvListeners.has(type)) vvListeners.set(type, new Set());
+        vvListeners.get(type).add(fn);
+      },
+      removeEventListener(type, fn) {
+        vvListeners.get(type)?.delete(fn);
+      },
+    },
+    scrollTo(_x, y) {
+      scrollToCalls += 1;
+      scrollY = Number(y) || 0;
+      doc.documentElement.scrollTop = scrollY;
+      doc.body.scrollTop = scrollY;
+    },
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      listeners.get(type)?.delete(fn);
+    },
+    requestAnimationFrame(fn) {
+      fn();
+      return 1;
+    },
+    cancelAnimationFrame() {},
+  };
+
+  let state = { shellEnabled: true, lockRootScroll: false };
+  const guard = createRootScrollGuard({ root: mockRoot, store: { get: () => state } });
+
+  // 1) 关闭态：零 class、零监听器
+  guard.refresh();
+  assert.equal(guard.isActive(), false);
+  assert.equal(doc.body.classList.contains('stm-lock-root-scroll'), false);
+  assert.equal(doc.documentElement.classList.contains('stm-lock-root-scroll'), false);
+  assert.equal(listeners.get('scroll')?.size || 0, 0, '关闭态不应挂载 window scroll 监听');
+
+  // 2) 开启态：立即挂载双层 class，并在外挂撑出 201px 滚动余量时立刻归零
+  scrollY = 201;
+  doc.documentElement.scrollTop = 201;
+  state = { shellEnabled: true, lockRootScroll: true };
+  guard.refresh();
+  assert.equal(guard.isActive(), true);
+  assert.equal(doc.body.classList.contains('stm-lock-root-scroll'), true);
+  assert.equal(doc.documentElement.classList.contains('stm-lock-root-scroll'), true);
+  assert.equal(scrollY, 0, '开启锁定时已有漂移 scrollY 应立即归零');
+  assert.ok(scrollToCalls >= 1);
+
+  // 后续意外触发 scroll 事件同样立即归零
+  scrollY = 128;
+  doc.documentElement.scrollTop = 128;
+  for (const fn of listeners.get('scroll') || []) fn();
+  assert.equal(scrollY, 0, '根文档再次漂移时应通过 rAF 自动归零');
+
+  // 3) movingUI 状态下自动放行，不强行归零
+  doc.body.classList.add('movingUI');
+  scrollY = 64;
+  for (const fn of listeners.get('scroll') || []) fn();
+  assert.equal(scrollY, 64, '开启可移动 UI 时应放行根滚动');
+  doc.body.classList.remove('movingUI');
+
+  // 4) iOS 软键盘聚焦打字时挂 stm-root-scroll-typing-yield 并放行滚动
+  mockIsIOS = true;
+  doc.activeElement = textarea;
+  doc.dispatchEvent({ type: 'focusin', target: textarea });
+  assert.equal(doc.body.classList.contains('stm-root-scroll-typing-yield'), true, 'iOS 打字聚焦时应放行根锁');
+  assert.equal(doc.documentElement.classList.contains('stm-root-scroll-typing-yield'), true);
+  scrollY = 90;
+  for (const fn of listeners.get('scroll') || []) fn();
+  assert.equal(scrollY, 90, 'iOS 软键盘聚焦期间不得强抢 scrollY');
+
+  // 失焦后恢复锁定并归零
+  doc.activeElement = doc.body;
+  doc.dispatchEvent({ type: 'focusout', target: textarea });
+  await new Promise(r => setTimeout(r, 110));
+  assert.equal(doc.body.classList.contains('stm-root-scroll-typing-yield'), false);
+  assert.equal(scrollY, 0, '退出软键盘聚焦后应自动收回残留偏移');
+
+  // 5) 停用伴侣总开关时彻底卸载监听并清理所有 class
+  state = { shellEnabled: false, lockRootScroll: true };
+  guard.refresh();
+  assert.equal(guard.isActive(), false);
+  assert.equal(doc.body.classList.contains('stm-lock-root-scroll'), false);
+  assert.equal(doc.documentElement.classList.contains('stm-lock-root-scroll'), false);
+  assert.equal(listeners.get('scroll')?.size || 0, 0);
+  guard.destroy();
+
+  // 6) 设置中心 UI：在「体验优化 → 更多聊天与阅读细节」可开关，并更新入口徽章
+  const prevDoc = globalThis.document;
+  globalThis.document = harness.doc;
+  const ctx = {
+    extensionSettings: { st_mate: { shellEnabled: true, lockRootScroll: false } },
+    saveSettingsDebounced() {},
+  };
+  const dStore = createSettingsStore({ getContext: () => ctx });
+  dStore.hydrate();
+  const dlg = createSettingsDialog({ getContext: () => ctx, store: dStore, stmVersion: '1.1.41' });
+  try {
+    dlg.open('experience');
+    const moreBar = harness.doc.querySelector('.stm-exp-more-bar');
+    assert.ok(moreBar);
+    moreBar.click();
+    const lockRow = harness.doc
+      .querySelectorAll('.stm-switch-card')
+      .find(r => (r.querySelector('.stm-switch-title')?.textContent || '').includes('锁定页面防底栏滑动'));
+    assert.ok(lockRow, '二级细节页应呈现「锁定页面防底栏滑动」开关');
+    const input = lockRow.querySelector('.stm-switch-input');
+    assert.equal(input.checked, false);
+    input.checked = true;
+    input.dispatchEvent({ type: 'change' });
+    assert.equal(dStore.get().lockRootScroll, true, '开启后应写入 lockRootScroll=true');
+
+    // 返回体验优化页核验徽章文案
+    harness.doc.querySelector('.stm-subview-back-btn').click();
+    assert.equal(
+      harness.doc.querySelector('.stm-exp-more-bar')?.querySelector('.stm-badge')?.textContent,
+      '防底栏滑动已开',
+    );
+  } finally {
+    dlg.destroy();
+    globalThis.document = prevDoc;
+  }
+});
+
+test('v1.1.41 扩展批量更新支持随时点「停止更新」中止挂起请求并区分用户取消与超时', async () => {
+  const { batchUpdateExtensions } = await import('../src/core/extension-batch-manager.js');
+  const { createSettingsStore } = await import('../src/core/schema.js');
+  const { createSettingsDialog } = await import('../src/shell/settings-dialog.js');
+
+  const ctx = {
+    getRequestHeaders: () => ({ 'X-CSRF-Token': 'test-token' }),
+    extensionSettings: { disabledExtensions: [], st_mate: { shellEnabled: true } },
+    saveSettingsDebounced() {},
+  };
+
+  // 1) 底层 batchUpdateExtensions：用户主动 abort 时立即退出，返回 aborted=true / cancelled=1 / failed=0，不请求后续队列
+  const requested = [];
+  const abortCtrl = new AbortController();
+  const items = [
+    { fullName: 'third-party/JS-Slash-Runner', folderName: 'JS-Slash-Runner', displayName: '酒馆助手', isGlobal: false },
+    { fullName: 'third-party/other-ext', folderName: 'other-ext', displayName: '其他扩展', isGlobal: false },
+  ];
+  const events = [];
+  const cancelResPromise = batchUpdateExtensions(items, {
+    getContext: () => ctx,
+    signal: abortCtrl.signal,
+    timeoutMs: 10000,
+    fetcher: (_url, init) => {
+      const body = JSON.parse(init.body);
+      requested.push(body.extensionName);
+      return new Promise((_resolve, reject) => {
+        init.signal.addEventListener(
+          'abort',
+          () => {
+            const e = new Error('The operation was aborted');
+            e.name = 'AbortError';
+            reject(e);
+          },
+          { once: true },
+        );
+      });
+    },
+    onItemUpdate: (_item, entry) => {
+      events.push(entry);
+    },
+  });
+  setTimeout(() => abortCtrl.abort(), 15);
+  const cancelRes = await cancelResPromise;
+  assert.equal(cancelRes.aborted, true, '主动取消应标记 aborted=true');
+  assert.equal(cancelRes.cancelled, 1, '主动取消应计入 cancelled=1');
+  assert.equal(cancelRes.failed, 0, '主动取消不得误记为失败');
+  assert.deepEqual(requested, ['JS-Slash-Runner'], '中止后不得继续拉取后续扩展');
+  assert.equal(events.at(-1)?.outcome, 'cancelled');
+  assert.equal(events.at(-1)?.statusText, '已停止等待');
+
+  // 2) 超时场景（无外部 abort）：仍正确归类为 failed=1 / 更新超时
+  const timeoutRes = await batchUpdateExtensions([items[0]], {
+    getContext: () => ctx,
+    timeoutMs: 20,
+    fetcher: (_url, init) =>
+      new Promise((_resolve, reject) => {
+        init.signal.addEventListener(
+          'abort',
+          () => {
+            const e = new Error('Timeout');
+            e.name = 'AbortError';
+            reject(e);
+          },
+          { once: true },
+        );
+      }),
+  });
+  assert.equal(timeoutRes.aborted, false);
+  assert.equal(timeoutRes.failed, 1);
+  assert.equal(timeoutRes.results[0]?.statusText, '更新超时');
+
+  // 3) 设置中心扩展批量管理 UI：更新期间「批量更新」按钮变为可点「停止更新」，点击后立刻脱离「更新中…」
+  const harness = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  const prevFetch = globalThis.fetch;
+  globalThis.document = harness.doc;
+  globalThis.fetch = (url, init = {}) => {
+    const u = String(url);
+    if (u.includes('/api/extensions/discover')) {
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: async () => [{ name: 'third-party/JS-Slash-Runner', type: 'local' }],
+      });
+    }
+    if (u.includes('/scripts/extensions/third-party/JS-Slash-Runner/manifest.json')) {
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: async () => ({ display_name: '酒馆助手', version: '4.13.2', author: 'KAKAA' }),
+      });
+    }
+    if (u.includes('/api/extensions/update')) {
+      return new Promise((_resolve, reject) => {
+        init.signal?.addEventListener?.(
+          'abort',
+          () => {
+            const e = new Error('Aborted');
+            e.name = 'AbortError';
+            reject(e);
+          },
+          { once: true },
+        );
+      });
+    }
+    return Promise.resolve({ ok: true, status: 200, json: async () => ({}) });
+  };
+
+  const store = createSettingsStore({ getContext: () => ctx });
+  store.hydrate();
+  const dlg = createSettingsDialog({ getContext: () => ctx, store, stmVersion: '1.1.41' });
+  try {
+    dlg.open('extensions');
+    await new Promise(r => setTimeout(r, 30));
+    const dlgEl = harness.doc.getElementById('stm-settings-dialog');
+    dlgEl.querySelector('.stm-extmgr-select-all-btn').click();
+    const updBtn = dlgEl.querySelector('.stm-extmgr-batch-update-btn');
+    assert.equal(updBtn.textContent, '批量更新');
+    assert.equal(updBtn.disabled, false);
+
+    // 点开始更新 -> 按钮切为可点击的「停止更新」
+    updBtn.click();
+    await new Promise(r => setTimeout(r, 10));
+    const stopBtn = dlgEl.querySelector('.stm-extmgr-batch-update-btn');
+    assert.equal(stopBtn.textContent, '停止更新', '更新卡住时应呈现可点击的「停止更新」按钮');
+    assert.equal(stopBtn.disabled, false, '「停止更新」按钮不得被禁用');
+
+    // 点击「停止更新」-> 立即复位，不再卡在「更新中…」
+    stopBtn.click();
+    await new Promise(r => setTimeout(r, 25));
+    const afterBtn = dlgEl.querySelector('.stm-extmgr-batch-update-btn');
+    assert.equal(afterBtn.textContent, '批量更新');
+    const rowStatus = dlgEl.querySelector('.stm-extmgr-status')?.textContent || '';
+    assert.equal(rowStatus, '已停止等待', '取消后扩展行状态应更新为「已停止等待」而非停留在「更新中…」');
+    const banner = dlgEl.querySelector('.stm-ver-banner')?.textContent || '';
+    assert.ok(banner.includes('已停止等待更新') && banner.includes('强关酒馆服务端'), '顶部提示应说明后台拉取注意事项');
+  } finally {
+    dlg.destroy();
+    globalThis.document = prevDoc;
+    globalThis.fetch = prevFetch;
   }
 });

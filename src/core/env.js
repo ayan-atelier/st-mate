@@ -321,6 +321,8 @@ const ROOT_MIRROR_CLASSES = Object.freeze([
   'stm-dock-open',
   'stm-composer-scroll-lock',
   'stm-edit-textarea-focus',
+  'stm-lock-root-scroll',
+  'stm-root-scroll-typing-yield',
   'stm-float-capsule-on',
   'stm-ios-device',
   'movingUI',

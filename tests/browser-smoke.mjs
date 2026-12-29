@@ -1140,6 +1140,49 @@ async function main() {
       },
     });
 
+    // 场景 8：手机端「锁定页面防底栏滑动」(stm-lock-root-scroll) 真 Blink 样式生效与浮层键盘/可移动 UI 放行核验
+    await runScenario(cdp, {
+      name: '手机端根滚动锁样式与外挂溢出防平移核验',
+      url: `${server.baseUrl}/?scenario=mobile-default`,
+      width: 390,
+      height: 844,
+      verifyFn: async client => {
+        const res = await client.evaluate(`(() => {
+          const mobileHostStyle = document.createElement('style');
+          mobileHostStyle.textContent = 'html, body { overflow-y: auto; }';
+          document.head.appendChild(mobileHostStyle);
+
+          const fakeFixed = document.createElement('div');
+          fakeFixed.id = 'xiaobaix-os-shortcuts';
+          fakeFixed.style.cssText = 'position:fixed;left:0;top:760px;width:100px;height:290px;';
+          document.body.appendChild(fakeFixed);
+
+          const beforeOverflow = getComputedStyle(document.documentElement).overflowY;
+          document.body.classList.add('stm-lock-root-scroll');
+          document.documentElement.classList.add('stm-lock-root-scroll');
+          const lockedOverflow = getComputedStyle(document.documentElement).overflowY;
+          const lockedOverscroll = getComputedStyle(document.documentElement).overscrollBehaviorY;
+
+          document.body.classList.add('stm-root-scroll-typing-yield');
+          document.documentElement.classList.add('stm-root-scroll-typing-yield');
+          const yieldedOverflow = getComputedStyle(document.documentElement).overflowY;
+
+          document.body.classList.remove('stm-lock-root-scroll', 'stm-root-scroll-typing-yield');
+          document.documentElement.classList.remove('stm-lock-root-scroll', 'stm-root-scroll-typing-yield');
+          fakeFixed.remove();
+          mobileHostStyle.remove();
+
+          return { beforeOverflow, lockedOverflow, lockedOverscroll, yieldedOverflow };
+        })()`);
+
+        assert.notEqual(res.beforeOverflow, 'hidden', '默认关闭时手机端不应锁死 html 纵向滚动');
+        assert.equal(res.lockedOverflow, 'hidden', '开启 stm-lock-root-scroll 后 html 纵向溢出必须锁定为 hidden');
+        assert.equal(res.lockedOverscroll, 'none', '开启 stm-lock-root-scroll 后 overscroll-behavior-y 必须为 none');
+        assert.notEqual(res.yieldedOverflow, 'hidden', '浮层软键盘聚焦打字态 (.stm-root-scroll-typing-yield) 必须自动放行根滚动');
+        return `locked=${res.lockedOverflow}/${res.lockedOverscroll}, yielded=${res.yieldedOverflow}`;
+      },
+    });
+
     assert.deepEqual(
       server.missingAssets,
       [],
@@ -1147,7 +1190,7 @@ async function main() {
     );
 
     const elapsed = ((Date.now() - startedAt) / 1000).toFixed(2);
-    console.log(`[PASS] 全部 7 项真 Chromium/Blink 冒烟质检通过 (${elapsed}s)`);
+    console.log(`[PASS] 全部 8 项真 Chromium/Blink 冒烟质检通过 (${elapsed}s)`);
   } finally {
     if (cdp) {
       try {

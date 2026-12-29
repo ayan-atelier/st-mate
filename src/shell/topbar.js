@@ -6,7 +6,7 @@
  * - 性能铁律：窄屏（<= 1000px）跳过 #sheld 几何观察器，桌面宽屏采用 rAF 合批读取，杜绝强制同步回流。
  */
 
-import { hasActiveChatSelection, setClassIfChanged, syncRootHtmlMirrorClasses } from '../core/env.js?v=1.1.11';
+import { hasActiveChatSelection, setClassIfChanged, syncRootHtmlMirrorClasses } from '../core/env.js?v=1.1.41';
 import {
   isQuietRoomActive,
   isQuietRoomSidebarOpen,
