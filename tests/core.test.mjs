@@ -48707,3 +48707,117 @@ test('v1.1.42 预设馆多选一键批量分组（移入/移出/新建并移入�
     globalThis.document = prevDoc;
   }
 });
+
+test('v1.1.43 预设缝合后多步拖拽入组防第三方旧缓存回滚护盾（中间态 S1 / enabled 漂移 / 局部抹回未分组 / baibaitt 兜底）', async () => {
+  const {
+    cleanupEmptyStitchGroup,
+    clearPresetPromptGroupGuard,
+    hasActivePresetPromptGroupGuard,
+    isBaiBaiPromptGroupRuntimeActive,
+    readPresetPromptGroups,
+    reconcileGuardedPresetPromptGroups,
+    relocatePromptEntry,
+  } = await import('../src/modules/preset-backend.js');
+  const { stitchPromptEntriesIntoCurrent } = await import('../src/modules/preset-stitch.js');
+
+  clearPresetPromptGroupGuard();
+  const patchedRender = async () => {};
+  patchedRender.__baiBaiToolkitPresetVueListPatched = true;
+  const baiBaiPm = { activeCharacter: { id: 100001 }, renderPromptManagerListItems: patchedRender };
+
+  const initialGroups = {
+    version: 1,
+    groups: [
+      { id: 'bb_g1', name: '基础设定', order: 0, collapsed: false, enabled: true },
+      { id: 'bb_g2', name: '文风控制', order: 1, collapsed: false, enabled: true },
+    ],
+    prompts: {
+      p_base: { groupId: 'bb_g1' },
+      p_style: { groupId: 'bb_g2' },
+    },
+  };
+
+  const oai = {
+    preset_settings_openai: '缝合多步护盾预设',
+    prompts: [
+      { identifier: 'p_base', name: '基础', role: 'system', content: 'A' },
+      { identifier: 'p_style', name: '文风', role: 'system', content: 'B' },
+    ],
+    prompt_order: [
+      {
+        character_id: 100001,
+        order: [
+          { identifier: 'p_base', enabled: true },
+          { identifier: 'p_style', enabled: true },
+        ],
+      },
+    ],
+    extensions: {
+      baibaiToolkit: { presetPromptGroups: structuredClone(initialGroups) },
+    },
+  };
+  const fallback = structuredClone(oai);
+  delete fallback.preset_settings_openai;
+
+  // 步骤 1：先缝合 1 条并自动归入「缝合 · 文风包」（S0 -> S1）
+  const stRes = stitchPromptEntriesIntoCurrent(
+    oai,
+    [{ identifier: 'src_1', name: '细腻描写', role: 'system', enabled: true, content: 'C' }],
+    { placement: 'end', createGroup: true, groupName: '缝合 · 文风包', fallbackPreset: fallback, promptManager: baiBaiPm },
+  );
+  assert.equal(stRes.ok, true);
+  const newId = stRes.createdIdentifiers[0];
+  const stitchGid = stRes.group.id;
+  const intermediateS1 = structuredClone(oai.extensions.baibaiToolkit.presetPromptGroups);
+
+  // 步骤 2：再把缝入条目拖进「文风控制」(bb_g2)，并自动清理空缝合组（S1 -> S2）
+  const dragRes = relocatePromptEntry(
+    oai,
+    newId,
+    { kind: 'group', groupId: 'bb_g2' },
+    { fallbackPreset: fallback, promptManager: baiBaiPm },
+  );
+  assert.equal(dragRes.ok, true);
+  cleanupEmptyStitchGroup(oai, stitchGid, { fallbackPreset: fallback, promptManager: baiBaiPm });
+  assert.equal(hasActivePresetPromptGroupGuard(oai), true);
+  assert.equal(readPresetPromptGroups(oai, { fallbackPreset: fallback, promptManager: baiBaiPm }).prompts[newId]?.groupId, 'bb_g2');
+
+  // 场景 A：第三方缓存回写中间态 S1（旧版护盾会因 S1 !== S0 误删护盾！）-> 必须自愈回 S2 (bb_g2)
+  oai.extensions.baibaiToolkit.presetPromptGroups = structuredClone(intermediateS1);
+  const healS1 = reconcileGuardedPresetPromptGroups(oai, { fallbackPreset: fallback, promptManager: baiBaiPm });
+  assert.equal(healS1.restored, true, '回写缝合中间态 S1 必须被识别为旧缓存回滚并自愈');
+  assert.equal(oai.extensions.baibaiToolkit.presetPromptGroups.prompts[newId]?.groupId, 'bb_g2');
+
+  // 场景 B：第三方缓存回写了一个 enabled 漂移 + 仅把新缝入条目抹回未分组的快照 -> 必须自愈回 bb_g2
+  const driftedUngrouped = structuredClone(initialGroups);
+  driftedUngrouped.groups[1].enabled = false;
+  oai.extensions.baibaiToolkit.presetPromptGroups = driftedUngrouped;
+  const healDrift = reconcileGuardedPresetPromptGroups(oai, { fallbackPreset: fallback, promptManager: baiBaiPm });
+  assert.equal(healDrift.restored, true, '仅把缝合条目抹回未分组且 group.enabled 漂移的旧快照必须自愈');
+  assert.equal(oai.extensions.baibaiToolkit.presetPromptGroups.prompts[newId]?.groupId, 'bb_g2');
+  assert.equal(fallback.extensions.baibaiToolkit.presetPromptGroups.prompts[newId]?.groupId, 'bb_g2', '自愈应同步修复 fallbackPreset');
+
+  // 场景 C：用户在原生面板把缝合条目主动移去全新目标组 bb_g1 -> 仍必须放行不抢原生操作
+  const nativeMoveToG1 = structuredClone(initialGroups);
+  nativeMoveToG1.prompts[newId] = { groupId: 'bb_g1' };
+  oai.extensions.baibaiToolkit.presetPromptGroups = nativeMoveToG1;
+  const acceptNative = reconcileGuardedPresetPromptGroups(oai, { fallbackPreset: fallback, promptManager: baiBaiPm });
+  assert.equal(acceptNative.restored, false);
+  assert.equal(acceptNative.reason, 'external_edit_accepted', '原生把条目改去其他全新分组时仍应放行');
+
+  // 场景 D：未传 promptManager（或 cachedHostOpenAiMod 为空）时，能从 SillyTavern.getContext() 识别 baibaitt 运行态
+  clearPresetPromptGroupGuard();
+  const prevST = globalThis.SillyTavern;
+  globalThis.SillyTavern = {
+    getContext: () => ({
+      extensionSettings: { baibaitt: { enabled: true }, disabledExtensions: [] },
+    }),
+  };
+  try {
+    assert.equal(isBaiBaiPromptGroupRuntimeActive(), true, '未传 promptManager 时应能识别已启用的 baibaitt 运行态');
+  } finally {
+    if (prevST === undefined) delete globalThis.SillyTavern;
+    else globalThis.SillyTavern = prevST;
+    clearPresetPromptGroupGuard();
+  }
+});

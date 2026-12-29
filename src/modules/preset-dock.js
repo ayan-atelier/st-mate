@@ -61,6 +61,7 @@ import {
   getHostPresetState,
   getHostReasoningState,
   getPresetReasoningBinding,
+  hasActivePresetPromptGroupGuard,
   importPresetItems,
   listBindableEntities,
   movePresetPromptGroupOrder,
@@ -74,6 +75,7 @@ import {
   readPresetPromptGroups,
   readStoredPresetByName,
   readTtPresetGroupsState,
+  reconcileGuardedPresetPromptGroups,
   recordPresetImportedAt,
   recordTrustedPresetPromptGroupsState,
   relocatePromptEntry,
@@ -93,7 +95,7 @@ import {
   togglePromptEntryEnabled,
   toggleTtPresetGroupFavorite,
   updatePromptEntryFields,
-} from './preset-backend.js?v=1.1.42';
+} from './preset-backend.js?v=1.1.43';
 import {
   applyPresetSceneSnapshot,
   capturePresetSceneSnapshot,
@@ -1207,6 +1209,38 @@ export function createPresetDock({
   function scheduleAutoPersist() {
     syncRenderedSignatureNow();
     autoSaver.schedule();
+  }
+
+  const postGroupGuardTimers = [];
+  function clearPostGroupGuardTimers() {
+    while (postGroupGuardTimers.length) {
+      globalThis.clearTimeout(postGroupGuardTimers.pop());
+    }
+  }
+  function schedulePostGroupMutationGuardCheck() {
+    clearPostGroupGuardTimers();
+    if (inspectingPresetName) return;
+    const oaiNow = getContext?.()?.chatCompletionSettings;
+    if (!hasActivePresetPromptGroupGuard(oaiNow)) return;
+    for (const delayMs of [480, 1400]) {
+      const tid = globalThis.setTimeout(() => {
+        const idx = postGroupGuardTimers.indexOf(tid);
+        if (idx >= 0) postGroupGuardTimers.splice(idx, 1);
+        if (inspectingPresetName) return;
+        const editTarget = resolveActiveEditTarget(getContext?.(), globalThis.document);
+        if (!editTarget?.targetObj) return;
+        const res = reconcileGuardedPresetPromptGroups(editTarget.targetObj, {
+          fallbackPreset: editTarget.fallbackPreset,
+        });
+        if (res?.restored) {
+          scheduleAutoPersist();
+          if (isOpen) {
+            renderPromptListOnly();
+          }
+        }
+      }, delayMs);
+      postGroupGuardTimers.push(tid);
+    }
   }
 
   function flushTypingSync({ immediateRender = false } = {}) {
@@ -2778,6 +2812,7 @@ export function createPresetDock({
           newPromptGroupDraft = '';
           void syncHostPromptsIfLive({ immediateRender: false });
           scheduleAutoPersist();
+          schedulePostGroupMutationGuardCheck();
           toastMessage(`已新建分组「${res.group.name}」`, 'success');
           renderPromptListOnly();
         }
@@ -3054,6 +3089,7 @@ export function createPresetDock({
           promptBatchNewGroupDraft = '';
           void syncHostPromptsIfLive({ immediateRender: false });
           scheduleAutoPersist();
+          schedulePostGroupMutationGuardCheck();
           const cleanedSuffix = cleanedNames.length
             ? `，并自动清理空分组「${cleanedNames.join('、')}」`
             : '';
@@ -3170,6 +3206,7 @@ export function createPresetDock({
           });
           void syncHostPromptsIfLive({ immediateRender: false });
           scheduleAutoPersist();
+          schedulePostGroupMutationGuardCheck();
           toastMessage(`已批量启用 ${changed} 条提示词条目`, 'success');
           renderPromptListOnly();
         } else {
@@ -3199,6 +3236,7 @@ export function createPresetDock({
           });
           void syncHostPromptsIfLive({ immediateRender: false });
           scheduleAutoPersist();
+          schedulePostGroupMutationGuardCheck();
           toastMessage(`已批量停用 ${changed} 条提示词条目`, 'success');
           renderPromptListOnly();
         } else {
@@ -3599,6 +3637,7 @@ export function createPresetDock({
           }
           void syncHostPromptsIfLive({ immediateRender: false });
           scheduleAutoPersist();
+          schedulePostGroupMutationGuardCheck();
           if (cleanedStitch.cleaned) {
             toastMessage(`已调整顺序，并自动清理空缝合分组「${cleanedStitch.groupName}」`, 'info');
           }
@@ -5478,6 +5517,7 @@ export function createPresetDock({
               structuralChange: true,
             });
             scheduleAutoPersist();
+            schedulePostGroupMutationGuardCheck();
             toastMessage(
               res.group
                 ? `已将 ${res.insertedCount} 条提示词缝入当前预设，并归入新建分组「${res.group.name}」`
@@ -8219,6 +8259,7 @@ export function createPresetDock({
 
   function destroy() {
     cancelPromptDrag();
+    clearPostGroupGuardTimers();
     clearNativeTokensPending();
     if (typingSyncTimer) {
       clearTimeout(typingSyncTimer);
@@ -8267,6 +8308,11 @@ export function createPresetDock({
     refresh,
     markTokensStale,
     handlePromptTokensReady,
+    scheduleAutoPersistIfLive: () => {
+      if (!inspectingPresetName) {
+        scheduleAutoPersist();
+      }
+    },
     flushPendingSave: flushPendingPersistIfAny,
     saveNow: manualSaveCurrentPreset,
     destroy,

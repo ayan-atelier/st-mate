@@ -19,7 +19,7 @@ import {
   resolveActivePromptOrderBucket,
   saveHostPreset,
   selectHostPresetByName,
-} from './preset-backend.js?v=1.1.42';
+} from './preset-backend.js?v=1.1.43';
 import {
   applyGlobalRegexStates,
   applyTavernHelperScriptStates,

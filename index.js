@@ -68,11 +68,13 @@ import {
   getChatBindingKey,
   getEntityBindingKey,
   getHostPresetState,
+  hasActivePresetPromptGroupGuard,
   isBaiBaiPromptGroupRuntimeActive,
   primeHostOpenAiModule,
+  readStoredPresetByName,
   reconcileGuardedPresetPromptGroups,
   syncPresetForActiveChat,
-} from './src/modules/preset-backend.js?v=1.1.42';
+} from './src/modules/preset-backend.js?v=1.1.43';
 import {
   createActiveChatAppearanceSyncScheduler,
   createAppearanceBaselineTracker,
@@ -84,8 +86,8 @@ import {
   syncThemeCompanionsForActiveTheme,
 } from './src/modules/theme-binding.js?v=1.1.30';
 
-const STM_VERSION = '1.1.42';
-const STM_ASSET_REV = '1.1.42';
+const STM_VERSION = '1.1.43';
+const STM_ASSET_REV = '1.1.43';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，
@@ -201,13 +203,19 @@ function createStMateRuntime() {
     const ctx = getContext?.();
     const oai = ctx?.chatCompletionSettings;
     if (!oai) return false;
-    const res = reconcileGuardedPresetPromptGroups(oai);
+    const doc = globalThis.document;
+    const hostState = getHostPresetState({ getContext, doc });
+    const fallbackPreset = hostState.activePreset
+      ? readStoredPresetByName(hostState.activePreset, { pm: hostState.presetManager })
+      : null;
+    const res = reconcileGuardedPresetPromptGroups(oai, { fallbackPreset });
     if (!res?.restored) return false;
-    if (allowPersist && typeof ctx?.saveSettingsDebounced === 'function') {
+    if (allowPersist) {
       const now = Date.now();
-      if (now - lastBaibaiGroupGuardSaveAt >= 3000) {
+      if (now - lastBaibaiGroupGuardSaveAt >= 2500) {
         lastBaibaiGroupGuardSaveAt = now;
-        ctx.saveSettingsDebounced();
+        ctx?.saveSettingsDebounced?.();
+        presetDock?.scheduleAutoPersistIfLive?.();
       }
     }
     presetDock?.refresh?.();
@@ -215,7 +223,10 @@ function createStMateRuntime() {
   }
 
   function scheduleBaibaiGroupGuardCheck(delayMs = 320, { allowPersist = false, slot = 'fast' } = {}) {
-    if (!enabled || !isBaiBaiPromptGroupRuntimeActive()) return;
+    const oai = getContext?.()?.chatCompletionSettings;
+    if (!enabled || (!isBaiBaiPromptGroupRuntimeActive() && !hasActivePresetPromptGroupGuard(oai))) {
+      return;
+    }
     if (slot === 'debounced') {
       if (baibaiGroupDebouncedTimer) {
         globalThis.clearTimeout(baibaiGroupDebouncedTimer);
@@ -1215,6 +1226,12 @@ function createStMateRuntime() {
     };
 
     subscribe(types.SETTINGS_UPDATED, () => {
+      // 若预设分组防回滚护盾处于激活态，必须在高频签名早退之前先核验自愈，
+      // 避免第三方分组插件借 saveSettingsDebounced/SETTINGS_UPDATED 反手写回旧分组快照时被漏放。
+      if (hasActivePresetPromptGroupGuard(getContext?.()?.chatCompletionSettings)) {
+        reconcilePresetGroupsAfterHostEvent({ allowPersist: true });
+        scheduleBaibaiGroupGuardCheck(380, { allowPersist: true });
+      }
       const nextSig = readHostSettingsSig();
       if (lastHostSettingsSig && nextSig === lastHostSettingsSig) {
         // 过滤 chat-companion-stats / 潮汐月报 / 活跃时长统计 等高频后台计时扩展的空转 SETTINGS_UPDATED，
@@ -1903,7 +1920,7 @@ function createStMateRuntime() {
   function ensurePresetDock() {
     if (presetDock) return Promise.resolve(presetDock);
     return loadLazy('presetDock', async gen => {
-      const mod = await import('./src/modules/preset-dock.js?v=1.1.42');
+      const mod = await import('./src/modules/preset-dock.js?v=1.1.43');
       if (!enabled || gen !== bootGeneration) return null;
       if (!presetDock) {
         presetDock = mod.createPresetDock({

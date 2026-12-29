@@ -4348,12 +4348,79 @@ function parseCompatEntryGroupingToBaiBaiState(entryGrouping, orderedPromptIds =
   return null;
 }
 
-export function isBaiBaiPromptGroupRuntimeActive(
-  promptManager = cachedHostOpenAiMod?.promptManager ?? null,
-) {
-  return Boolean(
-    promptManager?.renderPromptManagerListItems?.__baiBaiToolkitPresetVueListPatched,
-  );
+function resolveEffectivePromptManager(promptManager) {
+  if (promptManager && typeof promptManager === 'object') return promptManager;
+  if (cachedHostOpenAiMod?.promptManager) return cachedHostOpenAiMod.promptManager;
+  try {
+    return globalThis.SillyTavern?.getContext?.()?.promptManager ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function hasThirdPartyPresetGroupingRuntime(promptManager) {
+  const hasExplicitMockPm = Boolean(promptManager && typeof promptManager === 'object');
+  const pm = resolveEffectivePromptManager(promptManager);
+  if (pm?.renderPromptManagerListItems?.__baiBaiToolkitPresetVueListPatched) {
+    return true;
+  }
+  const fnTargets = [pm?.renderPromptManagerListItems, pm?.render];
+  for (const fn of fnTargets) {
+    if (!fn || (typeof fn !== 'function' && typeof fn !== 'object')) continue;
+    for (const k of Object.keys(fn)) {
+      if (/baibai|preset.?group|entry.?group|wkwk/i.test(k) && fn[k]) {
+        return true;
+      }
+    }
+  }
+  // 显式传入 mock promptManager 对象（例如单测中未装柏宝箱的 plainPm）时，不跨去探测宿主全局对象
+  if (hasExplicitMockPm) {
+    return false;
+  }
+  try {
+    if (
+      globalThis.__baiBaiToolkit ||
+      globalThis.STBaiBaiTools ||
+      globalThis.baibaiToolkit ||
+      globalThis.document?.getElementById?.('baibai-toolkit-settings')
+    ) {
+      return true;
+    }
+    const ctx = globalThis.SillyTavern?.getContext?.();
+    const ext = ctx?.extensionSettings;
+    if (ext && typeof ext === 'object') {
+      const disabled = new Set(
+        Array.isArray(ext.disabledExtensions)
+          ? ext.disabledExtensions.map(v => String(v || '').toLowerCase())
+          : [],
+      );
+      const isEnabledByName = name => !disabled.has(`third-party/${name}`) && !disabled.has(name);
+      if (
+        (ext.baibaiToolkit && isEnabledByName('st-baibai-tools') && isEnabledByName('baibaitt')) ||
+        (ext.ST_BaiBai_Tools && isEnabledByName('st-baibai-tools')) ||
+        (ext.baibaitt && isEnabledByName('baibaitt')) ||
+        (ext.wkwk_yushe && isEnabledByName('wkwk-yushe')) ||
+        (ext.preset_stitcher && isEnabledByName('preset-stitcher'))
+      ) {
+        return true;
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return false;
+}
+
+export function isBaiBaiPromptGroupRuntimeActive(promptManager = undefined) {
+  return hasThirdPartyPresetGroupingRuntime(promptManager);
+}
+
+export function hasActivePresetPromptGroupGuard(oaiSettings) {
+  const map = getPresetGroupRollbackGuardMap();
+  if (map.size === 0) return false;
+  if (!oaiSettings) return true;
+  const presetName = resolveLiveGuardPresetName(oaiSettings);
+  return Boolean(presetName && map.has(presetName));
 }
 
 function resolveLiveGuardPresetName(oaiSettings) {
@@ -4366,8 +4433,9 @@ function buildPresetGroupMembershipSignature(rawState, validPromptIds = null) {
   if (!rawState || typeof rawState !== 'object') return 'EMPTY';
   const normalized = normalizePresetPromptGroupStateInternal(rawState, validPromptIds, null);
   if (normalized.groups.length === 0) return 'EMPTY';
+  // 忽略 group.enabled / collapsed 临时差异，避免仅因开关单条条目或外部重算组开关导致误弃护盾
   const groupsPart = normalized.groups
-    .map(g => `${g.id}\u0001${g.name}\u0001${g.enabled ? 1 : 0}`)
+    .map(g => `${g.id}\u0001${g.name}`)
     .sort()
     .join('\u0002');
   const promptsPart = Object.entries(normalized.prompts)
@@ -4383,7 +4451,7 @@ function buildPresetGroupNameMembershipSignature(rawState, validPromptIds = null
   if (normalized.groups.length === 0) return 'EMPTY';
   const nameById = new Map(normalized.groups.map(g => [g.id, g.name]));
   const groupsPart = normalized.groups
-    .map(g => `${g.name}\u0001${g.enabled ? 1 : 0}`)
+    .map(g => g.name)
     .sort()
     .join('\u0002');
   const promptsPart = Object.entries(normalized.prompts)
@@ -4393,10 +4461,26 @@ function buildPresetGroupNameMembershipSignature(rawState, validPromptIds = null
   return `${groupsPart}\u0003${promptsPart}`;
 }
 
+function pushPriorGuardSnapshot(guard, rawState) {
+  if (!guard) return;
+  if (!Array.isArray(guard.priorRaws)) guard.priorRaws = [];
+  const sig = buildPresetGroupMembershipSignature(rawState, null);
+  if (guard.priorRaws.some(item => item.sig === sig)) return;
+  guard.priorRaws.push({
+    sig,
+    raw: rawState && typeof rawState === 'object' ? structuredClone(rawState) : null,
+  });
+  if (guard.priorRaws.length > 12) {
+    // 始终保留第 0 条最初基线 S0，仅淘汰中间最旧历史态
+    guard.priorRaws.splice(1, guard.priorRaws.length - 12);
+  }
+}
+
 function captureBaselineGroupStateForGuard(
   oaiSettings,
-  { fallbackPreset = null, promptManager = cachedHostOpenAiMod?.promptManager ?? null } = {},
+  { fallbackPreset = null, promptManager = undefined } = {},
 ) {
+  const pm = resolveEffectivePromptManager(promptManager);
   const directRaw =
     oaiSettings?.extensions?.baibaiToolkit?.presetPromptGroups ??
     fallbackPreset?.extensions?.baibaiToolkit?.presetPromptGroups ??
@@ -4411,7 +4495,7 @@ function captureBaselineGroupStateForGuard(
   const compatRaw =
     oaiSettings?.extensions?.entryGrouping ?? fallbackPreset?.extensions?.entryGrouping ?? null;
   if (compatRaw) {
-    const orderedIds = readOrderedPromptEntries(oaiSettings, { promptManager }).entries.map(
+    const orderedIds = readOrderedPromptEntries(oaiSettings, { promptManager: pm }).entries.map(
       e => e.identifier,
     );
     const converted = parseCompatEntryGroupingToBaiBaiState(compatRaw, orderedIds);
@@ -4425,7 +4509,7 @@ function captureBaselineGroupStateForGuard(
 
 function ensurePresetGroupGuardBaselineBeforeMutation(
   oaiSettings,
-  { fallbackPreset = null, promptManager = cachedHostOpenAiMod?.promptManager ?? null } = {},
+  { fallbackPreset = null, promptManager = undefined } = {},
 ) {
   if (!isBaiBaiPromptGroupRuntimeActive(promptManager)) return null;
   const presetName = resolveLiveGuardPresetName(oaiSettings);
@@ -4440,10 +4524,17 @@ function ensurePresetGroupGuardBaselineBeforeMutation(
     presetName,
     baselineRaw: baseline.raw,
     baselineSource: baseline.source,
+    priorRaws: [],
+    assignedPrompts: new Map(),
     latestRaw: baseline.raw ? structuredClone(baseline.raw) : null,
+    latestEntryGrouping:
+      oaiSettings?.extensions?.entryGrouping !== undefined
+        ? structuredClone(oaiSettings.extensions.entryGrouping)
+        : null,
     latestCleared: !baseline.raw,
     updatedAt: Date.now(),
   };
+  pushPriorGuardSnapshot(entry, baseline.raw);
   map.set(presetName, entry);
   return entry;
 }
@@ -4460,13 +4551,13 @@ export function clearPresetPromptGroupGuard(presetName = '') {
 
 /**
  * 在伴侣主动改写分组或执行「撤回 / 快照还原」后同步更新防回滚护盾的最新可信快照。
- * 仅在检测到柏宝箱（ST-BaiBai-Tools）分组接管运行态时激活，对未装柏宝箱用户零介入。
+ * 仅在检测到柏宝箱（ST-BaiBai-Tools / baibaitt）等外部预设分组运行态时激活，对纯原版用户零介入。
  */
 export function recordTrustedPresetPromptGroupsState(
   oaiSettings,
   {
     fallbackPreset = null,
-    promptManager = cachedHostOpenAiMod?.promptManager ?? null,
+    promptManager = undefined,
     explicitPayload = undefined,
     cleared = false,
   } = {},
@@ -4483,16 +4574,33 @@ export function recordTrustedPresetPromptGroupsState(
       presetName,
       baselineRaw: baseline.raw,
       baselineSource: baseline.source,
-      latestRaw: null,
-      latestCleared: false,
+      priorRaws: [],
+      assignedPrompts: new Map(),
+      latestRaw: baseline.raw ? structuredClone(baseline.raw) : null,
+      latestEntryGrouping:
+        oaiSettings?.extensions?.entryGrouping !== undefined
+          ? structuredClone(oaiSettings.extensions.entryGrouping)
+          : null,
+      latestCleared: !baseline.raw,
       updatedAt: Date.now(),
     };
+    pushPriorGuardSnapshot(guard, baseline.raw);
     map.set(presetName, guard);
   }
+
+  // 把上一次的可信态也记入历史回滚集合，避免「先缝合(S0→S1) → 再拖拽入组(S1→S2)」两步操作中
+  // 外部插件回写中间态 S1 时被误判为「用户在原生面板的新编辑」而误删护盾。
+  const prevRaw = guard.latestCleared ? null : guard.latestRaw;
+  pushPriorGuardSnapshot(guard, prevRaw);
+  guard.latestEntryGrouping =
+    oaiSettings?.extensions?.entryGrouping !== undefined
+      ? structuredClone(oaiSettings.extensions.entryGrouping)
+      : null;
 
   if (cleared) {
     guard.latestRaw = null;
     guard.latestCleared = true;
+    guard.assignedPrompts?.clear?.();
     guard.updatedAt = Date.now();
     return true;
   }
@@ -4504,6 +4612,29 @@ export function recordTrustedPresetPromptGroupsState(
   if (nextRaw && typeof nextRaw === 'object') {
     const normalized = normalizePresetPromptGroupStateInternal(nextRaw, null, null);
     if (normalized.groups.length > 0) {
+      const prevNorm = normalizePresetPromptGroupStateInternal(prevRaw, null, null);
+      const nextNameById = new Map(normalized.groups.map(g => [g.id, g.name]));
+      if (!(guard.assignedPrompts instanceof Map)) {
+        guard.assignedPrompts = new Map();
+      }
+      // 追踪本次由伴侣显式归入分组的条目（以及它归组前的旧归属），用于拦截“单条被抹回未分组”的局部回滚
+      for (const [pid, meta] of Object.entries(normalized.prompts)) {
+        const nextGid = meta?.groupId || '';
+        const prevGid = prevNorm.prompts[pid]?.groupId || '';
+        if (nextGid && nextGid !== prevGid) {
+          const priorRec = guard.assignedPrompts.get(pid);
+          guard.assignedPrompts.set(pid, {
+            targetGroupId: nextGid,
+            targetGroupName: nextNameById.get(nextGid) || '',
+            prevGroupId: priorRec ? priorRec.prevGroupId : prevGid,
+          });
+        }
+      }
+      for (const pid of Array.from(guard.assignedPrompts.keys())) {
+        if (!normalized.prompts[pid]?.groupId) {
+          guard.assignedPrompts.delete(pid);
+        }
+      }
       guard.latestRaw = structuredClone(nextRaw);
       guard.latestCleared = false;
       guard.updatedAt = Date.now();
@@ -4513,21 +4644,20 @@ export function recordTrustedPresetPromptGroupsState(
 
   guard.latestRaw = null;
   guard.latestCleared = true;
+  guard.assignedPrompts?.clear?.();
   guard.updatedAt = Date.now();
   return true;
 }
 
 /**
- * 防柏宝箱（ST-BaiBai-Tools）旧缓存反手回滚的自愈校验：
- * 柏宝箱开机时把当前预设的分组冻在私有内存缓存中，后续酒馆触发 promptManager.render(false)
- * 或 SETTINGS_UPDATED 时会把旧快照 S0 覆盖回 oai_settings.extensions.baibaiToolkit.presetPromptGroups，
- * 导致伴侣中刚缝合/拖拽入组的条目掉落组外。
- * - 若检测到内存分组精准退回改动前的基线 S0，自动自愈还原为伴侣最新写入的 S1；
- * - 若检测到内存分组变成既非 S1 也非 S0 的全新状态 S2（用户在原生面板真改了分组），自动放行并释放护盾。
+ * 防柏宝箱（ST-BaiBai-Tools / baibaitt）等第三方预设分组缓存反手回滚的自愈校验：
+ * - 若检测到内存分组退回任一历史态（最初基线 S0 或「先缝合再拖拽」过程中的中间态 S1/S2…），自动自愈还原为最新态；
+ * - 若检测到成员被清空成空壳，或伴侣刚刚归入分组的缝合条目被局部退回未分组/旧分组（且未把条目改去其他全新分组），自动自愈；
+ * - 若检测到用户在酒馆原生面板真改出了全新分组归属（如把条目主动移到另一组），自动放行并释放护盾，绝不抢原生操作。
  */
 export function reconcileGuardedPresetPromptGroups(
   oaiSettings,
-  { fallbackPreset = null, promptManager = cachedHostOpenAiMod?.promptManager ?? null } = {},
+  { fallbackPreset = null, promptManager = undefined } = {},
 ) {
   const map = getPresetGroupRollbackGuardMap();
   if (map.size === 0) return { restored: false, reason: 'inactive' };
@@ -4541,7 +4671,8 @@ export function reconcileGuardedPresetPromptGroups(
   const guard = map.get(presetName);
   if (!guard) return { restored: false, reason: 'no_guard' };
 
-  const orderedIds = readOrderedPromptEntries(oaiSettings, { promptManager }).entries.map(
+  const pm = resolveEffectivePromptManager(promptManager);
+  const orderedIds = readOrderedPromptEntries(oaiSettings, { promptManager: pm }).entries.map(
     e => e.identifier,
   );
   const validPromptIds = new Set(orderedIds);
@@ -4555,28 +4686,72 @@ export function reconcileGuardedPresetPromptGroups(
     return { restored: false, reason: 'up_to_date', presetName };
   }
 
-  const baselineSig = buildPresetGroupMembershipSignature(guard.baselineRaw, validPromptIds);
-  let isStaleRollback = liveSig === baselineSig;
-  if (!isStaleRollback && guard.baselineSource === 'entryGrouping') {
-    const liveNameSig = buildPresetGroupNameMembershipSignature(liveRaw, validPromptIds);
-    const baselineNameSig = buildPresetGroupNameMembershipSignature(guard.baselineRaw, validPromptIds);
-    const latestNameSig = guard.latestCleared
-      ? 'EMPTY'
-      : buildPresetGroupNameMembershipSignature(guard.latestRaw, validPromptIds);
-    if (liveNameSig === baselineNameSig && liveNameSig !== latestNameSig) {
-      isStaleRollback = true;
-    }
+  const priorList = Array.isArray(guard.priorRaws) && guard.priorRaws.length > 0
+    ? guard.priorRaws
+    : [{ raw: guard.baselineRaw }];
+  const liveNameSig = buildPresetGroupNameMembershipSignature(liveRaw, validPromptIds);
+  const latestNameSig = guard.latestCleared
+    ? 'EMPTY'
+    : buildPresetGroupNameMembershipSignature(guard.latestRaw, validPromptIds);
+
+  let isStaleRollback = priorList.some(
+    item => buildPresetGroupMembershipSignature(item.raw, validPromptIds) === liveSig,
+  );
+  if (!isStaleRollback && liveNameSig !== latestNameSig) {
+    isStaleRollback = priorList.some(
+      item => buildPresetGroupNameMembershipSignature(item.raw, validPromptIds) === liveNameSig,
+    );
   }
 
-  if (!isStaleRollback && !guard.latestCleared && guard.latestRaw && liveRaw && typeof liveRaw === 'object') {
+  if (!isStaleRollback && !guard.latestCleared && guard.latestRaw) {
     const latestNorm = normalizePresetPromptGroupStateInternal(guard.latestRaw, validPromptIds, null);
     const liveNorm = normalizePresetPromptGroupStateInternal(liveRaw, validPromptIds, null);
-    if (
-      Object.keys(latestNorm.prompts).length > 0 &&
-      liveNorm.groups.length > 0 &&
-      Object.keys(liveNorm.prompts).length === 0
-    ) {
+    if (Object.keys(latestNorm.prompts).length > 0 && Object.keys(liveNorm.prompts).length === 0) {
       isStaleRollback = true;
+    }
+
+    // 局部退化判定：若外部缓存仅把伴侣刚归组的条目抹回了未分组 / 归组前原组，且没有把任何条目改到全新分组，视为旧缓存回滚
+    if (!isStaleRollback && guard.assignedPrompts instanceof Map && guard.assignedPrompts.size > 0) {
+      let hasRegressedAssigned = false;
+      for (const [pid, rec] of guard.assignedPrompts.entries()) {
+        if (!validPromptIds.has(pid) || !rec?.targetGroupId) continue;
+        const liveGid = liveNorm.prompts[pid]?.groupId || '';
+        if (liveGid !== rec.targetGroupId && (liveGid === '' || liveGid === rec.prevGroupId)) {
+          hasRegressedAssigned = true;
+          break;
+        }
+      }
+      if (hasRegressedAssigned) {
+        const knownPromptGroups = new Map();
+        const addKnownFromRaw = raw => {
+          const n = normalizePresetPromptGroupStateInternal(raw, validPromptIds, null);
+          const nmById = new Map(n.groups.map(g => [g.id, g.name]));
+          for (const [pid, meta] of Object.entries(n.prompts)) {
+            if (!knownPromptGroups.has(pid)) knownPromptGroups.set(pid, new Set());
+            knownPromptGroups.get(pid).add(meta.groupId);
+            const gnm = nmById.get(meta.groupId);
+            if (gnm) knownPromptGroups.get(pid).add(`name:${gnm}`);
+          }
+        };
+        addKnownFromRaw(guard.latestRaw);
+        for (const item of priorList) addKnownFromRaw(item.raw);
+
+        const liveNameById = new Map(liveNorm.groups.map(g => [g.id, g.name]));
+        let hasGenuineNewAssignment = false;
+        for (const [pid, meta] of Object.entries(liveNorm.prompts)) {
+          const gid = meta?.groupId || '';
+          if (!gid) continue;
+          const known = knownPromptGroups.get(pid);
+          const gnm = liveNameById.get(gid) || '';
+          if (!known || (!known.has(gid) && (!gnm || !known.has(`name:${gnm}`)))) {
+            hasGenuineNewAssignment = true;
+            break;
+          }
+        }
+        if (!hasGenuineNewAssignment) {
+          isStaleRollback = true;
+        }
+      }
     }
   }
 
@@ -4585,10 +4760,18 @@ export function reconcileGuardedPresetPromptGroups(
     return { restored: false, reason: 'external_edit_accepted', presetName };
   }
 
+  const restoreEntryGroupingIfSnapshotted = target => {
+    if (!target || typeof target !== 'object' || !guard.latestEntryGrouping) return;
+    if (!target.extensions || typeof target.extensions !== 'object') {
+      target.extensions = {};
+    }
+    target.extensions.entryGrouping = structuredClone(guard.latestEntryGrouping);
+  };
+
   if (guard.latestCleared || latestSig === 'EMPTY') {
     clearPromptGroupFieldOnTarget(oaiSettings, { clearEntryGrouping: false });
-    if (promptManager?.serviceSettings && promptManager.serviceSettings !== oaiSettings) {
-      clearPromptGroupFieldOnTarget(promptManager.serviceSettings, { clearEntryGrouping: false });
+    if (pm?.serviceSettings && pm.serviceSettings !== oaiSettings) {
+      clearPromptGroupFieldOnTarget(pm.serviceSettings, { clearEntryGrouping: false });
     }
     if (fallbackPreset && fallbackPreset !== oaiSettings) {
       clearPromptGroupFieldOnTarget(fallbackPreset, { clearEntryGrouping: false });
@@ -4604,11 +4787,14 @@ export function reconcileGuardedPresetPromptGroups(
       : structuredClone(restoredNorm);
 
   mirrorPromptGroupFieldOnTarget(oaiSettings, payloadToRestore);
-  if (promptManager?.serviceSettings && promptManager.serviceSettings !== oaiSettings) {
-    mirrorPromptGroupFieldOnTarget(promptManager.serviceSettings, payloadToRestore);
+  restoreEntryGroupingIfSnapshotted(oaiSettings);
+  if (pm?.serviceSettings && pm.serviceSettings !== oaiSettings) {
+    mirrorPromptGroupFieldOnTarget(pm.serviceSettings, payloadToRestore);
+    restoreEntryGroupingIfSnapshotted(pm.serviceSettings);
   }
   if (fallbackPreset && fallbackPreset !== oaiSettings) {
     mirrorPromptGroupFieldOnTarget(fallbackPreset, payloadToRestore);
+    restoreEntryGroupingIfSnapshotted(fallbackPreset);
   }
   return { restored: true, reason: 'reverted_stale_baibai_snapshot', presetName };
 }
@@ -4619,11 +4805,12 @@ export function reconcileGuardedPresetPromptGroups(
  */
 export function readPresetPromptGroups(
   oaiSettings,
-  { fallbackPreset = null, promptManager = cachedHostOpenAiMod?.promptManager ?? null } = {},
+  { fallbackPreset = null, promptManager = undefined } = {},
 ) {
   reconcileGuardedPresetPromptGroups(oaiSettings, { fallbackPreset, promptManager });
 
-  const ordered = readOrderedPromptEntries(oaiSettings, { promptManager });
+  const pm = resolveEffectivePromptManager(promptManager);
+  const ordered = readOrderedPromptEntries(oaiSettings, { promptManager: pm });
   const orderedIds = ordered.entries.map(e => e.identifier);
   const validSet = new Set(orderedIds);
 
@@ -4851,19 +5038,20 @@ export function writePresetPromptGroups(
   {
     fallbackPreset = null,
     clearEntryGrouping = false,
-    promptManager = cachedHostOpenAiMod?.promptManager ?? null,
+    promptManager = undefined,
   } = {},
 ) {
   if (!oaiSettings || typeof oaiSettings !== 'object') {
     return { groups: [], prompts: {} };
   }
+  const pm = resolveEffectivePromptManager(promptManager);
   ensurePresetGroupGuardBaselineBeforeMutation(oaiSettings, { fallbackPreset, promptManager });
 
   const normalized = normalizePresetPromptGroupStateInternal(groupState);
   if (normalized.groups.length === 0) {
     clearPromptGroupFieldOnTarget(oaiSettings, { clearEntryGrouping });
-    if (promptManager?.serviceSettings && promptManager.serviceSettings !== oaiSettings) {
-      clearPromptGroupFieldOnTarget(promptManager.serviceSettings, { clearEntryGrouping });
+    if (pm?.serviceSettings && pm.serviceSettings !== oaiSettings) {
+      clearPromptGroupFieldOnTarget(pm.serviceSettings, { clearEntryGrouping });
     }
     if (fallbackPreset && fallbackPreset !== oaiSettings) {
       clearPromptGroupFieldOnTarget(fallbackPreset, { clearEntryGrouping });
@@ -4885,8 +5073,8 @@ export function writePresetPromptGroups(
       : structuredClone(normalized);
 
   mirrorPromptGroupFieldOnTarget(oaiSettings, payloadToWrite);
-  if (promptManager?.serviceSettings && promptManager.serviceSettings !== oaiSettings) {
-    mirrorPromptGroupFieldOnTarget(promptManager.serviceSettings, payloadToWrite);
+  if (pm?.serviceSettings && pm.serviceSettings !== oaiSettings) {
+    mirrorPromptGroupFieldOnTarget(pm.serviceSettings, payloadToWrite);
   }
   if (fallbackPreset && fallbackPreset !== oaiSettings) {
     mirrorPromptGroupFieldOnTarget(fallbackPreset, payloadToWrite);
@@ -5668,9 +5856,7 @@ export async function syncHostPromptManagerAndSettings({
   // 将其开机时私密缓存的旧分组快照反手覆盖回 oai_settings.extensions.baibaiToolkit.presetPromptGroups，
   // 导致用户在伴侣内归入分组的条目在 650ms 后无故掉落至组外并随后续存盘持久化；
   // 故此处跳过主动唤醒 pm.render(false)，仍照常完成 Token 缓存失效、快捷框同步与配置保存。
-  const isBaiBaiPatchedRender = Boolean(
-    pm?.renderPromptManagerListItems?.__baiBaiToolkitPresetVueListPatched,
-  );
+  const isBaiBaiPatchedRender = isBaiBaiPromptGroupRuntimeActive(pm || undefined);
   if (isBaiBaiPatchedRender) {
     if (hostPmRenderTimer) {
       clearTimeout(hostPmRenderTimer);
