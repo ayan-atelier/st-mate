@@ -20,7 +20,7 @@ import {
   openNativeDrawer,
   toastMessage,
 } from '../shell/host-actions.js?v=1.0.64';
-import { createPresetAssistantPanel } from './preset-assistant.js?v=1.1.36';
+import { createPresetAssistantPanel } from './preset-assistant.js?v=1.1.44';
 import {
   applyPresetFindReplace,
   createFindReplacePanel,

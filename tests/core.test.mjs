@@ -48821,3 +48821,97 @@ test('v1.1.43 预设缝合后多步拖拽入组防第三方旧缓存回滚护盾
     clearPresetPromptGroupGuard();
   }
 });
+
+test('v1.1.44 伴侣助手思考模型 max_tokens 自动放宽至 16384 防截断 + 老反代超限自动降档重试', async () => {
+  const {
+    buildAssistantGenerateBody,
+    isMaxTokensLimitError,
+    requestAssistantCompletion,
+    resolveEffectiveAssistantMaxTokens,
+  } = await import('../src/modules/assistant-core.js');
+  const { createSettingsStore } = await import('../src/core/schema.js');
+
+  // 1) 思考/假流式/Gemini/Claude 模型自动给足 16384；常规模型保底 8192；小额显式值原样保留
+  assert.equal(
+    resolveEffectiveAssistantMaxTokens({ requestedMaxTokens: 8192, model: '假流式-pg-gemini-2.5-pro', source: 'custom' }),
+    16384,
+  );
+  assert.equal(
+    resolveEffectiveAssistantMaxTokens({ requestedMaxTokens: 4096, model: 'gemini-3-pro', source: 'makersuite' }),
+    16384,
+  );
+  assert.equal(
+    resolveEffectiveAssistantMaxTokens({
+      requestedMaxTokens: 8192,
+      model: 'claude-opus-4-6',
+      source: 'claude',
+      oaiSettings: { openai_max_tokens: 24576 },
+    }),
+    24576,
+    '主配置设得更高时应向上尊重（最高 32768）',
+  );
+  assert.equal(
+    resolveEffectiveAssistantMaxTokens({ requestedMaxTokens: 4096, model: 'deepseek-chat', source: 'deepseek' }),
+    8192,
+  );
+  assert.equal(
+    resolveEffectiveAssistantMaxTokens({ requestedMaxTokens: 512, model: 'gemini-2.5-pro', source: 'custom' }),
+    512,
+  );
+
+  const geminiBody = buildAssistantGenerateBody(
+    { station: { source: 'custom', model: '假流式-pg-gemini-2.5-pro' }, model: '假流式-pg-gemini-2.5-pro' },
+    [{ role: 'user', content: '帮我写一套冷灰美化' }],
+  );
+  assert.equal(geminiBody.max_tokens, 16384, '假流式 Gemini 默认请求体 max_tokens 应放宽至 16384 防思考吃光预算');
+
+  // 2) 上游反代硬限 max_tokens <= 8192 时自动静默降档重试并成功返回
+  assert.equal(isMaxTokensLimitError(400, 'max_tokens exceeds maximum limit of 8192'), true);
+  assert.equal(isMaxTokensLimitError(401, 'max_tokens invalid'), false);
+
+  const mockCtx = {
+    chatCompletionSettings: {
+      chat_completion_source: 'custom',
+      custom_url: 'https://relay.example.com/v1',
+      custom_model: '假流式-pg-gemini-2.5-pro',
+      openai_max_tokens: 8192,
+    },
+    extensionSettings: {
+      st_mate: {
+        shellEnabled: true,
+        apiStudio: { auxApi: { mode: 'follow_main', enabled: false } },
+      },
+    },
+    saveSettingsDebounced() {},
+  };
+  const store = createSettingsStore({ getContext: () => mockCtx });
+  store.hydrate();
+
+  const seenMaxTokens = [];
+  const retryRes = await requestAssistantCompletion({
+    messages: [{ role: 'user', content: '生成美化 JSON' }],
+    store,
+    getContext: () => mockCtx,
+    doc: null,
+    stream: false,
+    fetchImpl: async (_url, init) => {
+      const body = JSON.parse(init.body);
+      seenMaxTokens.push(body.max_tokens);
+      if (body.max_tokens > 8192) {
+        return {
+          ok: false,
+          status: 400,
+          text: async () =>
+            JSON.stringify({ error: { message: 'Invalid parameter: max_tokens must be <= 8192' } }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ choices: [{ message: { content: '{"reply":"ok"}' } }] }),
+      };
+    },
+  });
+  assert.equal(retryRes.ok, true, '超限降档后应静默重试并成功');
+  assert.deepEqual(seenMaxTokens, [16384, 8192], '首轮应发 16384，被拒后自动降档至 8192 重试');
+});

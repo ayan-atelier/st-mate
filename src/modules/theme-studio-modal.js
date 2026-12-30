@@ -26,7 +26,7 @@ import { readSecretsMap } from './api-backend.js?v=1.0.89';
 import {
   requestAssistantCompletion,
   resolveAssistantRuntimeChannel,
-} from './assistant-core.js?v=1.0.89';
+} from './assistant-core.js?v=1.1.44';
 import { readSmartGroupsThemeGroups } from './preset-backend.js?v=1.1.24';
 import {
   createThemeGroup,
@@ -2440,7 +2440,7 @@ export function createThemeStudioModal({
         secretsMap,
         fetchImpl,
         signal: controller?.signal || null,
-        maxTokens: 3200,
+        maxTokens: 8192,
         temperature: 0.72,
         stream: true,
         onProgress: progress => {

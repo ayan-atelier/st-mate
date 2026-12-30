@@ -86,8 +86,8 @@ import {
   syncThemeCompanionsForActiveTheme,
 } from './src/modules/theme-binding.js?v=1.1.30';
 
-const STM_VERSION = '1.1.43';
-const STM_ASSET_REV = '1.1.43';
+const STM_VERSION = '1.1.44';
+const STM_ASSET_REV = '1.1.44';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，
@@ -1579,7 +1579,7 @@ function createStMateRuntime() {
     if (cachedAssistantBackend) return Promise.resolve(cachedAssistantBackend);
     return loadLazy('assistantBackend', async gen => {
       const [assistantCore, apiBackend] = await Promise.all([
-        import('./src/modules/assistant-core.js?v=1.1.36'),
+        import('./src/modules/assistant-core.js?v=1.1.44'),
         import('./src/modules/api-backend.js?v=1.1.27'),
       ]);
       if (!enabled || gen !== bootGeneration) return null;
@@ -1920,7 +1920,7 @@ function createStMateRuntime() {
   function ensurePresetDock() {
     if (presetDock) return Promise.resolve(presetDock);
     return loadLazy('presetDock', async gen => {
-      const mod = await import('./src/modules/preset-dock.js?v=1.1.43');
+      const mod = await import('./src/modules/preset-dock.js?v=1.1.44');
       if (!enabled || gen !== bootGeneration) return null;
       if (!presetDock) {
         presetDock = mod.createPresetDock({
@@ -2041,7 +2041,7 @@ function createStMateRuntime() {
   function ensureThemeStudioModal() {
     if (themeStudioModal) return Promise.resolve(themeStudioModal);
     return loadLazy('themeStudioModal', async gen => {
-      const mod = await import('./src/modules/theme-studio-modal.js?v=1.1.30');
+      const mod = await import('./src/modules/theme-studio-modal.js?v=1.1.44');
       if (!enabled || gen !== bootGeneration) return null;
       if (!themeStudioModal) {
         themeStudioModal = mod.createThemeStudioModal({

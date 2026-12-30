@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.1.43",
+  "latest": "1.1.44",
   "releases": [
     {
-      "version": "1.1.43",
+      "version": "1.1.44",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "修复思考模型在「角色写美化」与「预设伴侣助手」中因思考 Token 耗尽 `max_tokens` 导致的 JSON 半途截断：① 将伴侣助手默认回复上限由 3200/4096 放宽至 8192，命中 Gemini / Claude / 假流式 / 各类思考与高上限模型时自动放宽至 16384（并向上尊重主通道配置至 32768），彻底避免思考过程吃光预算把美化/预设 JSON 掐断在半路；② 若遇到限制 `max_tokens` 上限的老旧反代渠道，自动静默降档（8192/4096）重试一次，兼顾不截断与全渠道兼容。"
+    },
+    {
+      "version": "1.1.43",
+      "branch": "release-1.1.43",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "加固预设缝合与拖拽/批量归组后的防第三方旧缓存回滚护盾：①【修复先缝合再拖进分组过一会儿退回未分组】升级防回滚护盾支持多步历史快照栈（S0 / S1 / S2…）与伴侣归组条目追踪，忽略分组 enabled 波动，即使第三方分组插件（如柏宝箱 ST-BaiBai-Tools / baibaitt 等）在几百毫秒后回写中间态或仅把新缝入条目抹回未分组，也能瞬间自愈（同时继续放行用户在原生面板的真实改组）；②【补齐 SETTINGS_UPDATED 早退漏检】在高频签名去重前优先执行护盾核验，自愈后同步修复 fallbackPreset、entryGrouping 与预设文件落盘；③ 拓宽对 `ctx.promptManager` 与柏宝箱/第三方分组运行态的识别，并在归组操作后增加延迟自愈巡检。"

@@ -276,6 +276,57 @@ export function normalizeAssistantMessages(rawMessages = []) {
   return result;
 }
 
+const THINKING_HIGH_BUDGET_MODEL_RE =
+  /gemini|claude|o1|o3|o4|gpt-5|reason|think|r1\b|qwq|qwen3|kimi|glm-4\.[5-9]|minimax-m|假流式/i;
+
+/**
+ * 为伴侣助手（预设助手 / 角色写美化等）计算安全的 max_tokens 预算：
+ * - Gemini / Claude / 思考与假流式反代模型会将内部思考 Token 计入 max_tokens，
+ *   若只传 3200~4096 极易被思考过程吃光导致 JSON 正文刚开头即截断；
+ * - 常规模型保底 8192，命中思考/高上限模型自动放宽至 16384（若用户在主配置中设了更大值则向上尊重至 32768）；
+ * - 显式传入小额测试值（< 2048）时原样尊重，不盲目放大。
+ */
+export function resolveEffectiveAssistantMaxTokens({
+  requestedMaxTokens = 8192,
+  model = '',
+  source = '',
+  oaiSettings = {},
+} = {}) {
+  const base = clampInt(requestedMaxTokens, 128, 32768, 8192);
+  if (base < 2048) return base;
+  const cleanModel = String(model || '').trim();
+  const cleanSource = String(source || '').trim().toLowerCase();
+  const isThinkingOrHighCap =
+    THINKING_HIGH_BUDGET_MODEL_RE.test(cleanModel) ||
+    cleanSource === 'makersuite' ||
+    cleanSource === 'vertexai' ||
+    cleanSource === 'claude';
+  const hostConfigured = Number(oaiSettings?.openai_max_tokens);
+  const hostBoost =
+    Number.isFinite(hostConfigured) && hostConfigured > base
+      ? clampInt(hostConfigured, base, 32768, base)
+      : base;
+  if (isThinkingOrHighCap) {
+    return clampInt(Math.max(base, 16384, hostBoost), 128, 32768, 16384);
+  }
+  return clampInt(Math.max(base, 8192), 128, 32768, 8192);
+}
+
+export function isMaxTokensLimitError(status, detail = '') {
+  const code = Number(status || 0);
+  if (code !== 0 && code !== 400 && code !== 422) return false;
+  const text = String(detail || '');
+  if (!text) return false;
+  return (
+    /max[_\s-]?tokens|max[_\s-]?completion[_\s-]?tokens|maxoutputtokens|output[_\s-]?tokens/i.test(
+      text,
+    ) &&
+    /exceed|too\s+large|too\s+high|maximum|limit|range|must\s+be\s*<=|less\s+than|at\s+most|invalid|超出|上限|最大/i.test(
+      text,
+    )
+  );
+}
+
 /**
  * 构造发送至 `/api/backends/chat-completions/generate` 的零干扰静默生成请求体。
  * 默认开启 `stream: true` 以流式保活，避免重型预设搭配思考模型时在 Cloudflare / 反代 60~100s 首字节超时处被掐断。
@@ -283,7 +334,15 @@ export function normalizeAssistantMessages(rawMessages = []) {
 export function buildAssistantGenerateBody(
   channel,
   messages = [],
-  { oaiSettings = {}, maxTokens = 4096, temperature = 0.4, stream = true, sessionKey = '', forceOpenCodeSession = false } = {},
+  {
+    oaiSettings = {},
+    maxTokens = 8192,
+    temperature = 0.4,
+    stream = true,
+    sessionKey = '',
+    forceOpenCodeSession = false,
+    exactMaxTokens = false,
+  } = {},
 ) {
   const station = channel?.station || {};
   const model = String(channel?.model || station.model || '').trim();
@@ -307,7 +366,14 @@ export function buildAssistantGenerateBody(
   body.type = 'quiet';
   body.stream = Boolean(stream);
   body.messages = normalizeAssistantMessages(messages);
-  body.max_tokens = clampInt(maxTokens, 128, 32768, 4096);
+  body.max_tokens = exactMaxTokens
+    ? clampInt(maxTokens, 128, 32768, 8192)
+    : resolveEffectiveAssistantMaxTokens({
+        requestedMaxTokens: maxTokens,
+        model,
+        source: stationForCall.source,
+        oaiSettings: isolatedOai,
+      });
 
   if (isTemperatureForbiddenModel(model)) {
     delete body.temperature;
@@ -701,7 +767,7 @@ export async function requestAssistantCompletion({
   fetchImpl = globalThis.fetch,
   signal = null,
   timeoutMs = DEFAULT_ASSISTANT_TIMEOUT_MS,
-  maxTokens = 4096,
+  maxTokens = 8192,
   temperature = 0.4,
   stream = true,
   onProgress = null,
@@ -798,10 +864,11 @@ export async function requestAssistantCompletion({
     const auxSessionKey = `aux:${station.id || station.url || 'custom'}:${activeChatHint || 'global'}`;
     let forceOpenCodeSession = false;
 
-    const runSingleAttempt = async useStream => {
+    const runSingleAttempt = async (useStream, { overrideMaxTokens = null } = {}) => {
       const reqBody = buildAssistantGenerateBody(channel, messages, {
         oaiSettings: ctx?.chatCompletionSettings,
-        maxTokens,
+        maxTokens: overrideMaxTokens ?? maxTokens,
+        exactMaxTokens: overrideMaxTokens !== null,
         temperature,
         stream: useStream,
         sessionKey: auxSessionKey,
@@ -816,11 +883,23 @@ export async function requestAssistantCompletion({
       });
 
       const parsed = await readAssistantResponseBody(res, { onProgress, signal: effectiveSignal });
-      return { res, parsed };
+      return { res, parsed, sentMaxTokens: reqBody.max_tokens };
     };
 
     const initialStream = Boolean(stream);
-    let { res, parsed } = await runSingleAttempt(initialStream);
+    let { res, parsed, sentMaxTokens } = await runSingleAttempt(initialStream);
+
+    // 若上游反代限制 max_tokens 上限（如旧通道硬顶 8192/4096），自动降档静默重试一次，兼顾思考模型不截断与老渠道兼容
+    if (!userAborted && !timedOut && (!res?.ok || parsed.payload?.error || parsed.streamError)) {
+      const status = Number(res?.status || 0);
+      const errDetail = parsed.streamError || extractErrorDetail(parsed.payload, parsed.rawBodyText);
+      if (sentMaxTokens > 4096 && isMaxTokensLimitError(status, errDetail)) {
+        const fallbackCap = sentMaxTokens > 8192 ? 8192 : 4096;
+        ({ res, parsed, sentMaxTokens } = await runSingleAttempt(initialStream, {
+          overrideMaxTokens: fallbackCap,
+        }));
+      }
+    }
 
     // 兼容通过自定义反代转发的 OpenCode Go：若上游返回缺少 x-opencode-session，自动记忆并补头重试一次
     if (station.source === 'custom' && !userAborted && !timedOut) {
@@ -831,7 +910,7 @@ export async function requestAssistantCompletion({
       if (isMissingOpenCodeSessionError(firstErr) || isMissingOpenCodeSessionError(firstReply)) {
         markOpenCodeSessionRequired(station.url);
         forceOpenCodeSession = true;
-        ({ res, parsed } = await runSingleAttempt(initialStream));
+        ({ res, parsed, sentMaxTokens } = await runSingleAttempt(initialStream));
       }
     }
 
@@ -850,7 +929,9 @@ export async function requestAssistantCompletion({
         !stripThinkingBlocks(parsed.streamText).cleanText;
 
       if (streamRejected || emptySsePayload) {
-        ({ res, parsed } = await runSingleAttempt(false));
+        ({ res, parsed, sentMaxTokens } = await runSingleAttempt(false, {
+          overrideMaxTokens: sentMaxTokens,
+        }));
       }
     }
 
@@ -1282,7 +1363,7 @@ export function createAssistantSession({
   getContext = null,
   fetchImpl = globalThis.fetch,
   timeoutMs = DEFAULT_ASSISTANT_TIMEOUT_MS,
-  maxTokens = 4096,
+  maxTokens = 8192,
   temperature = 0.4,
 } = {}) {
   const maxTurns = clampInt(maxHistoryTurns, 1, 20, DEFAULT_MAX_HISTORY_TURNS);

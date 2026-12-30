@@ -19,7 +19,7 @@ import {
   normalizeAssistantMessages,
   removeJsonTrailingCommas,
   stripThinkingBlocks,
-} from './assistant-core.js?v=1.0.89';
+} from './assistant-core.js?v=1.1.44';
 import { importThemeObjectToHost } from './smart-importer.js?v=1.0.58';
 import {
   buildAppearanceEntityKey,
