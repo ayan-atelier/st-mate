@@ -12,6 +12,7 @@ import { createDesktopDockController } from '../core/desktop-dock-layout.js?v=1.
 import { saveExportBlob } from '../core/file-saver.js?v=1.1.40';
 import { openFullscreenTextEditor } from '../core/fullscreen-text-modal.js?v=1.0.8';
 import { createIconNode, svgMarkup } from '../core/icons.js?v=1.0.34';
+import { createSearchablePicker } from './searchable-picker.js?v=1.1.45';
 import { copyTextSafely } from '../core/suite-guard.js?v=1.0.23';
 import {
   closeAllNativeDrawers,
@@ -758,6 +759,7 @@ export function createCharWorldDock({
       managedGlobalBooks: Array.isArray(ws?.managedGlobalBooks) ? ws.managedGlobalBooks : [],
       toggleSnapshots: Array.isArray(ws?.toggleSnapshots) ? ws.toggleSnapshots : [],
       showEntryTokens: Boolean(ws?.showEntryTokens),
+      keepBookPickerOpen: Boolean(ws?.keepBookPickerOpen),
     };
   }
 
@@ -1426,7 +1428,7 @@ export function createCharWorldDock({
       rightWrap.append(lensBtn);
     }
 
-    if (store.get().topbarMode === 'native' && hasActiveChatSelection(ctx)) {
+    if (store.get().topbarMode === 'native' && activeTab === 'char' && hasActiveChatSelection(ctx)) {
       const homeBtn = el('button', 'stm-pill-btn stm-cw-home-btn');
       homeBtn.type = 'button';
       homeBtn.title = '关闭当前聊天并退回角色书架首页';
@@ -6709,24 +6711,45 @@ export function createCharWorldDock({
           }
 
           const row1 = el('div', 'stm-wi-transfer-row');
-          const targetSelect = el('select', 'stm-cw-input stm-wi-transfer-select');
-          targetSelect.setAttribute('aria-label', '目标世界书');
           const wsState = getWorldStudioState();
-          if (otherBooks.length > 0) {
-            appendGroupedBindOptions(doc, targetSelect, otherBooks, wsState.bookGroups, {
-              formatLabel: n => `目标书：${n}`,
-              isSelected: n => wiTransferTargetBook === n,
-            });
+          const groupByBook = new Map();
+          for (const grp of Array.isArray(wsState.bookGroups) ? wsState.bookGroups : []) {
+            for (const bn of grp?.books || []) {
+              if (!groupByBook.has(bn)) groupByBook.set(bn, grp.name);
+            }
           }
-          const newBookOpt = el('option', '', '+ 新建一本世界书…');
-          newBookOpt.value = '__create_new__';
-          newBookOpt.selected = wiTransferTargetBook === '__create_new__';
-          targetSelect.append(newBookOpt);
-          targetSelect.addEventListener('change', () => {
-            wiTransferTargetBook = targetSelect.value;
-            renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+          const targetOptions = otherBooks.map(n => ({
+            value: n,
+            label: n,
+            selectedDisplayText: `目标书：${n}`,
+            group: groupByBook.get(n) || '',
+          }));
+          targetOptions.push({
+            value: '__create_new__',
+            label: '+ 新建一本世界书…',
+            selectedDisplayText: '+ 新建一本世界书…',
+            badge: '新建',
+            badgeTone: 'accent',
           });
-          row1.append(targetSelect);
+          const targetPicker = createSearchablePicker({
+            doc,
+            value: wiTransferTargetBook,
+            options: targetOptions,
+            displayText:
+              wiTransferTargetBook === '__create_new__'
+                ? '+ 新建一本世界书…'
+                : `目标书：${wiTransferTargetBook}`,
+            placeholder: `搜索目标世界书（共 ${otherBooks.length} 本）…`,
+            emptyText: '没有匹配的世界书',
+            ariaLabel: '目标世界书',
+            wrapperClassName: 'stm-wi-transfer-picker',
+            triggerClassName: 'stm-cw-input stm-wi-transfer-select',
+            onSelect: nextVal => {
+              wiTransferTargetBook = nextVal;
+              renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+            },
+          });
+          row1.append(targetPicker.root);
 
           if (wiTransferTargetBook === '__create_new__') {
             const newBookInput = el('input', 'stm-cw-input stm-wi-transfer-newbook-input');
@@ -8666,10 +8689,10 @@ export function createCharWorldDock({
       `stm-cw-mini-btn stm-cw-lib-btn${libraryOpen ? ' is-accent' : ''}`,
     );
     libBtn.type = 'button';
-    libBtn.title = '展开全部世界书库（支持书本分组、改名、全局开关、单删与批量清理）';
+    libBtn.title = '展开全部世界书库（管理全局总开关、书本分组整理、改名、单删与批量清理）';
     libBtn.append(
       createIconNode(doc, 'layers', 'stm-inline-svg'),
-      el('span', '', `全部 (${activation.worldNames.length})`),
+      el('span', '', `书库管理 (${activation.worldNames.length})`),
     );
     libBtn.addEventListener('click', () => {
       libraryOpen = !libraryOpen;
@@ -8957,19 +8980,12 @@ export function createCharWorldDock({
     };
 
     if (activation.worldNames.length > 0) {
-      const quickJumpSelect = el('select', 'stm-cw-select stm-cw-book-jump-select');
       const curAlias = selectedWorldBook ? extWorldGroups.metaByBook?.[selectedWorldBook]?.alias || '' : '';
       const curJumpTitle =
         selectedWorldBook && curAlias && curAlias !== selectedWorldBook
           ? `${curAlias} (${selectedWorldBook})`
           : selectedWorldBook;
-      const placeholderOpt = el(
-        'option',
-        '',
-        selectedWorldBook ? `当前查看：${curJumpTitle}` : '从全部世界书中选择查看…',
-      );
-      placeholderOpt.value = selectedWorldBook || '';
-      quickJumpSelect.append(placeholderOpt);
+      const curIsActive = Boolean(selectedWorldBook && activation.activeBookNames.includes(selectedWorldBook));
 
       const wsStateForJump = getWorldStudioState();
       const favJumpSet = new Set(wsStateForJump.favoriteBooks || []);
@@ -8984,88 +9000,15 @@ export function createCharWorldDock({
             for (const wName of item.books) {
               if (!groupNameByBook.has(wName)) groupNameByBook.set(wName, item.name);
             }
-            const members = item.books.filter(wName => wName !== selectedWorldBook);
-            if (members.length === 0) continue;
-            const optGroup = doc.createElement('optgroup');
-            optGroup.label = `${item.name} (${item.books.length})`;
-            for (const wName of members) {
-              const isAct = activation.activeBookNames.includes(wName);
-              const opt = el('option', '', formatBookJumpLabel(wName, isAct));
-              opt.value = wName;
-              optGroup.append(opt);
-            }
-            quickJumpSelect.append(optGroup);
-          } else if (item.type === 'book' && item.name !== selectedWorldBook) {
-            const isAct = activation.activeBookNames.includes(item.name);
-            const opt = el('option', '', formatBookJumpLabel(item.name, isAct));
-            opt.value = item.name;
-            quickJumpSelect.append(opt);
           }
         }
       } else {
-        const emittedInJump = new Set(selectedWorldBook ? [selectedWorldBook] : []);
-        const favJumpNames = activation.worldNames.filter(
-          wName => !emittedInJump.has(wName) && favJumpSet.has(wName),
-        );
-        if (favJumpNames.length > 0) {
-          const favOptGroup = doc.createElement('optgroup');
-          favOptGroup.label = `★ 已收藏 (${favJumpNames.length})`;
-          for (const wName of favJumpNames) {
-            emittedInJump.add(wName);
-            const isAct = activation.activeBookNames.includes(wName);
-            const opt = el('option', '', formatBookJumpLabel(wName, isAct));
-            opt.value = wName;
-            favOptGroup.append(opt);
-          }
-          quickJumpSelect.append(favOptGroup);
-        }
         for (const grp of customGroupsForJump) {
           for (const wName of grp.books || []) {
             if (!groupNameByBook.has(wName)) groupNameByBook.set(wName, grp.name);
           }
-          const grpBooks = (grp.books || []).filter(
-            wName => activation.worldNames.includes(wName) && !emittedInJump.has(wName),
-          );
-          if (grpBooks.length === 0) continue;
-          const optGroup = doc.createElement('optgroup');
-          optGroup.label = `${grp.name} (${grpBooks.length})`;
-          for (const wName of grpBooks) {
-            emittedInJump.add(wName);
-            const isAct = activation.activeBookNames.includes(wName);
-            const opt = el('option', '', formatBookJumpLabel(wName, isAct));
-            opt.value = wName;
-            optGroup.append(opt);
-          }
-          quickJumpSelect.append(optGroup);
-        }
-        const otherJumpNames = activation.worldNames.filter(wName => !emittedInJump.has(wName));
-        const regularJumpNames = otherJumpNames.filter(wName => !isYantaiMemoryWorldbookName(wName));
-        const memoryJumpNames = otherJumpNames.filter(isYantaiMemoryWorldbookName);
-        for (const wName of regularJumpNames) {
-          const isAct = activation.activeBookNames.includes(wName);
-          const opt = el('option', '', formatBookJumpLabel(wName, isAct));
-          opt.value = wName;
-          quickJumpSelect.append(opt);
-        }
-        if (memoryJumpNames.length > 0) {
-          const memOptGroup = doc.createElement('optgroup');
-          memOptGroup.label = `记忆世界书 (${memoryJumpNames.length})`;
-          for (const wName of memoryJumpNames) {
-            const isAct = activation.activeBookNames.includes(wName);
-            const opt = el('option', '', formatBookJumpLabel(wName, isAct));
-            opt.value = wName;
-            memOptGroup.append(opt);
-          }
-          quickJumpSelect.append(memOptGroup);
         }
       }
-      quickJumpSelect.addEventListener('change', () => {
-        if (quickJumpSelect.value && quickJumpSelect.value !== selectedWorldBook) {
-          quickJumpSearchOpen = false;
-          quickJumpSearchQuery = '';
-          void selectWorldBookAndLoad(quickJumpSelect.value);
-        }
-      });
 
       const hasJumpGroups = Boolean(
         useExtGroupsForJump ||
@@ -9074,21 +9017,45 @@ export function createCharWorldDock({
           activation.worldNames.some(isYantaiMemoryWorldbookName),
       );
       const jumpRow = el('div', 'stm-cw-book-jump-row');
+      // 融合原「当前查看原生下拉框」与「分组/搜书按钮」为单条可点选书栏：
+      // 1) 告别安卓占满全屏的系统单选菜单；
+      // 2) 展开时不自动聚焦输入框，绝不强弹手机输入法；
+      // 3) 支持「固定展开」连切多本书与直达「书库管理」。
       const jumpSearchBtn = el(
         'button',
-        `stm-cw-mini-btn stm-cw-book-jump-search-btn${quickJumpSearchOpen ? ' is-active' : ''}`,
+        `stm-cw-book-jump-trigger stm-cw-book-jump-search-btn${quickJumpSearchOpen ? ' is-active' : ''}`,
       );
       jumpSearchBtn.type = 'button';
       jumpSearchBtn.title = quickJumpSearchOpen
         ? '收起世界书分组选书与搜索'
         : hasJumpGroups
-          ? `按分组折叠选书或搜索全部 ${activation.worldNames.length} 本世界书`
-          : `搜索全部 ${activation.worldNames.length} 本世界书并一键切换查看`;
+          ? `点击按分组折叠选书或搜索全部 ${activation.worldNames.length} 本世界书`
+          : `点击搜索全部 ${activation.worldNames.length} 本世界书并一键切换查看`;
       jumpSearchBtn.setAttribute('aria-expanded', String(quickJumpSearchOpen));
-      jumpSearchBtn.append(
+
+      const triggerMain = el('span', 'stm-cw-book-jump-trigger-main');
+      if (selectedWorldBook) {
+        triggerMain.append(
+          el('span', `stm-cw-book-jump-status-dot${curIsActive ? ' is-active' : ''}`),
+          el('span', 'stm-cw-book-jump-prefix', '当前查看：'),
+          el('span', 'stm-cw-book-jump-current', curJumpTitle),
+        );
+      } else {
+        triggerMain.append(el('span', 'stm-cw-book-jump-current', '从全部世界书中选择查看…'));
+      }
+
+      const triggerMeta = el('span', 'stm-cw-book-jump-trigger-meta');
+      triggerMeta.append(
         createIconNode(doc, hasJumpGroups ? 'folder' : 'search', 'stm-inline-svg'),
-        el('span', 'stm-cw-book-jump-search-label', hasJumpGroups ? '分组/搜书' : '搜书'),
+        el(
+          'span',
+          'stm-cw-book-jump-search-label',
+          quickJumpSearchOpen ? '收起' : hasJumpGroups ? '分组/搜书' : '搜书',
+        ),
+        el('span', 'stm-cw-book-jump-trigger-caret', quickJumpSearchOpen ? '▴' : '▾'),
       );
+
+      jumpSearchBtn.append(triggerMain, triggerMeta);
       jumpSearchBtn.addEventListener('click', () => {
         quickJumpSearchOpen = !quickJumpSearchOpen;
         if (!quickJumpSearchOpen) {
@@ -9096,20 +9063,9 @@ export function createCharWorldDock({
           quickJumpGroupsSeeded = false;
         }
         renderBodyPreservingScroll();
-        if (quickJumpSearchOpen) {
-          const focusSearch = () => {
-            const inp = bodyEl?.querySelector?.('.stm-cw-book-jump-search-input');
-            inp?.focus?.();
-          };
-          if (typeof globalThis.requestAnimationFrame === 'function') {
-            globalThis.requestAnimationFrame(focusSearch);
-          } else {
-            focusSearch();
-          }
-        }
       });
 
-      jumpRow.append(quickJumpSelect, jumpSearchBtn);
+      jumpRow.append(jumpSearchBtn);
       capsuleRow.append(jumpRow);
 
       if (quickJumpSearchOpen) {
@@ -9236,15 +9192,55 @@ export function createCharWorldDock({
         foldAllBtn.type = 'button';
         foldAllBtn.hidden = true;
 
+        let keepOpenPinned = Boolean(getWorldStudioState().keepBookPickerOpen);
+        const pinOpenBtn = el(
+          'button',
+          `stm-cw-mini-btn stm-cw-book-jump-pin-btn${keepOpenPinned ? ' is-active' : ''}`,
+          keepOpenPinned ? '已固定' : '固定展开',
+        );
+        pinOpenBtn.type = 'button';
+        pinOpenBtn.setAttribute('aria-pressed', String(keepOpenPinned));
+        pinOpenBtn.title = keepOpenPinned
+          ? '已开启连切模式：点选世界书后列表不自动收起（再点恢复自动收起）'
+          : '开启后点选世界书时保持此列表展开，方便连续翻看多本书';
+        pinOpenBtn.addEventListener('click', () => {
+          keepOpenPinned = !keepOpenPinned;
+          updateWorldStudioState({ keepBookPickerOpen: keepOpenPinned });
+          pinOpenBtn.classList.toggle('is-active', keepOpenPinned);
+          pinOpenBtn.setAttribute('aria-pressed', String(keepOpenPinned));
+          pinOpenBtn.textContent = keepOpenPinned ? '已固定' : '固定展开';
+          pinOpenBtn.title = keepOpenPinned
+            ? '已开启连切模式：点选世界书后列表不自动收起（再点恢复自动收起）'
+            : '开启后点选世界书时保持此列表展开，方便连续翻看多本书';
+        });
+
+        const openManageBtn = el('button', 'stm-ghost-link stm-cw-book-jump-manage-btn', '管理书库 ›');
+        openManageBtn.type = 'button';
+        openManageBtn.title = '打开全部书库管理（全局开关、分组整理、批量清理）';
+        openManageBtn.addEventListener('click', () => {
+          quickJumpSearchOpen = false;
+          quickJumpSearchQuery = '';
+          quickJumpGroupsSeeded = false;
+          libraryOpen = true;
+          creatingBookOpen = false;
+          reimportBookOpen = false;
+          snapshotPanelOpen = false;
+          renamingBookTarget = '';
+          renderBodyPreservingScroll();
+        });
+
         const countTag = el('span', 'stm-cw-book-jump-search-count');
         const resultsList = el('div', 'stm-cw-book-jump-search-list');
         resultsList.setAttribute('role', 'listbox');
 
         let latestMatches = [];
         const pickBookFromSearch = bookName => {
-          quickJumpSearchOpen = false;
-          quickJumpSearchQuery = '';
-          quickJumpGroupsSeeded = false;
+          const stayOpen = Boolean(getWorldStudioState().keepBookPickerOpen);
+          if (!stayOpen) {
+            quickJumpSearchOpen = false;
+            quickJumpSearchQuery = '';
+            quickJumpGroupsSeeded = false;
+          }
           if (bookName && bookName !== selectedWorldBook) {
             void selectWorldBookAndLoad(bookName);
           } else {
@@ -9403,12 +9399,13 @@ export function createCharWorldDock({
           quickJumpSearchQuery = '';
           searchInput.value = '';
           renderQuickJumpMatches();
-          searchInput.focus?.();
         });
 
         renderQuickJumpMatches();
-        searchBar.append(searchInput, clearBtn, foldAllBtn, countTag);
-        searchPanel.append(searchBar, resultsList);
+        searchBar.append(searchInput, clearBtn, countTag);
+        const actionStrip = el('div', 'stm-cw-book-jump-action-strip');
+        actionStrip.append(foldAllBtn, pinOpenBtn, openManageBtn);
+        searchPanel.append(searchBar, actionStrip, resultsList);
         capsuleRow.append(searchPanel);
       }
     }

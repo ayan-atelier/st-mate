@@ -13518,14 +13518,17 @@ test('preset-transfer worldbook grouping compat: 兼容预设转移工具书本�
     await new Promise(r => setTimeout(r, 40));
 
     const cwEl = doc.getElementById('stm-char-world-dock');
-    const jumpSelect = cwEl.querySelector('.stm-cw-book-jump-select');
-    const optgroups = (jumpSelect?.children || []).filter(n => n.tagName === 'OPTGROUP');
-    assert.ok(optgroups.length >= 2, '顶部快捷跳选世界书下拉应按 Preset Transfer 分组渲染 optgroup');
+    const jumpTrigger = cwEl.querySelector('.stm-cw-book-jump-trigger');
+    assert.ok(jumpTrigger, '顶部应渲染融合版「当前查看 / 分组搜书」选书栏');
+    jumpTrigger.click();
+    const jumpGroupHeads = cwEl.querySelectorAll('.stm-cw-book-jump-group-head');
+    assert.ok(jumpGroupHeads.length >= 2, '展开选书栏应按 Preset Transfer 分组渲染可折叠分组');
+    jumpTrigger.click();
 
-    // 打开「全部」书库，验证预设转移分组折叠区与分组/平铺切换
+    // 打开「书库管理」书库，验证预设转移分组折叠区与分组/平铺切换
     const libBtn = cwEl
       .querySelectorAll('button')
-      .find(b => b.classList?.contains?.('stm-cw-lib-btn') || /全部\s*\(/.test([b.textContent, ...(b.children || []).map(c => c.textContent)].join('')));
+      .find(b => b.classList?.contains?.('stm-cw-lib-btn') || /(?:全部|书库管理)\s*\(/.test([b.textContent, ...(b.children || []).map(c => c.textContent)].join('')));
     assert.ok(libBtn);
     libBtn.click();
 
@@ -16594,7 +16597,7 @@ test('v0.9.40 fixes: fullscreen modal keeps parent dock open & no auto-keyboard,
     assert.ok(deepText(titleRow).includes('当前对话'), '标题精简为「当前对话」');
     assert.ok(titleRow.querySelector('.stm-cw-world-native-btn'), '「原生面板 ›」归位到标题行右侧');
     const toolbar = dockNode.querySelector('.stm-cw-world-toolbar-row');
-    assert.ok(deepText(toolbar).includes('全部 ('), '全部书库精简为「全部 (N)」');
+    assert.ok(deepText(toolbar).includes('书库管理 ('), '全部书库按钮明确标为「书库管理 (N)」');
     assert.ok(deepText(toolbar).includes('新建') && !deepText(toolbar).includes('新建世界书'), '新建世界书精简为「新建」');
 
     dock.destroy();
@@ -37136,14 +37139,13 @@ test('v1.0.58 批量导入美化免刷新立即切换 + 野生悬浮挂件内联
     await new Promise(r => setTimeout(r, 30));
 
     const cwEl = doc.getElementById('stm-char-world-dock');
-    const jumpSelect = cwEl.querySelector('.stm-cw-book-jump-select');
     const searchBtn = cwEl.querySelector('.stm-cw-book-jump-search-btn');
-    assert.ok(jumpSelect, '保留「当前查看」原生世界书下拉框');
-    assert.ok(searchBtn, '「当前查看」右侧应提供「搜书」快捷按钮');
+    assert.equal(cwEl.querySelector('.stm-cw-book-jump-select'), null, '已融合为单条选书栏，不再渲染会弹全屏的原生 <select>');
+    assert.ok(searchBtn, '应渲染融合版「当前查看 + 搜书」可点击选书栏');
 
     searchBtn.click();
     const searchInput = cwEl.querySelector('.stm-cw-book-jump-search-input');
-    assert.ok(searchInput, '点开「搜书」应原位展开世界书搜索框');
+    assert.ok(searchInput, '点开融合选书栏应原位展开世界书搜索框');
     assert.equal(cwEl.querySelectorAll('.stm-cw-book-jump-item').length, 4, '空关键词时列出全部 4 本世界书');
 
     // 输入关键词筛选「赛博」
@@ -37157,10 +37159,10 @@ test('v1.0.58 批量导入美化免刷新立即切换 + 野生悬浮挂件内联
     filteredItems[0].click();
     await new Promise(r => setTimeout(r, 30));
     assert.equal(cwEl.querySelector('.stm-cw-book-jump-search-panel'), null, '点选切书后搜索面板自动收起');
-    const updatedSelect = cwEl.querySelector('.stm-cw-book-jump-select');
+    const updatedTrigger = cwEl.querySelector('.stm-cw-book-jump-current');
     assert.ok(
-      (updatedSelect?.children?.[0]?.textContent || '').includes('赛博规则手册'),
-      `当前查看世界书应立即切换为「赛博规则手册」，实际: ${updatedSelect?.children?.[0]?.textContent}`,
+      (updatedTrigger?.textContent || '').includes('赛博规则手册'),
+      `当前查看世界书应立即切换为「赛博规则手册」，实际: ${updatedTrigger?.textContent}`,
     );
 
     cwDock.destroy();
@@ -42259,20 +42261,13 @@ test('v1.0.91 伴侣自定义世界书分组优先于残留外部世界书分组
     await new Promise(r => setTimeout(r, 30));
 
     const cwEl = doc.getElementById('stm-char-world-dock');
-    // 1) 「当前查看」原生下拉框按伴侣自定义分组（功能），绝不出现残留的「角色世界书」
-    const jumpSelectEl = cwEl.querySelector('.stm-cw-book-jump-select');
-    const optGroupLabels = Array.from(jumpSelectEl?.children || [])
-      .filter(c => String(c.tagName || '').toLowerCase() === 'optgroup')
-      .map(g => g.label);
-    assert.ok(optGroupLabels.some(l => l.startsWith('功能')), `当前查看下拉框应按伴侣分组排列，实际: ${optGroupLabels.join(', ')}`);
-    assert.equal(optGroupLabels.some(l => l.includes('角色世界书')), false, '不得被残留外部分组「角色世界书」覆盖');
-
-    // 2) 「分组/搜书」折叠面板严格按伴侣自定义分组（文风 / 功能 / 未分组）
+    // 1) 融合选书栏严格按伴侣自定义分组（文风 / 功能 / 未分组），绝不出现残留的「角色世界书」
     cwEl.querySelector('.stm-cw-book-jump-search-btn').click();
     const jumpTitles = Array.from(cwEl.querySelectorAll('.stm-cw-book-jump-group-title')).map(n => n.textContent);
     assert.deepEqual(jumpTitles, ['文风', '功能', '未分组']);
+    assert.equal(jumpTitles.includes('角色世界书'), false, '不得被残留外部分组「角色世界书」覆盖');
 
-    // 3) 「全部」书库分组视图同样按伴侣分组渲染，不再显示「角色世界书」
+    // 2) 「书库管理」分组视图同样按伴侣分组渲染，不再显示「角色世界书」
     const allLibBtn = cwEl.querySelector('.stm-cw-lib-btn');
     assert.ok(allLibBtn, '应能定位「全部」书库按钮');
     allLibBtn.click();
@@ -48914,4 +48909,213 @@ test('v1.1.44 伴侣助手思考模型 max_tokens 自动放宽至 16384 防截�
   });
   assert.equal(retryRes.ok, true, '超限降档后应静默重试并成功');
   assert.deepEqual(seenMaxTokens, [16384, 8192], '首轮应发 16384，被拒后自动降档至 8192 重试');
+});
+
+test('v1.1.45 世界书顶栏单行防误触「回书架」、融合选书不弹输入法+固定连切、预设缝合轻量搜索选择器与单条一键「+ 缝入」', async () => {
+  const { createCharWorldDock } = await import('../src/modules/char-world-dock.js');
+  const { createPresetDock } = await import('../src/modules/preset-dock.js');
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const { doc } = createMiniDomHarness();
+  globalThis.document = doc;
+  globalThis.window = { document: doc };
+
+  try {
+    // 1) CSS 校验：<=440px 保持单行不折行，<=520px 隐藏空闲态自动保存徽标，轻量搜索选择器规则齐全
+    const cssText = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+    assert.match(cssText, /@media screen and \(max-width: 520px\)[\s\S]*?\.stm-cw-header-right \.stm-preset-save-badge\.is-idle[\s\S]*?display:\s*none;/);
+    assert.match(cssText, /@media screen and \(max-width: 440px\)[\s\S]*?\.stm-cw-header\s*\{[\s\S]*?flex-wrap:\s*nowrap;/);
+    assert.match(cssText, /\.stm-spicker-list\s*\{[\s\S]*?max-height:\s*210px;/);
+
+    // 2) 世界书顶栏不渲染「回书架」（仅角色档案页渲染），杜绝误点右上角 × 退回书架
+    const books = {
+      书A: { entries: { '0': { uid: 0, comment: '条目A', content: 'A', key: [], constant: true, disable: false } } },
+      书B: { entries: { '0': { uid: 0, comment: '条目B', content: 'B', key: [], constant: true, disable: false } } },
+      书C: { entries: { '0': { uid: 0, comment: '条目C', content: 'C', key: [], constant: true, disable: false } } },
+    };
+    const cwCtx = {
+      characterId: 0,
+      chatId: 'chat-v1145',
+      characters: [{ avatar: 'alice.png', name: '爱丽丝', data: { extensions: { world: '书A' } } }],
+      chat: [{ mes: 'hi', is_user: false }],
+      chatMetadata: {},
+      worldNames: ['书A', '书B', '书C'],
+      worldInfo: { globalSelect: ['书A'] },
+      extensionSettings: {
+        st_mate: {
+          shellEnabled: true,
+          topbarMode: 'native',
+          modules: { charWorld: true, worldBook: true, charCard: true },
+          worldStudio: {
+            bookGroups: [{ id: 'g1', name: '常用书', books: ['书A', '书B'] }],
+          },
+        },
+      },
+      saveSettingsDebounced() {},
+      getRequestHeaders: () => ({}),
+      loadWorldInfo: async name => books[name] || { entries: {} },
+    };
+    const cwStore = createSettingsStore({ getContext: () => cwCtx });
+    cwStore.hydrate();
+    const cwDock = createCharWorldDock({
+      getContext: () => cwCtx,
+      store: cwStore,
+      onOpenContextLens: () => {},
+    });
+    cwDock.open('world');
+    await new Promise(r => setTimeout(r, 30));
+
+    const cwEl = doc.getElementById('stm-char-world-dock');
+    assert.equal(cwEl.querySelector('.stm-cw-home-btn'), null, '世界书页顶栏绝不在右上角 × 旁放「回书架」');
+    assert.ok(cwEl.querySelector('.stm-cw-context-lens-btn'), '世界书页顶栏保留 Token 按钮');
+
+    // 切到角色档案页时，「回书架」仍可正常使用
+    cwEl.querySelector('.stm-cw-tab-btn').click();
+    await new Promise(r => setTimeout(r, 20));
+    assert.ok(cwEl.querySelector('.stm-cw-home-btn'), '原版顶栏模式下角色档案页保留「回书架」入口');
+
+    // 切回世界书页验证融合选书栏：不自动 focus 输入框 + 固定展开连切多本书 + 无原生 <select>
+    cwEl.querySelectorAll('.stm-cw-tab-btn')[1].click();
+    await new Promise(r => setTimeout(r, 20));
+    assert.equal(cwEl.querySelector('.stm-cw-book-jump-select'), null, '移除原生全屏选书 <select>');
+    let searchFocused = false;
+    const trigger = cwEl.querySelector('.stm-cw-book-jump-trigger');
+    assert.ok(trigger);
+    trigger.click();
+    const searchInput = cwEl.querySelector('.stm-cw-book-jump-search-input');
+    assert.ok(searchInput);
+    searchInput.focus = () => {
+      searchFocused = true;
+    };
+    await new Promise(r => setTimeout(r, 25));
+    assert.equal(searchFocused, false, '展开分组/搜书时不自动聚焦输入框，避免强弹手机键盘');
+
+    // 点亮「固定展开」后，切换查看 书B 时选书面板保持展开，方便连续翻看多本书
+    const pinBtn = cwEl.querySelector('.stm-cw-book-jump-pin-btn');
+    assert.ok(pinBtn, '选书面板应提供「固定展开」连切开关');
+    pinBtn.click();
+    assert.equal(cwStore.get().worldStudio.keepBookPickerOpen, true, '固定展开偏好应持久化至 worldStudio');
+    const bookBBtn = Array.from(cwEl.querySelectorAll('.stm-cw-book-jump-item')).find(
+      b => b.dataset.bookName === '书B',
+    );
+    assert.ok(bookBBtn);
+    bookBBtn.click();
+    await new Promise(r => setTimeout(r, 30));
+    assert.ok(cwEl.querySelector('.stm-cw-book-jump-search-panel'), '开启固定展开后切书不自动收起面板');
+    assert.ok(
+      (cwEl.querySelector('.stm-cw-book-jump-current')?.textContent || '').includes('书B'),
+      '固定连切时顶部当前查看书名立即更新为「书B」',
+    );
+    cwDock.destroy();
+
+    // 3) 预设缝合：来源选择与「插在指定条目后」改为原地可搜索选择器（非原生 <select>），且支持单条一键「+ 缝入」
+    const hostPrompts = [
+      { identifier: 'p_top', name: '顶部越狱', role: 'system', content: 'top' },
+      { identifier: 'p_cot', name: '思维链锁 (4ac)', role: 'system', content: 'cot' },
+      { identifier: 'p_style', name: '文风-回南天', role: 'system', content: 'style' },
+    ];
+    const sourcePreset = {
+      prompts: [
+        { identifier: 's_1', name: '来自源预设 · 强破限', role: 'system', content: 'src1' },
+        { identifier: 's_2', name: '来自源预设 · 细描写', role: 'system', content: 'src2' },
+      ],
+      prompt_order: [{ character_id: 100001, order: [{ identifier: 's_1', enabled: true }, { identifier: 's_2', enabled: true }] }],
+    };
+    const pSelectEl = doc.createElement('select');
+    pSelectEl.id = 'settings_preset_openai';
+    const pOpt0 = doc.createElement('option');
+    pOpt0.value = '0';
+    pOpt0.textContent = '主用预设';
+    const pOpt1 = doc.createElement('option');
+    pOpt1.value = '1';
+    pOpt1.textContent = '来源参考预设';
+    pSelectEl.append(pOpt0, pOpt1);
+    pSelectEl.value = '0';
+    doc.body.append(pSelectEl);
+
+    const mainPresetObj = {
+      prompts: structuredClone(hostPrompts),
+      prompt_order: [
+        {
+          character_id: 100001,
+          order: hostPrompts.map(p => ({ identifier: p.identifier, enabled: true })),
+        },
+      ],
+    };
+    const presetListArr = [mainPresetObj, sourcePreset];
+    const presetNamesMap = { 主用预设: 0, 来源参考预设: 1 };
+    const presetCtx = {
+      characterId: 0,
+      chatId: 'chat-preset-v1145',
+      characters: [{ avatar: 'alice.png', name: '爱丽丝', data: {} }],
+      chat: [],
+      extensionSettings: { st_mate: { shellEnabled: true } },
+      chatCompletionSettings: {
+        preset_settings_openai: '主用预设',
+        prompts: hostPrompts,
+        prompt_order: [
+          {
+            character_id: 100001,
+            order: hostPrompts.map(p => ({ identifier: p.identifier, enabled: true })),
+          },
+        ],
+      },
+      getPresetManager: () => ({
+        apiId: 'openai',
+        select: [pSelectEl],
+        getPresetList: () => ({ presets: presetListArr, preset_names: presetNamesMap }),
+        getSelectedPreset: () => '0',
+        getSelectedPresetName: () => '主用预设',
+        getAllPresets: () => ['主用预设', '来源参考预设'],
+        getCompletionPresetByName: name => presetListArr[presetNamesMap[name]] || null,
+        savePreset: async () => {},
+      }),
+      saveSettingsDebounced() {},
+      getRequestHeaders: () => ({}),
+    };
+    const pStore = createSettingsStore({ getContext: () => presetCtx });
+    pStore.hydrate();
+    const pDock = createPresetDock({ getContext: () => presetCtx, store: pStore });
+    pDock.open();
+    const pEl = doc.getElementById('stm-preset-dock');
+    pEl.querySelector('.stm-stitch-head-btn').click();
+
+    // 来源选择器改为 .stm-stitch-source-picker（不再是原生 <select>）
+    assert.ok(pEl.querySelector('.stm-stitch-source-picker'), '来源预设/世界书应使用轻量原地可搜索选择器');
+
+    // 切到「插到指定条目后」，验证渲染 .stm-stitch-anchor-picker 并支持关键词精准过滤
+    const placeSel = pEl.querySelector('.stm-stitch-opt-select');
+    assert.ok(placeSel);
+    placeSel.value = 'after';
+    placeSel.dispatchEvent({ type: 'change', target: placeSel });
+
+    const anchorPickerEl = pEl.querySelector('.stm-stitch-anchor-picker');
+    assert.ok(anchorPickerEl, '「插到指定条目后」应渲染轻量原地可搜索选择器而非全屏原生 <select>');
+    anchorPickerEl.querySelector('.stm-spicker-trigger').click();
+    const anchorSearch = anchorPickerEl.querySelector('.stm-spicker-search-input');
+    anchorSearch.value = '回南天';
+    anchorSearch.dispatchEvent({ type: 'input', target: anchorSearch });
+    const anchorHits = anchorPickerEl.querySelectorAll('.stm-spicker-item');
+    assert.equal(anchorHits.length, 1, '关键词「回南天」应精准筛选出目标锚点条目');
+    anchorHits[0].click();
+    assert.ok(
+      (anchorPickerEl.querySelector('.stm-spicker-trigger-text')?.textContent || '').includes('文风-回南天'),
+      '点选锚点后按钮应回显「插在『文风-回南天』后」',
+    );
+
+    // 点击单条一键「+ 缝入」按钮：无需勾选并滚到底部，直接缝入并露出「撤销」按钮
+    const quickAddBtns = pEl.querySelectorAll('.stm-stitch-quick-add-btn');
+    assert.equal(quickAddBtns.length, 2, '每条来源条目旁应提供单条一键「+ 缝入」按钮');
+    quickAddBtns[0].click();
+    assert.equal(
+      presetCtx.chatCompletionSettings.prompts.some(p => p.name === '来自源预设 · 强破限'),
+      true,
+      '点单条「+ 缝入」应立即将该条目写入当前预设',
+    );
+    assert.ok(pEl.querySelector('.stm-stitch-undo-btn'), '单条一键缝入后应立刻露出撤销按钮');
+    pDock.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
 });
