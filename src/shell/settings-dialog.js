@@ -13,7 +13,7 @@ import {
   applyCompanionConfigBackup,
   buildCompanionConfigBackup,
   resetCompanionSettings,
-} from '../core/config-backup.js?v=1.1.41';
+} from '../core/config-backup.js?v=1.1.46';
 import {
   BUILTIN_MINI_GAMES,
   CUSTOM_GAME_AI_PROMPT,
@@ -35,7 +35,7 @@ import {
   NATIVE_TOPBAR_DRAWER_ITEMS,
   RP_TOPBAR_ICON_ITEMS,
   parseHexColorInput,
-} from '../core/schema.js?v=1.1.41';
+} from '../core/schema.js?v=1.1.46';
 import {
   batchCheckExtensionUpdates,
   batchDeleteExtensions,
@@ -2678,20 +2678,27 @@ export function createSettingsDialog({
       scaleRow.append(scaleHead, scalePills);
 
       const currentVisualStyle =
-        current.floatCapsuleVisualStyle === 'pill' || current.floatCapsuleVisualStyle === 'dot'
+        current.floatCapsuleVisualStyle === 'pill' ||
+        current.floatCapsuleVisualStyle === 'dot' ||
+        current.floatCapsuleVisualStyle === 'drawer'
           ? current.floatCapsuleVisualStyle
           : 'orb';
       const styleRow = el('div', 'stm-float-scale-row stm-float-visual-style-row');
       const styleHead = el('div', 'stm-float-step-head');
       styleHead.append(
         el('span', 'stm-float-step-label', '悬浮栏外观样式'),
-        el('span', 'stm-float-step-hint', '按喜好切换侧边悬浮球与收纳栏形态（冰透圆球 / 磨砂胶囊 / 贴边微点）'),
+        el(
+          'span',
+          'stm-float-step-hint',
+          '按喜好切换侧边悬浮球与收纳栏形态（冰透圆球 / 磨砂胶囊 / 贴边微点 / 贴边抽屉：平时贴边收起，轻点拉出）',
+        ),
       );
       const stylePills = el('div', 'stm-float-step-pills stm-float-style-pills');
       for (const opt of [
         { id: 'orb', label: '冰透圆球' },
         { id: 'pill', label: '磨砂胶囊' },
         { id: 'dot', label: '贴边微点' },
+        { id: 'drawer', label: '贴边抽屉' },
       ]) {
         const pill = el(
           'button',

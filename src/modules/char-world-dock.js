@@ -182,6 +182,7 @@ import {
   setWorldInfoEntryGroupEnabled,
   sortWorldInfoEntries,
   summarizeRegexScriptScope,
+  syncActivePersonaLorebookToHost,
   syncChatWorldBooksForActiveChat,
   toggleBookInWorldBookGroup,
   toggleFavoriteWorldBook,
@@ -192,7 +193,7 @@ import {
   uploadCharacterGalleryFiles,
   upsertWorldToggleSnapshot,
   writeCharacterCoverGallery,
-} from './char-world-backend.js?v=1.1.36';
+} from './char-world-backend.js?v=1.1.46';
 import { openCardUpdateDiffModal } from './card-update-diff.js?v=1.1.4';
 
 function appendGroupedBindOptions(doc, select, names, groupsState, { formatLabel, isSelected }) {
@@ -764,6 +765,10 @@ export function createCharWorldDock({
   }
 
   function readWorldActivation(extra = {}) {
+    syncActivePersonaLorebookToHost({
+      getContext,
+      doc: extra.doc || globalThis.document,
+    });
     return resolveWorldInfoActivationState({
       getContext,
       worldStudio: getWorldStudioState(),

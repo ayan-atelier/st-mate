@@ -25,7 +25,7 @@ import {
   isExportFallbackDialogOpen,
   shouldKeepOtherDockOpen,
 } from './src/core/host-bridge.js?v=1.1.27';
-import { STM_SCHEMA_VERSION, createSettingsStore } from './src/core/schema.js?v=1.1.45';
+import { STM_SCHEMA_VERSION, createSettingsStore } from './src/core/schema.js?v=1.1.46';
 import { CONTROL_REGISTRY_KEY, STM_RUNTIME_KEY, createModuleBridge, ensureControlRegistry } from './src/core/registry.js?v=1.0.94';
 import {
   createRuntimeErrorRecorder,
@@ -86,8 +86,8 @@ import {
   syncThemeCompanionsForActiveTheme,
 } from './src/modules/theme-binding.js?v=1.1.30';
 
-const STM_VERSION = '1.1.45';
-const STM_ASSET_REV = '1.1.45';
+const STM_VERSION = '1.1.46';
+const STM_ASSET_REV = '1.1.46';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，
@@ -1010,6 +1010,28 @@ function createStMateRuntime() {
       });
     };
 
+    const healActivePersonaLorebook = () => {
+      const c = getContext?.();
+      const pu = c?.powerUserSettings;
+      if (!pu || typeof pu !== 'object') return;
+      const avatarBlock = globalThis.document?.getElementById?.('user_avatar_block');
+      const selectedAvatarNode =
+        avatarBlock?.querySelector?.('.avatar-container.selected') ||
+        avatarBlock?.querySelector?.('.selected') ||
+        globalThis.document?.querySelector?.('#user_avatar_block .avatar-container.selected');
+      const domSelected = selectedAvatarNode?.getAttribute?.('data-avatar-id') || '';
+      const activeId = String(c?.user_avatar || pu.user_avatar || domSelected || '').trim();
+      if (!activeId) return;
+      const desc = pu.persona_descriptions?.[activeId];
+      const expected = String(desc?.lorebook || '').trim();
+      if (expected && String(pu.persona_description_lorebook || '').trim() !== expected) {
+        pu.persona_description_lorebook = expected;
+        globalThis.document
+          ?.getElementById?.('persona_lore_button')
+          ?.classList?.toggle?.('world_set', true);
+      }
+    };
+
     subscribe(types.APP_READY, () => {
       syncCompanionBuiltInThemeIfActive();
       void primeHostOpenAiModule();
@@ -1018,6 +1040,7 @@ function createStMateRuntime() {
       }
       void moduleBridge.applyAllFromStore();
       refreshAll({ shouldHydrate: true });
+      healActivePersonaLorebook();
       scheduleActiveChatPresetSync(40);
       worldBookRetryUsed = false;
       scheduleActiveChatWorldBookSync(50);
@@ -1026,7 +1049,22 @@ function createStMateRuntime() {
       maybeOpenWelcomeGuideOnFirstBoot(900);
     });
 
+    subscribe(types.PERSONA_CHANGED || 'persona_changed', () => {
+      healActivePersonaLorebook();
+      if (charWorldDock?.isOpen?.()) {
+        charWorldDock.refresh();
+      }
+    });
+
+    subscribe(types.PERSONA_UPDATED || 'persona_updated', () => {
+      healActivePersonaLorebook();
+      if (charWorldDock?.isOpen?.()) {
+        charWorldDock.refresh();
+      }
+    });
+
     subscribe(types.CHAT_CHANGED, () => {
+      healActivePersonaLorebook();
       const ctxNow = getContext();
       const presetSyncDecision = evaluateChatChangedPresetSync({
         prevEntityKey: lastSyncedPresetEntityKey,
@@ -1591,7 +1629,7 @@ function createStMateRuntime() {
   function ensureCharWorldBackendMod() {
     if (cachedCharWorldBackend) return Promise.resolve(cachedCharWorldBackend);
     return loadLazy('charWorldBackend', async gen => {
-      const mod = await import('./src/modules/char-world-backend.js?v=1.1.36');
+      const mod = await import('./src/modules/char-world-backend.js?v=1.1.46');
       if (!enabled || gen !== bootGeneration) return null;
       cachedCharWorldBackend = mod;
       return cachedCharWorldBackend;
@@ -1603,7 +1641,7 @@ function createStMateRuntime() {
       return Promise.resolve({ scrollToLatestReplyTop: floatCapsuleScrollHelper });
     }
     return loadLazy('floatCapsuleMod', async gen => {
-      const mod = await import('./src/shell/float-capsule.js?v=1.1.37');
+      const mod = await import('./src/shell/float-capsule.js?v=1.1.46');
       if (!enabled || gen !== bootGeneration) return null;
       if (typeof mod?.scrollToLatestReplyTop === 'function') {
         floatCapsuleScrollHelper = mod.scrollToLatestReplyTop;
@@ -1615,7 +1653,7 @@ function createStMateRuntime() {
   function ensureFloatCapsule() {
     if (floatCapsule) return Promise.resolve(floatCapsule);
     return loadLazy('floatCapsule', async gen => {
-      const mod = await import('./src/shell/float-capsule.js?v=1.1.37');
+      const mod = await import('./src/shell/float-capsule.js?v=1.1.46');
       if (!enabled || gen !== bootGeneration) return null;
       if (typeof mod?.scrollToLatestReplyTop === 'function') {
         floatCapsuleScrollHelper = mod.scrollToLatestReplyTop;
@@ -2082,7 +2120,7 @@ function createStMateRuntime() {
   function ensureCharWorldDock() {
     if (charWorldDock) return Promise.resolve(charWorldDock);
     return loadLazy('charWorldDock', async gen => {
-      const mod = await import('./src/modules/char-world-dock.js?v=1.1.45');
+      const mod = await import('./src/modules/char-world-dock.js?v=1.1.46');
       if (!enabled || gen !== bootGeneration) return null;
       if (!charWorldDock) {
         charWorldDock = mod.createCharWorldDock({
@@ -2165,7 +2203,7 @@ function createStMateRuntime() {
   function ensureSettingsDialog() {
     if (settingsDialog) return Promise.resolve(settingsDialog);
     return loadLazy('settingsDialog', async gen => {
-      const mod = await import('./src/shell/settings-dialog.js?v=1.1.41');
+      const mod = await import('./src/shell/settings-dialog.js?v=1.1.46');
       if (!enabled || gen !== bootGeneration) return null;
       if (!settingsDialog) {
         settingsDialog = mod.createSettingsDialog({

@@ -48,6 +48,7 @@ export const WI_SOURCE_LABELS = Object.freeze({
   char_extra: '角色附加书',
   chat: '当前聊天书',
   chat_bound: '本档绑定',
+  persona: '人设绑定书',
   global: '全局开启',
   group_member: '群成员书',
 });
@@ -57,6 +58,7 @@ const WI_SOURCE_PRIORITY = Object.freeze([
   'char_extra',
   'chat',
   'chat_bound',
+  'persona',
   'global',
   'group_member',
 ]);
@@ -2396,12 +2398,92 @@ function readWorldSelectStateFromDom(doc = globalThis.document) {
 }
 
 /**
- * 四源智能聚合当前对话正在生效的全部世界书，并计算打开「世界书」页签时的默认选中书目。
- * 四大核心来源：
+ * 读取当前生效人设（User Persona）绑定的专属世界书：
+ * 1. 首选酒馆 `getPersonaLore()` 实际发送给 AI 的运行态字段 `power_user.persona_description_lorebook`；
+ * 2. 若运行态字段意外漂移为空，再回查当前选中人设的 `persona_descriptions[activeAvatarId].lorebook`，
+ *    供自愈同步与世界书面板状态展示使用。
+ */
+export function resolveActivePersonaLorebook(ctx, { doc = globalThis.document } = {}) {
+  const pu = ctx?.powerUserSettings;
+  if (!pu || typeof pu !== 'object') {
+    return {
+      activeAvatarId: '',
+      liveLorebook: '',
+      descriptorLorebook: '',
+      effectiveLorebook: '',
+      drifted: false,
+    };
+  }
+  const liveLorebook = String(pu.persona_description_lorebook || '').trim();
+  const avatarBlock = doc?.getElementById?.('user_avatar_block');
+  const selectedAvatarNode =
+    avatarBlock?.querySelector?.('.avatar-container.selected') ||
+    avatarBlock?.querySelector?.('.selected') ||
+    doc?.querySelector?.('#user_avatar_block .avatar-container.selected');
+  const domSelected = selectedAvatarNode?.getAttribute?.('data-avatar-id') || '';
+  const activeAvatarId = String(
+    ctx?.user_avatar || pu.user_avatar || domSelected || '',
+  ).trim();
+  const descriptions =
+    pu.persona_descriptions && typeof pu.persona_descriptions === 'object'
+      ? pu.persona_descriptions
+      : null;
+  const descriptor =
+    activeAvatarId && descriptions && Object.prototype.hasOwnProperty.call(descriptions, activeAvatarId)
+      ? descriptions[activeAvatarId]
+      : null;
+  const descriptorLorebook = String(descriptor?.lorebook || '').trim();
+  const hasExplicitDescriptor = Boolean(descriptor && typeof descriptor === 'object');
+  const effectiveLorebook = liveLorebook || descriptorLorebook;
+  const drifted = Boolean(hasExplicitDescriptor && descriptorLorebook && liveLorebook !== descriptorLorebook);
+  return {
+    activeAvatarId,
+    liveLorebook,
+    descriptorLorebook,
+    effectiveLorebook,
+    drifted,
+  };
+}
+
+/**
+ * 兜底自愈：若当前活跃人设明确配置了 `lorebook` 而 `power_user.persona_description_lorebook` 漂移为空或旧值，
+ * 立即同步到宿主 `power_user.persona_description_lorebook`，保证 SillyTavern `getPersonaLore()` 发给 AI 时绝不漏读。
+ */
+export function syncActivePersonaLorebookToHost({ getContext, doc = globalThis.document } = {}) {
+  const ctx = getContext?.();
+  const pu = ctx?.powerUserSettings;
+  if (!pu || typeof pu !== 'object') {
+    return { changed: false, lorebook: '', activeAvatarId: '' };
+  }
+  const info = resolveActivePersonaLorebook(ctx, { doc });
+  if (!info.drifted || !info.descriptorLorebook) {
+    return {
+      changed: false,
+      lorebook: info.effectiveLorebook,
+      activeAvatarId: info.activeAvatarId,
+    };
+  }
+  pu.persona_description_lorebook = info.descriptorLorebook;
+  try {
+    doc?.getElementById?.('persona_lore_button')?.classList?.toggle?.('world_set', true);
+  } catch {
+    // ignore
+  }
+  return {
+    changed: true,
+    lorebook: info.descriptorLorebook,
+    activeAvatarId: info.activeAvatarId,
+  };
+}
+
+/**
+ * 五源智能聚合当前对话正在生效的全部世界书，并计算打开「世界书」页签时的默认选中书目。
+ * 五大核心来源：
  * 1. `角色主书` (`char.data.extensions.world`)
  * 2. `角色附加书` (`world_info.charLore` 对应角色 `extraBooks`)
  * 3. `当前聊天书` (`ctx.chatMetadata.world_info`)
- * 4. `全局开启` (`selected_world_info` / `#world_info` 已勾选书目)
+ * 4. `人设绑定书` (`power_user.persona_description_lorebook` / 当前人设 `lorebook`)
+ * 5. `全局开启` (`selected_world_info` / `#world_info` 已勾选书目)
  * （群聊模式下额外识别未禁用群成员绑定的 `群成员书`）
  */
 export function resolveWorldInfoActivationState({
@@ -2514,6 +2596,8 @@ export function resolveWorldInfoActivationState({
   }
 
   const chatBook = String(ctx?.chatMetadata?.world_info || '').trim();
+  const personaLoreInfo = resolveActivePersonaLorebook(ctx, { doc });
+  const rawPersonaBook = personaLoreInfo.effectiveLorebook;
   const chatKey = getChatBindingKey(ctx);
   const chatBoundBooks = worldStudio && chatKey ? getChatWorldBooks(worldStudio, chatKey) : [];
   const managedGlobalBooks = Array.isArray(worldStudio?.managedGlobalBooks)
@@ -2536,6 +2620,8 @@ export function resolveWorldInfoActivationState({
   const rawPrimaryCharBook = primaryCharBook;
   const matchedPrimaryCharBook = rawPrimaryCharBook ? resolveCanonicalName(rawPrimaryCharBook) : '';
   primaryCharBook = matchedPrimaryCharBook || rawPrimaryCharBook;
+  const matchedPersonaBook = rawPersonaBook ? resolveCanonicalName(rawPersonaBook) : '';
+  const personaBook = matchedPersonaBook || rawPersonaBook;
 
   const canonicalChatBoundSet = new Set();
   for (const b of chatBoundBooks) {
@@ -2573,6 +2659,7 @@ export function resolveWorldInfoActivationState({
   for (const b of extraCharBooks) recordActive(b, 'char_extra');
   if (chatBook) recordActive(chatBook, 'chat');
   for (const b of chatBoundBooks) recordActive(b, 'chat_bound');
+  if (rawPersonaBook) recordActive(rawPersonaBook, 'persona');
   for (const b of globalBooks) {
     const canonical = resolveCanonicalName(b) || b;
     // 若该书仅由伴侣「本档绑定」自动挂入全局槽位（并非玩家主动开启的全局常驻书），徽章只展示「本档绑定」不重复显示「全局开启」
@@ -2597,6 +2684,7 @@ export function resolveWorldInfoActivationState({
       badgeLabel: sourceLabels[0] || '生效中',
       isPrimaryCharBook: sortedSources.includes('char_primary'),
       isChatBound: sortedSources.includes('chat_bound'),
+      isPersonaBook: sortedSources.includes('persona'),
       isGlobal: sortedSources.includes('global'),
     };
   });
@@ -2635,6 +2723,7 @@ export function resolveWorldInfoActivationState({
     missingPrimaryCharBook,
     extraCharBooks,
     chatBook,
+    personaBook,
     groupMemberBooks,
     activeBooks,
     activeBookNames: activeBooks.map(b => b.name),

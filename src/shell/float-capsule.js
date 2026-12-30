@@ -1975,6 +1975,7 @@ export function createFloatCapsule({
   isMusicPlaying = () => false,
 } = {}) {
   let capsuleEl = null;
+  let drawerHandleBtn = null;
   let upBtn = null;
   let bagBtn = null;
   let musicBtn = null;
@@ -1983,6 +1984,8 @@ export function createFloatCapsule({
   let popoverEl = null;
 
   let popoverOpen = false;
+  let drawerOpen = false;
+  let drawerOpenedAt = 0;
   let quickJumpMode = ''; // '' | 'top' | 'bottom'
   let quickJumpTimer = 0;
   let bypassClutterHide = false;
@@ -2229,15 +2232,67 @@ export function createFloatCapsule({
     popoverEl.classList?.toggle?.('is-scale-xl', scale === 'xl');
   }
 
+  function getCapsuleVisualStyle() {
+    const rawStyle = store.get().floatCapsuleVisualStyle;
+    return rawStyle === 'pill' || rawStyle === 'dot' || rawStyle === 'drawer' ? rawStyle : 'orb';
+  }
+
+  function syncDrawerHandleVisual() {
+    if (!drawerHandleBtn) return;
+    const isDrawer = getCapsuleVisualStyle() === 'drawer';
+    drawerHandleBtn.hidden = !isDrawer;
+    if (!isDrawer) return;
+    const isLeft =
+      capsuleEl?.classList?.contains?.('is-left') ?? store.get().floatCapsuleSide === 'left';
+    const iconName = isLeft
+      ? drawerOpen
+        ? 'chevronleft'
+        : 'chevronright'
+      : drawerOpen
+        ? 'chevronright'
+        : 'chevronleft';
+    if (drawerHandleBtn.dataset?.icon !== iconName) {
+      if (drawerHandleBtn.dataset) drawerHandleBtn.dataset.icon = iconName;
+      drawerHandleBtn.innerHTML = svgMarkup(iconName);
+    }
+    const label = drawerOpen ? '收起悬浮收纳栏到边缘' : '展开悬浮收纳栏（可上下拖动换位）';
+    drawerHandleBtn.title = label;
+    drawerHandleBtn.setAttribute('aria-label', label);
+    drawerHandleBtn.setAttribute('aria-expanded', String(drawerOpen));
+  }
+
+  function setDrawerOpen(nextOpen, { syncPlacement = true } = {}) {
+    const normalized = Boolean(nextOpen) && getCapsuleVisualStyle() === 'drawer';
+    const changed = drawerOpen !== normalized;
+    drawerOpen = normalized;
+    if (normalized) {
+      drawerOpenedAt = Date.now();
+    } else {
+      if (popoverOpen) closePopover();
+      if (quickJumpMode) clearQuickJump();
+    }
+    capsuleEl?.classList?.toggle?.('is-drawer-open', drawerOpen);
+    syncDrawerHandleVisual();
+    if (syncPlacement && capsuleEl && !capsuleEl.hidden) {
+      syncPositionAndBoundsNow();
+    }
+    return changed;
+  }
+
   function syncCapsuleVisualStyleClass() {
     if (!capsuleEl) return;
-    const rawStyle = store.get().floatCapsuleVisualStyle;
-    const styleId = rawStyle === 'pill' || rawStyle === 'dot' ? rawStyle : 'orb';
+    const styleId = getCapsuleVisualStyle();
     if (capsuleEl.dataset) {
       capsuleEl.dataset.visualStyle = styleId;
     }
     capsuleEl.classList?.toggle?.('is-style-pill', styleId === 'pill');
     capsuleEl.classList?.toggle?.('is-style-dot', styleId === 'dot');
+    capsuleEl.classList?.toggle?.('is-style-drawer', styleId === 'drawer');
+    if (styleId !== 'drawer' && drawerOpen) {
+      drawerOpen = false;
+    }
+    capsuleEl.classList?.toggle?.('is-drawer-open', styleId === 'drawer' && drawerOpen);
+    syncDrawerHandleVisual();
   }
 
   function clampPopoverVertical() {
@@ -2822,18 +2877,21 @@ export function createFloatCapsule({
     const doc = root?.document;
     const vp = readViewportBox();
     const inChat = isInChatView();
+    const isDrawer = getCapsuleVisualStyle() === 'drawer';
     const bagVisible = Boolean(bagBtn && !bagBtn.hidden);
-    const estH = Number(capsuleEl.offsetHeight) || (inChat ? (bagVisible ? 100 : 66) : 36);
-    const estW = Number(capsuleEl.offsetWidth) || 32;
+    const estH = Number(capsuleEl.offsetHeight) || (isDrawer && !drawerOpen ? 50 : inChat ? (bagVisible ? 100 : 66) : 36);
+    const estW = Number(capsuleEl.offsetWidth) || (isDrawer ? (drawerOpen ? 54 : 18) : 32);
 
     const minTop = Math.round(vp.oy + 58);
     const maxTop = Math.max(minTop, Math.round(vp.oy + vp.h - estH - 68));
     const ratio = Math.min(1, Math.max(0, (Number(topPct) || 62) / 100));
     const desiredTop = Math.round(minTop + ratio * (maxTop - minTop));
 
-    let desiredLeft = side === 'left' ? Math.round(vp.ox + 6) : Math.round(vp.ox + vp.w - estW - 6);
+    const edgePad = isDrawer ? 0 : 6;
+    let desiredLeft =
+      side === 'left' ? Math.round(vp.ox + edgePad) : Math.round(vp.ox + vp.w - estW - edgePad);
     const sheld = doc?.getElementById?.('sheld');
-    if (vp.w > 1000 && typeof sheld?.getBoundingClientRect === 'function') {
+    if (!isDrawer && vp.w > 1000 && typeof sheld?.getBoundingClientRect === 'function') {
       const sRect = sheld.getBoundingClientRect();
       if (sRect && sRect.width > 0 && sRect.width < vp.w - 20) {
         if (side === 'left') {
@@ -2853,6 +2911,9 @@ export function createFloatCapsule({
 
     capsuleEl.classList.toggle('is-left', side === 'left');
     capsuleEl.classList.toggle('is-right', side !== 'left');
+    if (isDrawer) {
+      syncDrawerHandleVisual();
+    }
     capsuleEl.style.transform = 'none';
     capsuleEl.style.bottom = 'auto';
     capsuleEl.style.right = 'auto';
@@ -4533,6 +4594,9 @@ export function createFloatCapsule({
   function openPopover() {
     if (!isActiveInChat()) return;
     ensureDom();
+    if (getCapsuleVisualStyle() === 'drawer' && !drawerOpen) {
+      setDrawerOpen(true, { syncPlacement: true });
+    }
     clearQuickJump();
     syncPopoverScaleClass();
     popoverOpen = true;
@@ -5190,6 +5254,15 @@ export function createFloatCapsule({
     capsuleEl.addEventListener('mousedown', stopBubble);
     capsuleEl.addEventListener('touchstart', stopBubble, { passive: true });
 
+    drawerHandleBtn = el('button', 'stm-float-drawer-handle');
+    drawerHandleBtn.type = 'button';
+    drawerHandleBtn.hidden = getCapsuleVisualStyle() !== 'drawer';
+    drawerHandleBtn.addEventListener('click', evt => {
+      evt.stopPropagation?.();
+      if (suppressNextClick) return;
+      setDrawerOpen(!drawerOpen);
+    });
+
     const track = el('div', 'stm-float-track');
 
     upBtn = el('button', 'stm-float-slot stm-float-up');
@@ -5245,7 +5318,7 @@ export function createFloatCapsule({
     popoverEl = el('div', 'stm-float-popover');
     popoverEl.hidden = true;
 
-    capsuleEl.append(track, quickJumpBtn, popoverEl);
+    capsuleEl.append(drawerHandleBtn, track, quickJumpBtn, popoverEl);
     syncCapsuleVisualStyleClass();
     doc.body.append(capsuleEl);
 
@@ -5359,6 +5432,16 @@ export function createFloatCapsule({
         if (popoverOpen && Date.now() - lastOpenedAt >= 100) {
           closePopover();
         }
+        if (
+          getCapsuleVisualStyle() === 'drawer' &&
+          drawerOpen &&
+          !popoverOpen &&
+          !pickModeActive &&
+          !wildDragState &&
+          Date.now() - drawerOpenedAt >= 120
+        ) {
+          setDrawerOpen(false);
+        }
       };
 
       const onDocPointerMove = evt => {
@@ -5392,6 +5475,11 @@ export function createFloatCapsule({
           if (popoverOpen) {
             evt.stopPropagation?.();
             closePopover();
+            return;
+          }
+          if (drawerOpen) {
+            evt.stopPropagation?.();
+            setDrawerOpen(false);
           }
         }
       };
@@ -5438,6 +5526,8 @@ export function createFloatCapsule({
       }
       detachPickSwallowListeners(doc);
       closePopover();
+      drawerOpen = false;
+      capsuleEl?.classList?.remove?.('is-drawer-open');
       clearQuickJump();
       tapTracker.reset();
       disconnectHostObservers();
@@ -5582,12 +5672,14 @@ export function createFloatCapsule({
     }
 
     popoverOpen = false;
+    drawerOpen = false;
     quickJumpMode = '';
     setClassIfChanged(root?.document?.body, 'stm-float-capsule-on', false);
     setClassIfChanged(root?.document?.documentElement, 'stm-float-capsule-on', false);
     clearAllClutterMarks();
     capsuleEl?.remove?.();
     capsuleEl = null;
+    drawerHandleBtn = null;
     upBtn = null;
     bagBtn = null;
     musicBtn = null;
@@ -5598,11 +5690,14 @@ export function createFloatCapsule({
 
   return {
     isOpen: () => popoverOpen || pickModeActive,
+    isDrawerOpen: () => drawerOpen,
+    setDrawerOpen,
     isPickMode: () => pickModeActive,
     open: openPopover,
     close: () => {
       if (pickModeActive) stopPickMode();
       closePopover();
+      if (drawerOpen) setDrawerOpen(false);
     },
     toggle: togglePopover,
     startPickMode,

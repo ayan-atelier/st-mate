@@ -37023,11 +37023,12 @@ test('v1.0.58 批量导入美化免刷新立即切换 + 野生悬浮挂件内联
     assert.equal(updateBtnClicks, 2, '原生 #themes 下拉切到批量导入主题同样自动登记进宿主内存');
     assert.equal(isSessionThemeRegisteredInHost('批量新美化B'), true);
 
-    // 2) schema + 悬浮栏三款外观样式 + 野生悬浮挂件内联强隐与还原
-    assert.deepEqual([...FLOAT_CAPSULE_VISUAL_STYLES], ['orb', 'pill', 'dot']);
+    // 2) schema + 悬浮栏四款外观样式（含 v1.1.46 贴边抽屉） + 野生悬浮挂件内联强隐与还原
+    assert.deepEqual([...FLOAT_CAPSULE_VISUAL_STYLES], ['orb', 'pill', 'dot', 'drawer']);
     assert.equal(DEFAULT_SETTINGS.floatCapsuleVisualStyle, 'orb');
     assert.equal(normalizeSettings({ floatCapsuleVisualStyle: 'pill' }).floatCapsuleVisualStyle, 'pill');
     assert.equal(normalizeSettings({ floatCapsuleVisualStyle: 'dot' }).floatCapsuleVisualStyle, 'dot');
+    assert.equal(normalizeSettings({ floatCapsuleVisualStyle: 'drawer' }).floatCapsuleVisualStyle, 'drawer');
     assert.equal(normalizeSettings({ floatCapsuleVisualStyle: 'bad' }).floatCapsuleVisualStyle, 'orb');
 
     const wildDatePill = doc.createElement('div');
@@ -37101,7 +37102,7 @@ test('v1.0.58 批量导入美化免刷新立即切换 + 野生悬浮挂件内联
     assert.ok(foldBtn, '体验优化页应存在悬浮快捷栏「设置」展开按钮');
     foldBtn.click();
     const stylePills = dlgEl.querySelectorAll('.stm-float-style-pill');
-    assert.equal(stylePills.length, 3, '悬浮快捷栏设置内应提供 3 款外观样式选项');
+    assert.equal(stylePills.length, 4, '悬浮快捷栏设置内应提供 4 款外观样式选项（含贴边抽屉）');
     const pillOpt = stylePills.find(b => b.dataset.visualStyle === 'pill');
     assert.ok(pillOpt);
     pillOpt.click();
@@ -49114,6 +49115,199 @@ test('v1.1.45 世界书顶栏单行防误触「回书架」、融合选书不弹
     );
     assert.ok(pEl.querySelector('.stm-stitch-undo-btn'), '单条一键缝入后应立刻露出撤销按钮');
     pDock.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});
+
+test('v1.1.46 persona-bound worldbook activation/self-heal & float-capsule edge drawer visual style', async () => {
+  const {
+    resolveActivePersonaLorebook,
+    syncActivePersonaLorebookToHost,
+    resolveWorldInfoActivationState,
+    inspectWorldBookActivation,
+    WI_SOURCE_LABELS,
+  } = await import('../src/modules/char-world-backend.js');
+  const { createFloatCapsule } = await import('../src/shell/float-capsule.js');
+  const { createSettingsDialog } = await import('../src/shell/settings-dialog.js');
+
+  assert.equal(WI_SOURCE_LABELS.persona, '人设绑定书');
+
+  const { doc } = createMiniDomHarness();
+  const win = {
+    document: doc,
+    innerWidth: 390,
+    innerHeight: 844,
+    addEventListener() {},
+    removeEventListener() {},
+    requestAnimationFrame: fn => {
+      fn();
+      return 1;
+    },
+    cancelAnimationFrame() {},
+    getComputedStyle: () => ({ display: 'block', visibility: 'visible', position: 'fixed' }),
+  };
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  globalThis.document = doc;
+  globalThis.window = win;
+
+  try {
+    // 1) 人设绑定书识别 + 运行态漂移自愈 + 消除未启用误报黄条
+    const personaBlock = doc.createElement('div');
+    personaBlock.id = 'user_avatar_block';
+    const selectedAvatar = doc.createElement('div');
+    selectedAvatar.className = 'avatar-container selected';
+    selectedAvatar.setAttribute('data-avatar-id', 'u-hero.png');
+    personaBlock.append(selectedAvatar);
+    const loreBtn = doc.createElement('div');
+    loreBtn.id = 'persona_lore_button';
+    doc.body.append(personaBlock, loreBtn);
+
+    const wiCtx = {
+      characterId: 0,
+      chatId: 'chat-persona-wi',
+      characters: [
+        {
+          name: '沈清秋',
+          avatar: 'shen.png',
+          data: { extensions: { world: '角色主世界书' } },
+        },
+      ],
+      chat: [{ mes: 'hi', is_user: false }],
+      worldNames: ['角色主世界书', '我的U人设书', '未启用草稿书'],
+      worldInfo: { globalSelect: [] },
+      powerUserSettings: {
+        persona_description_lorebook: '',
+        personas: { 'u-hero.png': '阿砚' },
+        persona_descriptions: {
+          'u-hero.png': {
+            description: '主角人设',
+            lorebook: '我的U人设书',
+          },
+        },
+      },
+      extensionSettings: { st_mate: { shellEnabled: true } },
+      saveSettingsDebounced() {},
+    };
+
+    const loreInfo = resolveActivePersonaLorebook(wiCtx, { doc });
+    assert.equal(loreInfo.activeAvatarId, 'u-hero.png');
+    assert.equal(loreInfo.descriptorLorebook, '我的U人设书');
+    assert.equal(loreInfo.drifted, true, '运行态 persona_description_lorebook 漂移为空时应检出漂移');
+
+    const syncRes = syncActivePersonaLorebookToHost({ getContext: () => wiCtx, doc });
+    assert.equal(syncRes.changed, true);
+    assert.equal(wiCtx.powerUserSettings.persona_description_lorebook, '我的U人设书');
+    assert.equal(loreBtn.classList.contains('world_set'), true, '自愈后原生人设世界书按钮应亮灯');
+
+    const activation = resolveWorldInfoActivationState({
+      getContext: () => wiCtx,
+      worldInfoModule: { world_names: wiCtx.worldNames, selected_world_info: [], world_info: { charLore: [] } },
+      doc,
+    });
+    assert.equal(activation.personaBook, '我的U人设书');
+    const personaItem = activation.activeBooks.find(b => b.name === '我的U人设书');
+    assert.ok(personaItem, '生效世界书列表必须包含当前人设绑定的世界书');
+    assert.equal(personaItem.isPersonaBook, true);
+    assert.equal(personaItem.badgeLabel, '人设绑定书');
+
+    const diag = inspectWorldBookActivation('我的U人设书', activation);
+    assert.equal(diag.isActive, true);
+    assert.equal(diag.needsActivationWarning, false, '人设绑定书正在生效，绝不能弹出未启用警告');
+    assert.equal(diag.badgeLabel, '人设绑定书');
+
+    // 2) 悬浮快捷栏第 4 种形态「贴边抽屉」(drawer)：默认贴边收起、点把手展开/收回、点外部自动收回、左右边缘镜像
+    const capCtx = {
+      characterId: 0,
+      chatId: 'chat-drawer-v1146',
+      characters: [{ name: '测试角色', avatar: 'test.png' }],
+      chat: [{ mes: 'hello', is_user: false }],
+      extensionSettings: {
+        st_mate: {
+          shellEnabled: true,
+          floatCapsuleEnabled: true,
+          floatCapsuleVisualStyle: 'drawer',
+          floatCapsuleSide: 'right',
+        },
+      },
+      saveSettingsDebounced() {},
+    };
+    const capStore = createSettingsStore({ getContext: () => capCtx });
+    capStore.hydrate();
+    assert.equal(capStore.get().floatCapsuleVisualStyle, 'drawer');
+
+    // 设置中心露出「贴边抽屉」按钮
+    const dlg = createSettingsDialog({ getContext: () => capCtx, store: capStore });
+    dlg.open('experience');
+    const dlgEl = doc.getElementById('stm-settings-dialog');
+    const foldBtn = dlgEl.querySelectorAll('button').find(b => (b.textContent || '').trim() === '设置');
+    foldBtn.click();
+    const drawerPill = dlgEl
+      .querySelectorAll('.stm-float-style-pill')
+      .find(b => b.dataset.visualStyle === 'drawer');
+    assert.ok(drawerPill, '设置面板悬浮栏样式中应露出「贴边抽屉」选项');
+    assert.equal(drawerPill.textContent.trim(), '贴边抽屉');
+    assert.equal(drawerPill.classList.contains('is-active'), true);
+    dlg.destroy();
+
+    const capsule = createFloatCapsule({
+      getContext: () => capCtx,
+      store: capStore,
+      root: win,
+    });
+    capsule.refresh();
+
+    const capEl = doc.getElementById('stm-float-capsule');
+    const handleBtn = capEl?.querySelector('.stm-float-drawer-handle');
+    assert.ok(capEl && handleBtn, '贴边抽屉模式应挂载 .stm-float-drawer-handle 把手');
+    capEl.getBoundingClientRect = () => {
+      const l = parseFloat(capEl.style.left) || 0;
+      const t = parseFloat(capEl.style.top) || 0;
+      const w = capEl.classList.contains('is-drawer-open') ? 54 : 18;
+      return { left: l, top: t, width: w, height: 48, right: l + w, bottom: t + 48 };
+    };
+    capsule.refresh();
+    assert.equal(capEl.classList.contains('is-style-drawer'), true);
+    assert.equal(capEl.classList.contains('is-drawer-open'), false, '初始默认贴边收起不占屏');
+    assert.equal(handleBtn.hidden, false);
+    assert.equal(handleBtn.getAttribute('aria-expanded'), 'false');
+    assert.equal(handleBtn.dataset.icon, 'chevronleft', '右侧收起态箭头指向屏内(左)');
+    assert.equal(capEl.style.left, `${390 - 18}px`, '贴边抽屉右侧应紧贴屏幕右缘(edgePad=0)');
+
+    // 点击把手 -> 展开抽屉
+    handleBtn.click();
+    assert.equal(capsule.isDrawerOpen(), true);
+    assert.equal(capEl.classList.contains('is-drawer-open'), true);
+    assert.equal(handleBtn.getAttribute('aria-expanded'), 'true');
+    assert.equal(handleBtn.dataset.icon, 'chevronright', '右侧展开态箭头指向屏外(右)');
+
+    // 点外部空白区域 -> 自动贴边收回
+    await new Promise(r => setTimeout(r, 130));
+    const outsideNode = doc.createElement('div');
+    doc.body.append(outsideNode);
+    doc.dispatchEvent({ type: 'pointerdown', target: outsideNode, button: 0, clientX: 100, clientY: 200 });
+    assert.equal(capsule.isDrawerOpen(), false, '轻点外部空白后贴边抽屉应自动收回');
+    assert.equal(capEl.classList.contains('is-drawer-open'), false);
+
+    // 切到左缘：贴齐 0px 且箭头镜像为 chevronright / chevronleft
+    capStore.update({ floatCapsuleSide: 'left' });
+    capsule.refresh();
+    assert.equal(capEl.classList.contains('is-left'), true);
+    assert.equal(capEl.style.left, '0px', '贴边抽屉左侧应紧贴屏幕左缘 0px');
+    assert.equal(handleBtn.dataset.icon, 'chevronright', '左侧收起态箭头指向屏内(右)');
+    handleBtn.click();
+    assert.equal(handleBtn.dataset.icon, 'chevronleft', '左侧展开态箭头指向屏外(左)');
+    handleBtn.click();
+    assert.equal(capsule.isDrawerOpen(), false, '再次轻点把手应顺滑收回');
+
+    // 切回普通样式（orb）：自动隐藏把手并清除抽屉类
+    capStore.update({ floatCapsuleVisualStyle: 'orb' });
+    capsule.refresh();
+    assert.equal(capEl.classList.contains('is-style-drawer'), false);
+    assert.equal(handleBtn.hidden, true);
+    capsule.destroy();
   } finally {
     globalThis.document = prevDoc;
     globalThis.window = prevWin;
