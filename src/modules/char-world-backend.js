@@ -3465,6 +3465,17 @@ export async function bindChatWorldBook(
     delete ctx.chatMetadata.world_info;
   }
 
+  try {
+    const loreBtns = doc?.querySelectorAll?.('.chat_lorebook_button');
+    if (loreBtns) {
+      for (const btn of loreBtns) {
+        btn?.classList?.toggle?.('world_set', Boolean(targetWorld));
+      }
+    }
+  } catch {
+    // ignore DOM sync errors
+  }
+
   let saved = false;
   if (typeof ctx.saveMetadata === 'function') {
     await ctx.saveMetadata();

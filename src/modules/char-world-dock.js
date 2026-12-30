@@ -193,7 +193,7 @@ import {
   uploadCharacterGalleryFiles,
   upsertWorldToggleSnapshot,
   writeCharacterCoverGallery,
-} from './char-world-backend.js?v=1.1.46';
+} from './char-world-backend.js?v=1.1.47';
 import { openCardUpdateDiffModal } from './card-update-diff.js?v=1.1.4';
 
 function appendGroupedBindOptions(doc, select, names, groupsState, { formatLabel, isSelected }) {
@@ -8919,16 +8919,19 @@ export function createCharWorldDock({
     barHead.append(headRight, titleRow);
     topCard.append(barHead);
 
-    // 生效世界书胶囊栏（自动换行展示完整长书名；全局开启书自带快捷 × 关闭按钮） + 快速跳选任意书下拉框
+    // 生效世界书胶囊栏（自动换行展示完整长书名；全局开启 / 当前聊天书 / 本档绑定自带快捷 × 关闭/解绑按钮） + 快速跳选任意书下拉框
     const capsuleRow = el('div', 'stm-cw-active-books-row');
     if (activation.activeBooks.length > 0) {
       const chipStrip = el('div', 'stm-cw-active-books-strip');
       for (const b of activation.activeBooks) {
         const isCurrent = b.name === selectedWorldBook;
         const isGlobalBook = Array.isArray(b.sources) && b.sources.includes('global');
+        const isChatBook = Array.isArray(b.sources) && b.sources.includes('chat');
+        const isChatBoundBook = Array.isArray(b.sources) && b.sources.includes('chat_bound');
+        const hasChipClose = isGlobalBook || isChatBook || isChatBoundBook;
         const chip = el(
           'div',
-          `stm-cw-book-chip${isCurrent ? ' is-selected' : ''}${isGlobalBook ? ' is-global' : ''}`,
+          `stm-cw-book-chip${isCurrent ? ' is-selected' : ''}${isGlobalBook ? ' is-global' : ''}${hasChipClose ? ' has-close' : ''}`,
         );
         chip.setAttribute('role', 'button');
         chip.tabIndex = 0;
@@ -8968,6 +8971,42 @@ export function createCharWorldDock({
             renderBodyPreservingScroll();
           });
           chip.append(closeGlobalBtn);
+        } else if (isChatBook) {
+          const closeChatBtn = el('button', 'stm-cw-book-chip-close stm-cw-book-chip-close-chat');
+          closeChatBtn.type = 'button';
+          closeChatBtn.title = `解绑当前聊天世界书「${b.name}」`;
+          closeChatBtn.setAttribute('aria-label', `解绑当前聊天世界书「${b.name}」`);
+          closeChatBtn.append(createIconNode(doc, 'close', 'stm-inline-svg'));
+          closeChatBtn.addEventListener('click', async evt => {
+            evt.stopPropagation();
+            await flushAllPendingSaves();
+            try {
+              await bindChatWorldBook('', { getContext, doc });
+              setSaveBadge('ok', '已解绑当前聊天书');
+              toastMessage(`已解绑当前聊天世界书「${b.name}」`, 'info');
+              renderHeader();
+              renderBodyPreservingScroll();
+            } catch (err) {
+              toastMessage(err?.message || '解绑当前聊天世界书失败', 'error');
+            }
+          });
+          chip.append(closeChatBtn);
+        } else if (isChatBoundBook) {
+          const closeBoundBtn = el('button', 'stm-cw-book-chip-close stm-cw-book-chip-close-bound');
+          closeBoundBtn.type = 'button';
+          closeBoundBtn.title = `解绑本档专属世界书「${b.name}」`;
+          closeBoundBtn.setAttribute('aria-label', `解绑本档专属世界书「${b.name}」`);
+          closeBoundBtn.append(createIconNode(doc, 'close', 'stm-inline-svg'));
+          closeBoundBtn.addEventListener('click', async evt => {
+            evt.stopPropagation();
+            await flushAllPendingSaves();
+            const res = toggleBookForActiveChat(b.name, false);
+            if (!res.ok) return;
+            toastMessage(`已解绑「${b.name}」的本档专属绑定`, 'info');
+            renderHeader();
+            renderBodyPreservingScroll();
+          });
+          chip.append(closeBoundBtn);
         }
         chipStrip.append(chip);
       }
@@ -11300,14 +11339,17 @@ export function createCharWorldDock({
 
       inactiveAlert.append(alertCopy, alertActions);
       container.append(inactiveAlert);
-    } else if (selectedWorldBook && (profile.kind === 'char' || activation.chatKey)) {
+    } else if (selectedWorldBook && (profile.kind === 'char' || activation.chatKey || bookDiag.isChatBook)) {
       const isExtraBound = profile.kind === 'char' && activation.extraCharBooks.includes(selectedWorldBook);
       const isPrimaryBound = profile.kind === 'char' && activation.primaryCharBook === selectedWorldBook;
       const isChatBound = Boolean(activation.chatKey && activation.chatBoundBooks.includes(selectedWorldBook));
-      if (isChatBound || isExtraBound || !isPrimaryBound) {
+      const isNativeChatBook = Boolean(bookDiag.isChatBook);
+      if (isNativeChatBook || isChatBound || isExtraBound || !isPrimaryBound) {
         const auxRow = el('div', 'stm-cw-aux-bind-row');
         let auxText = '';
-        if (isChatBound) {
+        if (isNativeChatBook) {
+          auxText = `「${selectedWorldBook}」已绑为当前聊天世界书（仅当前这条聊天存档生效）`;
+        } else if (isChatBound) {
           auxText = `「${selectedWorldBook}」已绑为本档专属（切档自动切换，可多本且不占记忆槽位）`;
         } else if (isExtraBound) {
           auxText = `「${selectedWorldBook}」已绑为当前角色附加世界书（可同时绑定多本）`;
@@ -11320,6 +11362,29 @@ export function createCharWorldDock({
         }
         const auxHint = el('span', 'stm-cw-muted-note', auxText);
         const auxActions = el('div', 'stm-cw-inline-actions');
+
+        if (isNativeChatBook) {
+          const unbindNativeChatBtn = el(
+            'button',
+            'stm-cw-mini-btn stm-cw-aux-native-chat-unbind-btn is-accent',
+            '解绑当前聊天书',
+          );
+          unbindNativeChatBtn.type = 'button';
+          unbindNativeChatBtn.title = '解除当前聊天存档绑定的聊天世界书（不删除世界书文件）';
+          unbindNativeChatBtn.addEventListener('click', async () => {
+            await flushAllPendingSaves();
+            try {
+              await bindChatWorldBook('', { getContext, doc });
+              setSaveBadge('ok', '已解绑当前聊天书');
+              toastMessage(`已解绑当前聊天世界书「${selectedWorldBook}」`, 'info');
+              renderHeader();
+              renderBodyPreservingScroll();
+            } catch (err) {
+              toastMessage(err?.message || '解绑当前聊天世界书失败', 'error');
+            }
+          });
+          auxActions.append(unbindNativeChatBtn);
+        }
 
         if (activation.chatKey) {
           const chatToggleBtn = el(

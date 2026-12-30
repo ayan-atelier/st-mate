@@ -86,8 +86,8 @@ import {
   syncThemeCompanionsForActiveTheme,
 } from './src/modules/theme-binding.js?v=1.1.30';
 
-const STM_VERSION = '1.1.46';
-const STM_ASSET_REV = '1.1.46';
+const STM_VERSION = '1.1.47';
+const STM_ASSET_REV = '1.1.47';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，
@@ -1629,7 +1629,7 @@ function createStMateRuntime() {
   function ensureCharWorldBackendMod() {
     if (cachedCharWorldBackend) return Promise.resolve(cachedCharWorldBackend);
     return loadLazy('charWorldBackend', async gen => {
-      const mod = await import('./src/modules/char-world-backend.js?v=1.1.46');
+      const mod = await import('./src/modules/char-world-backend.js?v=1.1.47');
       if (!enabled || gen !== bootGeneration) return null;
       cachedCharWorldBackend = mod;
       return cachedCharWorldBackend;
@@ -2120,7 +2120,7 @@ function createStMateRuntime() {
   function ensureCharWorldDock() {
     if (charWorldDock) return Promise.resolve(charWorldDock);
     return loadLazy('charWorldDock', async gen => {
-      const mod = await import('./src/modules/char-world-dock.js?v=1.1.46');
+      const mod = await import('./src/modules/char-world-dock.js?v=1.1.47');
       if (!enabled || gen !== bootGeneration) return null;
       if (!charWorldDock) {
         charWorldDock = mod.createCharWorldDock({

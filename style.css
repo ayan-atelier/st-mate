@@ -12981,7 +12981,8 @@ body.stm-shell-active.stm-pure-reading .stm-char-world-dock {
   user-select: none;
 }
 
-.stm-cw-book-chip.is-global {
+.stm-cw-book-chip.is-global,
+.stm-cw-book-chip.has-close {
   padding-right: 5px;
 }
 

@@ -49313,3 +49313,92 @@ test('v1.1.46 persona-bound worldbook activation/self-heal & float-capsule edge 
     globalThis.window = prevWin;
   }
 });
+
+test('v1.1.47 worldbook native chat book provides direct unbind button in aux bar and active chip without deleting book', async () => {
+  const { createCharWorldDock } = await import('../src/modules/char-world-dock.js');
+  const { resetCachedHostWorldInfoModule } = await import('../src/modules/char-world-backend.js');
+  const { doc } = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevFetch = globalThis.fetch;
+  globalThis.document = doc;
+  globalThis.window = { document: doc };
+
+  const chatLoreBtn = doc.createElement('div');
+  chatLoreBtn.className = 'chat_lorebook_button';
+  doc.body.append(chatLoreBtn);
+
+  let metadataSaveCount = 0;
+  const bookData = {
+    entries: {
+      '0': { uid: 0, comment: '剧情线索', content: '测试条目', key: ['线索'], constant: false, disable: false },
+    },
+  };
+  globalThis.fetch = async url => {
+    if (String(url).includes('/api/worldinfo/get')) {
+      return { ok: true, status: 200, json: async () => structuredClone(bookData), text: async () => JSON.stringify(bookData) };
+    }
+    return { ok: true, status: 200, json: async () => ({}), text: async () => '{}' };
+  };
+
+  try {
+    resetCachedHostWorldInfoModule();
+    const ctx = {
+      characterId: 0,
+      chatId: 'chat-unbind-v1147',
+      characters: [{ avatar: 'char.png', name: '测试角色', data: {} }],
+      chat: [{ mes: 'hi', is_user: false }],
+      chatMetadata: { world_info: '当前聊天专属书' },
+      worldNames: ['当前聊天专属书', '另一本书'],
+      worldInfo: { globalSelect: [] },
+      extensionSettings: { st_mate: { shellEnabled: true } },
+      async saveMetadata() {
+        metadataSaveCount += 1;
+      },
+      saveSettingsDebounced() {},
+      getRequestHeaders: () => ({}),
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+    const dock = createCharWorldDock({ getContext: () => ctx, store });
+    dock.open('world');
+    await new Promise(r => setTimeout(r, 20));
+
+    const dockEl = doc.getElementById('stm-char-world-dock');
+    const chipCloseBtn = dockEl?.querySelector('.stm-cw-book-chip-close-chat');
+    const auxUnbindBtn = dockEl?.querySelector('.stm-cw-aux-native-chat-unbind-btn');
+    assert.ok(chipCloseBtn, '顶部「当前聊天书」生效胶囊应直接提供快捷 × 解绑按钮');
+    assert.ok(auxUnbindBtn, '世界书下方辅助栏应提供「解绑当前聊天书」显式按钮');
+    assert.equal(auxUnbindBtn.textContent.trim(), '解绑当前聊天书');
+
+    // 点击「解绑当前聊天书」后：chatMetadata.world_info 清空、saveMetadata 落盘、原生按钮取消 world_set、世界书本身不被删除
+    chatLoreBtn.classList.add('world_set');
+    auxUnbindBtn.click();
+    await new Promise(r => setTimeout(r, 20));
+
+    assert.equal(ctx.chatMetadata.world_info, undefined, '解绑后 chatMetadata.world_info 必须清除');
+    assert.equal(metadataSaveCount, 1, '解绑后必须调用 saveMetadata 持久落盘');
+    assert.equal(chatLoreBtn.classList.contains('world_set'), false, '解绑后原生 .chat_lorebook_button 应同步取消 world_set');
+    assert.equal(ctx.worldNames.includes('当前聊天专属书'), true, '解绑绝不删除世界书本体');
+    assert.ok(dockEl.querySelector('.stm-cw-bind-chat-btn'), '解绑后回到未启用状态并重新展示「绑为当前聊天书」按钮');
+
+    // 重新点击「绑为当前聊天书」后再通过顶部胶囊的快捷 × 解绑，验证双入口均可用
+    dockEl.querySelector('.stm-cw-bind-chat-btn').click();
+    await new Promise(r => setTimeout(r, 20));
+    assert.equal(ctx.chatMetadata.world_info, '当前聊天专属书');
+    assert.equal(chatLoreBtn.classList.contains('world_set'), true);
+
+    const freshChipClose = dockEl.querySelector('.stm-cw-book-chip-close-chat');
+    assert.ok(freshChipClose, '重新绑定后顶部胶囊应再次出现快捷 × 解绑按钮');
+    freshChipClose.click();
+    await new Promise(r => setTimeout(r, 20));
+    assert.equal(ctx.chatMetadata.world_info, undefined, '点击顶部胶囊 × 也应立即解绑当前聊天书');
+    assert.equal(metadataSaveCount, 3);
+
+    dock.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.fetch = prevFetch;
+  }
+});
