@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.1.51",
+  "latest": "1.1.52",
   "releases": [
     {
-      "version": "1.1.51",
+      "version": "1.1.52",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "三项社区反馈精准修复与体验补齐：①【修复预设缝合「来源 / 对比」与世界书搬运目标选框被拉成 160px 大方框】锁定 `.stm-spicker > .stm-spicker-trigger` 为 `flex: 0 0 auto !important`，消除原 `<select>` 遗留的水平 `flex-basis` 在纵向选择器容器内误变成 160px 高度的问题，立即恢复 30px 纤巧单行；②【通用条目库新增「批量删除」】在预设馆与世界书共用的条目库点击「多选」后，新增带二次确认防误删的「批量删除 (N)」按钮（原子单次写盘并同步刷新计数）；③【底栏快捷发图/表情包图标防主题拉伸锁】为 `.stm-send-image-btn` 补齐 `24×24px !important` 尺寸与 `left/top: auto !important` 锁，防止第三方美化主题把小图标触控区拉伸铺满整个输入栏并遮挡三条杠与魔法棒。"
+    },
+    {
+      "version": "1.1.51",
+      "branch": "release-1.1.51",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "修复候场小游戏在手机浏览器点击「全屏」后被压成 2px 细线的问题：酒馆原生 `style.css` 对 `<html>` 设置了 `-webkit-transform: translateZ(0)`，在手机端 Chromium 中会使 `<html>` 成为 `position: fixed` 包含块且自身高度为 0px，导致仅靠 `top/bottom: 0 + height: auto` 的全屏容器高度塌缩为 2px 顶边框；现改为显式 `100dvw / 100dvh`（带 `100vw / 100vh` 回退并扣除安全区），手机与桌面浏览器全屏均 100% 铺满视口。"

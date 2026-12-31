@@ -299,6 +299,30 @@ export function deleteEntryLibraryItem(store, itemId, { doc = globalThis.documen
 }
 
 /**
+ * 批量从通用条目库原子删除多条收藏条目（整批仅触发一次写盘与一次变更广播）。
+ */
+export function deleteEntryLibraryItemsBatch(store, itemIds = [], { doc = globalThis.document } = {}) {
+  if (!store) return { ok: false, reason: 'invalid', deletedCount: 0, items: [] };
+  const idSet = new Set(
+    (Array.isArray(itemIds) ? itemIds : Array.from(itemIds || []))
+      .map(id => String(id || '').trim())
+      .filter(Boolean),
+  );
+  if (idSet.size === 0) {
+    return { ok: false, reason: 'empty', deletedCount: 0, items: readEntryLibraryItems(store) };
+  }
+  const existing = readEntryLibraryItems(store);
+  const nextItems = existing.filter(it => !idSet.has(it.id));
+  const deletedCount = existing.length - nextItems.length;
+  if (deletedCount === 0) {
+    return { ok: false, reason: 'not_found', deletedCount: 0, items: existing };
+  }
+  store.update({ entryLibrary: { items: nextItems } });
+  notifyEntryLibraryChanged(doc);
+  return { ok: true, deletedCount, items: readEntryLibraryItems(store) };
+}
+
+/**
  * 将条目库中任意条目（无论原属预设还是世界书）无损转为 createCustomPromptEntry 初始化参数。
  */
 export function toPresetEntryInit(libraryItem) {

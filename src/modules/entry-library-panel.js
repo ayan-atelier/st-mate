@@ -12,12 +12,13 @@ import { toastMessage } from '../shell/host-actions.js?v=1.0.8';
 import {
   buildEntryLibraryExportPayload,
   deleteEntryLibraryItem,
+  deleteEntryLibraryItemsBatch,
   formatLibraryItemMeta,
   importEntryLibraryPayload,
   readEntryLibraryItems,
   updateEntryLibraryItem,
   upsertEntryLibraryItem,
-} from './entry-library-backend.js?v=1.0.8';
+} from './entry-library-backend.js?v=1.1.52';
 
 export function createEntryLibraryPanel({
   doc = globalThis.document,
@@ -38,6 +39,7 @@ export function createEntryLibraryPanel({
   let createContent = '';
   let createSource = '';
   let batchMode = false;
+  let confirmBatchDelete = false;
   const selectedIds = new Set();
   let lastUndoInfo = null; // { summary, token }
   let activeHostEl = null;
@@ -79,6 +81,7 @@ export function createEntryLibraryPanel({
         activeKind = kindKey;
         expandedItemId = '';
         confirmDeleteId = '';
+        confirmBatchDelete = false;
         selectedIds.clear();
         renderInto(hostEl);
       });
@@ -115,10 +118,11 @@ export function createEntryLibraryPanel({
 
     const batchBtn = el('button', `stm-el-tool-btn${batchMode ? ' is-active' : ''}`);
     batchBtn.type = 'button';
-    batchBtn.title = batchMode ? '退出多选批量塞入' : '勾选多条一次性批量塞入';
+    batchBtn.title = batchMode ? '退出多选模式' : '勾选多条一次性批量塞入或批量删除';
     batchBtn.append(createIconNode(doc, 'check', 'stm-inline-svg'), el('span', '', batchMode ? '完成' : '多选'));
     batchBtn.addEventListener('click', () => {
       batchMode = !batchMode;
+      confirmBatchDelete = false;
       selectedIds.clear();
       renderInto(hostEl);
     });
@@ -298,7 +302,11 @@ export function createEntryLibraryPanel({
       if (!batchMode) return;
       batchBarSlot.replaceChildren();
       const chosen = visibleItems.filter(it => selectedIds.has(it.id));
+      if (chosen.length === 0 && confirmBatchDelete) {
+        confirmBatchDelete = false;
+      }
       const info = el('span', 'stm-el-batch-info', `已选 ${chosen.length} 条`);
+      const actionsWrap = el('div', 'stm-el-batch-actions');
       const allBtn = el(
         'button',
         'stm-el-tool-btn',
@@ -306,6 +314,7 @@ export function createEntryLibraryPanel({
       );
       allBtn.type = 'button';
       allBtn.addEventListener('click', () => {
+        confirmBatchDelete = false;
         if (chosen.length === visibleItems.length) {
           for (const it of visibleItems) selectedIds.delete(it.id);
         } else {
@@ -313,6 +322,41 @@ export function createEntryLibraryPanel({
         }
         renderListOnly();
       });
+
+      const delBtn = el(
+        'button',
+        `stm-el-tool-btn stm-el-batch-del-btn${confirmBatchDelete ? ' is-confirm' : ''}`,
+        confirmBatchDelete ? `确认删除 (${chosen.length})` : `批量删除 (${chosen.length})`,
+      );
+      delBtn.type = 'button';
+      delBtn.disabled = chosen.length === 0;
+      delBtn.title = confirmBatchDelete
+        ? `再次点击确认从条目库删除所选 ${chosen.length} 条`
+        : '批量从条目库删除已勾选条目';
+      delBtn.addEventListener('click', () => {
+        if (chosen.length === 0) return;
+        if (!confirmBatchDelete) {
+          confirmBatchDelete = true;
+          toastMessage(`再次点击「确认删除」即可批量移除所选 ${chosen.length} 条条目`, 'info');
+          renderBatchBar(visibleItems);
+          return;
+        }
+        const idsToRemove = chosen.map(it => it.id);
+        const res = deleteEntryLibraryItemsBatch(store, idsToRemove, { doc });
+        confirmBatchDelete = false;
+        if (res.ok) {
+          for (const id of idsToRemove) selectedIds.delete(id);
+          if (expandedItemId && idsToRemove.includes(expandedItemId)) {
+            expandedItemId = '';
+          }
+          if (confirmDeleteId && idsToRemove.includes(confirmDeleteId)) {
+            confirmDeleteId = '';
+          }
+          toastMessage(`已从条目库批量删除 ${res.deletedCount} 条条目`, 'info');
+          renderInto(activeHostEl || hostEl);
+        }
+      });
+
       const goBtn = el(
         'button',
         'stm-el-insert-btn',
@@ -320,8 +364,12 @@ export function createEntryLibraryPanel({
       );
       goBtn.type = 'button';
       goBtn.disabled = chosen.length === 0 || !canInsert();
-      goBtn.addEventListener('click', () => void doInsert(chosen));
-      batchBarSlot.append(info, allBtn, goBtn);
+      goBtn.addEventListener('click', () => {
+        confirmBatchDelete = false;
+        void doInsert(chosen);
+      });
+      actionsWrap.append(allBtn, delBtn, goBtn);
+      batchBarSlot.append(info, actionsWrap);
     };
 
     const renderListOnly = () => {
@@ -374,6 +422,7 @@ export function createEntryLibraryPanel({
           cb.className = 'stm-el-check';
           cb.checked = selectedIds.has(item.id);
           cb.addEventListener('change', () => {
+            confirmBatchDelete = false;
             if (cb.checked) selectedIds.add(item.id);
             else selectedIds.delete(item.id);
             renderBatchBar(filtered);

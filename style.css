@@ -3817,7 +3817,9 @@ body.stm-shell-active.stm-composer-auto-expand #send_form #nonQRFormItems.stm-co
 }
 
 .stm-send-image-btn {
-  position: absolute;
+  position: absolute !important;
+  left: auto !important;
+  top: auto !important;
   right: var(--stm-img-btn-right, calc(var(--bottomFormBlockSize, 36px) + 12px));
   bottom: var(--stm-img-btn-bottom, 6px);
   z-index: 6;
@@ -3825,9 +3827,13 @@ body.stm-shell-active.stm-composer-auto-expand #send_form #nonQRFormItems.stm-co
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  min-width: 24px;
-  height: 24px;
+  width: 24px !important;
+  min-width: 24px !important;
+  max-width: 24px !important;
+  height: 24px !important;
+  min-height: 24px !important;
+  max-height: 24px !important;
+  flex: 0 0 auto !important;
   padding: 0 !important;
   margin: 0 !important;
   border: 0 !important;
@@ -18008,9 +18014,11 @@ body.stm-shell-active #user-settings-block:not([data-stm-us-searching="1"]) [dat
   flex: 1 1 100%;
 }
 
+.stm-spicker > .stm-spicker-trigger,
 .stm-spicker-trigger {
   appearance: none;
   display: flex;
+  flex: 0 0 auto !important;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
@@ -25545,12 +25553,38 @@ body.stm-active #toast-container .toast.stm-toast-swiping {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px 8px;
   padding: 6px 9px;
   border-radius: 8px;
   border: 1px solid color-mix(in srgb, var(--stm-accent) 45%, var(--stm-border));
   background: color-mix(in srgb, var(--stm-accent) 12%, transparent);
   font-size: 11.5px;
+}
+
+.stm-el-batch-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.stm-el-batch-del-btn {
+  border-color: color-mix(in srgb, #e06c75 45%, var(--stm-border));
+  color: #e06c75;
+}
+
+.stm-el-batch-del-btn.is-confirm {
+  border-color: #d9534f;
+  background: color-mix(in srgb, #d9534f 22%, var(--stm-surface));
+  color: #ff8e8b;
+  font-weight: 600;
+}
+
+.stm-el-batch-del-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .stm-el-batch-bar[hidden],

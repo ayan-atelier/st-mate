@@ -75,8 +75,8 @@ import {
   toWorldEntryInit,
   upsertEntryLibraryItem,
   upsertEntryLibraryItemsBatch,
-} from './entry-library-backend.js?v=1.1.13';
-import { createEntryLibraryPanel } from './entry-library-panel.js?v=1.0.8';
+} from './entry-library-backend.js?v=1.1.52';
+import { createEntryLibraryPanel } from './entry-library-panel.js?v=1.1.52';
 import {
   applyWorldbookFindReplace,
   createFindReplacePanel,

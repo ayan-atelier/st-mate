@@ -50056,3 +50056,96 @@ test('v1.1.50 mini-games fullscreen toggle & smart-importer unshallow embedded w
     globalThis.window = prevWin;
   }
 });
+
+test('v1.1.52 stitch picker height lock, entry library batch delete & composer image button size lock', async () => {
+  const cssSource = fs.readFileSync(
+    path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../style.css'),
+    'utf8',
+  );
+  // 1) 缝合/搬运可搜索选择器触发钮锁定 flex: 0 0 auto !important，防垂直拉高成 160px 大框
+  assert.match(
+    cssSource,
+    /\.stm-spicker\s*>\s*\.stm-spicker-trigger[\s\S]*?flex:\s*0\s+0\s+auto\s*!important;/,
+    '.stm-spicker > .stm-spicker-trigger 必须锁定 flex: 0 0 auto !important 防止被 .stm-stitch-source-select 的 flex-basis 垂直撑成 160px',
+  );
+  // 2) 底栏发图/表情包按钮尺寸与定位强锁，防主题拉伸铺满输入栏遮挡三条杠与魔法棒
+  assert.match(
+    cssSource,
+    /\.stm-send-image-btn\s*\{[\s\S]*?left:\s*auto\s*!important;[\s\S]*?top:\s*auto\s*!important;[\s\S]*?width:\s*24px\s*!important;[\s\S]*?max-width:\s*24px\s*!important;[\s\S]*?height:\s*24px\s*!important;[\s\S]*?max-height:\s*24px\s*!important;/,
+  );
+
+  // 3) 条目库后端原子批删 + 面板「多选 → 批量删除 (N) → 二次确认」
+  const {
+    deleteEntryLibraryItemsBatch,
+    readEntryLibraryItems,
+    upsertEntryLibraryItem,
+  } = await import('../src/modules/entry-library-backend.js');
+  const { createEntryLibraryPanel } = await import('../src/modules/entry-library-panel.js');
+
+  const { doc, win } = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  globalThis.document = doc;
+  globalThis.window = win;
+  try {
+    const elCtx = {
+      extensionSettings: { st_mate: { shellEnabled: true } },
+      saveSettingsDebounced() {},
+    };
+    const elStore = createSettingsStore({ getContext: () => elCtx });
+    elStore.hydrate();
+
+    const a = upsertEntryLibraryItem(elStore, { kind: 'preset', title: '条目A', content: 'A正文' }, { doc });
+    const b = upsertEntryLibraryItem(elStore, { kind: 'preset', title: '条目B', content: 'B正文' }, { doc });
+    const c = upsertEntryLibraryItem(elStore, { kind: 'preset', title: '条目C', content: 'C正文' }, { doc });
+    const w = upsertEntryLibraryItem(elStore, { kind: 'world', title: '世界书W', content: 'W正文' }, { doc });
+    assert.equal(readEntryLibraryItems(elStore).length, 4);
+
+    // 直接测试原子批量删除 API
+    const hostEl = doc.createElement('div');
+    doc.body.append(hostEl);
+    const panel = createEntryLibraryPanel({ doc, store: elStore, targetMode: 'preset' });
+    panel.renderInto(hostEl);
+
+    // 点「多选」按钮
+    const batchToggle = [...hostEl.querySelectorAll('.stm-el-tool-btn')].find(
+      btn => String(btn.title || '').includes('批量删除') || String(btn.textContent || '').includes('多选'),
+    );
+    assert.ok(batchToggle, '条目库工具条应有「多选」按钮');
+    batchToggle.click();
+
+    // 勾选前 2 条预设条目
+    const checks = hostEl.querySelectorAll('.stm-el-check');
+    assert.equal(checks.length, 3);
+    checks[0].checked = true;
+    checks[0].dispatchEvent({ type: 'change', target: checks[0] });
+    checks[1].checked = true;
+    checks[1].dispatchEvent({ type: 'change', target: checks[1] });
+
+    const delBtn1 = hostEl.querySelector('.stm-el-batch-del-btn');
+    assert.ok(delBtn1, '多选条应渲染批量删除按钮');
+    assert.match(delBtn1.textContent, /批量删除 \(2\)/);
+
+    // 第 1 次点击进入确认态，尚不删除
+    delBtn1.click();
+    assert.equal(readEntryLibraryItems(elStore).length, 4, '首次点击批量删除需先进入二次确认，不得误删');
+    const delBtn2 = hostEl.querySelector('.stm-el-batch-del-btn');
+    assert.equal(delBtn2.classList.contains('is-confirm'), true);
+    assert.match(delBtn2.textContent, /确认删除 \(2\)/);
+
+    // 第 2 次点击真正删除所选 2 条，保留未选中的 1 条预设 + 1 条世界书
+    delBtn2.click();
+    const after = readEntryLibraryItems(elStore);
+    assert.equal(after.length, 2, '二次确认后应精确删除选中的 2 条条目');
+    assert.equal(after.some(it => it.id === w.item.id), true, '世界书分类条目不应受影响');
+
+    // 再测 deleteEntryLibraryItemsBatch 清理剩余项
+    const batchRes = deleteEntryLibraryItemsBatch(elStore, [after[0].id, after[1].id, 'non_exist'], { doc });
+    assert.equal(batchRes.ok, true);
+    assert.equal(batchRes.deletedCount, 2);
+    assert.equal(readEntryLibraryItems(elStore).length, 0);
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});
