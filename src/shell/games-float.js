@@ -16,7 +16,7 @@ import {
   sanitizeCustomGameUrl,
   syncLocalCustomGamesToServer,
 } from '../core/custom-games-store.js?v=1.1.48';
-import { createIconNode } from '../core/icons.js?v=1.0.8';
+import { createIconNode } from '../core/icons.js?v=1.1.50';
 
 const STORE_TAB_KEY = 'stm_games_tab_v1';
 const STORE_POS_KEY = 'stm_games_pos_v1';
@@ -67,6 +67,7 @@ export function createGamesFloat({
   let statusDotEl = null;
   let statusTextEl = null;
   let statusBtnEl = null;
+  let fsBtnEl = null;
   let minBtnEl = null;
   let tabWrapEl = null;
   let tabPrevBtn = null;
@@ -78,6 +79,7 @@ export function createGamesFloat({
 
   let opened = false;
   let minimized = false;
+  let fullscreen = false;
   let activeTab = '2048';
   const savedTab = readPref(STORE_TAB_KEY, '2048');
   if (typeof savedTab === 'string' && savedTab.trim()) {
@@ -185,7 +187,7 @@ export function createGamesFloat({
   }
 
   function applyClampedPosition({ useInitialIfUnset = false } = {}) {
-    if (!rootEl) return;
+    if (!rootEl || fullscreen) return;
     const vp = getViewport();
     const rect = typeof rootEl.getBoundingClientRect === 'function' ? rootEl.getBoundingClientRect() : null;
     const w = Math.max(140, Math.round(rect?.width || (minimized ? 156 : Math.min(304, vp.width - 16))));
@@ -237,6 +239,7 @@ export function createGamesFloat({
 
   function bindHeaderDrag(handleEl) {
     handleEl.addEventListener('pointerdown', evt => {
+      if (fullscreen) return;
       if (evt.button !== undefined && evt.button !== 0) return;
       const target = evt.target;
       if (
@@ -344,6 +347,18 @@ export function createGamesFloat({
     const headRight = doc.createElement('div');
     headRight.className = 'stm-gf-head-right';
 
+    fsBtnEl = doc.createElement('button');
+    fsBtnEl.type = 'button';
+    fsBtnEl.className = 'stm-gf-icon-btn stm-gf-fs-btn';
+    fsBtnEl.title = '全屏展开显示';
+    fsBtnEl.setAttribute('aria-label', '全屏展开或还原小游戏浮窗');
+    fsBtnEl.setAttribute('aria-pressed', 'false');
+    fsBtnEl.append(createIconNode(doc, 'maximize', 'stm-gf-btn-svg'));
+    fsBtnEl.addEventListener('click', evt => {
+      evt.stopPropagation();
+      setFullscreen(!fullscreen);
+    });
+
     minBtnEl = doc.createElement('button');
     minBtnEl.type = 'button';
     minBtnEl.className = 'stm-gf-icon-btn stm-gf-min-btn';
@@ -366,7 +381,7 @@ export function createGamesFloat({
       close();
     });
 
-    headRight.append(minBtnEl, closeBtn);
+    headRight.append(fsBtnEl, minBtnEl, closeBtn);
     headEl.append(headLeft, headRight);
     bindHeaderDrag(headEl);
 
@@ -750,9 +765,46 @@ export function createGamesFloat({
     applyClampedPosition();
   }
 
+  function syncFullscreenButtonUi() {
+    if (!fsBtnEl) return;
+    const doc = getDoc();
+    fsBtnEl.classList.toggle('is-active', fullscreen);
+    fsBtnEl.title = fullscreen ? '退出全屏（还原浮窗）' : '全屏展开显示';
+    fsBtnEl.setAttribute('aria-pressed', String(fullscreen));
+    if (doc) {
+      fsBtnEl.replaceChildren(createIconNode(doc, fullscreen ? 'minimize' : 'maximize', 'stm-gf-btn-svg'));
+    }
+  }
+
+  function setFullscreen(nextFs) {
+    const val = Boolean(nextFs);
+    if (fullscreen === val) return;
+    if (val && minimized) {
+      setMinimized(false);
+    }
+    fullscreen = val;
+    if (rootEl) {
+      rootEl.classList.toggle('is-fullscreen', fullscreen);
+      if (fullscreen) {
+        dragState = null;
+        rootEl.classList.remove('is-dragging');
+        rootEl.style.left = '';
+        rootEl.style.top = '';
+      }
+    }
+    syncFullscreenButtonUi();
+    if (!fullscreen) {
+      applyClampedPosition({ useInitialIfUnset: true });
+    }
+    scheduleSyncTabNavArrows();
+  }
+
   function setMinimized(nextMin) {
     const val = Boolean(nextMin);
     if (minimized === val) return;
+    if (val && fullscreen) {
+      setFullscreen(false);
+    }
     minimized = val;
     if (rootEl) {
       rootEl.classList.toggle('is-minimized', minimized);
@@ -775,21 +827,34 @@ export function createGamesFloat({
 
   const onViewportResize = () => {
     if (opened && rootEl) {
-      applyClampedPosition();
+      if (!fullscreen) {
+        applyClampedPosition();
+      }
       scheduleSyncTabNavArrows();
+    }
+  };
+
+  const onKeyDown = evt => {
+    if (evt?.key === 'Escape' && opened && fullscreen) {
+      evt.stopPropagation?.();
+      setFullscreen(false);
     }
   };
 
   function bindViewportWatch() {
     const win = root?.window || root || globalThis;
+    const doc = getDoc();
     win?.addEventListener?.('resize', onViewportResize, { passive: true });
     win?.visualViewport?.addEventListener?.('resize', onViewportResize, { passive: true });
+    doc?.addEventListener?.('keydown', onKeyDown);
   }
 
   function unbindViewportWatch() {
     const win = root?.window || root || globalThis;
+    const doc = getDoc();
     win?.removeEventListener?.('resize', onViewportResize);
     win?.visualViewport?.removeEventListener?.('resize', onViewportResize);
+    doc?.removeEventListener?.('keydown', onKeyDown);
   }
 
   function open(preferredTab = '') {
@@ -824,6 +889,9 @@ export function createGamesFloat({
 
   function close() {
     if (!opened) return;
+    if (fullscreen) {
+      setFullscreen(false);
+    }
     opened = false;
     justFinished = false;
     stopGenTicker();
@@ -900,6 +968,7 @@ export function createGamesFloat({
     statusDotEl = null;
     statusTextEl = null;
     statusBtnEl = null;
+    fsBtnEl = null;
     minBtnEl = null;
     tabBarEl = null;
     bodyEl = null;
@@ -911,7 +980,9 @@ export function createGamesFloat({
     toggle,
     isOpen: () => opened,
     isMinimized: () => minimized,
+    isFullscreen: () => fullscreen,
     setMinimized,
+    setFullscreen,
     getActiveTab: () => activeTab,
     activateTab,
     setGenerating,

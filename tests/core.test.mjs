@@ -49644,6 +49644,7 @@ test('v1.1.48 day/night preview & theme background guard, preset mismatch rollba
       },
       saveSettingsDebounced() {},
     };
+    const { createGamesFloat } = await import('../src/shell/games-float.js');
     const gStore = createSettingsStore({ getContext: () => gCtx });
     gStore.hydrate();
     const normGames = gStore.get().gamesConfig.customGames;
@@ -49878,4 +49879,175 @@ test('v1.1.49 desktop scrollbar media query, duplicated prompt group sync, TT 40
   assert.equal(lastSavedPayload.entries[0].disable, true);
   assert.equal(lastSavedPayload.entries[1].content, 'B-updated');
   assert.equal(conflictCbMeta?.resolved, true);
+});
+
+test('v1.1.50 mini-games fullscreen toggle & smart-importer unshallow embedded worldbook direct binding', async () => {
+  // 1) 候场小游戏浮窗一键全屏 / Esc 退出 / 折叠互斥 / CSS 规则核验
+  const cssSource = fs.readFileSync(
+    path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../style.css'),
+    'utf8',
+  );
+  assert.match(cssSource, /\.stm-games-float\.is-fullscreen\s*\{[\s\S]*?z-index:\s*3095\s*!important;/);
+  assert.match(cssSource, /\.stm-games-float\.is-fullscreen\s+\.stm-gf-custom-frame\s*\{[\s\S]*?height:\s*100%\s*!important;/);
+  assert.match(cssSource, /\.stm-games-float\.is-fullscreen\s+\.stm-gf-url-hint\s*\{[\s\S]*?display:\s*none;/);
+
+  const { doc, win } = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  globalThis.document = doc;
+  globalThis.window = win;
+  try {
+    const gCtx = {
+      extensionSettings: {
+        st_mate: {
+          shellEnabled: true,
+          gamesConfig: {
+            hiddenBuiltins: [],
+            customGames: [
+              { id: 'cg_poke', name: '宝可梦', kind: 'url', url: 'https://play.pokemonshowdown.com/', createdAt: 1 },
+            ],
+          },
+        },
+      },
+      saveSettingsDebounced() {},
+    };
+    const { createGamesFloat } = await import('../src/shell/games-float.js');
+    const gStore = createSettingsStore({ getContext: () => gCtx });
+    gStore.hydrate();
+    const gf = createGamesFloat({ root: win, store: gStore, getContext: () => gCtx });
+    gf.open('custom:cg_poke');
+    const gfEl = doc.getElementById('stm-games-float');
+    const fsBtn = gfEl?.querySelector('.stm-gf-fs-btn');
+    assert.ok(fsBtn, '小游戏浮窗顶栏必须提供全屏切换按钮');
+    assert.equal(gf.isFullscreen(), false);
+
+    // 点全屏按钮：进入 is-fullscreen，清空行内 left/top 让安全区全屏生效
+    fsBtn.click();
+    assert.equal(gf.isFullscreen(), true);
+    assert.equal(gfEl.classList.contains('is-fullscreen'), true);
+    assert.equal(fsBtn.getAttribute('aria-pressed'), 'true');
+    assert.equal(gfEl.style.left, '');
+    assert.equal(gfEl.style.top, '');
+
+    // 按 Esc 键退出全屏并还原浮窗定位
+    doc.dispatchEvent({ type: 'keydown', key: 'Escape', stopPropagation() {} });
+    assert.equal(gf.isFullscreen(), false);
+    assert.equal(gfEl.classList.contains('is-fullscreen'), false);
+    assert.match(gfEl.style.left, /\d+px/);
+
+    // 全屏态点折叠胶囊应自动退出全屏再折叠
+    gf.setFullscreen(true);
+    assert.equal(gf.isFullscreen(), true);
+    gf.setMinimized(true);
+    assert.equal(gf.isFullscreen(), false);
+    assert.equal(gf.isMinimized(), true);
+    gf.destroy();
+
+    // 2) 书架万能导入带内嵌世界书的浅加载新卡（shallow: true）：自动解包 + 弹窗确认 + 写入书库并精准直绑至新卡
+    const { importCharacterFilesToHost } = await import('../src/modules/smart-importer.js');
+    const worldNames = ['已有旧世界书'];
+    const savedBooks = new Map();
+    const mergedRequests = [];
+    let unshallowCalledWith = '';
+    const hostCtx = {
+      characterId: undefined, // 模拟人在书架大厅未打开任何角色
+      powerUserSettings: { world_import_dialog: true },
+      characters: [
+        {
+          name: '旧角色',
+          avatar: 'old_char.png',
+          data: { name: '旧角色', extensions: { world: '已有旧世界书' } },
+        },
+      ],
+      unshallowCharacter: async idStr => {
+        unshallowCalledWith = String(idStr);
+        const target = hostCtx.characters[Number(idStr)];
+        if (target) {
+          delete target.shallow;
+          target.data = {
+            name: '斯库拉',
+            extensions: { world: '' },
+            character_book: {
+              name: '斯库拉设定集',
+              entries: [
+                { id: 0, keys: ['深海'], content: '深海传说', enabled: true },
+                { id: 1, keys: ['灯塔'], content: '灯塔守望', enabled: true },
+              ],
+            },
+          };
+        }
+      },
+      getRequestHeaders: () => ({ 'Content-Type': 'application/json' }),
+    };
+
+    const fakeWiMod = {
+      world_names: worldNames,
+      worldInfoCache: new Map(),
+      saveWorldInfo: async (name, data) => {
+        savedBooks.set(name, structuredClone(data));
+        if (!worldNames.includes(name)) worldNames.push(name);
+      },
+      updateWorldInfoList: async () => {},
+      setWorldInfoButtonClass: () => {},
+    };
+
+    const fakeCoreMod = {
+      processDroppedFiles: async () => {
+        // 模拟酒馆 1.13+ / TT 导入新卡后 getCharacters() 返回 shallow 摘要态（无 data.character_book）
+        hostCtx.characters.push({
+          name: '斯库拉',
+          avatar: 'scylla.png',
+          shallow: true,
+          data: { name: '斯库拉', extensions: {} },
+        });
+        return ['scylla.png'];
+      },
+    };
+
+    const fakeFetch = async (url, init) => {
+      if (String(url).includes('api/characters/merge-attributes')) {
+        mergedRequests.push(JSON.parse(init.body));
+        return { ok: true, status: 200, json: async () => ({ ok: true }) };
+      }
+      return { ok: true, status: 200, json: async () => ({}) };
+    };
+
+    let confirmPayload = null;
+    const importRes = await importCharacterFilesToHost(
+      [{ name: 'scylla.png', type: 'image/png' }],
+      {
+        getContext: () => hostCtx,
+        fetchImpl: fakeFetch,
+        doc,
+        coreModule: fakeCoreMod,
+        worldInfoModule: fakeWiMod,
+        confirmImportEmbedded: embedded => {
+          confirmPayload = embedded;
+          return true;
+        },
+      },
+    );
+
+    assert.equal(importRes.count, 1);
+    assert.equal(unshallowCalledWith, '1', '导入新卡后必须先对 shallow 新卡解包再检测内嵌世界书');
+    assert.equal(confirmPayload?.bookName, '斯库拉设定集');
+    assert.equal(confirmPayload?.entryCount, 2);
+    assert.equal(savedBooks.has('斯库拉设定集'), true, '确认后必须立即写入酒馆世界书库');
+    assert.equal(worldNames.includes('斯库拉设定集'), true, '必须同步注册到 world_names 供伴侣与原生世界书面板即时可见');
+    assert.equal(
+      hostCtx.characters[1].data.extensions.world,
+      '斯库拉设定集',
+      '必须精准绑定到刚导入的新卡而非依赖原生面板 this_chid',
+    );
+    assert.equal(
+      hostCtx.characters[0].data.extensions.world,
+      '已有旧世界书',
+      '绝不可误改其他已有角色卡的世界书绑定',
+    );
+    assert.equal(mergedRequests[0]?.avatar, 'scylla.png');
+    assert.equal(mergedRequests[0]?.data?.extensions?.world, '斯库拉设定集');
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
 });

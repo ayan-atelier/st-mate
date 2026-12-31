@@ -20216,6 +20216,71 @@ body.no-blur .stm-games-float {
   border-top: 1px solid color-mix(in srgb, var(--stm-accent) 52%, var(--stm-border));
 }
 
+.stm-games-float.is-minimized .stm-gf-fs-btn {
+  display: none;
+}
+
+.stm-games-float.is-fullscreen {
+  top: calc(env(safe-area-inset-top, 0px) + 6px) !important;
+  right: calc(env(safe-area-inset-right, 0px) + 6px) !important;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 6px) !important;
+  left: calc(env(safe-area-inset-left, 0px) + 6px) !important;
+  width: auto !important;
+  height: auto !important;
+  max-width: none !important;
+  max-height: none !important;
+  z-index: 3095 !important;
+  display: flex !important;
+  flex-direction: column !important;
+  border-radius: 10px;
+}
+
+.stm-games-float.is-fullscreen .stm-gf-head {
+  cursor: default;
+  flex-shrink: 0;
+}
+
+.stm-games-float.is-fullscreen .stm-gf-tabs-wrap {
+  flex-shrink: 0;
+}
+
+.stm-games-float.is-fullscreen .stm-gf-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+}
+
+.stm-games-float.is-fullscreen .stm-gf-custom-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
+}
+
+.stm-games-float.is-fullscreen .stm-gf-custom-frame {
+  flex: 1 1 auto;
+  height: 100% !important;
+  min-height: 0;
+}
+
+.stm-games-float.is-fullscreen .stm-gf-url-hint {
+  display: none;
+}
+
+@media screen and (max-width: 640px) {
+  .stm-games-float.is-fullscreen {
+    top: env(safe-area-inset-top, 0px) !important;
+    right: env(safe-area-inset-right, 0px) !important;
+    bottom: env(safe-area-inset-bottom, 0px) !important;
+    left: env(safe-area-inset-left, 0px) !important;
+    border-radius: 0;
+    border-left: 0;
+    border-right: 0;
+    border-bottom: 0;
+  }
+}
+
 .stm-gf-head {
   display: flex;
   align-items: center;

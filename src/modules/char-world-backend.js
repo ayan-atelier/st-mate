@@ -910,7 +910,7 @@ export async function ensureCharacterUnshallowed({
     }
   } else {
     const base = doc?.baseURI || globalThis.location?.href || '';
-    if (/^https?:\/\//i.test(base) && targetChid !== undefined && targetChid !== null) {
+    if (/^(?:https?|tauri|capacitor|app):\/\//i.test(base) && targetChid !== undefined && targetChid !== null) {
       try {
         const scriptMod = await import(new URL('script.js', base).href);
         if (typeof scriptMod?.unshallowCharacter === 'function') {
@@ -3261,6 +3261,7 @@ export async function bindCharacterPrimaryWorldBook(
   {
     getContext,
     chid = null,
+    avatar = '',
     worldInfoModule = null,
     fetchImpl = globalThis.fetch,
     doc = globalThis.document,
@@ -3275,10 +3276,13 @@ export async function bindCharacterPrimaryWorldBook(
 
   const saveRes = await saveCharacterProfilePatch(
     { world: targetWorld },
-    { getContext, chid, fetchImpl, doc },
+    { getContext, chid, avatar, fetchImpl, doc },
   );
 
-  if (typeof wiMod?.setWorldInfoButtonClass === 'function') {
+  if (
+    typeof wiMod?.setWorldInfoButtonClass === 'function' &&
+    String(ctx?.characterId) === String(saveRes.chid)
+  ) {
     try {
       wiMod.setWorldInfoButtonClass(saveRes.chid, Boolean(targetWorld));
     } catch {
@@ -4626,21 +4630,45 @@ export async function deleteHostWorldBook(bookName, options = {}) {
  */
 export function inspectEmbeddedCharacterBook(
   ctx,
-  { worldNames = null, worldInfoModule = null, doc = globalThis.document } = {},
+  {
+    worldNames = null,
+    worldInfoModule = null,
+    doc = globalThis.document,
+    chid = null,
+    avatar = '',
+  } = {},
 ) {
-  const isGroup =
-    ctx?.groupId !== undefined && ctx?.groupId !== null && String(ctx.groupId).trim() !== '';
-  if (isGroup || !hasActiveChatSelection(ctx)) {
-    return {
-      hasEmbedded: false,
-      bookName: '',
-      charName: '',
-      entryCount: 0,
-      matchesExisting: false,
-    };
+  const hasExplicitTarget = (chid !== null && chid !== undefined) || Boolean(String(avatar || '').trim());
+  const characters = Array.isArray(ctx?.characters) ? ctx.characters : [];
+  let char = null;
+
+  if (hasExplicitTarget) {
+    let targetChid = chid !== null && chid !== undefined ? chid : null;
+    if (targetChid !== null && targetChid !== undefined) {
+      char = characters[targetChid] || null;
+    }
+    const cleanAv = String(avatar || '').trim();
+    if ((!char || (cleanAv && char.avatar !== cleanAv)) && cleanAv) {
+      const foundIdx = characters.findIndex(item => item && item.avatar === cleanAv);
+      if (foundIdx >= 0) {
+        char = characters[foundIdx];
+      }
+    }
+  } else {
+    const isGroup =
+      ctx?.groupId !== undefined && ctx?.groupId !== null && String(ctx.groupId).trim() !== '';
+    if (isGroup || !hasActiveChatSelection(ctx)) {
+      return {
+        hasEmbedded: false,
+        bookName: '',
+        charName: '',
+        entryCount: 0,
+        matchesExisting: false,
+      };
+    }
+    char = characters[ctx?.characterId] || null;
   }
 
-  const char = ctx?.characters?.[ctx?.characterId];
   const rawBook = char?.data?.character_book;
   if (!rawBook || typeof rawBook !== 'object') {
     return {
@@ -4845,27 +4873,50 @@ export function convertEmbeddedCharacterBookToWorldInfo(
  */
 export async function reimportEmbeddedCharacterBook({
   getContext,
+  chid = null,
+  avatar = '',
   worldInfoModule = null,
   fetchImpl = globalThis.fetch,
   doc = globalThis.document,
 } = {}) {
-  await ensureCharacterUnshallowed({ getContext, fetchImpl, doc });
+  await ensureCharacterUnshallowed({ getContext, chid, avatar, fetchImpl, doc });
   const ctx = getContext?.();
+  const characters = Array.isArray(ctx?.characters) ? ctx.characters : [];
+  let targetChid = chid !== null && chid !== undefined ? chid : ctx?.characterId;
+  let char = targetChid !== undefined && targetChid !== null ? characters[targetChid] : null;
+  const cleanAv = String(avatar || '').trim();
+  if ((!char || (cleanAv && char.avatar !== cleanAv)) && cleanAv) {
+    const foundIdx = characters.findIndex(item => item && item.avatar === cleanAv);
+    if (foundIdx >= 0) {
+      targetChid = foundIdx;
+      char = characters[foundIdx];
+    }
+  }
+
   const wiMod =
     worldInfoModule || cachedHostWorldInfoMod || (await primeHostWorldInfoModule({ doc }));
 
-  let info = inspectEmbeddedCharacterBook(ctx, { worldInfoModule: wiMod, doc });
+  let info = inspectEmbeddedCharacterBook(ctx, {
+    chid: targetChid,
+    avatar: char?.avatar || cleanAv,
+    worldInfoModule: wiMod,
+    doc,
+  });
   if (info.hasEmbedded && !info.matchesExisting) {
     const refreshed = await refreshHostWorldInfoList({ getContext, worldInfoModule: wiMod, doc });
     if (refreshed) {
-      info = inspectEmbeddedCharacterBook(ctx, { worldInfoModule: wiMod, doc });
+      info = inspectEmbeddedCharacterBook(ctx, {
+        chid: targetChid,
+        avatar: char?.avatar || cleanAv,
+        worldInfoModule: wiMod,
+        doc,
+      });
     }
   }
-  if (!info.hasEmbedded) {
+  if (!info.hasEmbedded || !char?.data?.character_book) {
     throw new Error('当前角色卡内未检测到内嵌世界书数据');
   }
 
-  const char = ctx?.characters?.[ctx?.characterId];
   const converted = convertEmbeddedCharacterBookToWorldInfo(char.data.character_book, {
     worldInfoModule: wiMod,
   });
@@ -4895,7 +4946,8 @@ export async function reimportEmbeddedCharacterBook({
 
   await bindCharacterPrimaryWorldBook(info.bookName, {
     getContext,
-    chid: ctx.characterId,
+    chid: targetChid,
+    avatar: char.avatar || cleanAv,
     worldInfoModule: wiMod,
     fetchImpl,
     doc,
@@ -4913,6 +4965,8 @@ export async function reimportEmbeddedCharacterBook({
     ok: true,
     bookName: info.bookName,
     entryCount: info.entryCount,
+    chid: targetChid,
+    avatar: char.avatar || cleanAv,
   };
 }
 

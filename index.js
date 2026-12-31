@@ -87,8 +87,8 @@ import {
   syncThemeCompanionsForActiveTheme,
 } from './src/modules/theme-binding.js?v=1.1.48';
 
-const STM_VERSION = '1.1.49';
-const STM_ASSET_REV = '1.1.49';
+const STM_VERSION = '1.1.50';
+const STM_ASSET_REV = '1.1.50';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，
@@ -1070,12 +1070,24 @@ function createStMateRuntime() {
       }
     });
 
-    const maybePromptEmbeddedCharacterWorld = ctxNow => {
+    const maybePromptEmbeddedCharacterWorld = async ctxNow => {
       try {
         if (!ctxNow || ctxNow.groupId) return;
         const chid = Number(ctxNow.characterId);
         if (!Number.isInteger(chid) || chid < 0) return;
-        const ch = ctxNow.characters?.[chid];
+        let ch = ctxNow.characters?.[chid];
+        const base = globalThis.document?.baseURI || globalThis.location?.href || '';
+        if (ch?.shallow === true) {
+          if (typeof ctxNow.unshallowCharacter === 'function') {
+            await ctxNow.unshallowCharacter(String(chid)).catch(() => null);
+          } else if (base && /^(?:https?|tauri|capacitor|app):\/\//i.test(base)) {
+            const scriptMod = await import(new URL('script.js', base).href).catch(() => null);
+            if (typeof scriptMod?.unshallowCharacter === 'function') {
+              await scriptMod.unshallowCharacter(String(chid)).catch(() => null);
+            }
+          }
+          ch = getContext()?.characters?.[chid] || ch;
+        }
         const book = ch?.data?.character_book;
         const hasEntries = Boolean(
           book &&
@@ -1086,16 +1098,12 @@ function createStMateRuntime() {
         const avatar = String(ch?.avatar || '').trim();
         if (!avatar) return;
         const worldName = String(ch?.data?.extensions?.world || '').trim();
-        const base = globalThis.document?.baseURI || globalThis.location?.href || '';
         if (!base || !/^(?:https?|tauri|capacitor|app):\/\//i.test(base)) return;
-        void import(new URL('scripts/world-info.js', base).href)
-          .then(wiMod => {
-            if (typeof wiMod?.checkEmbeddedWorld !== 'function') return;
-            const knownNames = Array.isArray(wiMod.world_names) ? wiMod.world_names : [];
-            if (worldName && knownNames.includes(worldName)) return;
-            wiMod.checkEmbeddedWorld(chid);
-          })
-          .catch(() => {});
+        const wiMod = await import(new URL('scripts/world-info.js', base).href).catch(() => null);
+        if (typeof wiMod?.checkEmbeddedWorld !== 'function') return;
+        const knownNames = Array.isArray(wiMod.world_names) ? wiMod.world_names : [];
+        if (worldName && knownNames.includes(worldName)) return;
+        wiMod.checkEmbeddedWorld(chid);
       } catch {
         // ignore embedded world prompt errors
       }
@@ -1105,7 +1113,7 @@ function createStMateRuntime() {
       healActivePersonaLorebook();
       const ctxNow = getContext();
       if (store.get()?.shellEnabled && ctxNow?.powerUserSettings?.world_import_dialog !== false) {
-        maybePromptEmbeddedCharacterWorld(ctxNow);
+        void maybePromptEmbeddedCharacterWorld(ctxNow);
       }
       const presetSyncDecision = evaluateChatChangedPresetSync({
         prevEntityKey: lastSyncedPresetEntityKey,
@@ -1670,7 +1678,7 @@ function createStMateRuntime() {
   function ensureCharWorldBackendMod() {
     if (cachedCharWorldBackend) return Promise.resolve(cachedCharWorldBackend);
     return loadLazy('charWorldBackend', async gen => {
-      const mod = await import('./src/modules/char-world-backend.js?v=1.1.49');
+      const mod = await import('./src/modules/char-world-backend.js?v=1.1.50');
       if (!enabled || gen !== bootGeneration) return null;
       cachedCharWorldBackend = mod;
       return cachedCharWorldBackend;
@@ -1724,7 +1732,7 @@ function createStMateRuntime() {
   function ensureGamesFloat() {
     if (gamesFloat) return Promise.resolve(gamesFloat);
     return loadLazy('gamesFloat', async gen => {
-      const mod = await import('./src/shell/games-float.js?v=1.1.48');
+      const mod = await import('./src/shell/games-float.js?v=1.1.50');
       if (!enabled || gen !== bootGeneration) return null;
       if (!gamesFloat) {
         gamesFloat = mod.createGamesFloat({
@@ -1838,7 +1846,7 @@ function createStMateRuntime() {
   function ensureSmartImporter() {
     if (smartImporter) return Promise.resolve(smartImporter);
     return loadLazy('smartImporter', async gen => {
-      const mod = await import('./src/modules/smart-importer.js?v=1.1.48');
+      const mod = await import('./src/modules/smart-importer.js?v=1.1.50');
       if (!enabled || gen !== bootGeneration) return null;
       if (!smartImporter) {
         smartImporter = mod.createSmartImporterController({
@@ -2164,7 +2172,7 @@ function createStMateRuntime() {
   function ensureCharWorldDock() {
     if (charWorldDock) return Promise.resolve(charWorldDock);
     return loadLazy('charWorldDock', async gen => {
-      const mod = await import('./src/modules/char-world-dock.js?v=1.1.49');
+      const mod = await import('./src/modules/char-world-dock.js?v=1.1.50');
       if (!enabled || gen !== bootGeneration) return null;
       if (!charWorldDock) {
         charWorldDock = mod.createCharWorldDock({

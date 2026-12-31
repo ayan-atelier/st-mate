@@ -20,12 +20,15 @@ import {
 import { hasActiveChatSelection } from '../core/env.js?v=1.0.8';
 import {
   cleanWorldBookName,
+  ensureCharacterUnshallowed,
+  inspectEmbeddedCharacterBook,
   primeHostCoreModule,
   primeHostRegexModule,
   primeHostWorldInfoModule,
   refreshHostWorldInfoList,
+  reimportEmbeddedCharacterBook,
   sanitizeHostWorldBookName,
-} from './char-world-backend.js?v=1.0.10';
+} from './char-world-backend.js?v=1.1.50';
 import { importPresetItems } from './preset-backend.js?v=1.1.24';
 import { flushHostSettingsNow } from './theme-binding.js?v=1.1.48';
 import { toastMessage } from '../shell/host-actions.js?v=1.0.8';
@@ -562,11 +565,39 @@ function normalizeCharacterFileMime(file) {
   }
 }
 
-async function importCharacterFilesToHost(
+function escapeEmbeddedPromptHtml(text) {
+  return String(text ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function markNativeEmbeddedAlertSeen(avatar) {
+  const cleanAv = String(avatar || '').trim();
+  if (!cleanAv) return;
+  try {
+    globalThis.localStorage?.setItem?.(`AlertWI_${cleanAv}`, 'true');
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export async function importCharacterFilesToHost(
   files,
-  { getContext, fetchImpl = globalThis.fetch, doc = globalThis.document, coreModule = null } = {},
+  {
+    getContext,
+    fetchImpl = globalThis.fetch,
+    doc = globalThis.document,
+    coreModule = null,
+    worldInfoModule = null,
+    confirmImportEmbedded = null,
+  } = {},
 ) {
-  const normalized = files.map(normalizeCharacterFileMime);
+  const normalized = (Array.isArray(files) ? files.filter(Boolean) : []).map(
+    normalizeCharacterFileMime,
+  );
+  if (normalized.length === 0) return { count: 0, importedEmbeddedBooks: [] };
   const hostCore = coreModule || (await primeHostCoreModule({ doc }));
 
   const ctx = getContext?.();
@@ -574,40 +605,140 @@ async function importCharacterFilesToHost(
     Array.isArray(ctx?.characters) ? ctx.characters.map(c => String(c?.avatar || '')).filter(Boolean) : [],
   );
 
-  const promptEmbeddedWorldForNewChars = async () => {
+  const promptEmbeddedWorldForNewChars = async (explicitAvatars = []) => {
     const liveCtx = getContext?.();
     const chars = Array.isArray(liveCtx?.characters) ? liveCtx.characters : [];
-    if (!chars.length) return;
-    let wiMod = null;
-    const base = doc?.baseURI || globalThis.location?.href || '';
-    if (base && /^(?:https?|tauri|capacitor|app):\/\//i.test(base)) {
-      try {
-        wiMod = await import(new URL('scripts/world-info.js', base).href);
-      } catch {
-        wiMod = null;
-      }
-    }
-    if (typeof wiMod?.checkEmbeddedWorld !== 'function') return;
+    if (!chars.length) return [];
+
+    const explicitSet = new Set(
+      (Array.isArray(explicitAvatars) ? explicitAvatars : [])
+        .map(v => String(v || '').trim())
+        .filter(Boolean),
+    );
+    const targetIndices = [];
     for (let idx = 0; idx < chars.length; idx += 1) {
-      const ch = chars[idx];
-      const av = String(ch?.avatar || '');
-      if (!av || prevAvatars.has(av)) continue;
-      if (ch?.data?.character_book) {
-        try {
-          wiMod.checkEmbeddedWorld(idx);
-        } catch {
-          // ignore host prompt error
-        }
-        break;
+      const av = String(chars[idx]?.avatar || '').trim();
+      if (!av) continue;
+      if (explicitSet.size > 0 ? explicitSet.has(av) : !prevAvatars.has(av)) {
+        targetIndices.push(idx);
       }
     }
+    if (targetIndices.length === 0) return [];
+
+    const wiMod = worldInfoModule || (await primeHostWorldInfoModule({ doc }));
+    const importedBooks = [];
+    const allowDialog = liveCtx?.powerUserSettings?.world_import_dialog !== false;
+
+    for (const idx of targetIndices) {
+      const rawChar = chars[idx];
+      const av = String(rawChar?.avatar || '').trim();
+      if (!av) continue;
+
+      // 关键修复：新版酒馆 / TT 导入后 getCharacters() 返回 shallow 摘要态（剥离了 data.character_book），
+      // 必须先解包拉全完整卡片数据，才能准确识别卡内世界书并直绑到刚导入的这张新卡（无需依赖原生右侧面板）。
+      await ensureCharacterUnshallowed({
+        getContext,
+        chid: idx,
+        avatar: av,
+        fetchImpl,
+        doc,
+      }).catch(() => null);
+
+      const refreshedCtx = getContext?.() || liveCtx;
+      const fullChar = refreshedCtx?.characters?.[idx] || rawChar;
+      const embedded = inspectEmbeddedCharacterBook(refreshedCtx, {
+        chid: idx,
+        avatar: av,
+        worldInfoModule: wiMod,
+        doc,
+      });
+      if (!embedded.hasEmbedded) continue;
+
+      const linkedWorld = String(fullChar?.data?.extensions?.world || '').trim();
+      const alreadyLinkedOnDisk = Boolean(
+        linkedWorld &&
+          embedded.matchesExisting &&
+          linkedWorld.toLowerCase() === embedded.bookName.toLowerCase(),
+      );
+      if (alreadyLinkedOnDisk) continue;
+
+      if (!allowDialog) {
+        toastMessage(
+          `「${embedded.charName}」含卡内世界书「${embedded.bookName}」（${embedded.entryCount} 条），进卡后可在角色档案或世界书顶部一键导入`,
+          'info',
+        );
+        continue;
+      }
+
+      let shouldImport = false;
+      if (typeof confirmImportEmbedded === 'function') {
+        shouldImport = Boolean(await confirmImportEmbedded(embedded, { chid: idx, avatar: av }));
+      } else if (typeof refreshedCtx?.callGenericPopup === 'function') {
+        const overwriteHint = embedded.matchesExisting
+          ? '<div style="margin-top:6px;opacity:0.82;">书库中已存在同名世界书，导入将覆盖更新为这张卡里的版本。</div>'
+          : '<div style="margin-top:6px;opacity:0.82;">导入后会自动写入世界书库并绑定为该角色的主世界书，在伴侣和原生世界书面板都能直接看到。</div>';
+        const html =
+          `<h3>角色「${escapeEmbeddedPromptHtml(embedded.charName)}」内置了世界书</h3>` +
+          `<div>书名：<strong>${escapeEmbeddedPromptHtml(embedded.bookName)}</strong>（共 ${embedded.entryCount} 条）</div>` +
+          overwriteHint;
+        try {
+          const popupType = refreshedCtx.POPUP_TYPE?.CONFIRM ?? 2;
+          shouldImport = Boolean(
+            await refreshedCtx.callGenericPopup(html, popupType, '', {
+              okButton: '立即导入并绑定',
+              cancelButton: '暂不导入',
+            }),
+          );
+        } catch {
+          shouldImport = false;
+        }
+      } else if (typeof globalThis.confirm === 'function') {
+        shouldImport = Boolean(
+          globalThis.confirm(
+            `角色「${embedded.charName}」内置了世界书「${embedded.bookName}」（共 ${embedded.entryCount} 条），是否立即导入并绑定为该角色主世界书？`,
+          ),
+        );
+      }
+
+      markNativeEmbeddedAlertSeen(av);
+      if (!shouldImport) continue;
+
+      try {
+        const importedRes = await reimportEmbeddedCharacterBook({
+          getContext,
+          chid: idx,
+          avatar: av,
+          worldInfoModule: wiMod,
+          fetchImpl,
+          doc,
+        });
+        importedBooks.push({
+          charName: embedded.charName,
+          bookName: importedRes.bookName,
+          entryCount: importedRes.entryCount,
+        });
+        toastMessage(
+          `已为「${embedded.charName}」导入并绑定卡内世界书「${importedRes.bookName}」（${importedRes.entryCount} 条）`,
+          'success',
+        );
+      } catch (err) {
+        toastMessage(
+          `导入「${embedded.charName}」卡内世界书失败：${err?.message || '请稍后在角色档案重试'}`,
+          'warning',
+        );
+      }
+    }
+
+    return importedBooks;
   };
 
   if (typeof hostCore?.processDroppedFiles === 'function') {
-    await hostCore.processDroppedFiles(normalized);
-    await refreshHostWorldInfoList({ getContext, doc });
-    await promptEmbeddedWorldForNewChars();
-    return { count: normalized.length };
+    const droppedAvatars = await hostCore.processDroppedFiles(normalized);
+    await refreshHostWorldInfoList({ getContext, worldInfoModule, doc });
+    const importedEmbeddedBooks = await promptEmbeddedWorldForNewChars(
+      Array.isArray(droppedAvatars) ? droppedAvatars : [],
+    );
+    return { count: normalized.length, importedEmbeddedBooks };
   }
 
   const FormDataCtor = globalThis.FormData;
@@ -616,6 +747,7 @@ async function importCharacterFilesToHost(
   }
 
   let imported = 0;
+  const importedAvatars = [];
   for (const file of normalized) {
     const ext = getFileExtension(file?.name) || 'png';
     const form = new FormDataCtor();
@@ -635,17 +767,29 @@ async function importCharacterFilesToHost(
     if (!res?.ok) {
       throw new Error(`角色卡「${file?.name || ''}」导入失败 (HTTP ${res?.status || 0})`);
     }
+    try {
+      const payload = await res.json();
+      if (payload?.file_name) {
+        const rawFn = String(payload.file_name).trim();
+        if (rawFn) {
+          importedAvatars.push(rawFn.endsWith('.png') ? rawFn : `${rawFn}.png`);
+        }
+      }
+    } catch {
+      // ignore non-json response
+    }
     imported += 1;
   }
 
   if (imported > 0 && typeof hostCore?.getCharacters === 'function') {
     await hostCore.getCharacters();
   }
+  let importedEmbeddedBooks = [];
   if (imported > 0) {
-    await refreshHostWorldInfoList({ getContext, doc });
-    await promptEmbeddedWorldForNewChars();
+    await refreshHostWorldInfoList({ getContext, worldInfoModule, doc });
+    importedEmbeddedBooks = await promptEmbeddedWorldForNewChars(importedAvatars);
   }
-  return { count: imported };
+  return { count: imported, importedEmbeddedBooks };
 }
 
 function importTavernHelperScriptToHost(parsed, { tavernHelperApi = globalThis.TavernHelper } = {}) {

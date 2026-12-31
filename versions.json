@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.1.49",
+  "latest": "1.1.50",
   "releases": [
     {
-      "version": "1.1.49",
+      "version": "1.1.50",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "两项社区反馈快速落地：①【彻底修复通过伴侣/书架导入带内嵌世界书的角色卡后找不到世界书的问题】新版酒馆 / TT 导入卡片刷新列表后默认返回浅加载对象（`shallow: true`，不含 `data.character_book`），且在书架大厅调用酒馆原生弹窗无法绑定至新卡；现在导入新卡后会自动先解包完整卡片数据并检测内嵌世界书，弹窗确认后直接落盘写入世界书库、刷新书库列表并精准绑定到刚导入的新卡（在伴侣与原生世界书面板立即都能找到），进卡时也同步补齐浅加载解包兜底；②【候场小游戏浮窗新增一键「全屏 / 还原」按钮】点击顶栏右上角全屏图标即可铺满屏幕安全区（自动隐藏内嵌提示条把空间留给网页/小游戏画面），支持点按钮或按 `Esc` 顺滑还原至原浮窗位置，网页链接（如 Pokémon Showdown）、自定义 HTML 与内置小游戏全部通用。"
+    },
+    {
+      "version": "1.1.49",
+      "branch": "release-1.1.49",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "四项社区反馈精准修复与防护：①【恢复电脑端分屏窄窗与触控屏笔记本的聊天区滚动条】将隐藏占位滚动条的媒体查询收紧为仅作用于手机窄屏（≤768px）或纯触屏设备（hover: none 且 pointer: coarse），桌面端分屏窄窗（>768px）及带鼠标/触控板的触屏笔记本不再误藏滚动条；②【修复预设条目「复制」后切回原生面板偶发掉出分组】`duplicatePromptEntry` 补齐透传 `fallbackPreset`，并在归组/批量归组/拖拽落位同步第三方 `entryGrouping` 时自动从 `fallbackPreset` 镜像并按真实发送顺序写入副本 ID、同步更新 `promptManager.serviceSettings`，杜绝自动保存被旧分组快照覆盖；③【TauriTavern (TT) 世界书 409 乐观锁冲突自动拉新三路合并重试】在开启角色卡脚本（如「世界书开关」）并发改写世界书撞上 TT 409 Conflict 时，自动清缓存拉取服务端最新版、仅将用户本次增删/开关/编辑增量三路合并至最新版本并静默重试保存一次，既不覆盖脚本改动也彻底告别死循环英文 409 弹窗；④【加固角色档案立绘区 CSS 隔离护盾】为 `.stm-cw-portrait-stage / .stm-cw-portrait-btn / .stm-cw-portrait-img` 补齐 `overflow: hidden !important`、`isolation: isolate` 与尺寸位置锁，抵御本地酒馆全局 `img/button` 主题样式把立绘顶出顶栏。"
