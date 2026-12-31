@@ -50149,3 +50149,275 @@ test('v1.1.52 stitch picker height lock, entry library batch delete & composer i
     globalThis.window = prevWin;
   }
 });
+
+test('v1.1.53 TT panel parking themes/day-night/window-backdrop & CW3 mobile preset drawer geometry', async () => {
+  const {
+    applyDayNightProfileNow,
+    buildHostBackgroundUrlPath,
+    fetchHostBackgroundLibrary,
+    getHostThemeState,
+    resetCachedHostThemeRuntimeForTests,
+    selectHostBackgroundByFile,
+    selectHostThemeByName,
+    syncCachedHostThemeCatalog,
+  } = await import('../src/modules/theme-binding.js?v=1.1.53');
+  const { createTopbar } = await import('../src/shell/topbar.js?v=1.1.53');
+  const { createSettingsStore } = await import('../src/core/schema.js?v=1.1.48');
+
+  const css = fs.readFileSync(
+    path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../style.css'),
+    'utf8',
+  );
+  assert.match(
+    css,
+    /html\[data-cwn-mode="mobile"\][\s\S]{0,400}#left-nav-panel\.drawer-content\.cwn-preset[\s\S]{0,200}--stm-drawer-top:\s*0px\s*!important;/,
+    'style.css 应在 CW3 手机态下把 #left-nav-panel.cwn-preset 的 --stm-drawer-top 归零',
+  );
+
+  // 1) CW3 Conversation 手机态：syncOpenDrawerGeometry 对 #left-nav-panel.cwn-preset 放手不写内联 top 锁，但仍锁定普通抽屉
+  const { doc } = createMiniDomHarness();
+  doc.documentElement.setAttribute('data-cwn-mode', 'mobile');
+  doc.body.classList.add('stm-shell-active');
+  const holder = doc.createElement('div');
+  holder.id = 'top-settings-holder';
+  const leftDrawer = doc.createElement('div');
+  leftDrawer.className = 'drawer';
+  leftDrawer.id = 'ai-config-button';
+  const leftPanel = doc.createElement('div');
+  leftPanel.id = 'left-nav-panel';
+  leftPanel.className = 'drawer-content openDrawer cwn-preset';
+  leftDrawer.append(leftPanel);
+
+  const userDrawer = doc.createElement('div');
+  userDrawer.className = 'drawer';
+  userDrawer.id = 'user-settings-button';
+  const userPanel = doc.createElement('div');
+  userPanel.id = 'user-settings-block';
+  userPanel.className = 'drawer-content openDrawer';
+  userDrawer.append(userPanel);
+  holder.append(leftDrawer, userDrawer);
+  doc.body.append(holder);
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevTtBgPath = globalThis.__TAURITAVERN_BACKGROUND_PATH__;
+  globalThis.document = doc;
+  globalThis.window = {
+    innerWidth: 390,
+    innerHeight: 844,
+    addEventListener() {},
+    removeEventListener() {},
+    getComputedStyle: () => ({ getPropertyValue: () => '' }),
+  };
+
+  try {
+    resetCachedHostThemeRuntimeForTests();
+    const topbarCtx = {
+      extensionSettings: { st_mate: { shellEnabled: true, topbarMode: 'native' } },
+      powerUserSettings: { theme: '布偶也过冬', theme_fallback: '布偶也过冬' },
+      saveSettingsDebounced() {},
+    };
+    const tbStore = createSettingsStore({ getContext: () => topbarCtx });
+    tbStore.hydrate();
+    const topbar = createTopbar({
+      getContext: () => topbarCtx,
+      store: tbStore,
+      moduleBridge: { getRegisteredHandle: () => null },
+    });
+    topbar.refresh();
+
+    assert.equal(
+      leftPanel.style.getPropertyValue('top'),
+      '',
+      'CW3 手机态 #left-nav-panel.cwn-preset 不应被 syncOpenDrawerGeometry 写入内联 top 锁',
+    );
+    assert.equal(
+      userPanel.style.getPropertyValue('top'),
+      'var(--stm-drawer-top)',
+      '普通未接管的原生抽屉仍应正常由 syncOpenDrawerGeometry 锁定顶部贴合顶栏',
+    );
+    topbar.destroy();
+
+    // 2) TauriTavern 面板休眠态（DOM 中完全不存在 #themes 与 #bg_menu_content）
+    const slashApplied = [];
+    const ttThemes = ['布偶也过冬', 'Otome_Drama_CD', '观月札记 · 静夜'];
+    const ttCtx = {
+      powerUserSettings: { theme: '布偶也过冬', theme_fallback: '布偶也过冬' },
+      extensionSettings: {
+        st_mate: {
+          shellEnabled: true,
+          appearanceStudio: {
+            dayNightAuto: {
+              mode: 'system',
+              dayProfile: { theme: '布偶也过冬', vibe: null, colorSchemeLock: 'auto' },
+              nightProfile: { theme: 'Otome_Drama_CD', vibe: null, colorSchemeLock: 'auto' },
+            },
+          },
+        },
+      },
+      chatMetadata: {
+        custom_background_list: ['user/images/chat_custom_night.png'],
+      },
+      SlashCommandParser: {
+        commands: {
+          theme: {
+            unnamedArgumentList: [
+              {
+                enumProvider: () => ttThemes.map(name => ({ value: name })),
+              },
+            ],
+            callback: async (_args, name) => {
+              slashApplied.push(name);
+              ttCtx.powerUserSettings.theme = name;
+              ttCtx.powerUserSettings.theme_fallback = name;
+              return '';
+            },
+          },
+        },
+      },
+      saveSettingsDebounced() {},
+    };
+
+    const hostState = getHostThemeState({ getContext: () => ttCtx, doc });
+    assert.deepEqual(
+      hostState.themeNames,
+      ttThemes,
+      'TT 休眠摘除 #themes 后，getHostThemeState 仍应同步返回全部内存主题列表（不再只剩当前 1 个）',
+    );
+
+    // 2a) 日夜方案「试看」在无 #themes 时通过 /theme 回调直接切成功，不再报 retryNeeded / no_theme_select
+    const dnStore = createSettingsStore({ getContext: () => ttCtx });
+    dnStore.hydrate();
+    const dnRes = applyDayNightProfileNow({
+      period: 'night',
+      getContext: () => ttCtx,
+      store: dnStore,
+      doc,
+      respectCharBinding: false,
+      force: true,
+    });
+    assert.equal(dnRes.ok, true);
+    assert.equal(dnRes.retryNeeded, false);
+    assert.equal(dnRes.themeChanged, true);
+    assert.equal(ttCtx.powerUserSettings.theme, 'Otome_Drama_CD');
+    assert.equal(ttCtx.powerUserSettings.theme_fallback, 'Otome_Drama_CD');
+    assert.deepEqual(slashApplied, ['Otome_Drama_CD']);
+
+    // 2b) TT power-user.js 导出的 applyGlobalTheme 在单卡绑定 (updateFallback: false) 下不覆盖全局 theme_fallback
+    const globalApplyCalls = [];
+    const mockPuMod = {
+      applyGlobalTheme(name) {
+        if (!ttThemes.includes(name)) throw new Error(`Theme not found: ${name}`);
+        globalApplyCalls.push(name);
+        ttCtx.powerUserSettings.theme = name;
+        ttCtx.powerUserSettings.theme_fallback = name;
+      },
+    };
+    const charBindSw = selectHostThemeByName('观月札记 · 静夜', {
+      getContext: () => ttCtx,
+      doc,
+      updateFallback: false,
+      flush: false,
+      powerUserMod: mockPuMod,
+    });
+    assert.equal(charBindSw.ok, true);
+    assert.equal(charBindSw.method, 'host_apply_global_theme');
+    assert.equal(ttCtx.powerUserSettings.theme, '观月札记 · 静夜');
+    assert.equal(
+      ttCtx.powerUserSettings.theme_fallback,
+      'Otome_Drama_CD',
+      '单卡绑定切主题时不得覆写 TT 全局 theme_fallback',
+    );
+
+    const missingSw = selectHostThemeByName('已删掉的幽灵主题', {
+      getContext: () => ttCtx,
+      doc,
+      flush: false,
+      powerUserMod: mockPuMod,
+    });
+    assert.equal(missingSw.ok, false);
+    assert.equal(missingSw.reason, 'theme_not_found');
+
+    // 2c) 目录缓存兜底（连 SlashCommandParser 都缺失时也能列出缓存主题）
+    syncCachedHostThemeCatalog({ names: ['缓存主题A', '缓存主题B'] });
+    const bareCtx = { powerUserSettings: { theme: '缓存主题A' } };
+    const cachedState = getHostThemeState({ getContext: () => bareCtx, doc });
+    assert.equal(cachedState.themeNames.includes('缓存主题B'), true);
+
+    // 3) TT 背景列表多路补全 + Rust 原生 window-backdrop 切换
+    globalThis.__TAURITAVERN_BACKGROUND_PATH__ = file => `/backgrounds/${encodeURIComponent(file)}`;
+    assert.equal(buildHostBackgroundUrlPath('winter cat.png'), '/backgrounds/winter%20cat.png');
+
+    let refreshedEntries = [];
+    let refreshCount = 0;
+    const appliedGlobalBgs = [];
+    const windowBackdropCalls = [];
+    const mockBgMod = {
+      background_settings: { name: '__transparent.png', url: 'url("/backgrounds/__transparent.png")' },
+      getBackgroundPath: file => `/backgrounds/${encodeURIComponent(file)}`,
+      getSystemBackgroundEntries: () => refreshedEntries,
+      async refreshSystemBackgroundEntries() {
+        refreshCount += 1;
+        refreshedEntries = [
+          { filename: 'winter cat.png', isAnimated: false },
+          { filename: 'night_room.jpg', isAnimated: false },
+        ];
+        return refreshedEntries;
+      },
+      async applyGlobalBackground(bg) {
+        if (!refreshedEntries.some(e => e.filename === bg)) {
+          throw new Error(`Background not found: ${bg}`);
+        }
+        appliedGlobalBgs.push(bg);
+        const url = `url("/backgrounds/${encodeURIComponent(bg)}")`;
+        mockBgMod.background_settings.name = bg;
+        mockBgMod.background_settings.url = url;
+        mockWbMod.applyWindowBackdrop({ image: url });
+      },
+    };
+    const mockWbMod = {
+      applyWindowBackdrop(payload) {
+        windowBackdropCalls.push(payload);
+      },
+    };
+
+    const bg1 = doc.createElement('div');
+    bg1.id = 'bg1';
+    doc.body.append(bg1);
+
+    // 3a) fetchHostBackgroundLibrary 应合并 TT refreshSystemBackgroundEntries + chat custom_background_list
+    const allBgs = await fetchHostBackgroundLibrary({
+      getContext: () => ttCtx,
+      doc,
+      backgroundsMod: mockBgMod,
+    });
+    assert.equal(allBgs.includes('winter cat.png'), true);
+    assert.equal(allBgs.includes('night_room.jpg'), true);
+    assert.equal(allBgs.includes('user/images/chat_custom_night.png'), true);
+
+    // 3b) selectHostBackgroundByFile 在 #Backgrounds 休眠且 TT 缓存尚未拉取时，先 refresh 再调用 applyGlobalBackground -> applyWindowBackdrop
+    refreshedEntries = [];
+    const bgSwRes = selectHostBackgroundByFile('winter cat.png', {
+      getContext: () => ttCtx,
+      doc,
+      backgroundsMod: mockBgMod,
+      windowBackdropMod: mockWbMod,
+    });
+    assert.equal(bgSwRes.ok, true);
+    assert.equal(bgSwRes.changed, true);
+    await new Promise(resolve => setTimeout(resolve, 25));
+    assert.equal(refreshCount >= 2, true, '空缓存时应先调用 refreshSystemBackgroundEntries 再 applyGlobalBackground');
+    assert.deepEqual(appliedGlobalBgs, ['winter cat.png']);
+    assert.equal(
+      windowBackdropCalls.some(c => c?.image === 'url("/backgrounds/winter%20cat.png")'),
+      true,
+      '切换背景应真正推入 TT window-backdrop (Rust set_window_backdrop)',
+    );
+  } finally {
+    resetCachedHostThemeRuntimeForTests();
+    if (prevTtBgPath === undefined) delete globalThis.__TAURITAVERN_BACKGROUND_PATH__;
+    else globalThis.__TAURITAVERN_BACKGROUND_PATH__ = prevTtBgPath;
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});

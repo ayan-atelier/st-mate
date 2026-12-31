@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.1.52",
+  "latest": "1.1.53",
   "releases": [
     {
-      "version": "1.1.52",
+      "version": "1.1.53",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "两项深度容器/插件兼容修复：①【彻底修复 iOS/桌面 TauriTavern（TT）面板休眠下的主题管理、日夜自动切换与配套背景图切换】TT 开启面板休眠（`top-settings-panel-parking`）时会在关闭原生抽屉后摘除 `#user-settings-block`（含 `#themes`）与 `#Backgrounds`（含 `#bg_tabs`），且真机壁纸统一走 `window-backdrop.js`（Rust `set_window_backdrop`）；现改为同步读取宿主内存 `/theme` 枚举与目录缓存（不再塌缩为仅显示当前 1 套主题），切换主题在 `#themes` 离屏时直连 TT 官方 `applyGlobalTheme` / `/theme` 回调（日夜方案「试看」与「日夜自动切换」秒生效不再报「主题列表尚未就绪」），背景图库多路合并 TT `refreshSystemBackgroundEntries()` + `/api/backgrounds/all` + 自定义背景并取消单次锁死缓存，配套背景切换直连 TT `applyGlobalBackground` / `applyWindowBackdrop` 与 `__TAURITAVERN_BACKGROUND_PATH__`；②【兼容 CW3 Conversation 手机态自定义预设面板（`#left-nav-panel.cwn-preset`）】在 `html[data-cwn-mode=\"mobile\"]` 下对 CW3 全屏接管抽屉豁免内联 `top` 锁并将 `--stm-drawer-top` 归零，消除顶部黑边偏移。"
+    },
+    {
+      "version": "1.1.52",
+      "branch": "release-1.1.52",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "三项社区反馈精准修复与体验补齐：①【修复预设缝合「来源 / 对比」与世界书搬运目标选框被拉成 160px 大方框】锁定 `.stm-spicker > .stm-spicker-trigger` 为 `flex: 0 0 auto !important`，消除原 `<select>` 遗留的水平 `flex-basis` 在纵向选择器容器内误变成 160px 高度的问题，立即恢复 30px 纤巧单行；②【通用条目库新增「批量删除」】在预设馆与世界书共用的条目库点击「多选」后，新增带二次确认防误删的「批量删除 (N)」按钮（原子单次写盘并同步刷新计数）；③【底栏快捷发图/表情包图标防主题拉伸锁】为 `.stm-send-image-btn` 补齐 `24×24px !important` 尺寸与 `left/top: auto !important` 锁，防止第三方美化主题把小图标触控区拉伸铺满整个输入栏并遮挡三条杠与魔法棒。"

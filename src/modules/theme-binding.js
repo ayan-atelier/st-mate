@@ -17,6 +17,7 @@ import {
   applySmartThemeVarsImmediate,
   getSessionImportedTheme,
   isSessionThemeRegisteredInHost,
+  listSessionImportedThemes,
 } from '../core/session-theme-store.js?v=1.1.27';
 import { hasActiveChatSelection } from '../core/env.js?v=1.0.8';
 import {
@@ -47,22 +48,159 @@ export function buildAppearanceEntityKey(ctx) {
   return '';
 }
 
+let cachedHostPowerUserMod = null;
+let hostPowerUserModPromise = null;
+let cachedHostThemeNames = [];
+const cachedHostThemeObjects = new Map();
+
+/**
+ * 同步宿主主题目录缓存（供 TauriTavern 面板休眠摘除 `#user-settings-block` / `#themes` 时的完整列表与离线切主题兜底）。
+ */
+export function syncCachedHostThemeCatalog({ names = [], themesByName = null } = {}) {
+  const seen = new Set();
+  const nextNames = [];
+  for (const raw of Array.isArray(names) ? names : []) {
+    const clean = String(raw || '').trim();
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    nextNames.push(clean);
+  }
+  if (themesByName instanceof Map) {
+    for (const [k, obj] of themesByName.entries()) {
+      const clean = String(k || obj?.name || '').trim();
+      if (!clean) continue;
+      if (obj && typeof obj === 'object') {
+        cachedHostThemeObjects.set(clean, { ...obj, name: clean });
+      }
+      if (!seen.has(clean)) {
+        seen.add(clean);
+        nextNames.push(clean);
+      }
+    }
+  }
+  if (nextNames.length > 0) {
+    cachedHostThemeNames = nextNames;
+  }
+}
+
+export function removeCachedHostThemeName(themeName) {
+  const clean = String(themeName || '').trim();
+  if (!clean) return;
+  cachedHostThemeNames = cachedHostThemeNames.filter(n => n !== clean);
+  cachedHostThemeObjects.delete(clean);
+}
+
+export function resetCachedHostThemeRuntimeForTests() {
+  cachedHostPowerUserMod = null;
+  hostPowerUserModPromise = null;
+  cachedHostThemeNames = [];
+  cachedHostThemeObjects.clear();
+  cachedHostBackgroundsMod = null;
+  hostBackgroundsModPromise = null;
+  cachedHostWindowBackdropMod = null;
+  hostWindowBackdropModPromise = null;
+}
+
+/**
+ * 预热酒馆 / TauriTavern 宿主 `scripts/power-user.js` 模块（获取 `applyGlobalTheme` 等官方入口，
+ * 使 TauriTavern 开启面板休眠摘除 `#user-settings-block` 后仍可零 DOM 依赖切换主题）。
+ */
+export async function primeHostPowerUserModule({ doc = globalThis.document } = {}) {
+  if (cachedHostPowerUserMod) return cachedHostPowerUserMod;
+  const base = doc?.baseURI || globalThis.location?.href || '';
+  if (!base || !/^(?:https?|tauri|capacitor|app):\/\//i.test(base)) return null;
+  try {
+    if (!hostPowerUserModPromise) {
+      hostPowerUserModPromise = import(new URL('scripts/power-user.js', base).href)
+        .then(mod => {
+          if (
+            mod &&
+            (typeof mod.applyGlobalTheme === 'function' ||
+              typeof mod.applyPowerUserSettings === 'function' ||
+              typeof mod.getThemeObject === 'function')
+          ) {
+            cachedHostPowerUserMod = mod;
+            return mod;
+          }
+          return null;
+        })
+        .catch(() => null);
+    }
+    return await hostPowerUserModPromise;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 同步读取酒馆 / TauriTavern 宿主内存 `themes[]` 名称清单（复用官方 `/theme` 斜杠指令枚举器，
+ * 零网络、不依赖 `#themes` 是否挂载于 DOM，完美兼容 TT `top-settings-panel-parking` 面板休眠）。
+ */
+function readHostThemeNamesFromSlashCommand(ctx) {
+  const cmd = ctx?.SlashCommandParser?.commands?.theme;
+  const arg = Array.isArray(cmd?.unnamedArgumentList) ? cmd.unnamedArgumentList[0] : null;
+  const provider = typeof arg?.enumProvider === 'function' ? arg.enumProvider : null;
+  if (!provider) return [];
+  try {
+    const items = provider();
+    if (!Array.isArray(items)) return [];
+    const names = [];
+    for (const item of items) {
+      const raw =
+        typeof item === 'string'
+          ? item
+          : typeof item?.value === 'string'
+            ? item.value
+            : typeof item?.name === 'string'
+              ? item.name
+              : '';
+      const clean = raw.trim();
+      if (clean) names.push(clean);
+    }
+    return names;
+  } catch {
+    return [];
+  }
+}
+
 /**
  * 读取酒馆当前界面主题列表与当前生效主题名称。
+ * 兼容 TauriTavern 面板休眠（`#user-settings-block` 关闭时 `#themes` 被摘离 DOM）：
+ * 同步回退读取官方 `/theme` 内存枚举与目录缓存，确保主题列表不塌缩为仅剩当前 1 项。
  */
 export function getHostThemeState({ getContext, doc = globalThis.document } = {}) {
   const ctx = typeof getContext === 'function' ? getContext() : null;
   const sel = doc?.getElementById?.('themes') || null;
   const themeNames = [];
   const seen = new Set();
+  const pushName = raw => {
+    const val = String(raw ?? '').trim();
+    if (!val || seen.has(val)) return;
+    seen.add(val);
+    themeNames.push(val);
+  };
 
+  let domOptionCount = 0;
   if (sel) {
     const opts = sel.options ? [...sel.options] : [...(sel.children || [])];
     for (const opt of opts) {
       const val = String(opt?.value ?? opt?.textContent ?? '').trim();
-      if (!val || seen.has(val)) continue;
-      seen.add(val);
-      themeNames.push(val);
+      if (!val) continue;
+      domOptionCount += 1;
+      pushName(val);
+    }
+  }
+
+  for (const name of readHostThemeNamesFromSlashCommand(ctx)) {
+    pushName(name);
+  }
+
+  if (domOptionCount === 0) {
+    for (const name of cachedHostThemeNames) {
+      pushName(name);
+    }
+    for (const [name] of listSessionImportedThemes()) {
+      pushName(name);
     }
   }
 
@@ -244,6 +382,7 @@ export function selectHostThemeByName(
     onAsyncApplied = null,
     lazyPollMs = 60,
     lazyTimeoutMs = 8000,
+    powerUserMod = null,
   } = {},
 ) {
   const rawTarget = String(targetThemeName ?? '');
@@ -265,6 +404,145 @@ export function selectHostThemeByName(
 
   const sel = doc?.getElementById?.('themes') || null;
   if (!sel) {
+    // 兼容 TauriTavern 面板休眠（top-settings-panel-parking.js）：
+    // `#user-settings-block` 关闭时 `#themes` 被摘离 DOM，绕过 DOM 直接走宿主内存接口完成切换。
+    const sessionObj = getSessionImportedTheme(target);
+    if (sessionObj) {
+      lazyThemeSettleSeq += 1;
+      if (ctx?.powerUserSettings && typeof ctx.powerUserSettings === 'object') {
+        const { name: _ignoredName, ...restFields } = sessionObj;
+        Object.assign(ctx.powerUserSettings, restFields, { theme: target });
+        if (updateFallback) {
+          syncHostThemeFallbackIfPresent(ctx, target);
+        }
+      }
+      applySmartThemeVarsImmediate(doc, sessionObj);
+      void applySessionThemeObjectToHost(sessionObj, target, {
+        getContext,
+        doc,
+        registerInHostMemory: true,
+      }).then(() => {
+        if (flush) void flushHostSettingsNow({ getContext, doc });
+        onAsyncApplied?.({ themeName: target, applied: true });
+      });
+      return {
+        ok: true,
+        skipped: false,
+        asyncPending: false,
+        directSessionApplied: true,
+        themeName: target,
+      };
+    }
+
+    const pu = ctx?.powerUserSettings;
+    const hasFallbackProp = Boolean(
+      pu && typeof pu === 'object' && Object.prototype.hasOwnProperty.call(pu, 'theme_fallback'),
+    );
+    const prevFallback = hasFallbackProp ? pu.theme_fallback : undefined;
+    const slashNames = readHostThemeNamesFromSlashCommand(ctx);
+    const exactSlashMatch =
+      slashNames.find(n => n === rawTarget) || slashNames.find(n => n === target) || '';
+
+    // 1) 优先调用 TauriTavern `scripts/power-user.js` 导出的精确 `applyGlobalTheme(name)`
+    const livePuMod = powerUserMod || cachedHostPowerUserMod;
+    if (typeof livePuMod?.applyGlobalTheme === 'function') {
+      try {
+        livePuMod.applyGlobalTheme(exactSlashMatch || target);
+        const appliedName = String(
+          ctx?.powerUserSettings?.theme || livePuMod?.power_user?.theme || '',
+        ).trim();
+        if (!updateFallback && hasFallbackProp) {
+          pu.theme_fallback = prevFallback;
+        }
+        if (appliedName === (exactSlashMatch || target)) {
+          lazyThemeSettleSeq += 1;
+          ctx?.saveSettingsDebounced?.();
+          if (flush) void flushHostSettingsNow({ getContext, doc });
+          return {
+            ok: true,
+            skipped: false,
+            asyncPending: false,
+            directHostApplied: true,
+            method: 'host_apply_global_theme',
+            themeName: appliedName,
+          };
+        }
+      } catch (err) {
+        if (!updateFallback && hasFallbackProp) {
+          pu.theme_fallback = prevFallback;
+        }
+        if (/theme not found/i.test(String(err?.message || ''))) {
+          return { ok: false, skipped: false, reason: 'theme_not_found' };
+        }
+      }
+    }
+
+    // 2) 回退调用酒馆 / TT 官方 `/theme` 斜杠指令回调（`setThemeCallback` 同步执行 `selectTheme` 无需 DOM）
+    const slashThemeCmd = ctx?.SlashCommandParser?.commands?.theme;
+    if (typeof slashThemeCmd?.callback === 'function' && slashNames.length > 0) {
+      if (!exactSlashMatch) {
+        return { ok: false, skipped: false, reason: 'theme_not_found' };
+      }
+      try {
+        void Promise.resolve(slashThemeCmd.callback({}, exactSlashMatch)).catch(() => {});
+        if (!updateFallback && hasFallbackProp) {
+          pu.theme_fallback = prevFallback;
+        } else if (updateFallback) {
+          syncHostThemeFallbackIfPresent(ctx, exactSlashMatch);
+        }
+        const activeAfter = String(ctx?.powerUserSettings?.theme || '').trim();
+        if (!activeAfter || activeAfter === exactSlashMatch) {
+          lazyThemeSettleSeq += 1;
+          ctx?.saveSettingsDebounced?.();
+          if (flush) void flushHostSettingsNow({ getContext, doc });
+          return {
+            ok: true,
+            skipped: false,
+            asyncPending: false,
+            directHostApplied: true,
+            method: 'host_slash_theme',
+            themeName: exactSlashMatch,
+          };
+        }
+      } catch {
+        if (!updateFallback && hasFallbackProp) {
+          pu.theme_fallback = prevFallback;
+        }
+      }
+    }
+
+    // 3) 兜底使用目录缓存中已拉取的完整主题对象直接应用 SmartTheme 变量与 custom_css
+    const cachedObj = cachedHostThemeObjects.get(target);
+    if (cachedObj) {
+      lazyThemeSettleSeq += 1;
+      if (pu && typeof pu === 'object') {
+        const { name: _ignoredName, ...restFields } = cachedObj;
+        Object.assign(pu, restFields, { theme: target });
+        if (updateFallback) {
+          syncHostThemeFallbackIfPresent(ctx, target);
+        }
+      }
+      applySmartThemeVarsImmediate(doc, cachedObj);
+      void applySessionThemeObjectToHost(cachedObj, target, {
+        getContext,
+        doc,
+        powerUserModule: livePuMod || null,
+        registerInHostMemory: false,
+      }).then(() => {
+        if (flush) void flushHostSettingsNow({ getContext, doc });
+        onAsyncApplied?.({ themeName: target, applied: true });
+      });
+      return {
+        ok: true,
+        skipped: false,
+        asyncPending: false,
+        directHostApplied: true,
+        method: 'cached_theme_object',
+        themeName: target,
+      };
+    }
+
+    void primeHostPowerUserModule({ doc });
     return { ok: false, skipped: false, reason: 'no_theme_select', retryNeeded: true };
   }
 
@@ -1735,12 +2013,26 @@ function extractBgFileFromCssUrl(cssBgImage) {
   const raw = String(cssBgImage || '').trim();
   if (!raw || raw === 'none') return '';
   const match = raw.match(/backgrounds\/([^"')?#]+)/i);
-  if (!match) return '';
-  try {
-    return decodeURIComponent(match[1]).trim();
-  } catch {
-    return match[1].trim();
+  if (match) {
+    try {
+      return decodeURIComponent(match[1]).trim();
+    } catch {
+      return match[1].trim();
+    }
   }
+  const urlMatch = raw.match(/url\(\s*["']?([^"')]+?)["']?\s*\)/i);
+  if (urlMatch) {
+    const inner = String(urlMatch[1] || '').trim();
+    if (inner.startsWith('user/') || inner.startsWith('/user/')) {
+      const cleaned = inner.replace(/^\/+/, '');
+      try {
+        return decodeURIComponent(cleaned).trim();
+      } catch {
+        return cleaned.trim();
+      }
+    }
+  }
+  return '';
 }
 
 export function isTransparentPlaceholderBackground(bgFile) {
@@ -1748,25 +2040,49 @@ export function isTransparentPlaceholderBackground(bgFile) {
   return !clean || clean === '__transparent.png' || clean.endsWith('/__transparent.png');
 }
 
-export function buildHostBackgroundCssUrl(bgFile) {
+export function buildHostBackgroundUrlPath(bgFile, { backgroundsMod = null } = {}) {
   const target = String(bgFile || '').trim();
   if (!target) return '';
   if (/^(?:https?:|data:|blob:)/i.test(target)) {
-    return `url("${target}")`;
+    return target;
   }
   if (target.startsWith('user/') || target.startsWith('/')) {
-    return `url("${encodeURI(target)}")`;
+    return encodeURI(target);
   }
   const stripped = target.replace(/^backgrounds\//i, '');
+  if (typeof globalThis.__TAURITAVERN_BACKGROUND_PATH__ === 'function') {
+    try {
+      const ttPath = String(globalThis.__TAURITAVERN_BACKGROUND_PATH__(stripped) || '').trim();
+      if (ttPath) return ttPath;
+    } catch {
+      // fall through
+    }
+  }
+  const bgMod = backgroundsMod || cachedHostBackgroundsMod;
+  if (typeof bgMod?.getBackgroundPath === 'function') {
+    try {
+      const modPath = String(bgMod.getBackgroundPath(stripped) || '').trim();
+      if (modPath) return modPath;
+    } catch {
+      // fall through
+    }
+  }
   const encoded = stripped
     .split('/')
     .map(seg => encodeURIComponent(seg))
     .join('/');
-  return `url("backgrounds/${encoded}")`;
+  return `backgrounds/${encoded}`;
+}
+
+export function buildHostBackgroundCssUrl(bgFile, { backgroundsMod = null } = {}) {
+  const pathUrl = buildHostBackgroundUrlPath(bgFile, { backgroundsMod });
+  return pathUrl ? `url("${pathUrl}")` : '';
 }
 
 let hostBackgroundsModPromise = null;
 let cachedHostBackgroundsMod = null;
+let hostWindowBackdropModPromise = null;
+let cachedHostWindowBackdropMod = null;
 let bgFallbackSyncSeq = 0;
 let bgPostReloadGuardSeq = 0;
 let bgPostReloadGuardTimers = [];
@@ -1794,6 +2110,32 @@ export async function primeHostBackgroundsModule({ doc = globalThis.document } =
         .catch(() => null);
     }
     return await hostBackgroundsModPromise;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 预热 TauriTavern 宿主 `scripts/window-backdrop.js`（Rust 原生窗口壁纸统一写入入口 `applyWindowBackdrop`），
+ * 防止在 iOS / 桌面 TT 中仅改 `#bg1.style.backgroundImage` 时底层原生壁纸未收到刷新指令。
+ */
+export async function primeHostWindowBackdropModule({ doc = globalThis.document } = {}) {
+  if (cachedHostWindowBackdropMod) return cachedHostWindowBackdropMod;
+  const base = doc?.baseURI || globalThis.location?.href || '';
+  if (!base || !/^(?:https?|tauri|capacitor|app):\/\//i.test(base)) return null;
+  try {
+    if (!hostWindowBackdropModPromise) {
+      hostWindowBackdropModPromise = import(new URL('scripts/window-backdrop.js', base).href)
+        .then(mod => {
+          if (mod && typeof mod.applyWindowBackdrop === 'function') {
+            cachedHostWindowBackdropMod = mod;
+            return mod;
+          }
+          return null;
+        })
+        .catch(() => null);
+    }
+    return await hostWindowBackdropModPromise;
   } catch {
     return null;
   }
@@ -1844,33 +2186,64 @@ export function readCurrentHostBackground({
 }
 
 /**
- * 从原生 `#bg_menu_content` DOM 同步读取已渲染的酒馆图库背景文件名列表。
+ * 从原生 `#bg_menu_content` / `#bg_custom_content` DOM、TT 内存系统背景缓存与当前聊天自定义背景列表同步读取背景文件名。
  */
-export function readHostBackgroundLibraryFromDom({ doc = globalThis.document } = {}) {
+export function readHostBackgroundLibraryFromDom({
+  doc = globalThis.document,
+  getContext = null,
+  backgroundsMod = null,
+} = {}) {
   const out = [];
   const seen = new Set();
+  const pushFile = raw => {
+    const file = String(raw || '').trim();
+    if (!file || isTransparentPlaceholderBackground(file) || seen.has(file)) return;
+    seen.add(file);
+    out.push(file);
+  };
   try {
-    const bgMenu = doc?.getElementById?.('bg_menu_content');
-    const nodes = bgMenu?.querySelectorAll?.('.bg_example') || [];
-    for (const node of nodes) {
-      const file = String(node?.getAttribute?.('bgfile') || '').trim();
-      if (!file || isTransparentPlaceholderBackground(file) || seen.has(file)) continue;
-      seen.add(file);
-      out.push(file);
+    for (const menuId of ['bg_menu_content', 'bg_custom_content']) {
+      const bgMenu = doc?.getElementById?.(menuId);
+      const nodes = bgMenu?.querySelectorAll?.('.bg_example') || [];
+      for (const node of nodes) {
+        pushFile(node?.getAttribute?.('bgfile'));
+      }
     }
   } catch {
     // ignore DOM query error
+  }
+  const bgMod = backgroundsMod || cachedHostBackgroundsMod;
+  if (typeof bgMod?.getSystemBackgroundEntries === 'function') {
+    try {
+      for (const entry of bgMod.getSystemBackgroundEntries() || []) {
+        pushFile(typeof entry === 'string' ? entry : entry?.filename || entry?.name || '');
+      }
+    } catch {
+      // ignore
+    }
+  }
+  try {
+    const ctx = typeof getContext === 'function' ? getContext() : null;
+    const customList = ctx?.chatMetadata?.custom_background_list;
+    if (Array.isArray(customList)) {
+      for (const item of customList) {
+        pushFile(typeof item === 'string' ? item : item?.filename || item?.path || '');
+      }
+    }
+  } catch {
+    // ignore
   }
   return out;
 }
 
 /**
- * 拉取酒馆完整图库背景列表（先读 DOM，再调用官方 `/api/backgrounds/all` 补全未展开/文件夹内背景）。
+ * 拉取酒馆完整图库背景列表（合并 DOM、TT `backgrounds.js` 原生缓存/刷新、`/api/backgrounds/all` 相对与绝对双路径及聊天自定义背景）。
  */
 export async function fetchHostBackgroundLibrary({
   getContext,
   doc = globalThis.document,
   fetchImpl = globalThis.fetch,
+  backgroundsMod = null,
 } = {}) {
   const seen = new Set();
   const list = [];
@@ -1881,30 +2254,65 @@ export async function fetchHostBackgroundLibrary({
     list.push(clean);
   };
 
-  for (const f of readHostBackgroundLibraryFromDom({ doc })) {
+  for (const f of readHostBackgroundLibraryFromDom({ doc, getContext, backgroundsMod })) {
     pushFile(f);
   }
   const curBg = readCurrentHostBackground({ getContext, doc });
   if (curBg) pushFile(curBg);
 
-  if (typeof fetchImpl === 'function') {
+  // 1) 优先复用 TauriTavern `scripts/backgrounds.js` 的原生系统背景刷新接口（同步更新 TT 内部 cachedSystemBackgrounds）
+  let fetchedViaHostMod = false;
+  try {
+    const bgMod = backgroundsMod || (await primeHostBackgroundsModule({ doc }));
+    if (typeof bgMod?.refreshSystemBackgroundEntries === 'function') {
+      const entries = await bgMod.refreshSystemBackgroundEntries();
+      if (Array.isArray(entries) && entries.length > 0) {
+        for (const entry of entries) {
+          pushFile(typeof entry === 'string' ? entry : entry?.filename || entry?.name || '');
+        }
+        fetchedViaHostMod = true;
+      }
+    } else if (typeof bgMod?.getSystemBackgroundEntries === 'function') {
+      const entries = bgMod.getSystemBackgroundEntries();
+      if (Array.isArray(entries)) {
+        for (const entry of entries) {
+          pushFile(typeof entry === 'string' ? entry : entry?.filename || entry?.name || '');
+        }
+      }
+    }
+  } catch {
+    // fall through to direct /api/backgrounds/all fetch
+  }
+
+  // 2) 直接请求官方 `/api/backgrounds/all`（兼容标准酒馆与未导出刷新接口的容器，支持相对路径与完整 URL 双兜底）
+  if (!fetchedViaHostMod && typeof fetchImpl === 'function') {
+    const ctx = typeof getContext === 'function' ? getContext() : null;
+    const headers =
+      typeof ctx?.getRequestHeaders === 'function'
+        ? { ...ctx.getRequestHeaders(), 'Content-Type': 'application/json' }
+        : { 'Content-Type': 'application/json' };
+    const base =
+      typeof doc?.baseURI === 'string' && /^(?:https?|tauri|capacitor|app):\/\//i.test(doc.baseURI)
+        ? doc.baseURI
+        : globalThis.location?.href || 'http://localhost/';
+    const urlsToTry = [];
     try {
-      const ctx = typeof getContext === 'function' ? getContext() : null;
-      const headers =
-        typeof ctx?.getRequestHeaders === 'function'
-          ? { ...ctx.getRequestHeaders(), 'Content-Type': 'application/json' }
-          : { 'Content-Type': 'application/json' };
-      const base =
-        typeof doc?.baseURI === 'string' && /^https?:|^tauri:|^capacitor:/i.test(doc.baseURI)
-          ? doc.baseURI
-          : globalThis.location?.href || 'http://localhost/';
-      const url = new URL('api/backgrounds/all', base).href;
-      const resp = await fetchImpl(url, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({}),
-      });
-      if (resp?.ok) {
+      urlsToTry.push(new URL('api/backgrounds/all', base).href);
+    } catch {
+      // ignore
+    }
+    if (!urlsToTry.includes('/api/backgrounds/all')) {
+      urlsToTry.push('/api/backgrounds/all');
+    }
+
+    for (const url of urlsToTry) {
+      try {
+        const resp = await fetchImpl(url, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({}),
+        });
+        if (!resp?.ok) continue;
         const data = await resp.json();
         const rawArr = Array.isArray(data)
           ? data
@@ -1913,11 +2321,14 @@ export async function fetchHostBackgroundLibrary({
             : [];
         for (const item of rawArr) {
           if (typeof item === 'string') pushFile(item);
-          else if (item && typeof item === 'object') pushFile(item.filename || item.name || '');
+          else if (item && typeof item === 'object') {
+            pushFile(item.filename || item.name || item.path || '');
+          }
         }
+        break;
+      } catch {
+        // try next URL candidate
       }
-    } catch {
-      // ignore fetch failure, return DOM/current fallback
     }
   }
 
@@ -1926,11 +2337,18 @@ export async function fetchHostBackgroundLibrary({
 
 /**
  * 幂等切换酒馆原生全局背景图：优先复用原生 `.bg_example[bgfile]` 点击流程并校验实际生效，
- * 兜底直接更新 `#bg1` 并同步酒馆真实 `scripts/backgrounds.js` 的 `background_settings`（杜绝配套脚本/正则触发重载聊天后被 `onChatChanged` 刷回 `__transparent.png` 变白屏）。
+ * 兜底调用 TauriTavern 官方 `applyGlobalBackground` / `applyWindowBackdrop`（Rust 原生壁纸渲染层）与原版 `showBackgroundImage`，
+ * 并同步宿主 `background_settings` 与 `#bg1`（杜绝 TT 面板休眠摘除 `#bg_tabs` 时背景切不动或被重载刷回白屏）。
  */
 export function selectHostBackgroundByFile(
   bgFile,
-  { getContext, doc = globalThis.document, force = false, backgroundsMod = null } = {},
+  {
+    getContext,
+    doc = globalThis.document,
+    force = false,
+    backgroundsMod = null,
+    windowBackdropMod = null,
+  } = {},
 ) {
   const target = String(bgFile || '').trim();
   if (!target) {
@@ -1947,10 +2365,15 @@ export function selectHostBackgroundByFile(
   }
 
   const ctx = typeof getContext === 'function' ? getContext() : null;
-  const cssUrl = buildHostBackgroundCssUrl(target);
+  const activeBgMod = backgroundsMod || cachedHostBackgroundsMod;
+  const cssUrl = buildHostBackgroundCssUrl(target, { backgroundsMod: activeBgMod });
   const chatLocked = Boolean(ctx?.chatMetadata?.custom_background);
   const bg1 = doc?.getElementById?.('bg1');
   const normalizedTarget = target.replace(/^backgrounds\//i, '');
+  const isCustomOrUrl =
+    target.startsWith('user/') ||
+    target.startsWith('/') ||
+    /^(?:https?:|data:|blob:)/i.test(target);
 
   // 1) 优先匹配酒馆原生图库缩略图触发官方选图逻辑（同步 background_settings、#bg1、高亮与落盘）
   try {
@@ -1994,8 +2417,8 @@ export function selectHostBackgroundByFile(
     // fallback below
   }
 
-  // 2) 兜底：若目标背景在文件夹内、背景抽屉尚未加载或原生缩略图点击未生效，
-  //    直接同步 #bg1、ctx.backgroundSettings 与真实宿主 `scripts/backgrounds.js` 的 `background_settings`
+  // 2) 兜底：若目标背景在文件夹内、TT 面板休眠摘除了 #bg_tabs、或原生缩略图点击未生效，
+  //    接入 TT 官方 applyGlobalBackground / applyWindowBackdrop 与原版 showBackgroundImage
   if (chatLocked) {
     return {
       ok: true,
@@ -2016,53 +2439,124 @@ export function selectHostBackgroundByFile(
     bgSettings.url = cssUrl;
   }
 
-  const syncHostBgModState = mod => {
-    const hostSettings = mod?.background_settings;
-    if (hostSettings && typeof hostSettings === 'object') {
-      hostSettings.name = target;
-      hostSettings.url = cssUrl;
-    }
-    if (typeof mod?.showBackgroundImage === 'function') {
+  const seq = ++bgFallbackSyncSeq;
+
+  const pushWindowBackdrop = (imageCssUrl, wbMod = null) => {
+    const wb = wbMod || windowBackdropMod || cachedHostWindowBackdropMod;
+    if (typeof wb?.applyWindowBackdrop === 'function') {
       try {
-        mod.showBackgroundImage(cssUrl);
+        wb.applyWindowBackdrop({ image: imageCssUrl });
+        return true;
       } catch {
-        // ignore
+        return false;
       }
     }
-    if (bg1?.style && bg1.style.backgroundImage !== cssUrl) {
-      bg1.style.backgroundImage = cssUrl;
+    return false;
+  };
+
+  const syncDomAndEvents = effectiveCssUrl => {
+    if (bg1?.style && bg1.style.backgroundImage !== effectiveCssUrl) {
+      bg1.style.backgroundImage = effectiveCssUrl;
     }
     try {
-      const bgMenu = doc?.getElementById?.('bg_menu_content');
-      const nodes = bgMenu?.querySelectorAll?.('.bg_example') || [];
-      for (const node of nodes) {
-        const isMatch = String(node?.getAttribute?.('bgfile') || '').trim() === target;
-        node?.classList?.toggle?.('selected-background', isMatch);
+      for (const menuId of ['bg_menu_content', 'bg_custom_content']) {
+        const bgMenu = doc?.getElementById?.(menuId);
+        const nodes = bgMenu?.querySelectorAll?.('.bg_example') || [];
+        for (const node of nodes) {
+          const isMatch = String(node?.getAttribute?.('bgfile') || '').trim() === target;
+          node?.classList?.toggle?.('selected-background', isMatch);
+        }
       }
     } catch {
       // ignore highlight error
     }
     try {
       const bgEvt = ctx?.eventTypes?.BACKGROUND_CHANGED || 'background_changed';
-      ctx?.eventSource?.emit?.(bgEvt, cssUrl);
+      ctx?.eventSource?.emit?.(bgEvt, effectiveCssUrl);
     } catch {
       // ignore event emit error
     }
     ctx?.saveSettingsDebounced?.();
   };
 
-  const seq = ++bgFallbackSyncSeq;
-  const syncMod = backgroundsMod || cachedHostBackgroundsMod;
+  const syncHostBgModState = mod => {
+    const effectiveCssUrl = buildHostBackgroundCssUrl(target, { backgroundsMod: mod });
+    const applyFallbackWrite = () => {
+      const hostSettings = mod?.background_settings;
+      if (hostSettings && typeof hostSettings === 'object') {
+        hostSettings.name = target;
+        hostSettings.url = effectiveCssUrl;
+      }
+      if (typeof mod?.showBackgroundImage === 'function') {
+        try {
+          mod.showBackgroundImage(effectiveCssUrl);
+        } catch {
+          // ignore
+        }
+      }
+      if (!pushWindowBackdrop(effectiveCssUrl)) {
+        void primeHostWindowBackdropModule({ doc }).then(wb => {
+          if (!wb || seq !== bgFallbackSyncSeq) return;
+          pushWindowBackdrop(effectiveCssUrl, wb);
+        });
+      }
+      syncDomAndEvents(effectiveCssUrl);
+    };
+
+    // TT 专属快车道：在改动 background_settings 之前先调用 TT 官方 `applyGlobalBackground`，
+    // 防止因提前写入相同 name/url 触发其内部早退并跳过 `applyWindowBackdrop`（Rust set_window_backdrop）。
+    if (!isCustomOrUrl && typeof mod?.applyGlobalBackground === 'function') {
+      const runTtApply = async () => {
+        try {
+          const entries =
+            typeof mod.getSystemBackgroundEntries === 'function'
+              ? mod.getSystemBackgroundEntries()
+              : [];
+          const hasEntry =
+            Array.isArray(entries) &&
+            entries.some(e => (typeof e === 'string' ? e : e?.filename) === normalizedTarget);
+          if (!hasEntry && typeof mod.refreshSystemBackgroundEntries === 'function') {
+            await mod.refreshSystemBackgroundEntries();
+          }
+          if (seq !== bgFallbackSyncSeq) return;
+          const prevName = mod?.background_settings?.name;
+          const prevUrl = mod?.background_settings?.url;
+          await mod.applyGlobalBackground(normalizedTarget);
+          if (seq !== bgFallbackSyncSeq) return;
+          // 若此前 background_settings 已与目标一致导致 applyGlobalBackground 早退，补推一次 window-backdrop
+          const effectiveAfter = mod?.background_settings?.url || effectiveCssUrl;
+          if (prevName === normalizedTarget && prevUrl === effectiveAfter) {
+            if (!pushWindowBackdrop(effectiveAfter)) {
+              const wb = await primeHostWindowBackdropModule({ doc });
+              if (wb && seq === bgFallbackSyncSeq) {
+                pushWindowBackdrop(effectiveAfter, wb);
+              }
+            }
+          }
+          syncDomAndEvents(effectiveAfter);
+        } catch {
+          if (seq !== bgFallbackSyncSeq) return;
+          applyFallbackWrite();
+        }
+      };
+      void runTtApply();
+      return;
+    }
+
+    applyFallbackWrite();
+  };
+
+  const syncMod = activeBgMod;
   if (syncMod) {
     syncHostBgModState(syncMod);
   } else {
-    try {
-      const bgEvt = ctx?.eventTypes?.BACKGROUND_CHANGED || 'background_changed';
-      ctx?.eventSource?.emit?.(bgEvt, cssUrl);
-    } catch {
-      // ignore event emit error
+    if (!pushWindowBackdrop(cssUrl)) {
+      void primeHostWindowBackdropModule({ doc }).then(wb => {
+        if (!wb || seq !== bgFallbackSyncSeq) return;
+        pushWindowBackdrop(cssUrl, wb);
+      });
     }
-    ctx?.saveSettingsDebounced?.();
+    syncDomAndEvents(cssUrl);
     void primeHostBackgroundsModule({ doc }).then(mod => {
       if (!mod || seq !== bgFallbackSyncSeq) return;
       syncHostBgModState(mod);
@@ -2199,6 +2693,13 @@ export function syncThemeCompanionsForActiveTheme({
           if (cachedHostBackgroundsMod?.background_settings) {
             cachedHostBackgroundsMod.background_settings.name = targetFile;
             cachedHostBackgroundsMod.background_settings.url = expectedUrl;
+          }
+          if (typeof cachedHostWindowBackdropMod?.applyWindowBackdrop === 'function') {
+            try {
+              cachedHostWindowBackdropMod.applyWindowBackdrop({ image: expectedUrl });
+            } catch {
+              // ignore
+            }
           }
         }
       }, delay);

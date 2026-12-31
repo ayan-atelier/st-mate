@@ -607,6 +607,23 @@ export function createTopbar({
     delete node.dataset[keyPrio];
   }
 
+  function isExternalMobileFullscreenDrawer(doc, content) {
+    if (!doc || !content) return false;
+    const cwnMode = String(doc.documentElement?.getAttribute?.('data-cwn-mode') || '')
+      .trim()
+      .toLowerCase();
+    if (cwnMode === 'mobile') {
+      if (
+        content.hasAttribute?.('data-cwn-drawer') ||
+        content.classList?.contains?.('cwn-preset') ||
+        Array.from(content.classList || []).some(cls => String(cls).startsWith('cwn-'))
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   function syncOpenDrawerGeometry(doc, shouldLock) {
     const holder = doc?.getElementById?.('top-settings-holder');
     if (!holder || typeof holder.querySelectorAll !== 'function') return;
@@ -620,6 +637,12 @@ export function createTopbar({
 
     for (const content of holder.querySelectorAll(':scope > .drawer > .drawer-content')) {
       if (!content?.style) continue;
+      if (isExternalMobileFullscreenDrawer(doc, content)) {
+        restoreInlineProp(content, 'top', 'stmOrigTop', 'stmOrigTopPrio');
+        restoreInlineProp(content, 'margin-top', 'stmOrigMarginTop', 'stmOrigMarginTopPrio');
+        restoreInlineProp(content, 'transform', 'stmOrigTransform', 'stmOrigTransformPrio');
+        continue;
+      }
       const isPersonaTakeover =
         content.id === 'PersonaManagement' &&
         (Boolean(content.classList?.contains?.('ytps-drawer-takeover')) || personaBlockTakeover);

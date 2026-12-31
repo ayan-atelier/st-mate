@@ -41,6 +41,7 @@ import { openImageCropDialog } from './image-cropper.js?v=1.0.8';
 import {
   applyDayNightProfileNow,
   bindCurrentAppearanceToEntity,
+  buildHostBackgroundUrlPath,
   captureDayNightProfile,
   clearDayNightProfile,
   collectOtherThemesUsingCompanion,
@@ -52,6 +53,8 @@ import {
   getHostThemeState,
   getThemeCompanionBinding,
   primeHostBackgroundsModule,
+  primeHostPowerUserModule,
+  primeHostWindowBackdropModule,
   readCurrentHostBackground,
   readHostBackgroundLibraryFromDom,
   readHostGlobalRegexScripts,
@@ -72,7 +75,7 @@ import {
   toggleThemeCompanionScript,
   toggleThemeInGroup,
   unbindAppearanceForEntity,
-} from '../modules/theme-binding.js?v=1.1.48';
+} from '../modules/theme-binding.js?v=1.1.53';
 import {
   buildActiveThemeSnapshotFromContext,
   deleteThemeFromHost,
@@ -81,7 +84,7 @@ import {
   parseThemeJsonFileText,
   renameThemeInHost,
   saveThemeToHost,
-} from '../modules/theme-studio-backend.js?v=1.1.3';
+} from '../modules/theme-studio-backend.js?v=1.1.53';
 import { readSmartGroupsThemeGroups } from '../modules/preset-backend.js?v=1.1.24';
 
 const FONT_OPTIONS = Object.freeze([
@@ -555,7 +558,9 @@ export function createReaderDock({
   let companionScriptFilter = '';
   let companionRegexFilter = '';
   let cachedHostBgFiles = [];
-  let hostBgFetchAttempted = false;
+  let hostBgFetchInFlight = false;
+  let themeCatalogFallbackInFlight = false;
+  let themeCatalogFallbackAttempted = false;
   let themeListWrapEl = null;
   let previewRaf = 0;
   let boundsRaf = 0;
@@ -1097,17 +1102,26 @@ export function createReaderDock({
         }
         companionScriptFilter = '';
         companionRegexFilter = '';
-        if (expandedCompanionTheme && !hostBgFetchAttempted) {
-          hostBgFetchAttempted = true;
-          cachedHostBgFiles = readHostBackgroundLibraryFromDom({ doc });
-          void fetchHostBackgroundLibrary({ getContext, doc }).then(list => {
-            if (Array.isArray(list) && list.length > 0) {
-              cachedHostBgFiles = list;
-              if (isOpen && expandedCompanionTheme === themeName) {
-                renderBodyPreservingScroll();
+        if (expandedCompanionTheme && !hostBgFetchInFlight) {
+          hostBgFetchInFlight = true;
+          const domList = readHostBackgroundLibraryFromDom({ doc, getContext });
+          if (domList.length > 0 && cachedHostBgFiles.length === 0) {
+            cachedHostBgFiles = domList;
+          }
+          const prevSig = cachedHostBgFiles.join('\n');
+          void fetchHostBackgroundLibrary({ getContext, doc })
+            .then(list => {
+              if (Array.isArray(list) && list.length > 0) {
+                cachedHostBgFiles = list;
+                const nextSig = list.join('\n');
+                if (isOpen && expandedCompanionTheme === themeName && nextSig !== prevSig) {
+                  renderBodyPreservingScroll();
+                }
               }
-            }
-          });
+            })
+            .finally(() => {
+              hostBgFetchInFlight = false;
+            });
         }
         renderBodyPreservingScroll();
       });
@@ -1274,7 +1288,7 @@ export function createReaderDock({
         bgSelect.append(noneOpt);
 
         const bgChoices = [...new Set([
-          ...readHostBackgroundLibraryFromDom({ doc }),
+          ...readHostBackgroundLibraryFromDom({ doc, getContext }),
           ...cachedHostBgFiles,
           ...(curHostBg ? [curHostBg] : []),
           ...(companion.background ? [companion.background] : []),
@@ -1322,7 +1336,7 @@ export function createReaderDock({
 
         if (companion.background) {
           const thumb = el('img', 'stm-theme-bg-thumb');
-          thumb.src = `backgrounds/${encodeURIComponent(companion.background)}`;
+          thumb.src = buildHostBackgroundUrlPath(companion.background);
           thumb.alt = companion.background;
           thumb.loading = 'lazy';
           thumb.addEventListener('error', () => {
@@ -2040,6 +2054,26 @@ export function createReaderDock({
 
     // 1.6 日夜自动切换（默认收起零干扰，支持跟随系统深浅或按小时定时，自动成套切换「酒馆主题 + Aa 排版配色」）
     void primeHostBackgroundsModule({ doc });
+    void primeHostWindowBackdropModule({ doc });
+    void primeHostPowerUserModule({ doc });
+    if (!doc?.getElementById?.('themes') && hostTheme.themeNames.length <= 1 && !themeCatalogFallbackInFlight && !themeCatalogFallbackAttempted) {
+      themeCatalogFallbackInFlight = true;
+      themeCatalogFallbackAttempted = true;
+      const beforeCount = hostTheme.themeNames.length;
+      void fetchHostThemeCatalog({ getContext, doc })
+        .then(catalog => {
+          if (catalog?.themesByName instanceof Map) {
+            cachedThemeCatalogMap = catalog.themesByName;
+          }
+          if (isOpen && (catalog?.themeNames?.length || 0) > beforeCount) {
+            renderBodyPreservingScroll();
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          themeCatalogFallbackInFlight = false;
+        });
+    }
     const dayNightCfg = normalizeDayNightAuto(studio.dayNightAuto);
     const padHour = h => `${String(h).padStart(2, '0')}:00`;
     let prefersDarkNow = false;
@@ -4981,6 +5015,7 @@ export function createReaderDock({
     batchAssignGroupId = '';
     expandedMoreTheme = '';
     confirmDeleteTheme = '';
+    themeCatalogFallbackAttempted = false;
     lastRenderedSignature = '';
     if (dockEl) dockEl.hidden = true;
     bodyEl?.replaceChildren?.();

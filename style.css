@@ -378,6 +378,14 @@ html body.stm-shell-active #top-settings-holder #persona-management-button #Pers
   }
 }
 
+/* 兼容第三方移动端全屏抽屉接管（如 CW3 Conversation 手机态自绘预设面板 #left-nav-panel.cwn-preset 等）：
+   将 --stm-drawer-top 归零并交还顶部定位权，避免面板上方出现一条被顶栏偏移压出来的空隙 */
+html[data-cwn-mode="mobile"] body.stm-shell-active #top-settings-holder#top-settings-holder > .drawer > .drawer-content[data-cwn-drawer],
+html[data-cwn-mode="mobile"] body.stm-shell-active #top-settings-holder#top-settings-holder > .drawer > #left-nav-panel.drawer-content.cwn-preset,
+html[data-cwn-mode="mobile"] body.stm-shell-active #top-settings-holder#top-settings-holder > .drawer > .drawer-content[class*="cwn-"] {
+  --stm-drawer-top: 0px !important;
+}
+
 /* 对话态：#sheld 满视口防双滚动条；
    - 默认（未开「轻触全屏纯享阅读」）：#chat 与 #form_sheld 保持原生上下分栏流式占位，绝不把半透明输入框悬空压在正文上导致透字；
    - 遇到 Kindle / 纸质书等拟物机身边框主题 (.stm-sheld-framed) 时自动退让，保留主题自身的 #sheld 顶部留白、高度与圆角上边框；

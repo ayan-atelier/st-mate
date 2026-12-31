@@ -24,9 +24,11 @@ import { importThemeObjectToHost } from './smart-importer.js?v=1.0.58';
 import {
   buildAppearanceEntityKey,
   getHostThemeState,
+  removeCachedHostThemeName,
   selectHostThemeByName,
   setBoundThemeForEntity,
-} from './theme-binding.js?v=1.1.30';
+  syncCachedHostThemeCatalog,
+} from './theme-binding.js?v=1.1.53';
 
 export const THEME_COLOR_KEYS = Object.freeze([
   'main_text_color',
@@ -926,6 +928,10 @@ export async function fetchHostThemeCatalog({
     orderedNames.push(name);
   }
 
+  if (fetchedFromServer || orderedNames.length > 0) {
+    syncCachedHostThemeCatalog({ names: orderedNames, themesByName });
+  }
+
   return {
     activeTheme: hostState.activeTheme || activeSnap?.name || '',
     themeNames: orderedNames,
@@ -1208,6 +1214,11 @@ export async function renameThemeInHost(
   }
 
   unregisterSessionImportedTheme(srcName);
+  removeCachedHostThemeName(srcName);
+  syncCachedHostThemeCatalog({
+    names: [nextName],
+    themesByName: new Map([[nextName, { ...themeObj, name: nextName }]]),
+  });
   ctx?.saveSettingsDebounced?.();
   return { ok: true, oldName: srcName, name: nextName, wasActive };
 }
@@ -1252,6 +1263,7 @@ export async function deleteThemeFromHost(
   }
 
   unregisterSessionImportedTheme(target);
+  removeCachedHostThemeName(target);
   const wasActive = hostState.activeTheme === target;
   const sel = doc?.getElementById?.('themes');
   if (sel) {

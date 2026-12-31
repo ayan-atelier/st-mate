@@ -52,7 +52,7 @@ import {
   toggleThemeCompanionRegex,
   toggleThemeCompanionScript,
   toggleThemeInGroup,
-} from './theme-binding.js?v=1.1.48';
+} from './theme-binding.js?v=1.1.53';
 import {
   CHARACTER_THEME_QUICK_PROMPTS,
   DEFAULT_THEME_LAYOUT_ID,
@@ -81,7 +81,7 @@ import {
   saveThemeToHost,
   scanThemeConflicts,
   unbindThemeFromEntityKey,
-} from './theme-studio-backend.js?v=1.1.3';
+} from './theme-studio-backend.js?v=1.1.53';
 
 function formatByteLabel(bytes = 0) {
   const n = Number(bytes) || 0;
@@ -167,6 +167,7 @@ export function createThemeStudioModal({
   let batchMoveGroupId = '';
   let cachedBackgroundFiles = [];
   let loadingBackgrounds = false;
+  let bgFetchForTheme = '';
 
   // 导入前冲突体检单状态
   let pendingImport = null; // { theme, draftName, scan, fileName, saving }
@@ -372,6 +373,7 @@ export function createThemeStudioModal({
 
   function close({ restorePreview = true } = {}) {
     const wasOpen = isOpen();
+    bgFetchForTheme = '';
     if (writerAbortController) {
       try {
         writerAbortController.abort();
@@ -1505,17 +1507,25 @@ export function createThemeStudioModal({
     const bgFiles =
       cachedBackgroundFiles.length > 0
         ? cachedBackgroundFiles
-        : readHostBackgroundLibraryFromDom();
+        : readHostBackgroundLibraryFromDom({ doc, getContext });
 
-    if (cachedBackgroundFiles.length === 0 && !loadingBackgrounds) {
+    if (!loadingBackgrounds && bgFetchForTheme !== themeName) {
+      bgFetchForTheme = themeName;
       loadingBackgrounds = true;
-      void fetchHostBackgroundLibrary({ getContext, fetchImpl })
+      const prevSig = cachedBackgroundFiles.join('\n');
+      void fetchHostBackgroundLibrary({ getContext, doc, fetchImpl })
         .then(list => {
-          cachedBackgroundFiles = list;
+          if (Array.isArray(list) && list.length > 0) {
+            cachedBackgroundFiles = list;
+          }
         })
         .finally(() => {
           loadingBackgrounds = false;
-          if (expandedCard.theme === themeName && expandedCard.panel === 'companion') {
+          if (
+            expandedCard.theme === themeName &&
+            expandedCard.panel === 'companion' &&
+            cachedBackgroundFiles.join('\n') !== prevSig
+          ) {
             renderLibraryListOnly();
           }
         });

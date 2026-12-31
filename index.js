@@ -54,7 +54,7 @@ import { createComposerExpand } from './src/shell/composer-expand.js?v=1.0.8';
 import { createMobileKeyboardGuard } from './src/shell/mobile-keyboard-guard.js?v=1.0.42';
 import { createRootScrollGuard } from './src/shell/root-scroll-guard.js?v=1.1.41';
 import { createFloorActions } from './src/shell/floor-actions.js?v=1.1.48';
-import { createTopbar } from './src/shell/topbar.js?v=1.1.32';
+import { createTopbar } from './src/shell/topbar.js?v=1.1.53';
 import { createHomeCloak } from './src/shell/home-cloak.js?v=1.1.12';
 import { createTapImmersive } from './src/shell/tap-immersive.js?v=1.1.40';
 import { createAtmosphere } from './src/shell/atmosphere.js?v=1.1.49';
@@ -81,14 +81,16 @@ import {
   formatCompanionSyncToastNote,
   getHostThemeState,
   primeHostBackgroundsModule,
+  primeHostPowerUserModule,
+  primeHostWindowBackdropModule,
   recordManualGlobalThemeSwitch,
   syncAppearanceForActiveChat,
   syncDayNightAppearanceIfNeeded,
   syncThemeCompanionsForActiveTheme,
-} from './src/modules/theme-binding.js?v=1.1.48';
+} from './src/modules/theme-binding.js?v=1.1.53';
 
-const STM_VERSION = '1.1.52';
-const STM_ASSET_REV = '1.1.52';
+const STM_VERSION = '1.1.53';
+const STM_ASSET_REV = '1.1.53';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，
@@ -1047,6 +1049,15 @@ function createStMateRuntime() {
       );
       if (anyThemeHasBg) {
         void primeHostBackgroundsModule({ doc: globalThis.document });
+        void primeHostWindowBackdropModule({ doc: globalThis.document });
+      }
+      const appStudio = store.get()?.appearanceStudio || {};
+      const needsHostThemeMod =
+        Boolean(appStudio?.dayNightAuto?.mode && appStudio.dayNightAuto.mode !== 'off') ||
+        Object.keys(appStudio?.charBindings || {}).length > 0 ||
+        !globalThis.document?.getElementById?.('themes');
+      if (needsHostThemeMod) {
+        void primeHostPowerUserModule({ doc: globalThis.document });
       }
       scheduleActiveChatPresetSync(40);
       worldBookRetryUsed = false;
@@ -1924,7 +1935,7 @@ function createStMateRuntime() {
   function ensureReaderDock() {
     if (readerDock) return Promise.resolve(readerDock);
     return loadLazy('readerDock', async gen => {
-      const mod = await import('./src/shell/reader-dock.js?v=1.1.48');
+      const mod = await import('./src/shell/reader-dock.js?v=1.1.53');
       if (!enabled || gen !== bootGeneration) return null;
       if (!readerDock) {
         readerDock = mod.createReaderDock({
@@ -2131,7 +2142,7 @@ function createStMateRuntime() {
   function ensureThemeStudioModal() {
     if (themeStudioModal) return Promise.resolve(themeStudioModal);
     return loadLazy('themeStudioModal', async gen => {
-      const mod = await import('./src/modules/theme-studio-modal.js?v=1.1.48');
+      const mod = await import('./src/modules/theme-studio-modal.js?v=1.1.53');
       if (!enabled || gen !== bootGeneration) return null;
       if (!themeStudioModal) {
         themeStudioModal = mod.createThemeStudioModal({

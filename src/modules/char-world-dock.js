@@ -44,7 +44,7 @@ import {
   reapplyBoundAppearanceForEntity,
   resolveEffectiveThemeGroups,
   setBoundThemeForEntity,
-} from './theme-binding.js?v=1.1.30';
+} from './theme-binding.js?v=1.1.53';
 import {
   bindQrSetToScope,
   createAndBindQrSet,
