@@ -1221,18 +1221,38 @@ export function normalizeGamesConfig(raw = {}) {
       if (!id || !name || seenIds.has(id)) continue;
       seenIds.add(id);
       const createdAt = Number(item.createdAt);
+      const rawKind = String(item.kind || '').trim().toLowerCase();
+      const rawUrl = String(item.url || '').trim().slice(0, 600);
+      let safeUrl = '';
+      if (rawUrl) {
+        try {
+          const parsed = new URL(rawUrl);
+          if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+            safeUrl = parsed.href.slice(0, 600);
+          }
+        } catch {
+          safeUrl = '';
+        }
+      }
+      const kind = rawKind === 'url' && safeUrl ? 'url' : 'html';
       const rawServerPath = String(item.serverPath || '').trim().slice(0, 180);
-      const serverPath = /^\/?user\/files\/[a-zA-Z0-9_\-.]+$/.test(rawServerPath)
-        ? rawServerPath.startsWith('/')
-          ? rawServerPath
-          : `/${rawServerPath}`
-        : '';
+      const serverPath =
+        kind === 'html' && /^\/?user\/files\/[a-zA-Z0-9_\-.]+$/.test(rawServerPath)
+          ? rawServerPath.startsWith('/')
+            ? rawServerPath
+            : `/${rawServerPath}`
+          : '';
       const entry = {
         id,
         name,
         createdAt: Number.isFinite(createdAt) && createdAt > 0 ? Math.round(createdAt) : 0,
       };
-      if (serverPath) entry.serverPath = serverPath;
+      if (kind === 'url') {
+        entry.kind = 'url';
+        entry.url = safeUrl;
+      } else if (serverPath) {
+        entry.serverPath = serverPath;
+      }
       customGames.push(entry);
       if (customGames.length >= 30) break;
     }

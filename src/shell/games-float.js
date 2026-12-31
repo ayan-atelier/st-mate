@@ -9,11 +9,13 @@
 
 import {
   BUILTIN_MINI_GAMES,
+  CUSTOM_GAME_URL_LIMIT_NOTICE,
   buildCustomGameSrcdoc,
   loadCustomGameHtml,
   readCompanionThemeVars,
+  sanitizeCustomGameUrl,
   syncLocalCustomGamesToServer,
-} from '../core/custom-games-store.js?v=1.0.8';
+} from '../core/custom-games-store.js?v=1.1.48';
 import { createIconNode } from '../core/icons.js?v=1.0.8';
 
 const STORE_TAB_KEY = 'stm_games_tab_v1';
@@ -98,6 +100,8 @@ export function createGamesFloat({
         id: `custom:${cg.id}`,
         customId: cg.id,
         label: cg.name,
+        kind: cg.kind === 'url' && cg.url ? 'url' : 'html',
+        url: cg.kind === 'url' && cg.url ? cg.url : '',
         serverPath: cg.serverPath || '',
         custom: true,
       });
@@ -546,22 +550,75 @@ export function createGamesFloat({
     wrap.className = 'stm-gf-custom-wrap';
     wrap.dataset.customGameId = tabSpec.customId;
 
+    const isUrlMode = tabSpec.kind === 'url' && Boolean(sanitizeCustomGameUrl(tabSpec.url));
+    const safeUrl = isUrlMode ? sanitizeCustomGameUrl(tabSpec.url) : '';
+
     const toolbar = doc.createElement('div');
     toolbar.className = 'stm-gf-custom-bar';
     const nameEl = doc.createElement('span');
     nameEl.className = 'stm-gf-custom-name';
     nameEl.textContent = tabSpec.label;
+    const barActions = doc.createElement('div');
+    barActions.className = 'stm-gf-custom-actions';
+
+    if (isUrlMode) {
+      const openBtn = doc.createElement('button');
+      openBtn.type = 'button';
+      openBtn.className = 'stm-gf-custom-open';
+      openBtn.textContent = '新窗口打开';
+      openBtn.title = '部分站点拒绝 iframe 内嵌时可点此新窗口打开';
+      openBtn.addEventListener('click', () => {
+        try {
+          root?.open?.(safeUrl, '_blank', 'noopener,noreferrer');
+        } catch {
+          // ignore
+        }
+      });
+      barActions.append(openBtn);
+    }
+
     const reloadBtn = doc.createElement('button');
     reloadBtn.type = 'button';
     reloadBtn.className = 'stm-gf-custom-reload';
-    reloadBtn.textContent = '重开';
-    toolbar.append(nameEl, reloadBtn);
+    reloadBtn.textContent = isUrlMode ? '刷新' : '重开';
+    barActions.append(reloadBtn);
+    toolbar.append(nameEl, barActions);
 
     const frame = doc.createElement('iframe');
     frame.className = 'stm-gf-custom-frame';
-    frame.setAttribute('sandbox', 'allow-scripts');
+    frame.setAttribute(
+      'sandbox',
+      isUrlMode ? 'allow-scripts allow-same-origin allow-forms allow-popups' : 'allow-scripts',
+    );
     frame.setAttribute('referrerpolicy', 'no-referrer');
     frame.setAttribute('title', tabSpec.label);
+
+    if (isUrlMode) {
+      const hintEl = doc.createElement('div');
+      hintEl.className = 'stm-gf-url-hint';
+      hintEl.textContent =
+        '部分站点（如 B 站/小红书/微博等）禁止网页内嵌，若白屏或提示拒绝连接请点右上角「新窗口打开」';
+      wrap.append(toolbar, hintEl, frame);
+      bodyEl.append(wrap);
+
+      const loadUrl = () => {
+        frame.src = safeUrl;
+      };
+      reloadBtn.addEventListener('click', () => {
+        frame.src = 'about:blank';
+        setTimeout(loadUrl, 20);
+      });
+      loadUrl();
+
+      return {
+        el: wrap,
+        onActivate() {},
+        onDeactivate() {},
+        destroy() {
+          wrap.remove();
+        },
+      };
+    }
 
     const statusEl = doc.createElement('div');
     statusEl.className = 'stm-gf-custom-status';

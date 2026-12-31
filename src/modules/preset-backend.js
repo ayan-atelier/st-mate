@@ -1414,6 +1414,19 @@ export function getHostPresetState({
       activePresetRawName = rawFromOai;
       activePreset = cleanPresetName(rawFromOai);
     }
+  } else if (!isGuiPreset) {
+    // 若底层 oai_settings.preset_settings_openai 明确指向书库中另一套真实预设，
+    // 说明先前的 DOM <select> 失步（如被拦截脚本中断切换）导致下拉框名字与实际生效条目错位；
+    // 仅当两者同在有效选项列表中且与当前 selectEl 冲突时，以真正驱动 prompts 的 oai_settings 为准
+    const rawLiveOai = String(ctx?.chatCompletionSettings?.preset_settings_openai || '');
+    const liveOai = cleanPresetName(rawLiveOai);
+    if (liveOai && liveOai !== 'gui' && liveOai !== activePreset) {
+      const liveHit = optionEntries.find(item => item.name === liveOai);
+      if (liveHit) {
+        activePreset = liveHit.name;
+        activePresetRawName = liveHit.rawName || liveHit.name;
+      }
+    }
   }
 
   return {
@@ -1535,6 +1548,24 @@ export async function selectHostPresetByName(
   if (bindCheck && 'checked' in bindCheck) {
     bindCheck.checked = false;
   }
+
+  const buildPromptsQuickSig = prompts => {
+    if (!Array.isArray(prompts) || prompts.length === 0) return '';
+    const firstId = String(prompts[0]?.identifier || prompts[0]?.name || '');
+    const midId = String(prompts[Math.floor(prompts.length / 2)]?.identifier || '');
+    const lastId = String(prompts[prompts.length - 1]?.identifier || prompts[prompts.length - 1]?.name || '');
+    return `${prompts.length}:${firstId}:${midId}:${lastId}`;
+  };
+  const prevSelectValue = state.selectEl?.value;
+  const prevSelectedIndex =
+    state.selectEl && 'selectedIndex' in state.selectEl ? state.selectEl.selectedIndex : -1;
+  const prevPromptsSig = buildPromptsQuickSig(ctx?.chatCompletionSettings?.prompts);
+  const storedTargetPresetBefore = readStoredPresetByName(target, {
+    pm: state.presetManager,
+    selectEl: state.selectEl,
+    preferredRawName: hit?.rawName || '',
+  });
+  const storedTargetSig = buildPromptsQuickSig(storedTargetPresetBefore?.prompts);
 
   const hasSelectOptions = Boolean(
     state.selectEl && (Array.isArray(state.selectEl.options) || state.selectEl.options?.length),
@@ -1666,6 +1697,62 @@ export async function selectHostPresetByName(
     });
   } else if (ctx?.chatCompletionSettings && typeof ctx.chatCompletionSettings === 'object') {
     ctx.chatCompletionSettings.preset_settings_openai = target;
+  }
+
+  // 防“顶部名字切了、下面条目仍是旧预设”错位自愈校验：
+  // 1) 若宿主明确追踪 preset_settings_openai 且最终仍停在旧预设（如被第三方未保存拦截脚本取消），回滚下拉框防错位；
+  // 2) 若名字已切到目标预设、但 prompts 仍停留在旧预设快照而目标预设在酒馆仓库里有真实不同条目，立即从目标预设补水合 prompts 与 prompt_order！
+  const finalLivePreset = cleanPresetName(ctx?.chatCompletionSettings?.preset_settings_openai || '');
+  const hadTrackedLivePreset = Boolean(
+    ctx?.chatCompletionSettings &&
+      typeof ctx.chatCompletionSettings.preset_settings_openai === 'string' &&
+      prevLivePreset,
+  );
+  if (hadTrackedLivePreset && finalLivePreset && finalLivePreset !== target) {
+    if (state.selectEl) {
+      try {
+        if (prevSelectedIndex >= 0 && state.selectEl.options?.length > prevSelectedIndex) {
+          for (let i = 0; i < state.selectEl.options.length; i += 1) {
+            state.selectEl.options[i].selected = i === prevSelectedIndex;
+          }
+          if ('selectedIndex' in state.selectEl) state.selectEl.selectedIndex = prevSelectedIndex;
+        }
+        if (prevSelectValue !== undefined) state.selectEl.value = prevSelectValue;
+      } catch {
+        // ignore rollback error
+      }
+    }
+    return {
+      ok: false,
+      skipped: false,
+      reason: 'switch_blocked',
+      presetName: target,
+      activePreset: finalLivePreset,
+    };
+  }
+
+  const promptsSigAfter = buildPromptsQuickSig(ctx?.chatCompletionSettings?.prompts);
+  const storedTargetPreset =
+    readStoredPresetByName(target, {
+      pm: state.presetManager,
+      selectEl: state.selectEl,
+      preferredRawName: hit?.rawName || '',
+    }) || storedTargetPresetBefore;
+  const targetStoredSig = buildPromptsQuickSig(storedTargetPreset?.prompts) || storedTargetSig;
+  if (
+    ctx?.chatCompletionSettings &&
+    Array.isArray(storedTargetPreset?.prompts) &&
+    storedTargetPreset.prompts.length > 0 &&
+    prevPromptsSig &&
+    targetStoredSig &&
+    targetStoredSig !== prevPromptsSig &&
+    promptsSigAfter === prevPromptsSig
+  ) {
+    ctx.chatCompletionSettings.prompts = structuredClone(storedTargetPreset.prompts);
+    if (Array.isArray(storedTargetPreset.prompt_order)) {
+      ctx.chatCompletionSettings.prompt_order = structuredClone(storedTargetPreset.prompt_order);
+    }
+    syncHostPromptManagerAndSettings({ getContext, doc });
   }
 
   clearPresetPromptGroupGuard();

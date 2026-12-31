@@ -51,6 +51,7 @@ import {
   getAppearanceBindingForEntity,
   getHostThemeState,
   getThemeCompanionBinding,
+  primeHostBackgroundsModule,
   readCurrentHostBackground,
   readHostBackgroundLibraryFromDom,
   readHostGlobalRegexScripts,
@@ -71,7 +72,7 @@ import {
   toggleThemeCompanionScript,
   toggleThemeInGroup,
   unbindAppearanceForEntity,
-} from '../modules/theme-binding.js?v=1.1.30';
+} from '../modules/theme-binding.js?v=1.1.48';
 import {
   buildActiveThemeSnapshotFromContext,
   deleteThemeFromHost,
@@ -2038,6 +2039,7 @@ export function createReaderDock({
     secThemes.append(schemeBar);
 
     // 1.6 日夜自动切换（默认收起零干扰，支持跟随系统深浅或按小时定时，自动成套切换「酒馆主题 + Aa 排版配色」）
+    void primeHostBackgroundsModule({ doc });
     const dayNightCfg = normalizeDayNightAuto(studio.dayNightAuto);
     const padHour = h => `${String(h).padStart(2, '0')}:00`;
     let prefersDarkNow = false;
@@ -2258,12 +2260,27 @@ export function createReaderDock({
               doc,
               baselineTracker,
               respectCharBinding: false,
+              force: true,
+              onAsyncApplied: () => {
+                onAppearanceChanged?.();
+                renderBodyPreservingScroll();
+              },
             });
-            if (res?.ok) {
-              onAppearanceChanged?.();
-              toastMessage(`已切换至${def.title}`, 'success');
-              renderBodyPreservingScroll();
+            if (res?.themeMissing) {
+              toastMessage(
+                `未找到${def.title}绑定的主题「${def.profile?.theme || ''}」，请重新保存该方案`,
+                'warning',
+              );
+              return;
             }
+            if (res?.retryNeeded || !res?.ok) {
+              toastMessage(`切换${def.title}失败，酒馆主题列表尚未就绪，请稍后再试`, 'warning');
+              return;
+            }
+            onAppearanceChanged?.();
+            const note = formatCompanionSyncToastNote(res.companionSyncRes);
+            toastMessage(note ? `已切换至${def.title}，并${note}` : `已切换至${def.title}`, 'success');
+            renderBodyPreservingScroll();
           });
 
           const clearBtn = el('button', 'stm-theme-mini-btn is-danger', '清空');

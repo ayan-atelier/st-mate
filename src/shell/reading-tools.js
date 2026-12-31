@@ -864,6 +864,7 @@ export function createReadingTools({
   onBeforeOpenCatalog = null,
   onOpenStateChange = null,
   onAutoScrollStateChange = null,
+  onFloorJumped = null,
 } = {}) {
   let catalogOpen = false;
   let catalogDockEl = null;
@@ -1111,6 +1112,7 @@ export function createReadingTools({
                 ? mountedNode
                 : queryFloorNodeInChat(chatEl, numId) || mountedNode;
               scrollChatToFloorNode(doc, liveNode, numId, { fromHostBoundedJump: true });
+              onFloorJumped?.(liveNode, numId);
               return true;
             }
           }
@@ -1146,6 +1148,7 @@ export function createReadingTools({
     }
     closeCatalog();
     scrollChatToFloorNode(doc, targetEl, numId);
+    onFloorJumped?.(targetEl, numId);
     return true;
   }
 

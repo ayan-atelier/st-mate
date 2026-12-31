@@ -52,7 +52,7 @@ import {
   toggleThemeCompanionRegex,
   toggleThemeCompanionScript,
   toggleThemeInGroup,
-} from './theme-binding.js?v=1.1.30';
+} from './theme-binding.js?v=1.1.48';
 import {
   CHARACTER_THEME_QUICK_PROMPTS,
   DEFAULT_THEME_LAYOUT_ID,

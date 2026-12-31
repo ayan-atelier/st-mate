@@ -96,7 +96,7 @@ import {
   togglePromptEntryEnabled,
   toggleTtPresetGroupFavorite,
   updatePromptEntryFields,
-} from './preset-backend.js?v=1.1.43';
+} from './preset-backend.js?v=1.1.48';
 import {
   applyPresetSceneSnapshot,
   capturePresetSceneSnapshot,
@@ -107,7 +107,7 @@ import {
 import {
   readHostGlobalRegexScripts,
   readHostTavernHelperGlobalScripts,
-} from './theme-binding.js?v=1.1.30';
+} from './theme-binding.js?v=1.1.48';
 import {
   applyDiffItemToCurrent,
   computeLineDiff,
@@ -1350,7 +1350,14 @@ export function createPresetDock({
       await flushPendingPersistIfAny();
       const res = await selectHostPresetByName(targetName, { getContext, store });
       if (!res.ok) {
-        toastMessage(`切换预设「${targetName}」失败`, 'warning');
+        toastMessage(
+          res.reason === 'switch_blocked'
+            ? `切换预设「${targetName}」被酒馆或第三方脚本拦截未生效，已保持原预设`
+            : `切换预设「${targetName}」失败`,
+          'warning',
+        );
+        renderHeader();
+        renderBodyPreservingScroll();
         return;
       }
       renamingPresetName = '';

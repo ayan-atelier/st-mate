@@ -1768,8 +1768,16 @@ export function buildHostBackgroundCssUrl(bgFile) {
 let hostBackgroundsModPromise = null;
 let cachedHostBackgroundsMod = null;
 let bgFallbackSyncSeq = 0;
+let bgPostReloadGuardSeq = 0;
+let bgPostReloadGuardTimers = [];
 
-async function primeHostBackgroundsModule({ doc = globalThis.document } = {}) {
+function clearBgPostReloadGuards() {
+  while (bgPostReloadGuardTimers.length > 0) {
+    clearTimeout(bgPostReloadGuardTimers.pop());
+  }
+}
+
+export async function primeHostBackgroundsModule({ doc = globalThis.document } = {}) {
   if (cachedHostBackgroundsMod) return cachedHostBackgroundsMod;
   const base = doc?.baseURI || globalThis.location?.href || '';
   if (!base || !/^(?:https?|tauri|capacitor|app):\/\//i.test(base)) return null;
@@ -1988,7 +1996,18 @@ export function selectHostBackgroundByFile(
 
   // 2) 兜底：若目标背景在文件夹内、背景抽屉尚未加载或原生缩略图点击未生效，
   //    直接同步 #bg1、ctx.backgroundSettings 与真实宿主 `scripts/backgrounds.js` 的 `background_settings`
-  if (bg1?.style && !chatLocked) {
+  if (chatLocked) {
+    return {
+      ok: true,
+      changed: false,
+      skipped: true,
+      reason: 'chat_background_locked',
+      background: target,
+      method: 'fallback_bg1',
+      chatLocked: true,
+    };
+  }
+  if (bg1?.style) {
     bg1.style.backgroundImage = cssUrl;
   }
   const bgSettings = ctx?.backgroundSettings || ctx?.background_settings || null;
@@ -2003,7 +2022,14 @@ export function selectHostBackgroundByFile(
       hostSettings.name = target;
       hostSettings.url = cssUrl;
     }
-    if (bg1?.style && !chatLocked && bg1.style.backgroundImage !== cssUrl) {
+    if (typeof mod?.showBackgroundImage === 'function') {
+      try {
+        mod.showBackgroundImage(cssUrl);
+      } catch {
+        // ignore
+      }
+    }
+    if (bg1?.style && bg1.style.backgroundImage !== cssUrl) {
       bg1.style.backgroundImage = cssUrl;
     }
     try {
@@ -2146,10 +2172,39 @@ export function syncThemeCompanionsForActiveTheme({
   let backgroundName = '';
   let backgroundRestored = false;
   let backgroundChatLocked = false;
+  const backdropOverriddenByVibe = Boolean(
+    current?.vibe?.backdropMode && current.vibe.backdropMode !== 'theme',
+  );
   const validDesiredBg = !isTransparentPlaceholderBackground(desiredBg) ? desiredBg : '';
   const validDefaultBg = !isTransparentPlaceholderBackground(studio.defaultBackground)
     ? studio.defaultBackground
     : '';
+
+  const scheduleBgPostReloadGuard = targetFile => {
+    clearBgPostReloadGuards();
+    if (!targetFile || !doc) return;
+    const expectedUrl = buildHostBackgroundCssUrl(targetFile);
+    const guardSeq = ++bgPostReloadGuardSeq;
+    for (const delay of [220, 720]) {
+      const tid = setTimeout(() => {
+        if (guardSeq !== bgPostReloadGuardSeq) return;
+        const liveCtx = typeof getContext === 'function' ? getContext() : null;
+        if (liveCtx?.chatMetadata?.custom_background) return;
+        const liveBg1 = doc?.getElementById?.('bg1');
+        const curFile = extractBgFileFromCssUrl(liveBg1?.style?.backgroundImage);
+        if (!curFile || isTransparentPlaceholderBackground(curFile)) {
+          if (liveBg1?.style) {
+            liveBg1.style.backgroundImage = expectedUrl;
+          }
+          if (cachedHostBackgroundsMod?.background_settings) {
+            cachedHostBackgroundsMod.background_settings.name = targetFile;
+            cachedHostBackgroundsMod.background_settings.url = expectedUrl;
+          }
+        }
+      }, delay);
+      bgPostReloadGuardTimers.push(tid);
+    }
+  };
 
   if (validDesiredBg) {
     const curBg = readCurrentHostBackground({ getContext, doc });
@@ -2160,19 +2215,23 @@ export function syncThemeCompanionsForActiveTheme({
       );
     }
     const bgRes = selectHostBackgroundByFile(validDesiredBg, { getContext, doc });
+    backgroundChatLocked = Boolean(bgRes.chatLocked);
     if (bgRes.ok && bgRes.changed) {
       backgroundChanged = true;
       backgroundName = validDesiredBg;
-      backgroundChatLocked = Boolean(bgRes.chatLocked);
+      if (!backgroundChatLocked && (scriptRes.changed || regexRes.changed)) {
+        scheduleBgPostReloadGuard(validDesiredBg);
+      }
     }
   } else if (studio.defaultBackground && (anyThemeHasBg || explicitRestoreBackground)) {
+    clearBgPostReloadGuards();
     if (validDefaultBg) {
       const bgRes = selectHostBackgroundByFile(validDefaultBg, { getContext, doc });
+      backgroundChatLocked = Boolean(bgRes.chatLocked);
       if (bgRes.ok && bgRes.changed) {
         backgroundChanged = true;
         backgroundName = validDefaultBg;
         backgroundRestored = true;
-        backgroundChatLocked = Boolean(bgRes.chatLocked);
       }
     }
     // 无论原记录是有效壁纸还是旧版残留的 `__transparent.png`，还原/清理后一律清空 defaultBackground
@@ -2197,6 +2256,7 @@ export function syncThemeCompanionsForActiveTheme({
     backgroundName,
     backgroundRestored,
     backgroundChatLocked,
+    backgroundOverriddenByVibe: Boolean(validDesiredBg && backdropOverriddenByVibe),
   };
 }
 
@@ -2221,7 +2281,15 @@ export function formatCompanionSyncToastNote(syncRes) {
 
   if (syncRes.backgroundChanged) {
     const bgLabel = syncRes.backgroundRestored ? '已还原原默认背景图' : '同步切换配套背景图';
-    parts.push(syncRes.backgroundChatLocked ? `${bgLabel}（当前对话已锁背景）` : bgLabel);
+    if (syncRes.backgroundOverriddenByVibe) {
+      parts.push(`${bgLabel}（注意：Aa 排版已开独立背景，会盖住原生背景）`);
+    } else if (syncRes.backgroundChatLocked) {
+      parts.push(`${bgLabel}（当前对话已锁背景）`);
+    } else {
+      parts.push(bgLabel);
+    }
+  } else if (syncRes.backgroundChatLocked) {
+    parts.push('本对话已锁定酒馆专属背景，未覆盖配套背景');
   }
 
   return parts.join('，');
@@ -2316,6 +2384,8 @@ export function applyDayNightProfileNow({
   doc = globalThis.document,
   baselineTracker = null,
   respectCharBinding = true,
+  force = false,
+  onAsyncApplied = null,
 } = {}) {
   const slot = period === 'night' ? 'night' : period === 'day' ? 'day' : '';
   if (!slot || !store) {
@@ -2353,11 +2423,22 @@ export function applyDayNightProfileNow({
 
   if (!skipTheme && profile.theme) {
     const selectDrifted = Boolean(hostState.selectTheme && hostState.selectTheme !== profile.theme);
-    if (profile.theme !== hostState.activeTheme || selectDrifted) {
+    if (force || profile.theme !== hostState.activeTheme || selectDrifted) {
       const res = selectHostThemeByName(profile.theme, {
         getContext,
         doc,
-        force: selectDrifted,
+        force: Boolean(force || selectDrifted),
+        onAsyncApplied: info => {
+          if (info?.applied) {
+            syncThemeCompanionsForActiveTheme({
+              getContext,
+              store,
+              doc,
+              activeThemeOverride: profile.theme,
+            });
+          }
+          onAsyncApplied?.(info);
+        },
       });
       if (res.ok && !res.skipped) themeChanged = true;
       else if (res.reason === 'theme_not_found') themeMissing = true;
@@ -2404,7 +2485,7 @@ export function applyDayNightProfileNow({
   }
 
   return {
-    ok: true,
+    ok: !themeMissing && !retryNeeded,
     applied: Boolean(themeChanged || vibeChanged || schemeChanged),
     period: slot,
     themeChanged,

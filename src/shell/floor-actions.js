@@ -1186,9 +1186,41 @@ export function createFloorActions({
         evt.preventDefault();
         evt.stopPropagation();
         closeMenu();
-        const nativeEdit = mesEl.querySelector?.('.mes_edit');
+        const curDoc = getDoc();
+        const mesIdAttr = mesEl?.getAttribute?.('mesid');
+        const liveMes =
+          evt.currentTarget?.closest?.('.mes') ||
+          (mesEl?.isConnected !== false ? mesEl : null) ||
+          (mesIdAttr !== null && mesIdAttr !== undefined
+            ? curDoc?.querySelector?.(`#chat .mes[mesid="${mesIdAttr}"]`)
+            : null) ||
+          mesEl;
+        if (liveMes) {
+          liveMes.classList?.remove?.('stm-mes-hibernate');
+          if (liveMes.dataset?.stmOffscreen) {
+            delete liveMes.dataset.stmOffscreen;
+          }
+        }
+        const nativeEdit = liveMes?.querySelector?.('.mes_edit');
+        if (!nativeEdit) return;
         triggerNativeFloorButton(nativeEdit, 'click', root);
-        scheduleSync(mesEl);
+        // 兜底：部分移动端 WebView / 虚拟列表在楼层跳转后，对 display:none 节点调原生 .click() 可能被吞掉；
+        // 若下一帧未进入编辑态且存在 jQuery，再补一次 jQuery 委托点击（绝不重复触发）
+        const jq = root?.$ || root?.jQuery || globalThis.$ || globalThis.jQuery;
+        if (typeof jq === 'function') {
+          setTimeout(() => {
+            if (!liveMes || liveMes.isConnected === false) return;
+            if (!isFloorEditing(liveMes)) {
+              try {
+                jq(nativeEdit).trigger('click');
+              } catch {
+                // ignore
+              }
+              scheduleSync(liveMes);
+            }
+          }, 32);
+        }
+        scheduleSync(liveMes);
       });
 
       actionsWrap.append(moreBtn, copyBtn, editBtn);
@@ -1773,12 +1805,23 @@ export function createFloorActions({
     syncAllFloorsNow();
   }
 
+  function notifyFloorRevealed(mesEl) {
+    if (!active || !mesEl) return;
+    mesEl.classList?.remove?.('stm-mes-hibernate');
+    if (mesEl.dataset?.stmOffscreen) {
+      delete mesEl.dataset.stmOffscreen;
+    }
+    dirtyFloors.add(mesEl);
+    syncAllFloorsNow();
+  }
+
   function destroy() {
     teardownActiveDom();
   }
 
   return {
     refresh,
+    notifyFloorRevealed,
     closeMenu,
     isMenuOpen,
     destroy,

@@ -49402,3 +49402,286 @@ test('v1.1.47 worldbook native chat book provides direct unbind button in aux ba
     globalThis.fetch = prevFetch;
   }
 });
+
+test('v1.1.48 day/night preview & theme background guard, preset mismatch rollback/rehydrate, floor-jump edit wake, manual reload & mini-game URL embed', async () => {
+  const {
+    applyDayNightProfileNow,
+    formatCompanionSyncToastNote,
+    selectHostBackgroundByFile,
+    syncThemeCompanionsForActiveTheme,
+  } = await import('../src/modules/theme-binding.js');
+  const { getHostPresetState, selectHostPresetByName } = await import('../src/modules/preset-backend.js');
+  const { createFloorActions } = await import('../src/shell/floor-actions.js');
+  const { createSettingsDialog } = await import('../src/shell/settings-dialog.js');
+  const { createGamesFloat } = await import('../src/shell/games-float.js');
+  const { CUSTOM_GAME_URL_LIMIT_NOTICE, sanitizeCustomGameUrl } = await import(
+    '../src/core/custom-games-store.js'
+  );
+
+  const { doc } = createMiniDomHarness();
+  const win = {
+    document: doc,
+    innerWidth: 390,
+    innerHeight: 844,
+    addEventListener() {},
+    removeEventListener() {},
+    requestAnimationFrame: fn => {
+      fn();
+      return 1;
+    },
+    cancelAnimationFrame() {},
+    getComputedStyle: () => ({ display: 'block', visibility: 'visible', position: 'static' }),
+  };
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  globalThis.document = doc;
+  globalThis.window = win;
+
+  try {
+    // 1) 日夜「试看」校验真实结果（主题缺失不再误报成功）+ 锁定背景/Aa背景提示 + 配套重载后防白屏自愈
+    const themeSel = doc.createElement('select');
+    themeSel.id = 'themes';
+    for (const name of ['静夜', '晴昼']) {
+      const opt = doc.createElement('option');
+      opt.value = name;
+      opt.textContent = name;
+      themeSel.append(opt);
+    }
+    themeSel.value = '静夜';
+    const bg1 = doc.createElement('div');
+    bg1.id = 'bg1';
+    doc.body.append(themeSel, bg1);
+
+    const dnCtx = {
+      characterId: 0,
+      chatId: 'chat-dn',
+      characters: [{ avatar: 'a.png', name: '甲' }],
+      chat: [],
+      chatMetadata: { custom_background: 'url("backgrounds/locked.jpg")' },
+      powerUserSettings: { theme: '静夜' },
+      extensionSettings: {
+        st_mate: {
+          shellEnabled: true,
+          vibe: { backdropMode: 'custom' },
+          appearanceStudio: {
+            companionAutoSync: true,
+            themeCompanions: { 晴昼: { scriptIds: [], regexIds: [], background: 'day_sky.jpg' } },
+            dayNightAuto: {
+              mode: 'schedule',
+              dayProfile: { theme: '已删除主题' },
+              nightProfile: { theme: '静夜' },
+            },
+          },
+        },
+      },
+      saveSettingsDebounced() {},
+    };
+    const dnStore = createSettingsStore({ getContext: () => dnCtx });
+    dnStore.hydrate();
+
+    const missingRes = applyDayNightProfileNow({
+      period: 'day',
+      getContext: () => dnCtx,
+      store: dnStore,
+      doc,
+      respectCharBinding: false,
+      force: true,
+    });
+    assert.equal(missingRes.ok, false, '日夜方案绑定主题缺失时 ok 必须为 false，不得假弹成功');
+    assert.equal(missingRes.themeMissing, true);
+
+    // 对话锁定背景时兜底不再假报 changed=true，并生成清晰提示
+    const lockedBgRes = selectHostBackgroundByFile('day_sky.jpg', { getContext: () => dnCtx, doc });
+    assert.equal(lockedBgRes.changed, false);
+    assert.equal(lockedBgRes.chatLocked, true);
+    const syncLocked = syncThemeCompanionsForActiveTheme({
+      getContext: () => dnCtx,
+      store: dnStore,
+      doc,
+      activeThemeOverride: '晴昼',
+    });
+    assert.match(formatCompanionSyncToastNote(syncLocked), /本对话已锁定酒馆专属背景/);
+
+    // 解除锁图但保留 Aa 自定义背景：提示用户 Aa 独立背景会盖住原生背景
+    delete dnCtx.chatMetadata.custom_background;
+    const syncVibeOverride = syncThemeCompanionsForActiveTheme({
+      getContext: () => dnCtx,
+      store: dnStore,
+      doc,
+      activeThemeOverride: '晴昼',
+    });
+    assert.equal(syncVibeOverride.backgroundChanged, true);
+    assert.equal(syncVibeOverride.backgroundOverriddenByVibe, true);
+    assert.match(formatCompanionSyncToastNote(syncVibeOverride), /Aa 排版已开独立背景/);
+
+    // 2) 预设切换错位防护：被拦截时回滚 <select>，仅改名未换条目时自动水合目标预设 prompts
+    const pSel = doc.createElement('select');
+    pSel.id = 'settings_preset_openai';
+    const o0 = doc.createElement('option');
+    o0.value = '0';
+    o0.textContent = '未定';
+    const o1 = doc.createElement('option');
+    o1.value = '1';
+    o1.textContent = '造物工坊_写卡预设';
+    pSel.append(o0, o1);
+    pSel.selectedIndex = 0;
+    pSel.value = '0';
+    doc.body.append(pSel);
+
+    const presetA = { prompts: [{ identifier: 'w_1', name: '未定条目', content: 'A' }], prompt_order: [{ character_id: 100001, order: [{ identifier: 'w_1', enabled: true }] }] };
+    const presetB = { prompts: [{ identifier: 'z_1', name: '造物条目', content: 'B' }], prompt_order: [{ character_id: 100001, order: [{ identifier: 'z_1', enabled: true }] }] };
+    let blockSwitch = true;
+    const pCtx = {
+      chatCompletionSettings: {
+        preset_settings_openai: '未定',
+        prompts: structuredClone(presetA.prompts),
+        prompt_order: structuredClone(presetA.prompt_order),
+      },
+      getPresetManager: () => ({
+        apiId: 'openai',
+        select: [pSel],
+        getPresetList: () => ({ presets: [presetA, presetB], preset_names: { 未定: 0, 造物工坊_写卡预设: 1 } }),
+        getAllPresets: () => ['未定', '造物工坊_写卡预设'],
+        getCompletionPresetByName: n => (n === '未定' ? presetA : n === '造物工坊_写卡预设' ? presetB : null),
+        selectPreset: async () => {
+          if (blockSwitch) return; // 模拟被拦截未改 preset_settings_openai
+          pCtx.chatCompletionSettings.preset_settings_openai = '造物工坊_写卡预设';
+          // 模拟只改了名却漏换 prompts 的半吊子切换
+        },
+      }),
+      saveSettingsDebounced() {},
+    };
+
+    // 2a) 下拉框失步指向 B、但底层仍在 A 时，getHostPresetState 必须以真实 oai_settings 为准
+    pSel.selectedIndex = 1;
+    pSel.value = '1';
+    assert.equal(getHostPresetState({ getContext: () => pCtx, doc }).activePreset, '未定');
+    pSel.selectedIndex = 0;
+    pSel.value = '0';
+
+    // 2b) 切换被拦截：必须返回 switch_blocked 并回滚下拉框回「未定」
+    const blockedRes = await selectHostPresetByName('造物工坊_写卡预设', { getContext: () => pCtx, doc });
+    assert.equal(blockedRes.ok, false);
+    assert.equal(blockedRes.reason, 'switch_blocked');
+    assert.equal(pSel.value, '0', '切换被拦时必须把下拉框回滚到真实旧预设');
+
+    // 2c) 宿主只改名却漏换 prompts：自动从目标预设水合 prompts，杜绝「顶部造物工坊、下面全是未定」
+    blockSwitch = false;
+    const hydratedRes = await selectHostPresetByName('造物工坊_写卡预设', { getContext: () => pCtx, doc });
+    assert.equal(hydratedRes.ok, true);
+    assert.equal(pCtx.chatCompletionSettings.prompts[0].name, '造物条目', '应自动补水合目标预设的真实条目');
+
+    // 3) 楼层跳转唤醒休眠 + 楼底小铅笔可靠触发编辑
+    const chatBox = doc.createElement('div');
+    chatBox.id = 'chat';
+    const mes = doc.createElement('div');
+    mes.className = 'mes stm-mes-hibernate';
+    mes.setAttribute('mesid', '5');
+    mes.dataset.stmOffscreen = '1';
+    const mesBlock = doc.createElement('div');
+    mesBlock.className = 'mes_block';
+    const chName = doc.createElement('div');
+    chName.className = 'ch_name';
+    const mesBtns = doc.createElement('div');
+    mesBtns.className = 'mes_buttons';
+    let nativeEditClicks = 0;
+    const nativeEdit = doc.createElement('div');
+    nativeEdit.className = 'mes_button mes_edit';
+    nativeEdit.addEventListener('click', () => {
+      nativeEditClicks += 1;
+    });
+    mesBtns.append(nativeEdit);
+    chName.append(mesBtns);
+    const mesText = doc.createElement('div');
+    mesText.className = 'mes_text';
+    mesText.textContent = '历史楼层正文';
+    mesBlock.append(chName, mesText);
+    mes.append(mesBlock);
+    chatBox.append(mes);
+    doc.body.append(chatBox);
+
+    const faCtx = {
+      extensionSettings: { st_mate: { shellEnabled: true, floorActionsBottom: true } },
+      saveSettingsDebounced() {},
+    };
+    const faStore = createSettingsStore({ getContext: () => faCtx });
+    faStore.hydrate();
+    const fa = createFloorActions({ root: win, getContext: () => faCtx, store: faStore });
+    fa.refresh();
+    fa.notifyFloorRevealed(mes);
+    assert.equal(mes.classList.contains('stm-mes-hibernate'), false, '楼层跳转揭示后应立刻解除休眠态');
+    assert.equal(mes.dataset.stmOffscreen, undefined);
+    mes.classList.add('stm-mes-hibernate');
+    const bottomEditBtn = mes.querySelector('.stm-floor-edit-btn');
+    assert.ok(bottomEditBtn);
+    bottomEditBtn.click();
+    assert.equal(mes.classList.contains('stm-mes-hibernate'), false, '点楼底小铅笔前应确保解除楼层休眠');
+    assert.equal(nativeEditClicks, 1, '点楼底小铅笔应准确触发原生 .mes_edit');
+    fa.destroy();
+
+    // 4) 小游戏网页链接校验 + 设置中心手动刷新与链接网页入口 + 浮窗 URL 沙箱渲染
+    assert.equal(sanitizeCustomGameUrl('javascript:alert(1)'), '', '严禁放行 javascript: 危险协议');
+    assert.equal(sanitizeCustomGameUrl('data:text/html,<h1>x</h1>'), '', '严禁放行 data: 协议');
+    assert.equal(sanitizeCustomGameUrl('poki.com/zh'), 'https://poki.com/zh');
+    assert.match(CUSTOM_GAME_URL_LIMIT_NOTICE, /B 站|小红书|新窗口打开/);
+
+    const gCtx = {
+      extensionSettings: {
+        st_mate: {
+          shellEnabled: true,
+          modules: { musicPlayer: false },
+          gamesConfig: {
+            hiddenBuiltins: [],
+            customGames: [
+              { id: 'cg_web1', name: '在线数独', kind: 'url', url: 'https://example.com/sudoku', createdAt: 1000 },
+              { id: 'cg_bad', name: '坏链接', kind: 'url', url: 'javascript:alert(1)', createdAt: 1001 },
+            ],
+          },
+        },
+      },
+      saveSettingsDebounced() {},
+    };
+    const gStore = createSettingsStore({ getContext: () => gCtx });
+    gStore.hydrate();
+    const normGames = gStore.get().gamesConfig.customGames;
+    assert.equal(normGames[0].kind, 'url');
+    assert.equal(normGames[0].url, 'https://example.com/sudoku');
+    assert.equal(normGames[1].url, undefined, '非法协议 URL 归一化时必须剔除');
+
+    const dlg = createSettingsDialog({ getContext: () => gCtx, store: gStore });
+    dlg.open('settings');
+    const dlgEl = doc.getElementById('stm-settings-dialog');
+    assert.ok(dlgEl?.querySelector('.stm-manual-reload-btn'), '设置页应提供面向 iOS PWA 的手动刷新按钮');
+
+    dlg.open('games');
+    assert.ok(dlgEl?.querySelector('.stm-games-url-toggle-btn'), '小游戏设置应提供「链接网页」按钮');
+    dlgEl.querySelector('.stm-games-url-toggle-btn').click();
+    assert.ok(dlgEl.querySelector('.stm-games-url-notice'), '添加网页表单内应明示 iframe 限制说明');
+    const urlNameEl = dlgEl.querySelector('.stm-games-url-name-input');
+    const urlHrefEl = dlgEl.querySelector('.stm-games-url-input');
+    urlNameEl.value = '极简俄罗斯方块';
+    urlNameEl.dispatchEvent({ type: 'input', target: urlNameEl });
+    urlHrefEl.value = 'https://tetris.example.org';
+    urlHrefEl.dispatchEvent({ type: 'input', target: urlHrefEl });
+    dlgEl.querySelector('.stm-games-save-url-btn').click();
+    assert.equal(
+      gStore.get().gamesConfig.customGames.some(g => g.name === '极简俄罗斯方块' && g.kind === 'url'),
+      true,
+      '点击添加网页后应持久化保存到 gamesConfig.customGames',
+    );
+    dlg.destroy();
+
+    const gf = createGamesFloat({ root: win, store: gStore, getContext: () => gCtx });
+    gf.open('custom:cg_web1');
+    const gfEl = doc.getElementById('stm-games-float');
+    const webFrame = gfEl?.querySelector('.stm-gf-custom-frame');
+    assert.ok(webFrame, '网页小游戏应渲染 iframe');
+    assert.equal(webFrame.src, 'https://example.com/sudoku');
+    assert.ok(gfEl.querySelector('.stm-gf-custom-open'), '网页小游戏浮窗顶部应提供「新窗口打开」兜底按钮');
+    assert.ok(gfEl.querySelector('.stm-gf-url-hint'), '网页小游戏浮窗内应明示部分站点拒接内嵌提示');
+    gf.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});

@@ -25,7 +25,7 @@ import {
   isExportFallbackDialogOpen,
   shouldKeepOtherDockOpen,
 } from './src/core/host-bridge.js?v=1.1.27';
-import { STM_SCHEMA_VERSION, createSettingsStore } from './src/core/schema.js?v=1.1.46';
+import { STM_SCHEMA_VERSION, createSettingsStore } from './src/core/schema.js?v=1.1.48';
 import { CONTROL_REGISTRY_KEY, STM_RUNTIME_KEY, createModuleBridge, ensureControlRegistry } from './src/core/registry.js?v=1.0.94';
 import {
   createRuntimeErrorRecorder,
@@ -53,7 +53,7 @@ import { createChatVision } from './src/shell/chat-vision.js?v=1.0.8';
 import { createComposerExpand } from './src/shell/composer-expand.js?v=1.0.8';
 import { createMobileKeyboardGuard } from './src/shell/mobile-keyboard-guard.js?v=1.0.42';
 import { createRootScrollGuard } from './src/shell/root-scroll-guard.js?v=1.1.41';
-import { createFloorActions } from './src/shell/floor-actions.js?v=1.1.38';
+import { createFloorActions } from './src/shell/floor-actions.js?v=1.1.48';
 import { createTopbar } from './src/shell/topbar.js?v=1.1.32';
 import { createHomeCloak } from './src/shell/home-cloak.js?v=1.1.12';
 import { createTapImmersive } from './src/shell/tap-immersive.js?v=1.1.40';
@@ -74,20 +74,21 @@ import {
   readStoredPresetByName,
   reconcileGuardedPresetPromptGroups,
   syncPresetForActiveChat,
-} from './src/modules/preset-backend.js?v=1.1.43';
+} from './src/modules/preset-backend.js?v=1.1.48';
 import {
   createActiveChatAppearanceSyncScheduler,
   createAppearanceBaselineTracker,
   formatCompanionSyncToastNote,
   getHostThemeState,
+  primeHostBackgroundsModule,
   recordManualGlobalThemeSwitch,
   syncAppearanceForActiveChat,
   syncDayNightAppearanceIfNeeded,
   syncThemeCompanionsForActiveTheme,
-} from './src/modules/theme-binding.js?v=1.1.30';
+} from './src/modules/theme-binding.js?v=1.1.48';
 
-const STM_VERSION = '1.1.47';
-const STM_ASSET_REV = '1.1.47';
+const STM_VERSION = '1.1.48';
+const STM_ASSET_REV = '1.1.48';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，
@@ -1041,6 +1042,12 @@ function createStMateRuntime() {
       void moduleBridge.applyAllFromStore();
       refreshAll({ shouldHydrate: true });
       healActivePersonaLorebook();
+      const anyThemeHasBg = Object.values(store.get()?.appearanceStudio?.themeCompanions || {}).some(
+        entry => Boolean(entry?.background),
+      );
+      if (anyThemeHasBg) {
+        void primeHostBackgroundsModule({ doc: globalThis.document });
+      }
       scheduleActiveChatPresetSync(40);
       worldBookRetryUsed = false;
       scheduleActiveChatWorldBookSync(50);
@@ -1063,9 +1070,43 @@ function createStMateRuntime() {
       }
     });
 
+    const maybePromptEmbeddedCharacterWorld = ctxNow => {
+      try {
+        if (!ctxNow || ctxNow.groupId) return;
+        const chid = Number(ctxNow.characterId);
+        if (!Number.isInteger(chid) || chid < 0) return;
+        const ch = ctxNow.characters?.[chid];
+        const book = ch?.data?.character_book;
+        const hasEntries = Boolean(
+          book &&
+            ((Array.isArray(book.entries) && book.entries.length > 0) ||
+              (book.entries && typeof book.entries === 'object' && Object.keys(book.entries).length > 0)),
+        );
+        if (!hasEntries) return;
+        const avatar = String(ch?.avatar || '').trim();
+        if (!avatar) return;
+        const worldName = String(ch?.data?.extensions?.world || '').trim();
+        const base = globalThis.document?.baseURI || globalThis.location?.href || '';
+        if (!base || !/^(?:https?|tauri|capacitor|app):\/\//i.test(base)) return;
+        void import(new URL('scripts/world-info.js', base).href)
+          .then(wiMod => {
+            if (typeof wiMod?.checkEmbeddedWorld !== 'function') return;
+            const knownNames = Array.isArray(wiMod.world_names) ? wiMod.world_names : [];
+            if (worldName && knownNames.includes(worldName)) return;
+            wiMod.checkEmbeddedWorld(chid);
+          })
+          .catch(() => {});
+      } catch {
+        // ignore embedded world prompt errors
+      }
+    };
+
     subscribe(types.CHAT_CHANGED, () => {
       healActivePersonaLorebook();
       const ctxNow = getContext();
+      if (store.get()?.shellEnabled && ctxNow?.powerUserSettings?.world_import_dialog !== false) {
+        maybePromptEmbeddedCharacterWorld(ctxNow);
+      }
       const presetSyncDecision = evaluateChatChangedPresetSync({
         prevEntityKey: lastSyncedPresetEntityKey,
         nextEntityKey: getEntityBindingKey(ctxNow),
@@ -1683,7 +1724,7 @@ function createStMateRuntime() {
   function ensureGamesFloat() {
     if (gamesFloat) return Promise.resolve(gamesFloat);
     return loadLazy('gamesFloat', async gen => {
-      const mod = await import('./src/shell/games-float.js?v=1.0.53');
+      const mod = await import('./src/shell/games-float.js?v=1.1.48');
       if (!enabled || gen !== bootGeneration) return null;
       if (!gamesFloat) {
         gamesFloat = mod.createGamesFloat({
@@ -1797,7 +1838,7 @@ function createStMateRuntime() {
   function ensureSmartImporter() {
     if (smartImporter) return Promise.resolve(smartImporter);
     return loadLazy('smartImporter', async gen => {
-      const mod = await import('./src/modules/smart-importer.js?v=1.1.30');
+      const mod = await import('./src/modules/smart-importer.js?v=1.1.48');
       if (!enabled || gen !== bootGeneration) return null;
       if (!smartImporter) {
         smartImporter = mod.createSmartImporterController({
@@ -1813,13 +1854,16 @@ function createStMateRuntime() {
   function ensureReadingTools() {
     if (readingTools) return Promise.resolve(readingTools);
     return loadLazy('readingTools', async gen => {
-      const mod = await import('./src/shell/reading-tools.js?v=1.0.13');
+      const mod = await import('./src/shell/reading-tools.js?v=1.1.48');
       if (!enabled || gen !== bootGeneration) return null;
       if (!readingTools) {
         readingTools = mod.createReadingTools({
           root: globalThis,
           getContext,
           perfEngine,
+          onFloorJumped: mesEl => {
+            floorActions?.notifyFloorRevealed?.(mesEl);
+          },
           onBeforeOpenCatalog: () => {
             syncUiThemeAndSurface();
             readerDock?.close();
@@ -1872,7 +1916,7 @@ function createStMateRuntime() {
   function ensureReaderDock() {
     if (readerDock) return Promise.resolve(readerDock);
     return loadLazy('readerDock', async gen => {
-      const mod = await import('./src/shell/reader-dock.js?v=1.1.30');
+      const mod = await import('./src/shell/reader-dock.js?v=1.1.48');
       if (!enabled || gen !== bootGeneration) return null;
       if (!readerDock) {
         readerDock = mod.createReaderDock({
@@ -1958,7 +2002,7 @@ function createStMateRuntime() {
   function ensurePresetDock() {
     if (presetDock) return Promise.resolve(presetDock);
     return loadLazy('presetDock', async gen => {
-      const mod = await import('./src/modules/preset-dock.js?v=1.1.45');
+      const mod = await import('./src/modules/preset-dock.js?v=1.1.48');
       if (!enabled || gen !== bootGeneration) return null;
       if (!presetDock) {
         presetDock = mod.createPresetDock({
@@ -2079,7 +2123,7 @@ function createStMateRuntime() {
   function ensureThemeStudioModal() {
     if (themeStudioModal) return Promise.resolve(themeStudioModal);
     return loadLazy('themeStudioModal', async gen => {
-      const mod = await import('./src/modules/theme-studio-modal.js?v=1.1.44');
+      const mod = await import('./src/modules/theme-studio-modal.js?v=1.1.48');
       if (!enabled || gen !== bootGeneration) return null;
       if (!themeStudioModal) {
         themeStudioModal = mod.createThemeStudioModal({
@@ -2203,7 +2247,7 @@ function createStMateRuntime() {
   function ensureSettingsDialog() {
     if (settingsDialog) return Promise.resolve(settingsDialog);
     return loadLazy('settingsDialog', async gen => {
-      const mod = await import('./src/shell/settings-dialog.js?v=1.1.46');
+      const mod = await import('./src/shell/settings-dialog.js?v=1.1.48');
       if (!enabled || gen !== bootGeneration) return null;
       if (!settingsDialog) {
         settingsDialog = mod.createSettingsDialog({

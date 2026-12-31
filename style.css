@@ -22184,6 +22184,14 @@ html[data-stm-ui-tone="light"] .stm-gsheep-slot.is-filled {
   white-space: nowrap;
 }
 
+.stm-gf-custom-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.stm-gf-custom-open,
 .stm-gf-custom-reload {
   appearance: none;
   padding: 2px 8px;
@@ -22194,6 +22202,42 @@ html[data-stm-ui-tone="light"] .stm-gsheep-slot.is-filled {
   color: var(--stm-ink);
   font-size: 11px;
   cursor: pointer;
+}
+
+.stm-gf-custom-open {
+  border-color: color-mix(in srgb, var(--stm-accent) 45%, var(--stm-border));
+  color: var(--stm-accent);
+}
+
+.stm-gf-url-hint,
+.stm-games-url-notice {
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--stm-muted);
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: var(--stm-sub-bg);
+  border: 1px solid var(--stm-border);
+}
+
+.stm-games-custom-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.stm-games-kind-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--stm-accent);
+  background: color-mix(in srgb, var(--stm-accent) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--stm-accent) 32%, transparent);
+  flex-shrink: 0;
 }
 
 .stm-gf-custom-frame {

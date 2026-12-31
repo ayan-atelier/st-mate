@@ -46,6 +46,24 @@ export const CUSTOM_GAME_AI_PROMPT = [
 const memoryCache = new Map();
 const serverSyncedIds = new Set();
 
+export const CUSTOM_GAME_URL_LIMIT_NOTICE =
+  '仅支持允许网页内嵌（iframe）的站点（如自建页或开放小游戏站）；B 站、小红书、抖音、微博等大站因浏览器安全限制会拒接内嵌，遇白屏可点浮窗右上角「新窗口打开」。';
+
+export function sanitizeCustomGameUrl(rawUrl) {
+  let clean = String(rawUrl || '').trim();
+  if (!clean || clean.length > 600) return '';
+  if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(clean) && /^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(?:[/:?#]|$)/.test(clean)) {
+    clean = `https://${clean}`;
+  }
+  try {
+    const parsed = new URL(clean);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return '';
+    return parsed.href.slice(0, 600);
+  } catch {
+    return '';
+  }
+}
+
 export function createCustomGameId() {
   const rand = Math.random().toString(36).slice(2, 7);
   return `cg_${Date.now().toString(36)}_${rand}`;

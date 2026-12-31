@@ -27,7 +27,7 @@ import {
   sanitizeHostWorldBookName,
 } from './char-world-backend.js?v=1.0.10';
 import { importPresetItems } from './preset-backend.js?v=1.1.24';
-import { flushHostSettingsNow } from './theme-binding.js?v=1.1.30';
+import { flushHostSettingsNow } from './theme-binding.js?v=1.1.48';
 import { toastMessage } from '../shell/host-actions.js?v=1.0.8';
 
 const PNG_SIGNATURE = [137, 80, 78, 71, 13, 10, 26, 10];
@@ -569,13 +569,47 @@ async function importCharacterFilesToHost(
   const normalized = files.map(normalizeCharacterFileMime);
   const hostCore = coreModule || (await primeHostCoreModule({ doc }));
 
+  const ctx = getContext?.();
+  const prevAvatars = new Set(
+    Array.isArray(ctx?.characters) ? ctx.characters.map(c => String(c?.avatar || '')).filter(Boolean) : [],
+  );
+
+  const promptEmbeddedWorldForNewChars = async () => {
+    const liveCtx = getContext?.();
+    const chars = Array.isArray(liveCtx?.characters) ? liveCtx.characters : [];
+    if (!chars.length) return;
+    let wiMod = null;
+    const base = doc?.baseURI || globalThis.location?.href || '';
+    if (base && /^(?:https?|tauri|capacitor|app):\/\//i.test(base)) {
+      try {
+        wiMod = await import(new URL('scripts/world-info.js', base).href);
+      } catch {
+        wiMod = null;
+      }
+    }
+    if (typeof wiMod?.checkEmbeddedWorld !== 'function') return;
+    for (let idx = 0; idx < chars.length; idx += 1) {
+      const ch = chars[idx];
+      const av = String(ch?.avatar || '');
+      if (!av || prevAvatars.has(av)) continue;
+      if (ch?.data?.character_book) {
+        try {
+          wiMod.checkEmbeddedWorld(idx);
+        } catch {
+          // ignore host prompt error
+        }
+        break;
+      }
+    }
+  };
+
   if (typeof hostCore?.processDroppedFiles === 'function') {
     await hostCore.processDroppedFiles(normalized);
     await refreshHostWorldInfoList({ getContext, doc });
+    await promptEmbeddedWorldForNewChars();
     return { count: normalized.length };
   }
 
-  const ctx = getContext?.();
   const FormDataCtor = globalThis.FormData;
   if (typeof fetchImpl !== 'function' || typeof FormDataCtor !== 'function') {
     throw new Error('当前环境缺少角色卡导入接口');
@@ -609,6 +643,7 @@ async function importCharacterFilesToHost(
   }
   if (imported > 0) {
     await refreshHostWorldInfoList({ getContext, doc });
+    await promptEmbeddedWorldForNewChars();
   }
   return { count: imported };
 }

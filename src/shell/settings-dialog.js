@@ -13,16 +13,18 @@ import {
   applyCompanionConfigBackup,
   buildCompanionConfigBackup,
   resetCompanionSettings,
-} from '../core/config-backup.js?v=1.1.46';
+} from '../core/config-backup.js?v=1.1.48';
 import {
   BUILTIN_MINI_GAMES,
   CUSTOM_GAME_AI_PROMPT,
+  CUSTOM_GAME_URL_LIMIT_NOTICE,
   createCustomGameId,
   deleteCustomGameHtml,
   loadCustomGameHtml,
+  sanitizeCustomGameUrl,
   saveCustomGameHtml,
   syncLocalCustomGamesToServer,
-} from '../core/custom-games-store.js?v=1.0.8';
+} from '../core/custom-games-store.js?v=1.1.48';
 import { syncCompanionUiTheme, syncSurfaceOpacityGuard } from '../core/env.js?v=1.1.41';
 import { saveExportBlob } from '../core/file-saver.js?v=1.1.40';
 import { createIconNode, svgMarkup } from '../core/icons.js?v=1.0.8';
@@ -35,7 +37,7 @@ import {
   NATIVE_TOPBAR_DRAWER_ITEMS,
   RP_TOPBAR_ICON_ITEMS,
   parseHexColorInput,
-} from '../core/schema.js?v=1.1.46';
+} from '../core/schema.js?v=1.1.48';
 import {
   batchCheckExtensionUpdates,
   batchDeleteExtensions,
@@ -262,6 +264,9 @@ export function createSettingsDialog({
   let gamesAddFormOpen = false;
   let gamesDraftName = '';
   let gamesDraftHtml = '';
+  let gamesUrlFormOpen = false;
+  let gamesDraftUrlName = '';
+  let gamesDraftUrl = '';
   let tidyListTab = ''; // '' -> 自动优先 'options'（检测到三横菜单时），否则回退 'wand'
   let lastRenderViewKey = '';
   let expandedHelpKey = '';
@@ -3268,6 +3273,7 @@ export function createSettingsDialog({
         onAction: () => {
           activeSubView = 'games';
           gamesAddFormOpen = false;
+          gamesUrlFormOpen = false;
           expandedHelpKey = '';
           render();
         },
@@ -3623,6 +3629,41 @@ export function createSettingsDialog({
       );
     }
 
+    const reloadHelpKey = 'native_manual_reload';
+    const isReloadHelpOpen = expandedHelpKey === reloadHelpKey;
+    const reloadWrap = el('div', `stm-shortcut-item is-compact${isReloadHelpOpen ? ' is-help-open' : ''}`);
+    const reloadBar = el('div', 'stm-shortcut-bar stm-manual-reload-bar');
+    const reloadHead = el('div', 'stm-switch-head');
+    reloadHead.append(
+      createIconNode(doc, 'refresh', 'stm-row-icon'),
+      el('strong', 'stm-switch-title', '手动刷新页面'),
+      makeHelpTriggerButton(reloadHelpKey, '手动刷新页面'),
+    );
+    const reloadBtn = el('button', 'stm-row-inline-btn stm-manual-reload-btn', '立即刷新');
+    reloadBtn.type = 'button';
+    reloadBtn.title = '重新加载酒馆页面（适合 iOS 添加到主屏幕隐藏地址栏时使用）';
+    reloadBtn.addEventListener('click', evt => {
+      evt.preventDefault();
+      evt.stopPropagation();
+      try {
+        void getContext?.()?.saveSettings?.();
+      } catch {
+        // ignore
+      }
+      globalThis.location?.reload?.();
+    });
+    reloadBar.append(reloadHead, reloadBtn);
+    reloadWrap.append(reloadBar);
+    if (isReloadHelpOpen) {
+      reloadWrap.append(
+        el(
+          'div',
+          'stm-switch-help-pop',
+          '一键重新加载当前酒馆页面：特别适合 iOS Safari「添加到主屏幕」隐藏地址栏后、或在扩展更新未自动重载时直接刷新，不用杀后台重进。',
+        ),
+      );
+    }
+
     const diagHelpKey = 'native_diag_report';
     const isDiagHelpOpen = expandedHelpKey === diagHelpKey;
     const diagWrap = el('div', `stm-shortcut-item is-compact${isDiagHelpOpen ? ' is-help-open' : ''}`);
@@ -3884,6 +3925,7 @@ export function createSettingsDialog({
       extBatchWrap,
       backupWrap,
       versionWrap,
+      reloadWrap,
       diagWrap,
       masterSwitchRow,
     );
@@ -6056,6 +6098,7 @@ export function createSettingsDialog({
     backBtn.addEventListener('click', () => {
       activeSubView = '';
       gamesAddFormOpen = false;
+      gamesUrlFormOpen = false;
       expandedHelpKey = '';
       render();
     });
@@ -6183,16 +6226,94 @@ export function createSettingsDialog({
     const pasteToggleBtn = el(
       'button',
       `stm-pill-btn stm-games-paste-toggle-btn${gamesAddFormOpen ? ' is-active' : ''}`,
-      gamesAddFormOpen ? '收起输入框' : '粘贴代码添加',
+      gamesAddFormOpen ? '收起代码框' : '粘贴 HTML 代码',
     );
     pasteToggleBtn.type = 'button';
     pasteToggleBtn.addEventListener('click', () => {
       gamesAddFormOpen = !gamesAddFormOpen;
+      if (gamesAddFormOpen) gamesUrlFormOpen = false;
       render();
     });
 
-    diyActions.append(copySpecBtn, importFileBtn, pasteToggleBtn, importFileInput);
+    const urlToggleBtn = el(
+      'button',
+      `stm-pill-btn stm-games-url-toggle-btn${gamesUrlFormOpen ? ' is-active' : ''}`,
+      gamesUrlFormOpen ? '收起网页框' : '链接网页',
+    );
+    urlToggleBtn.type = 'button';
+    urlToggleBtn.addEventListener('click', () => {
+      gamesUrlFormOpen = !gamesUrlFormOpen;
+      if (gamesUrlFormOpen) gamesAddFormOpen = false;
+      render();
+    });
+
+    diyActions.append(copySpecBtn, importFileBtn, pasteToggleBtn, urlToggleBtn, importFileInput);
     diyCard.append(diyActions);
+
+    if (gamesUrlFormOpen) {
+      const urlForm = el('div', 'stm-games-add-form stm-games-url-form');
+      const urlNameInput = el('input', 'stm-games-name-input stm-games-url-name-input');
+      urlNameInput.type = 'text';
+      urlNameInput.maxLength = 24;
+      urlNameInput.placeholder = '给网页起个短名（如：在线数独、合成大西瓜）';
+      urlNameInput.value = gamesDraftUrlName;
+      urlNameInput.addEventListener('input', () => {
+        gamesDraftUrlName = urlNameInput.value;
+      });
+
+      const urlInput = el('input', 'stm-games-name-input stm-games-url-input');
+      urlInput.type = 'url';
+      urlInput.maxLength = 600;
+      urlInput.placeholder = 'https://... 网页链接';
+      urlInput.value = gamesDraftUrl;
+      urlInput.addEventListener('input', () => {
+        gamesDraftUrl = urlInput.value;
+      });
+
+      const urlNotice = el('div', 'stm-games-url-notice', CUSTOM_GAME_URL_LIMIT_NOTICE);
+
+      const urlFoot = el('div', 'stm-games-form-foot');
+      const saveUrlBtn = el('button', 'stm-pill-btn is-primary stm-games-save-url-btn', '添加网页');
+      saveUrlBtn.type = 'button';
+      saveUrlBtn.addEventListener('click', () => {
+        const cleanName = String(gamesDraftUrlName || '').trim().slice(0, 24);
+        const safeUrl = sanitizeCustomGameUrl(gamesDraftUrl);
+        if (!cleanName) {
+          toastMessage('请先给网页起个短名字', 'info');
+          return;
+        }
+        if (!safeUrl) {
+          toastMessage('请输入有效的 http:// 或 https:// 网页地址', 'warning');
+          return;
+        }
+        const newId = createCustomGameId();
+        gamesDraftUrlName = '';
+        gamesDraftUrl = '';
+        gamesUrlFormOpen = false;
+        const curCfg = store.get().gamesConfig || { hiddenBuiltins: [], customGames: [] };
+        updateStoreFromDialog({
+          gamesConfig: {
+            ...curCfg,
+            customGames: [
+              ...(curCfg.customGames || []),
+              { id: newId, name: cleanName, kind: 'url', url: safeUrl, createdAt: Date.now() },
+            ],
+          },
+        });
+        toastMessage(`已添加网页小游戏「${cleanName}」`, 'success');
+      });
+
+      const cancelUrlBtn = el('button', 'stm-pill-btn', '取消');
+      cancelUrlBtn.type = 'button';
+      cancelUrlBtn.addEventListener('click', () => {
+        gamesUrlFormOpen = false;
+        render();
+      });
+
+      urlFoot.append(cancelUrlBtn, saveUrlBtn);
+      urlForm.append(urlNameInput, urlInput, urlNotice, urlFoot);
+      diyCard.append(urlForm);
+    }
 
     if (gamesAddFormOpen) {
       const form = el('div', 'stm-games-add-form');
@@ -6271,13 +6392,19 @@ export function createSettingsDialog({
     if (customList.length > 0) {
       const listEl = el('div', 'stm-games-custom-list');
       for (const cg of customList) {
+        const isUrlItem = cg.kind === 'url' && Boolean(cg.url);
         const row = el('div', 'stm-games-custom-row');
         row.dataset.customGameId = cg.id;
-        row.append(el('strong', 'stm-games-custom-title', cg.name));
+        const titleWrap = el('div', 'stm-games-custom-title-wrap');
+        titleWrap.append(el('strong', 'stm-games-custom-title', cg.name));
+        if (isUrlItem) {
+          titleWrap.append(el('span', 'stm-games-kind-badge', '网页'));
+        }
+        row.append(titleWrap);
         const rowBtns = el('div', 'stm-games-custom-row-btns');
 
         if (typeof onOpenGamesFloat === 'function') {
-          const playBtn = el('button', 'stm-row-inline-btn stm-games-play-custom-btn', '游玩');
+          const playBtn = el('button', 'stm-row-inline-btn stm-games-play-custom-btn', isUrlItem ? '打开' : '游玩');
           playBtn.type = 'button';
           playBtn.addEventListener('click', () => {
             handleOpenGamesFloatFromSettings(`custom:${cg.id}`);
@@ -6285,22 +6412,27 @@ export function createSettingsDialog({
           rowBtns.append(playBtn);
         }
 
-        const exportBtn = el('button', 'stm-row-inline-btn stm-games-export-custom-btn', '导出');
-        exportBtn.type = 'button';
-        exportBtn.addEventListener('click', async () => {
-          const html = await loadCustomGameHtml(cg.id, { serverPath: cg.serverPath, getContext });
-          if (!html) {
-            toastMessage('未找到该小游戏源码', 'warning');
-            return;
-          }
-          const safeFile = `${cg.name.replace(/[\\/:*?"<>|]/g, '_') || 'custom-game'}.html`;
-          await saveExportBlob(new Blob([html], { type: 'text/html;charset=utf-8' }), safeFile);
-        });
+        if (!isUrlItem) {
+          const exportBtn = el('button', 'stm-row-inline-btn stm-games-export-custom-btn', '导出');
+          exportBtn.type = 'button';
+          exportBtn.addEventListener('click', async () => {
+            const html = await loadCustomGameHtml(cg.id, { serverPath: cg.serverPath, getContext });
+            if (!html) {
+              toastMessage('未找到该小游戏源码', 'warning');
+              return;
+            }
+            const safeFile = `${cg.name.replace(/[\\/:*?"<>|]/g, '_') || 'custom-game'}.html`;
+            await saveExportBlob(new Blob([html], { type: 'text/html;charset=utf-8' }), safeFile);
+          });
+          rowBtns.append(exportBtn);
+        }
 
         const delBtn = el('button', 'stm-row-inline-btn is-danger stm-games-del-custom-btn', '删除');
         delBtn.type = 'button';
         delBtn.addEventListener('click', async () => {
-          await deleteCustomGameHtml(cg.id, { serverPath: cg.serverPath, getContext });
+          if (!isUrlItem) {
+            await deleteCustomGameHtml(cg.id, { serverPath: cg.serverPath, getContext });
+          }
           const curCfg = store.get().gamesConfig || { hiddenBuiltins: [], customGames: [] };
           updateStoreFromDialog({
             gamesConfig: {
@@ -6311,7 +6443,7 @@ export function createSettingsDialog({
           toastMessage(`已删除「${cg.name}」`, 'info');
         });
 
-        rowBtns.append(exportBtn, delBtn);
+        rowBtns.append(delBtn);
         row.append(rowBtns);
         listEl.append(row);
       }
@@ -6402,6 +6534,7 @@ export function createSettingsDialog({
   function open(tabId = null) {
     activeSubView = '';
     gamesAddFormOpen = false;
+    gamesUrlFormOpen = false;
     if (tabId === 'experience_details') {
       activeTab = 'experience';
       activeSubView = 'experience_details';
