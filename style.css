@@ -687,8 +687,8 @@ html body.stm-shell-active #chat > .acu-wrapper.acu-dice-ui-root.acu-mode-fixed 
   box-sizing: border-box !important;
 }
 
-/* 移动端与触屏设备彻底隐藏占位滚动条，锁死正文排版宽度恒定不拉伸 */
-@media screen and (max-width: 1000px), (pointer: coarse) {
+/* 仅手机窄屏与纯触屏平板隐藏占位滚动条，桌面端分屏窄窗（>768px）及触控屏笔记本保留聊天滚动条 */
+@media screen and (max-width: 768px), (hover: none) and (pointer: coarse) {
   html.stm-shell-active:not(.stm-native-home),
   body.stm-shell-active:not(.stm-native-home),
   body.stm-shell-active:not(.stm-native-home) #sheld,
@@ -11689,6 +11689,7 @@ body.stm-shell-active.stm-pure-reading .stm-char-world-dock {
 .stm-cw-portrait-btn {
   appearance: none;
   position: relative;
+  isolation: isolate;
   width: 78px;
   min-width: 78px;
   height: 104px;
@@ -11697,7 +11698,7 @@ body.stm-shell-active.stm-pure-reading .stm-char-world-dock {
   border-radius: 8px;
   border: 1px solid var(--stm-border) !important;
   background: rgba(0, 0, 0, 0.25) !important;
-  overflow: hidden;
+  overflow: hidden !important;
   cursor: zoom-in;
   flex-shrink: 0;
 }
@@ -11716,11 +11717,21 @@ body.stm-shell-active.stm-pure-reading .stm-char-world-dock {
 }
 
 .stm-cw-portrait-img {
+  position: static !important;
+  inset: auto !important;
   width: 100% !important;
   height: 100% !important;
+  max-width: 100% !important;
+  max-height: 100% !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  transform: none !important;
   object-fit: cover !important;
   object-position: 50% 16% !important;
-  display: block;
+  display: block !important;
 }
 
 .stm-cw-hero-headblock {
@@ -14221,7 +14232,8 @@ select.stm-wi-sort-select {
     width: 100%;
     padding: 16px 12px 12px;
     border-radius: 12px;
-    overflow: hidden;
+    overflow: hidden !important;
+    isolation: isolate;
     background: rgba(0, 0, 0, 0.22);
   }
 
@@ -27265,7 +27277,8 @@ input[type="checkbox"].stm-param-stream-input:checked {
     width: 100%;
     padding: 12px 10px 10px;
     border-radius: 10px;
-    overflow: hidden;
+    overflow: hidden !important;
+    isolation: isolate;
     background: rgba(0, 0, 0, 0.22);
   }
 

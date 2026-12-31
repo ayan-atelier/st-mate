@@ -4136,7 +4136,11 @@ export function createCustomPromptEntry(
 export function duplicatePromptEntry(
   oaiSettings,
   sourceIdentifier,
-  { enabled = false, promptManager = cachedHostOpenAiMod?.promptManager ?? null } = {},
+  {
+    enabled = false,
+    fallbackPreset = null,
+    promptManager = cachedHostOpenAiMod?.promptManager ?? null,
+  } = {},
 ) {
   const prompts = Array.isArray(oaiSettings?.prompts) ? oaiSettings.prompts : [];
   const srcPrompt = prompts.find(p => p && p.identifier === sourceIdentifier);
@@ -4192,11 +4196,12 @@ export function duplicatePromptEntry(
     ? [...srcPrompt.injection_trigger]
     : [];
 
-  // 若原条目归属某个分组（含柏宝箱分组），副本自动归入同一分组并保持紧贴原条目下方
-  const existingGroups = readPresetPromptGroups(oaiSettings, { promptManager });
+  // 若原条目归属某个分组（含柏宝箱与第三方 entryGrouping），副本自动归入同一分组并保持紧贴原条目下方
+  const existingGroups = readPresetPromptGroups(oaiSettings, { fallbackPreset, promptManager });
   const srcGroupId = existingGroups.prompts[sourceIdentifier]?.groupId || '';
   if (srcGroupId) {
     assignPromptToGroup(oaiSettings, created.identifier, srcGroupId, {
+      fallbackPreset,
       promptManager,
       syncPromptOrder: false,
     });
@@ -5005,6 +5010,17 @@ function pruneGroupFromEntryGroupingTarget(target, groupId, groupName = '') {
   }
 }
 
+function ensureEntryGroupingMirroredOnTarget(target, fallbackPreset) {
+  if (!target || typeof target !== 'object') return;
+  if (target.extensions?.entryGrouping !== undefined) return;
+  if (!fallbackPreset || fallbackPreset === target) return;
+  if (fallbackPreset.extensions?.entryGrouping === undefined) return;
+  if (!target.extensions || typeof target.extensions !== 'object') {
+    target.extensions = {};
+  }
+  target.extensions.entryGrouping = structuredClone(fallbackPreset.extensions.entryGrouping);
+}
+
 function syncEntryGroupingMembershipOnTarget(
   target,
   identifier,
@@ -5059,12 +5075,33 @@ function syncEntryGroupingMembershipOnTarget(
     const itemName = String(item.name || '').trim();
     const isUniqueNameMatch =
       Boolean(nextGroupName && itemName && itemName === nextGroupName && nameCounts.get(itemName) === 1);
-    const isTargetGroup = Boolean(nextGroupId && (itemId === nextGroupId || isUniqueNameMatch));
+    const hasMemberOverlapMatch = Boolean(
+      !isUniqueNameMatch &&
+        nextGroupId &&
+        promptsMap &&
+        Array.isArray(item.memberIdentifiers) &&
+        (!nextGroupName || !itemName || itemName === nextGroupName) &&
+        item.memberIdentifiers.some(mid => {
+          const cleanMid = String(mid || '').trim();
+          return cleanMid && cleanMid !== identifier && promptsMap[cleanMid]?.groupId === nextGroupId;
+        }),
+    );
+    const isTargetGroup = Boolean(
+      nextGroupId && (itemId === nextGroupId || isUniqueNameMatch || hasMemberOverlapMatch),
+    );
 
     if (Array.isArray(item.memberIdentifiers)) {
       item.memberIdentifiers = item.memberIdentifiers.filter(id => String(id || '').trim() !== identifier);
       if (isTargetGroup) {
         item.memberIdentifiers.push(identifier);
+        if (orderedIds.length > 0) {
+          const orderPos = new Map(orderedIds.map((pid, idx) => [pid, idx]));
+          item.memberIdentifiers.sort((a, b) => {
+            const pa = orderPos.has(a) ? orderPos.get(a) : Number.MAX_SAFE_INTEGER;
+            const pb = orderPos.has(b) ? orderPos.get(b) : Number.MAX_SAFE_INTEGER;
+            return pa - pb;
+          });
+        }
       }
       continue;
     }
@@ -5162,6 +5199,9 @@ export function writePresetPromptGroups(
   mirrorPromptGroupFieldOnTarget(oaiSettings, payloadToWrite);
   if (pm?.serviceSettings && pm.serviceSettings !== oaiSettings) {
     mirrorPromptGroupFieldOnTarget(pm.serviceSettings, payloadToWrite);
+    if (oaiSettings.extensions?.entryGrouping !== undefined) {
+      pm.serviceSettings.extensions.entryGrouping = structuredClone(oaiSettings.extensions.entryGrouping);
+    }
   }
   if (fallbackPreset && fallbackPreset !== oaiSettings) {
     mirrorPromptGroupFieldOnTarget(fallbackPreset, payloadToWrite);
@@ -5492,6 +5532,7 @@ export function assignPromptToGroup(
 
   const orderedAfter = readOrderedPromptEntries(oaiSettings, { promptManager }).entries.map(e => e.identifier);
   const groupNameById = new Map(state.groups.map(g => [g.id, g.name]));
+  ensureEntryGroupingMirroredOnTarget(oaiSettings, fallbackPreset);
   syncEntryGroupingMembershipOnTarget(oaiSettings, cleanPid, cleanGid, orderedAfter, state.prompts, groupNameById);
   if (fallbackPreset && fallbackPreset !== oaiSettings) {
     syncEntryGroupingMembershipOnTarget(fallbackPreset, cleanPid, cleanGid, orderedAfter, state.prompts, groupNameById);
@@ -5646,6 +5687,7 @@ export function batchAssignPromptsToGroup(
       e => e.identifier,
     );
     const groupNameById = new Map(state.groups.map(g => [g.id, g.name]));
+    ensureEntryGroupingMirroredOnTarget(oaiSettings, fallbackPreset);
     for (const pid of changedIds) {
       syncEntryGroupingMembershipOnTarget(
         oaiSettings,
@@ -5753,6 +5795,7 @@ export function relocatePromptEntry(
     }
     const orderedAfter = readOrderedPromptEntries(oaiSettings, { promptManager }).entries.map(e => e.identifier);
     const groupNameById = new Map(state.groups.map(g => [g.id, g.name]));
+    ensureEntryGroupingMirroredOnTarget(oaiSettings, fallbackPreset);
     syncEntryGroupingMembershipOnTarget(oaiSettings, cleanSrc, nextGroupId, orderedAfter, state.prompts, groupNameById);
     if (fallbackPreset && fallbackPreset !== oaiSettings) {
       syncEntryGroupingMembershipOnTarget(fallbackPreset, cleanSrc, nextGroupId, orderedAfter, state.prompts, groupNameById);

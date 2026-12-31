@@ -36,7 +36,7 @@ import {
   selectHostPresetByName,
   setBoundPresetForEntity,
   syncHostPromptManagerAndSettings,
-} from './preset-backend.js?v=1.1.32';
+} from './preset-backend.js?v=1.1.49';
 import {
   formatCompanionSyncToastNote,
   getAppearanceBindingForEntity,
@@ -132,6 +132,7 @@ import {
   inspectEmbeddedCharacterBook,
   inspectPresetWorldInfoSlots,
   inspectWorldBookActivation,
+  isWorldBookConflictError,
   isYantaiMemoryWorldbookName,
   loadHostWorldBook,
   migrateRenamedWorldBookInStudio,
@@ -193,7 +194,7 @@ import {
   uploadCharacterGalleryFiles,
   upsertWorldToggleSnapshot,
   writeCharacterCoverGallery,
-} from './char-world-backend.js?v=1.1.47';
+} from './char-world-backend.js?v=1.1.49';
 import { openCardUpdateDiffModal } from './card-update-diff.js?v=1.1.4';
 
 function appendGroupedBindOptions(doc, select, names, groupsState, { formatLabel, isSelected }) {
@@ -929,12 +930,50 @@ export function createCharWorldDock({
     },
   });
 
+  const syncedWorldSnapshots = new Map();
+
+  function getWorldSyncBaselineKey(bookName) {
+    const clean = typeof bookName === 'string' ? bookName.trim() : '';
+    if (!clean) return '';
+    return sanitizeHostWorldBookName(clean) || clean;
+  }
+
+  function rememberSyncedWorldSnapshot(bookName, bookData) {
+    const key = getWorldSyncBaselineKey(bookName);
+    if (!key || !bookData || typeof bookData !== 'object') return;
+    syncedWorldSnapshots.set(key, structuredClone(bookData));
+  }
+
   const worldAutoSaver = createWorldBookAutoSaver({
     debounceMs: WORLD_INFO_AUTO_SAVE_MS,
     persistBook: async (bookName, snapshot) => {
       internalBusy = true;
       try {
-        await saveHostWorldBook(bookName, snapshot, { getContext });
+        const baselineKey = getWorldSyncBaselineKey(bookName);
+        const baseSnapshot = baselineKey ? syncedWorldSnapshots.get(baselineKey) || null : null;
+        const saveRes = await saveHostWorldBook(bookName, snapshot, {
+          getContext,
+          baseSnapshot,
+          onConflictMerged: (syncedData, meta) => {
+            rememberSyncedWorldSnapshot(bookName, syncedData);
+            if (
+              isSameWorldBookName(bookName, loadedBookName) &&
+              !worldAutoSaver.getPendingBookName()
+            ) {
+              loadedBookData = structuredClone(syncedData);
+              worldInfoExternalRev += 1;
+              if (isOpen && activeTab === 'world') {
+                renderBodyPreservingScroll();
+              }
+            }
+            if (meta?.resolved) {
+              toastMessage('检测到外部脚本刚更新过世界书，已自动同步最新内容并保存', 'info');
+            } else {
+              toastMessage('世界书刚被外部脚本更新，已自动刷新最新内容，请再操作一次', 'warning');
+            }
+          },
+        });
+        rememberSyncedWorldSnapshot(bookName, saveRes?.savedData || snapshot);
       } finally {
         setTimeout(() => {
           internalBusy = false;
@@ -942,6 +981,10 @@ export function createCharWorldDock({
       }
     },
     onStateChange: st => {
+      if (st?.tone === 'err' && isWorldBookConflictError(st.error)) {
+        setSaveBadge('warn', '已同步请重试');
+        return;
+      }
       setSaveBadge(st.tone, st.text);
     },
   });
@@ -1125,6 +1168,7 @@ export function createCharWorldDock({
       if (seq !== loadSeq) return null;
       loadedBookName = clean;
       loadedBookData = data && typeof data === 'object' ? data : { entries: {} };
+      rememberSyncedWorldSnapshot(clean, loadedBookData);
       loadingBookName = '';
       if (isOpen && activeTab === 'world') {
         renderBodyPreservingScroll();
@@ -1187,6 +1231,7 @@ export function createCharWorldDock({
         typeof updatedData.entries === 'object'
       ) {
         loadedBookData = structuredClone(updatedData);
+        rememberSyncedWorldSnapshot(loadedBookName, loadedBookData);
       } else {
         loadedBookName = '';
         loadedBookData = null;
@@ -1208,6 +1253,7 @@ export function createCharWorldDock({
     ) {
       loadedBookName = selectedWorldBook;
       loadedBookData = structuredClone(updatedData);
+      rememberSyncedWorldSnapshot(selectedWorldBook, loadedBookData);
       loadingBookName = '';
       worldInfoExternalRev += 1;
       renderHeader();

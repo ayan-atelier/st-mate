@@ -126,6 +126,7 @@ import {
   deleteCustomPromptEntry,
   deleteHostPreset,
   duplicateHostPreset,
+  duplicatePromptEntry,
   evaluateChatChangedPresetSync,
   exportPresetToJsonString,
   filterPromptEntries,
@@ -212,7 +213,9 @@ import {
   inspectEmbeddedCharacterBook,
   inspectPresetWorldInfoSlots,
   inspectWorldBookActivation,
+  isWorldBookConflictError,
   loadHostWorldBook,
+  mergeWorldBookConflictPatch,
   parseWorldInfoKeywords,
   primeHostWorldInfoModule,
   readActiveCharacterProfile,
@@ -49684,4 +49687,195 @@ test('v1.1.48 day/night preview & theme background guard, preset mismatch rollba
     globalThis.document = prevDoc;
     globalThis.window = prevWin;
   }
+});
+
+test('v1.1.49 desktop scrollbar media query, duplicated prompt group sync, TT 409 worldbook conflict auto-merge & portrait isolation', async () => {
+  // 1) 电脑端窄窗/触控笔记本聊天滚动条保护：隐藏滚动条仅作用于 <=768px 或 (hover: none) and (pointer: coarse)
+  const cssSource = fs.readFileSync(
+    path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../style.css'),
+    'utf8',
+  );
+  assert.doesNotMatch(
+    cssSource,
+    /@media screen and \(max-width:\s*1000px\),\s*\(pointer:\s*coarse\)\s*\{[\s\S]*?scrollbar-width:\s*none/,
+    'style.css 不应把 <=1000px 或带鼠标的触屏笔记本聊天滚动条藏掉',
+  );
+  assert.match(
+    cssSource,
+    /@media screen and \(max-width:\s*768px\),\s*\(hover:\s*none\)\s*and\s*\(pointer:\s*coarse\)\s*\{[\s\S]*?scrollbar-width:\s*none\s*!important;/,
+    'style.css 应仅在手机窄屏或纯触屏设备隐藏聊天滚动条',
+  );
+  const generatedAtmoCss = buildPageOverrideCss(
+    {
+      backdropImageUrl: 'https://example.com/bg.jpg',
+      paddingX: 16,
+    },
+    { readerActive: true, backdropLive: true },
+  );
+  assert.doesNotMatch(generatedAtmoCss, /@media screen and \(max-width:\s*1000px\),\s*\(pointer:\s*coarse\)/);
+  assert.match(
+    generatedAtmoCss,
+    /@media screen and \(max-width:\s*768px\),\s*\(hover:\s*none\)\s*and\s*\(pointer:\s*coarse\)/,
+  );
+
+  // 2) 角色档案立绘区 CSS 隔离护盾（防第三方本地主题/全局 img 样式把立绘吹出顶栏）
+  assert.match(
+    cssSource,
+    /\.stm-cw-portrait-btn\s*\{[\s\S]*?isolation:\s*isolate;[\s\S]*?overflow:\s*hidden\s*!important;/,
+  );
+  assert.match(
+    cssSource,
+    /\.stm-cw-portrait-img\s*\{[\s\S]*?position:\s*static\s*!important;[\s\S]*?max-width:\s*100%\s*!important;[\s\S]*?max-height:\s*100%\s*!important;[\s\S]*?transform:\s*none\s*!important;/,
+  );
+
+  // 3) 预设复制条目同步入组：支持仅挂在 fallbackPreset 上的 entryGrouping（memberIdentifiers 与范围模式）+ serviceSettings 镜像
+  const fallbackPreset = {
+    prompts: [
+      { identifier: 'p_1', name: '数字模糊化', role: 'system', content: 'A' },
+      { identifier: 'p_2', name: '宠物友好', role: 'system', content: 'B' },
+      { identifier: 'p_3', name: '结尾落点', role: 'system', content: 'C' },
+    ],
+    prompt_order: [
+      {
+        character_id: 100001,
+        order: [
+          { identifier: 'p_1', enabled: true },
+          { identifier: 'p_2', enabled: true },
+          { identifier: 'p_3', enabled: true },
+        ],
+      },
+    ],
+    extensions: {
+      entryGrouping: {
+        groups: [
+          {
+            id: 'eg_create',
+            name: '创作要求',
+            memberIdentifiers: ['p_1', 'p_2', 'p_3'],
+          },
+        ],
+      },
+    },
+  };
+  // 模拟常见宿主态：oaiSettings 尚未镜像 entryGrouping，仅 fallbackPreset 持有原始 entryGrouping
+  const oaiSettings = {
+    prompts: structuredClone(fallbackPreset.prompts),
+    prompt_order: structuredClone(fallbackPreset.prompt_order),
+    extensions: {},
+  };
+  const serviceSettings = {
+    prompts: oaiSettings.prompts,
+    prompt_order: oaiSettings.prompt_order,
+    extensions: {},
+  };
+  const dupRes = duplicatePromptEntry(oaiSettings, 'p_2', {
+    enabled: false,
+    fallbackPreset,
+    promptManager: { serviceSettings, activeCharacter: { id: 100001 } },
+  });
+  assert.equal(dupRes.ok, true);
+  const newId = dupRes.prompt.identifier;
+  assert.equal(
+    oaiSettings.extensions?.baibaiToolkit?.presetPromptGroups?.prompts?.[newId]?.groupId,
+    'eg_create',
+    '副本条目必须自动写入 oaiSettings 的 baibaiToolkit 分组映射',
+  );
+  assert.deepEqual(
+    oaiSettings.extensions?.entryGrouping?.groups?.[0]?.memberIdentifiers,
+    ['p_1', 'p_2', newId, 'p_3'],
+    'oaiSettings 应自动镜像 fallbackPreset.entryGrouping 并按真实发送顺序把副本插入原条目正下方',
+  );
+  assert.deepEqual(
+    fallbackPreset.extensions?.entryGrouping?.groups?.[0]?.memberIdentifiers,
+    ['p_1', 'p_2', newId, 'p_3'],
+    'fallbackPreset.entryGrouping 必须同步包含新副本 ID，杜绝自动落盘被旧快照覆盖掉出分组',
+  );
+  assert.deepEqual(
+    serviceSettings.extensions?.entryGrouping?.groups?.[0]?.memberIdentifiers,
+    ['p_1', 'p_2', newId, 'p_3'],
+    '分裂的 promptManager.serviceSettings 也应同步拿到最新 entryGrouping',
+  );
+
+  // 4) TT 世界书 409 乐观锁冲突三路增量合并与自动拉新重试
+  assert.equal(
+    isWorldBookConflictError(
+      new Error('World info save failed for "斯库拉" (409): Conflict: World book changed since it was opened'),
+    ),
+    true,
+  );
+  assert.equal(isWorldBookConflictError(Object.assign(new Error('err'), { status: 409 })), true);
+  assert.equal(isWorldBookConflictError(new Error('Network timeout 504')), false);
+
+  const baseBook = {
+    revision: 1,
+    entries: {
+      0: { uid: 0, comment: '用户想关的条', content: 'A', disable: false },
+      1: { uid: 1, comment: '卡脚本会改的条', content: 'B', disable: false },
+    },
+  };
+  const localBook = structuredClone(baseBook);
+  localBook.entries[0].disable = true; // 用户仅关闭条目 0
+  const freshBook = {
+    revision: 2,
+    entries: {
+      0: { uid: 0, comment: '用户想关的条', content: 'A', disable: false },
+      1: { uid: 1, comment: '卡脚本会改的条', content: 'B-updated', disable: true }, // 外部脚本改了条目 1
+      2: { uid: 2, comment: '脚本新加的条', content: 'C', disable: false },
+    },
+  };
+  const mergeRes = mergeWorldBookConflictPatch(baseBook, localBook, freshBook);
+  assert.equal(mergeRes.appliedChangeCount, 1);
+  assert.equal(mergeRes.merged.revision, 2, '三路合并必须保留服务端最新 revision');
+  assert.equal(mergeRes.merged.entries[0].disable, true, '必须保留用户本次关闭条目 0 的操作');
+  assert.equal(mergeRes.merged.entries[1].disable, true, '绝不覆写外部角色卡脚本刚改过的条目 1 开关');
+  assert.equal(mergeRes.merged.entries[1].content, 'B-updated', '绝不覆写外部脚本刚改过的条目 1 正文');
+  assert.equal(mergeRes.merged.entries[2].comment, '脚本新加的条', '必须保留外部脚本新增的条目 2');
+
+  // 模拟 TT saveWorldInfo 首次报 409 Conflict -> 清缓存重拉 freshBook -> 三路合并 -> 二次保存成功
+  const cacheMap = new Map([['斯库拉', structuredClone(baseBook)]]);
+  let saveCalls = 0;
+  let lastSavedPayload = null;
+  let conflictCbMeta = null;
+  let cacheDeletedBeforeReload = false;
+  const fakeWiMod = {
+    world_names: ['斯库拉'],
+    worldInfoCache: {
+      get: k => cacheMap.get(k),
+      set: (k, v) => cacheMap.set(k, v),
+      has: k => cacheMap.has(k),
+      delete: k => {
+        if (k === '斯库拉') cacheDeletedBeforeReload = true;
+        return cacheMap.delete(k);
+      },
+    },
+    loadWorldInfo: async name => {
+      assert.equal(name, '斯库拉');
+      return structuredClone(freshBook);
+    },
+    saveWorldInfo: async (name, data) => {
+      saveCalls += 1;
+      if (saveCalls === 1) {
+        throw new Error(
+          `World info save failed for "${name}" (409): Conflict: World book changed since it was opened`,
+        );
+      }
+      lastSavedPayload = structuredClone(data);
+    },
+  };
+  const saveRes = await saveHostWorldBook('斯库拉', localBook, {
+    getContext: () => ({}),
+    worldInfoModule: fakeWiMod,
+    baseSnapshot: baseBook,
+    onConflictMerged: (_data, meta) => {
+      conflictCbMeta = meta;
+    },
+  });
+  assert.equal(saveRes.ok, true);
+  assert.equal(saveRes.conflictResolved, true);
+  assert.equal(cacheDeletedBeforeReload, true, '409 重试前必须先清除 worldInfoCache 强迫 TT 刷新 revision');
+  assert.equal(saveCalls, 2, '撞 409 后应自动合并并重试保存 1 次');
+  assert.equal(lastSavedPayload.revision, 2);
+  assert.equal(lastSavedPayload.entries[0].disable, true);
+  assert.equal(lastSavedPayload.entries[1].content, 'B-updated');
+  assert.equal(conflictCbMeta?.resolved, true);
 });

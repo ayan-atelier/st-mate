@@ -3575,6 +3575,7 @@ export async function loadHostWorldBook(
     worldInfoModule = null,
     fetchImpl = globalThis.fetch,
     doc = globalThis.document,
+    bypassCache = false,
   } = {},
 ) {
   const rawInput = typeof bookName === 'string' ? bookName : '';
@@ -3592,6 +3593,16 @@ export async function loadHostWorldBook(
   for (const cand of [matchedTarget, rawInput, trimmed, sanitizedTarget]) {
     if (cand && cand.trim() && !loadCandidates.includes(cand)) {
       loadCandidates.push(cand);
+    }
+  }
+
+  if (bypassCache && wiMod?.worldInfoCache && typeof wiMod.worldInfoCache.delete === 'function') {
+    for (const cand of loadCandidates) {
+      try {
+        wiMod.worldInfoCache.delete(cand);
+      } catch {
+        // ignore
+      }
     }
   }
 
@@ -3674,9 +3685,158 @@ export async function loadHostWorldBook(
 }
 
 /**
+ * 判断保存世界书时抛出的错误是否属于 TauriTavern (TT) 乐观锁版本冲突（HTTP 409 Conflict）：
+ * 典型场景为角色卡脚本（如开场白/变量「世界书开关」）在后台修改了同一本世界书，导致磁盘版本前推。
+ */
+export function isWorldBookConflictError(err) {
+  if (!err) return false;
+  const status = Number(err?.status ?? err?.cause?.status ?? err?.response?.status ?? 0);
+  if (status === 409) return true;
+  const msg = String(err?.message || err || '');
+  return /\b409\b|\bconflict\b|changed\s+since\s+it\s+was\s+opened/i.test(msg);
+}
+
+function deepEqualWorldBookValue(a, b) {
+  if (Object.is(a, b)) return true;
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') {
+    return false;
+  }
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i += 1) {
+      if (!deepEqualWorldBookValue(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  for (const k of keysA) {
+    if (!Object.prototype.hasOwnProperty.call(b, k)) return false;
+    if (!deepEqualWorldBookValue(a[k], b[k])) return false;
+  }
+  return true;
+}
+
+const WORLD_BOOK_META_REVISION_KEY_RE = /^(?:revision|rev|etag|version|updatedAt|updated_at|mtime|hash|checksum)$/i;
+
+/**
+ * 世界书 409 乐观锁冲突三路增量合并：
+ * - 以服务端刚拉回的 `freshBook` 为底稿，100% 保留 TT 内部版本号/revision 元数据及外部脚本刚改动过的其他条目；
+ * - 仅对比 `baseBook → localBook` 中用户本次真改动过的条目（新增/删除/开关 `disable` 或字段编辑），精准合并到 `freshBook`。
+ */
+export function mergeWorldBookConflictPatch(baseBook, localBook, freshBook) {
+  const merged =
+    freshBook && typeof freshBook === 'object' ? structuredClone(freshBook) : { entries: {} };
+  if (!merged.entries || typeof merged.entries !== 'object') {
+    merged.entries = {};
+  }
+
+  const baseEntries =
+    baseBook?.entries && typeof baseBook.entries === 'object' ? baseBook.entries : {};
+  const localEntries =
+    localBook?.entries && typeof localBook.entries === 'object' ? localBook.entries : {};
+
+  let appliedChangeCount = 0;
+
+  // 1. 删除用户本次删除的条目
+  for (const uid of Object.keys(baseEntries)) {
+    if (!Object.prototype.hasOwnProperty.call(localEntries, uid)) {
+      if (Object.prototype.hasOwnProperty.call(merged.entries, uid)) {
+        delete merged.entries[uid];
+        appliedChangeCount += 1;
+      }
+    }
+  }
+
+  const findNextFreeNumericUid = () => {
+    let maxUid = -1;
+    for (const k of Object.keys(merged.entries)) {
+      const n = Number(k);
+      if (Number.isInteger(n) && n > maxUid) maxUid = n;
+      const entryUid = Number(merged.entries[k]?.uid);
+      if (Number.isInteger(entryUid) && entryUid > maxUid) maxUid = entryUid;
+    }
+    return maxUid + 1;
+  };
+
+  // 2. 新增用户本次新建的条目（若外部脚本恰好占用了同数字 uid，自动分配新 uid 避免互踩）
+  for (const uid of Object.keys(localEntries)) {
+    if (Object.prototype.hasOwnProperty.call(baseEntries, uid)) continue;
+    const added = structuredClone(localEntries[uid]);
+    if (Object.prototype.hasOwnProperty.call(merged.entries, uid)) {
+      const nextUid = findNextFreeNumericUid();
+      if (added && typeof added === 'object') {
+        added.uid = nextUid;
+      }
+      merged.entries[String(nextUid)] = added;
+    } else {
+      merged.entries[uid] = added;
+    }
+    appliedChangeCount += 1;
+  }
+
+  // 3. 按字段粒度合并用户修改过的既有条目（例如用户仅切了单条 disable 开关，绝不冲掉脚本改动过的其他条目/字段）
+  for (const uid of Object.keys(localEntries)) {
+    if (!Object.prototype.hasOwnProperty.call(baseEntries, uid)) continue;
+    const baseEntry = baseEntries[uid];
+    const localEntry = localEntries[uid];
+    if (!baseEntry || !localEntry || typeof baseEntry !== 'object' || typeof localEntry !== 'object') {
+      continue;
+    }
+    const allFields = new Set([...Object.keys(baseEntry), ...Object.keys(localEntry)]);
+    const changedFields = [];
+    for (const field of allFields) {
+      if (!deepEqualWorldBookValue(baseEntry[field], localEntry[field])) {
+        changedFields.push(field);
+      }
+    }
+    if (changedFields.length === 0) continue;
+
+    if (
+      Object.prototype.hasOwnProperty.call(merged.entries, uid) &&
+      merged.entries[uid] &&
+      typeof merged.entries[uid] === 'object'
+    ) {
+      for (const field of changedFields) {
+        if (Object.prototype.hasOwnProperty.call(localEntry, field)) {
+          merged.entries[uid][field] = structuredClone(localEntry[field]);
+        } else {
+          delete merged.entries[uid][field];
+        }
+      }
+      appliedChangeCount += 1;
+    } else if (changedFields.some(f => f !== 'disable')) {
+      merged.entries[uid] = structuredClone(localEntry);
+      appliedChangeCount += 1;
+    }
+  }
+
+  // 4. 合并非 entries、非 revision 的顶层扩展字段改动（如世界书分组元数据）
+  if (baseBook && typeof baseBook === 'object' && localBook && typeof localBook === 'object') {
+    const topKeys = new Set([...Object.keys(baseBook), ...Object.keys(localBook)]);
+    for (const k of topKeys) {
+      if (k === 'entries' || WORLD_BOOK_META_REVISION_KEY_RE.test(k)) continue;
+      if (!deepEqualWorldBookValue(baseBook[k], localBook[k])) {
+        if (Object.prototype.hasOwnProperty.call(localBook, k)) {
+          merged[k] = structuredClone(localBook[k]);
+        } else {
+          delete merged[k];
+        }
+        appliedChangeCount += 1;
+      }
+    }
+  }
+
+  return { merged, appliedChangeCount };
+}
+
+/**
  * 立即持久化保存指定世界书：
  * - 优先调用官方 `saveWorldInfo(bookName, clonedData, true)` 立即落盘并刷新宿主 `worldInfoCache`；
  * - 注意：按 `world-info.js` 官方契约，`saveWorldInfo` 内部 `worldInfoCache.set` 不做深拷贝，因此此处强制传入独立 `structuredClone` 副本！
+ * - 兼容 TauriTavern (TT) 乐观锁 `409 Conflict`：若保存时撞上角色卡脚本并发改写导致的 409 冲突，
+ *   自动清缓存拉取服务端最新版、用三路增量合并叠加本次用户修改并静默重试一次，杜绝旧快照死循环报错。
  */
 export async function saveHostWorldBook(
   bookName,
@@ -3686,6 +3846,8 @@ export async function saveHostWorldBook(
     worldInfoModule = null,
     fetchImpl = globalThis.fetch,
     doc = globalThis.document,
+    baseSnapshot = null,
+    onConflictMerged = null,
   } = {},
 ) {
   const rawInput = typeof bookName === 'string' ? bookName : '';
@@ -3713,44 +3875,119 @@ export async function saveHostWorldBook(
         ? ctx.saveWorldInfo.bind(ctx)
         : null;
 
-  if (hostSaveFn) {
-    await hostSaveFn(target, clonedPayload, true);
-    return { ok: true, bookName: target };
-  }
-
-  if (typeof fetchImpl !== 'function') {
-    throw new Error('当前环境无法连接世界书保存接口');
-  }
-
-  const headers =
-    typeof ctx?.getRequestHeaders === 'function'
-      ? ctx.getRequestHeaders()
-      : { 'Content-Type': 'application/json' };
-
-  const res = await fetchImpl(resolveEndpointHref('api/worldinfo/edit', doc), {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({
-      name: target,
-      data: clonedPayload,
-    }),
-  });
-
-  if (!res?.ok) {
-    throw new Error(`保存世界书失败 (HTTP ${res?.status || 'ERR'})`);
-  }
-
-  wiMod?.worldInfoCache?.set?.(target, clonedPayload);
-  const types = ctx?.eventTypes || ctx?.event_types;
-  if (types?.WORLDINFO_UPDATED && typeof ctx?.eventSource?.emit === 'function') {
-    try {
-      await ctx.eventSource.emit(types.WORLDINFO_UPDATED, target, clonedPayload);
-    } catch {
-      // ignore
+  const performRawSave = async payload => {
+    const safeCopy = structuredClone(payload);
+    if (!safeCopy.entries || typeof safeCopy.entries !== 'object') {
+      safeCopy.entries = {};
     }
-  }
 
-  return { ok: true, bookName: target };
+    if (hostSaveFn) {
+      await hostSaveFn(target, safeCopy, true);
+      return safeCopy;
+    }
+
+    if (typeof fetchImpl !== 'function') {
+      throw new Error('当前环境无法连接世界书保存接口');
+    }
+
+    const headers =
+      typeof ctx?.getRequestHeaders === 'function'
+        ? ctx.getRequestHeaders()
+        : { 'Content-Type': 'application/json' };
+
+    const res = await fetchImpl(resolveEndpointHref('api/worldinfo/edit', doc), {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        name: target,
+        data: safeCopy,
+      }),
+    });
+
+    if (!res?.ok) {
+      const err = new Error(`保存世界书失败 (HTTP ${res?.status || 'ERR'})`);
+      err.status = Number(res?.status || 0);
+      throw err;
+    }
+
+    wiMod?.worldInfoCache?.set?.(target, safeCopy);
+    const types = ctx?.eventTypes || ctx?.event_types;
+    if (types?.WORLDINFO_UPDATED && typeof ctx?.eventSource?.emit === 'function') {
+      try {
+        await ctx.eventSource.emit(types.WORLDINFO_UPDATED, target, safeCopy);
+      } catch {
+        // ignore
+      }
+    }
+    return safeCopy;
+  };
+
+  try {
+    const savedData = await performRawSave(clonedPayload);
+    return { ok: true, bookName: target, savedData };
+  } catch (err) {
+    if (!isWorldBookConflictError(err)) {
+      throw err;
+    }
+
+    const freshBook = await loadHostWorldBook(target, {
+      getContext,
+      worldInfoModule: wiMod,
+      fetchImpl,
+      doc,
+      bypassCache: true,
+    }).catch(() => null);
+
+    if (!freshBook || typeof freshBook !== 'object') {
+      throw err;
+    }
+
+    if (baseSnapshot && typeof baseSnapshot === 'object') {
+      const { merged, appliedChangeCount } = mergeWorldBookConflictPatch(
+        baseSnapshot,
+        clonedPayload,
+        freshBook,
+      );
+      try {
+        const retriedSaved = await performRawSave(merged);
+        onConflictMerged?.(structuredClone(retriedSaved), {
+          bookName: target,
+          freshBook: structuredClone(freshBook),
+          appliedChangeCount,
+          resolved: true,
+        });
+        return {
+          ok: true,
+          bookName: target,
+          conflictResolved: true,
+          appliedChangeCount,
+          savedData: retriedSaved,
+        };
+      } catch (retryErr) {
+        onConflictMerged?.(structuredClone(freshBook), {
+          bookName: target,
+          freshBook: structuredClone(freshBook),
+          appliedChangeCount: 0,
+          resolved: false,
+        });
+        const friendly = new Error('世界书刚被角色卡脚本更新，已重新同步最新内容，请再操作一次');
+        friendly.status = 409;
+        friendly.cause = retryErr;
+        throw friendly;
+      }
+    }
+
+    onConflictMerged?.(structuredClone(freshBook), {
+      bookName: target,
+      freshBook: structuredClone(freshBook),
+      appliedChangeCount: 0,
+      resolved: false,
+    });
+    const friendly = new Error('世界书刚被外部脚本更新，已同步最新内容，请再操作一次');
+    friendly.status = 409;
+    friendly.cause = err;
+    throw friendly;
+  }
 }
 
 export function resolveUniqueWorldBookName(baseName, existingNames = []) {

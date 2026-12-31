@@ -96,7 +96,7 @@ import {
   togglePromptEntryEnabled,
   toggleTtPresetGroupFavorite,
   updatePromptEntryFields,
-} from './preset-backend.js?v=1.1.48';
+} from './preset-backend.js?v=1.1.49';
 import {
   applyPresetSceneSnapshot,
   capturePresetSceneSnapshot,
@@ -3874,7 +3874,7 @@ export function createPresetDock({
         evt.stopPropagation();
         flushTypingSync({ immediateRender: false });
         const preDupSnap = captureOaiStructureSnapshot(oai);
-        const res = duplicatePromptEntry(oai, entry.identifier, { enabled: false });
+        const res = duplicatePromptEntry(oai, entry.identifier, { enabled: false, fallbackPreset });
         if (!res.ok || !res.prompt) return;
         pushPresetEditUndoStep(oai, activePresetName, `复制「${entry.name}」`, {
           structureSnap: preDupSnap,

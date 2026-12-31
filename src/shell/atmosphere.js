@@ -797,7 +797,7 @@ ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text p:not([align]):not([styl
 
   if (backdropLive || hasTypographyAdjustment) {
     rules.push(`
-@media screen and (max-width: 1000px), (pointer: coarse) {
+@media screen and (max-width: 768px), (hover: none) and (pointer: coarse) {
   html, html body:not(.stm-home-cloak) {
     overflow-x: clip !important;
     scrollbar-width: none !important;
