@@ -1183,6 +1183,42 @@ async function main() {
       },
     });
 
+    await runScenario(cdp, {
+      name: '手机端候场小游戏全屏免疫宿主 html { -webkit-transform: translateZ(0); height: 0 } 塌缩为 2px 细线',
+      url: `${server.baseUrl}/?scenario=mobile-default`,
+      width: 390,
+      height: 844,
+      verifyFn: async client => {
+        const res = await client.evaluate(`(() => {
+          const stRootTrap = document.createElement('style');
+          stRootTrap.textContent = 'html { -webkit-transform: translateZ(0) !important; height: 0 !important; }';
+          document.head.appendChild(stRootTrap);
+
+          const gf = document.createElement('section');
+          gf.id = 'stm-games-float';
+          gf.className = 'stm-games-float is-fullscreen';
+          gf.innerHTML = '<header class="stm-gf-head"><span>H</span></header><div class="stm-gf-body"><div class="stm-gf-custom-wrap"><iframe class="stm-gf-custom-frame"></iframe></div></div>';
+          document.body.appendChild(gf);
+
+          const rect = gf.getBoundingClientRect();
+          const frameRect = gf.querySelector('.stm-gf-custom-frame').getBoundingClientRect();
+          gf.remove();
+          stRootTrap.remove();
+          return {
+            w: Math.round(rect.width),
+            h: Math.round(rect.height),
+            fw: Math.round(frameRect.width),
+            fh: Math.round(frameRect.height),
+          };
+        })()`);
+
+        assert.ok(res.w >= 380, `全屏宽度应铺满手机视口，实际 ${res.w}px`);
+        assert.ok(res.h >= 820, `全屏高度不得塌缩为 2px 细线，实际 ${res.h}px`);
+        assert.ok(res.fh >= 700, `全屏内嵌游戏 iframe 应撑满剩余高度，实际 ${res.fh}px`);
+        return `float=${res.w}x${res.h}px, frame=${res.fw}x${res.fh}px`;
+      },
+    });
+
     assert.deepEqual(
       server.missingAssets,
       [],
@@ -1190,7 +1226,7 @@ async function main() {
     );
 
     const elapsed = ((Date.now() - startedAt) / 1000).toFixed(2);
-    console.log(`[PASS] 全部 8 项真 Chromium/Blink 冒烟质检通过 (${elapsed}s)`);
+    console.log(`[PASS] 全部 9 项真 Chromium/Blink 冒烟质检通过 (${elapsed}s)`);
   } finally {
     if (cdp) {
       try {

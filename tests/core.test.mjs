@@ -9077,7 +9077,8 @@ test('v0.8.8: 新增「汇文明朝」阅读字体（本地优先 + 双 CDN woff
       new Date(2026, 10, 21, 20, 45, 7).getTime(),
     );
 
-    const stampedPs = recordPresetImportedAt({}, ['古风慢热预设'], new Date(2026, 10, 22, 17, 15).getTime());
+    const curYear = new Date().getFullYear();
+    const stampedPs = recordPresetImportedAt({}, ['古风慢热预设'], new Date(curYear, 10, 22, 17, 15).getTime());
     const renamedPs = renamePresetReferences(stampedPs, '古风慢热预设', '改名后预设');
     assert.equal(Boolean(renamedPs.importedAt['古风慢热预设']), false);
     assert.ok(renamedPs.importedAt['改名后预设'] > 0, '预设改名保留导入时间');
@@ -49887,7 +49888,11 @@ test('v1.1.50 mini-games fullscreen toggle & smart-importer unshallow embedded w
     path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../style.css'),
     'utf8',
   );
-  assert.match(cssSource, /\.stm-games-float\.is-fullscreen\s*\{[\s\S]*?z-index:\s*3095\s*!important;/);
+  assert.match(
+    cssSource,
+    /\.stm-games-float\.is-fullscreen\s*\{[\s\S]*?height:\s*calc\(100dvh[\s\S]*?z-index:\s*3095\s*!important;/,
+    '全屏容器必须使用显式 100dvh/100dvw，防止酒馆 html translateZ(0) 导致 height:auto 塌缩成 2px 细线',
+  );
   assert.match(cssSource, /\.stm-games-float\.is-fullscreen\s+\.stm-gf-custom-frame\s*\{[\s\S]*?height:\s*100%\s*!important;/);
   assert.match(cssSource, /\.stm-games-float\.is-fullscreen\s+\.stm-gf-url-hint\s*\{[\s\S]*?display:\s*none;/);
 

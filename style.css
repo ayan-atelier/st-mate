@@ -20222,11 +20222,13 @@ body.no-blur .stm-games-float {
 
 .stm-games-float.is-fullscreen {
   top: calc(env(safe-area-inset-top, 0px) + 6px) !important;
-  right: calc(env(safe-area-inset-right, 0px) + 6px) !important;
-  bottom: calc(env(safe-area-inset-bottom, 0px) + 6px) !important;
   left: calc(env(safe-area-inset-left, 0px) + 6px) !important;
-  width: auto !important;
-  height: auto !important;
+  right: auto !important;
+  bottom: auto !important;
+  width: calc(100vw - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px) - 12px) !important;
+  width: calc(100dvw - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px) - 12px) !important;
+  height: calc(100vh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 12px) !important;
+  height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 12px) !important;
   max-width: none !important;
   max-height: none !important;
   z-index: 3095 !important;
@@ -20271,9 +20273,13 @@ body.no-blur .stm-games-float {
 @media screen and (max-width: 640px) {
   .stm-games-float.is-fullscreen {
     top: env(safe-area-inset-top, 0px) !important;
-    right: env(safe-area-inset-right, 0px) !important;
-    bottom: env(safe-area-inset-bottom, 0px) !important;
     left: env(safe-area-inset-left, 0px) !important;
+    right: auto !important;
+    bottom: auto !important;
+    width: calc(100vw - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)) !important;
+    width: calc(100dvw - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)) !important;
+    height: calc(100vh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)) !important;
+    height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)) !important;
     border-radius: 0;
     border-left: 0;
     border-right: 0;

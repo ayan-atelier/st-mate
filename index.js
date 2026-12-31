@@ -87,8 +87,8 @@ import {
   syncThemeCompanionsForActiveTheme,
 } from './src/modules/theme-binding.js?v=1.1.48';
 
-const STM_VERSION = '1.1.50';
-const STM_ASSET_REV = '1.1.50';
+const STM_VERSION = '1.1.51';
+const STM_ASSET_REV = '1.1.51';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，

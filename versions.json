@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.1.50",
+  "latest": "1.1.51",
   "releases": [
     {
-      "version": "1.1.50",
+      "version": "1.1.51",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "修复候场小游戏在手机浏览器点击「全屏」后被压成 2px 细线的问题：酒馆原生 `style.css` 对 `<html>` 设置了 `-webkit-transform: translateZ(0)`，在手机端 Chromium 中会使 `<html>` 成为 `position: fixed` 包含块且自身高度为 0px，导致仅靠 `top/bottom: 0 + height: auto` 的全屏容器高度塌缩为 2px 顶边框；现改为显式 `100dvw / 100dvh`（带 `100vw / 100vh` 回退并扣除安全区），手机与桌面浏览器全屏均 100% 铺满视口。"
+    },
+    {
+      "version": "1.1.50",
+      "branch": "release-1.1.50",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "两项社区反馈快速落地：①【彻底修复通过伴侣/书架导入带内嵌世界书的角色卡后找不到世界书的问题】新版酒馆 / TT 导入卡片刷新列表后默认返回浅加载对象（`shallow: true`，不含 `data.character_book`），且在书架大厅调用酒馆原生弹窗无法绑定至新卡；现在导入新卡后会自动先解包完整卡片数据并检测内嵌世界书，弹窗确认后直接落盘写入世界书库、刷新书库列表并精准绑定到刚导入的新卡（在伴侣与原生世界书面板立即都能找到），进卡时也同步补齐浅加载解包兜底；②【候场小游戏浮窗新增一键「全屏 / 还原」按钮】点击顶栏右上角全屏图标即可铺满屏幕安全区（自动隐藏内嵌提示条把空间留给网页/小游戏画面），支持点按钮或按 `Esc` 顺滑还原至原浮窗位置，网页链接（如 Pokémon Showdown）、自定义 HTML 与内置小游戏全部通用。"
