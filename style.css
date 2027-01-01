@@ -9761,7 +9761,8 @@ button.stm-preset-save-btn:disabled {
 .stm-entry-group-head {
   display: flex;
   align-items: center;
-  gap: 6px;
+  flex-wrap: wrap;
+  gap: 4px 6px;
   padding: 6px 8px;
   border-bottom: 1px solid var(--stm-border);
   background: color-mix(in srgb, var(--stm-card-bg) 52%, transparent);
@@ -9775,11 +9776,12 @@ button.stm-preset-save-btn:disabled {
 
 .stm-entry-group-toggle {
   appearance: none;
-  flex: 1 1 auto;
+  flex: 1 1 168px;
   min-width: 0;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  flex-wrap: wrap;
+  gap: 2px 6px;
   padding: 2px 0;
   margin: 0;
   border: 0 !important;
@@ -9805,13 +9807,18 @@ button.stm-preset-save-btn:disabled {
 }
 
 .stm-entry-group-title {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: calc(100% - 20px);
+  white-space: normal;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
 }
 
 .stm-entry-group-count {
   flex-shrink: 0;
+  white-space: nowrap;
   font-size: 11px;
   font-weight: 400;
   color: var(--stm-muted);
@@ -9826,8 +9833,11 @@ button.stm-preset-save-btn:disabled {
 .stm-entry-group-actions {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 3px;
   flex-shrink: 0;
+  margin-left: auto;
 }
 
 .stm-empty-group-del-btn {

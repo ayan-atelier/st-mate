@@ -52816,3 +52816,23 @@ test('v1.1.62 replaceCharacterCardFromFile auto-syncs & binds embedded worldbook
     globalThis.window = prevWin;
   }
 });
+
+test('v1.1.63 entry group headers wrap actions onto second line on narrow screens and display full group titles without ellipsis crush', () => {
+  const cssPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'style.css');
+  const css = fs.readFileSync(cssPath, 'utf8');
+
+  const headBlock = css.match(/\.stm-entry-group-head\s*\{[\s\S]*?\}/)?.[0] || '';
+  assert.match(headBlock, /flex-wrap:\s*wrap;/, '分组标题栏必须允许折行防止窄屏挤压');
+
+  const toggleBlock = css.match(/\.stm-entry-group-toggle\s*\{[\s\S]*?\}/)?.[0] || '';
+  assert.match(toggleBlock, /flex:\s*1\s+1\s+168px;/, '分组标题区需保留基础宽度以便窄屏让操作栏折行');
+  assert.match(toggleBlock, /flex-wrap:\s*wrap;/, '分组标题与计数允许温柔折行互不挤压');
+
+  const titleBlock = css.match(/\.stm-entry-group-title\s*\{[\s\S]*?\}/)?.[0] || '';
+  assert.match(titleBlock, /white-space:\s*normal;/, '分组名称必须完整显示不再强制单行省略');
+  assert.doesNotMatch(titleBlock, /text-overflow:\s*ellipsis;/, '分组名称不得再被截断成省略号');
+  assert.match(titleBlock, /max-width:\s*calc\(100%\s*-\s*20px\);/, '长名称必须紧随折叠箭头换行而不把箭头孤立在上行');
+
+  const actionsBlock = css.match(/\.stm-entry-group-actions\s*\{[\s\S]*?\}/)?.[0] || '';
+  assert.match(actionsBlock, /margin-left:\s*auto;/, '折行后的操作按钮应整洁右对齐');
+});

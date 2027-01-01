@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.1.62",
+  "latest": "1.1.63",
   "releases": [
     {
-      "version": "1.1.62",
+      "version": "1.1.63",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "修复手机窄屏下世界书（及预设）分组名称被右侧操作按钮与统计徽标挤成省略号甚至挤没的问题：分组标题栏改为自适应折行布局，窄屏下操作按钮自动整齐折到第二行右对齐，分组名称取消单行省略并支持自动换行完整展示，长名称与含子组/记忆计数的分组都能一眼看清。"
+    },
+    {
+      "version": "1.1.62",
+      "branch": "release-1.1.62",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "修复伴侣角色卡更新点击「直接整包替换」后，新卡内嵌世界书未同步更新或未切换绑定新版世界书的问题：调用酒馆 /api/characters/import 原地替换后，自动强制拉取磁盘最新完整卡数据，只要新卡带有内嵌 character_book，即自动按新卡世界书名原地覆盖（同名升级）或新建导入（换新书名）并切换绑定为角色主世界书，同时刷新世界书面板选中状态与完成提示（支持 PNG / JSON / YAML / CharX / BYAF 全格式）。"
