@@ -367,6 +367,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   worldStudio: Object.freeze({
     favoriteBooks: Object.freeze([]),
     entrySortMode: 'default', // default | priority | uid_asc | uid_desc | order_asc | order_desc | title_asc | enabled_first | position
+    entryPageSize: 0, // 世界书条目分页每页条数：0=全部（默认不改变老用户习惯）| 25 | 50 | 100
     bookGroups: Object.freeze([]),
     chatBindings: Object.freeze({}), // { [chatKey]: string[] } 一档多世界书专属绑定（不占记忆槽位）
     managedGlobalBooks: Object.freeze([]), // 运行态：当前由「本档绑定」自动挂入全局槽位的书名列表
@@ -1097,6 +1098,7 @@ export const WORLD_ENTRY_SORT_MODES = Object.freeze([
   'enabled_first',
   'position',
 ]);
+export const WORLD_ENTRY_PAGE_SIZES = Object.freeze([0, 25, 50, 100]);
 
 export const CHAR_LIBRARY_SORT_MODES = Object.freeze([
   'recent',
@@ -1434,9 +1436,15 @@ export function normalizeWorldStudio(raw = {}) {
     }
   }
 
+  const rawPageSize = Number(src.entryPageSize);
+  const entryPageSize = WORLD_ENTRY_PAGE_SIZES.includes(rawPageSize)
+    ? rawPageSize
+    : DEFAULT_SETTINGS.worldStudio.entryPageSize;
+
   return {
     favoriteBooks,
     entrySortMode,
+    entryPageSize,
     bookGroups,
     chatBindings,
     managedGlobalBooks,

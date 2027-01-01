@@ -52144,3 +52144,179 @@ test('v1.1.59 custom/character backdropBrightness allows up to 100% (0.00 dim sc
     globalThis.window = prevWin;
   }
 });
+
+test('v1.1.60 worldbook entry pagination (default all + 25/50/100 per page + large-book perf tip + group pagination + auto-jump on create)', async () => {
+  const { WORLD_ENTRY_PAGE_SIZES, createSettingsStore, normalizeWorldStudio } = await import(
+    '../src/core/schema.js?v=1.1.60'
+  );
+  const { createWorldInfoEntryGroup } = await import(
+    '../src/modules/char-world-backend.js?v=1.1.57'
+  );
+  const { createCharWorldDock } = await import('../src/modules/char-world-dock.js?v=1.1.60');
+
+  // 1) Schema 归一化与默认值（方案 A：默认 0=全部，非法值安全回退 0）
+  assert.deepEqual(WORLD_ENTRY_PAGE_SIZES, [0, 25, 50, 100]);
+  assert.equal(normalizeWorldStudio({}).entryPageSize, 0);
+  assert.equal(normalizeWorldStudio({ entryPageSize: 50 }).entryPageSize, 50);
+  assert.equal(normalizeWorldStudio({ entryPageSize: 999 }).entryPageSize, 0);
+
+  // 2) 构造 160 条大世界书验证方案 A 提速提示、一键切 50 条/页、翻页、跳页、搜索回首页、新建条目自动跳页
+  const { doc, win } = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevFetch = globalThis.fetch;
+  globalThis.document = doc;
+  globalThis.window = win;
+
+  const bigBook = { entries: {} };
+  for (let i = 0; i < 160; i += 1) {
+    bigBook.entries[i] = {
+      uid: i,
+      comment: `条目-${String(i + 1).padStart(3, '0')}`,
+      key: [`词${i + 1}`],
+      content: `第 ${i + 1} 条测试设定内容`,
+      disable: false,
+      order: 1000 - i,
+    };
+  }
+
+  globalThis.fetch = async url => {
+    const u = String(url || '');
+    if (u.includes('/api/worldinfo/get')) {
+      return { ok: true, status: 200, json: async () => structuredClone(bigBook) };
+    }
+    return { ok: true, status: 200, json: async () => ({ ok: true }) };
+  };
+
+  try {
+    const wiSel = doc.createElement('select');
+    wiSel.id = 'world_editor_select';
+    const wiOpt = doc.createElement('option');
+    wiOpt.value = '0';
+    wiOpt.textContent = '超大世界书';
+    wiSel.append(wiOpt);
+    doc.body.append(wiSel);
+
+    const ctx = {
+      characterId: 0,
+      characters: [
+        {
+          name: '尘的测试卡',
+          avatar: 'chen_wi.png',
+          data: { extensions: { world: '超大世界书' } },
+        },
+      ],
+      chat: [],
+      extensionSettings: { st_mate: { shellEnabled: true } },
+      getRequestHeaders: () => ({ 'Content-Type': 'application/json' }),
+      saveSettingsDebounced() {},
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+
+    const dock = createCharWorldDock({
+      getContext: () => ctx,
+      store,
+      onOpenStateChange() {},
+    });
+    dock.open('world');
+    await new Promise(r => setTimeout(r, 40));
+
+    // 默认「分页：全部」渲染 160 条，同时对 >=150 条大书给出轻量提速提示条
+    const psSelect = doc.querySelector('.stm-wi-pagesize-select');
+    assert.ok(psSelect, '筛选栏应渲染每页条数选择器');
+    assert.equal(psSelect.value, '0');
+    assert.equal(doc.querySelectorAll('.stm-wi-entry-card').length, 160);
+    const perfTipBtn = doc.querySelector('.stm-wi-perf-tip-apply');
+    assert.ok(perfTipBtn, '默认全部模式打开 >=150 条大世界书应显示轻量提速提示按钮');
+
+    // 点一键「切至 50 条/页」-> 立即持久化为 50、只渲染前 50 条且顶底出现分页条
+    perfTipBtn.click();
+    assert.equal(store.get().worldStudio.entryPageSize, 50);
+    assert.equal(doc.querySelector('.stm-wi-perf-tip'), null, '开启分页后不再显示提速提示');
+    assert.equal(doc.querySelectorAll('.stm-wi-entry-card').length, 50, '第 1 页应仅渲染 50 条');
+    assert.equal(doc.querySelectorAll('.stm-wi-pager').length, 2, '顶底各显示 1 条轻量分页栏');
+    assert.equal(doc.querySelector('.stm-wi-pager-prev').disabled, true);
+    assert.equal(doc.querySelector('.stm-wi-pager-next').disabled, false);
+
+    // 点「下一页」切至第 2 页（条目 51..100）
+    doc.querySelector('.stm-wi-pager-next').click();
+    const p2Cards = doc.querySelectorAll('.stm-wi-entry-card');
+    assert.equal(p2Cards.length, 50);
+    assert.equal(p2Cards[0].dataset.entryUid, '50');
+
+    // 下拉直跳第 4 页（最后 10 条：151..160）
+    const pJump = doc.querySelector('.stm-wi-pager-select');
+    pJump.value = '4';
+    pJump.dispatchEvent({ type: 'change', target: pJump });
+    const p4Cards = doc.querySelectorAll('.stm-wi-entry-card');
+    assert.equal(p4Cards.length, 10, '第 4 页应展示末尾 10 条');
+    assert.equal(p4Cards[0].dataset.entryUid, '150');
+    assert.equal(doc.querySelector('.stm-wi-pager-next').disabled, true);
+
+    // 搜索自动回到第 1 页并仅展示命中条目（不再显示多余分页条）
+    const searchInput = doc.querySelector('.stm-wi-search-input');
+    searchInput.value = '条目-005';
+    searchInput.dispatchEvent({ type: 'input', target: searchInput });
+    assert.equal(doc.querySelectorAll('.stm-wi-entry-card').length, 1);
+    assert.equal(doc.querySelectorAll('.stm-wi-pager').length, 0, '命中条数不超过每页条数时不显示分页栏');
+
+    // 切回 25 条/页并清空搜索，验证新增条目自动跳至新条目所在页码并展开
+    searchInput.value = '';
+    searchInput.dispatchEvent({ type: 'input', target: searchInput });
+    const freshPs = doc.querySelector('.stm-wi-pagesize-select');
+    freshPs.value = '25';
+    freshPs.dispatchEvent({ type: 'change', target: freshPs });
+    assert.equal(store.get().worldStudio.entryPageSize, 25);
+    assert.equal(doc.querySelectorAll('.stm-wi-entry-card').length, 25);
+
+    const addBtn = doc.querySelector('.stm-wi-add-btn');
+    assert.ok(addBtn);
+    addBtn.click();
+    await new Promise(r => setTimeout(r, 20));
+    assert.ok(
+      doc.querySelector('.stm-wi-entry-editor'),
+      '新增条目后无论新条目位于第几页都应自动跳到该页并保持展开编辑态',
+    );
+
+    dock.destroy();
+
+    // 3) 分组大世界书：单个展开分组内有 60 条条目、每页 25 条时，组内独立分页仅渲染 25 条
+    const groupedBook = { entries: {} };
+    const grpUids = [];
+    for (let i = 0; i < 60; i += 1) {
+      groupedBook.entries[i] = {
+        uid: i,
+        comment: `大组条目-${i + 1}`,
+        key: [`k${i + 1}`],
+        content: `内容 ${i + 1}`,
+        disable: false,
+      };
+      grpUids.push(i);
+    }
+    createWorldInfoEntryGroup(groupedBook, '超大角色分组', { initialUids: grpUids });
+
+    globalThis.fetch = async url => {
+      if (String(url || '').includes('/api/worldinfo/get')) {
+        return { ok: true, status: 200, json: async () => structuredClone(groupedBook) };
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    };
+
+    const dock2 = createCharWorldDock({
+      getContext: () => ctx,
+      store,
+      onOpenStateChange() {},
+    });
+    dock2.open('world');
+    await new Promise(r => setTimeout(r, 40));
+
+    assert.equal(doc.querySelectorAll('.stm-wi-entry-card').length, 25, '已展开的大分组内应按每页 25 条分页渲染');
+    assert.equal(doc.querySelectorAll('.stm-wi-pager.is-compact').length, 2, '大分组内应渲染紧凑型顶底分页栏');
+    dock2.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.fetch = prevFetch;
+  }
+});

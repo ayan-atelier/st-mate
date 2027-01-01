@@ -13779,7 +13779,8 @@ body.stm-shell-active.stm-pure-reading .stm-char-world-dock {
   font-weight: 600;
 }
 
-select.stm-wi-sort-select {
+select.stm-wi-sort-select,
+select.stm-wi-pagesize-select {
   appearance: auto;
   padding: 0 8px;
   background-color: var(--stm-surface-soft);
@@ -29606,4 +29607,84 @@ input[type="checkbox"].stm-param-stream-input:checked {
   min-width: 0;
   height: 28px;
   font-size: 12px;
+}
+
+/* v1.1.60 世界书条目分页条与大书提速提示 */
+.stm-wi-perf-tip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px dashed color-mix(in srgb, var(--stm-accent) 44%, var(--stm-border));
+  background: color-mix(in srgb, var(--stm-accent) 7%, var(--stm-sub-bg));
+  font-size: 11.5px;
+  color: var(--stm-ink);
+}
+
+.stm-wi-perf-tip-text {
+  flex: 1 1 180px;
+  min-width: 0;
+  line-height: 1.45;
+}
+
+.stm-wi-perf-tip-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.stm-wi-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--stm-border);
+  background: var(--stm-sub-bg);
+}
+
+.stm-wi-pager.is-compact {
+  padding: 4px 8px;
+  background: color-mix(in srgb, var(--stm-sub-bg) 72%, var(--stm-card-bg));
+}
+
+.stm-wi-pager-info {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.stm-wi-pager-select {
+  width: auto !important;
+  min-width: 96px;
+  height: 26px;
+  padding: 0 20px 0 8px;
+  font-size: 11.5px;
+  border-radius: 7px;
+  border: 1px solid var(--stm-border);
+  background: var(--stm-card-bg);
+  color: var(--stm-ink);
+  cursor: pointer;
+}
+
+.stm-wi-pager-range {
+  font-size: 11px;
+  color: var(--stm-muted);
+  white-space: nowrap;
+}
+
+.stm-wi-pager-prev:disabled,
+.stm-wi-pager-next:disabled {
+  opacity: 0.44;
+  cursor: not-allowed;
 }

@@ -449,6 +449,16 @@ export function createCharWorldDock({
   let wiSearchQuery = '';
   let wiFilterMode = 'all'; // 'all' | 'constant' | 'keyword' | 'disabled'
   let wiTokenSortDesc = false;
+  let wiCurrentPage = 1;
+  const wiGroupPages = new Map();
+  const wiLargeBookTipDismissed = new Set();
+  const WI_LARGE_BOOK_TIP_THRESHOLD = 150;
+  const WI_PAGE_SIZE_OPTIONS = Object.freeze([
+    { value: 0, label: '分页：全部' },
+    { value: 25, label: '25 条/页' },
+    { value: 50, label: '50 条/页' },
+    { value: 100, label: '100 条/页' },
+  ]);
   let expandedEntryUid = null;
   let confirmDeleteEntryUid = null;
   let wiBatchMode = false;
@@ -712,6 +722,7 @@ export function createCharWorldDock({
       renderWorldEntriesInto(liveRefs.wiEntryListWrap, liveRefs.wiFilterBarWrap, bookName, {
         preserveScroll: false,
         anchorUid: item.uid,
+        focusUid: item.uid,
       });
       const cards = Array.from(
         liveRefs.wiEntryListWrap.querySelectorAll?.('.stm-wi-entry-card') || [],
@@ -760,6 +771,9 @@ export function createCharWorldDock({
     return {
       favoriteBooks: Array.isArray(ws?.favoriteBooks) ? ws.favoriteBooks : [],
       entrySortMode: typeof ws?.entrySortMode === 'string' ? ws.entrySortMode : 'default',
+      entryPageSize: [0, 25, 50, 100].includes(Number(ws?.entryPageSize))
+        ? Number(ws.entryPageSize)
+        : 0,
       bookGroups: Array.isArray(ws?.bookGroups) ? ws.bookGroups : [],
       chatBindings:
         ws?.chatBindings && typeof ws.chatBindings === 'object' && !Array.isArray(ws.chatBindings)
@@ -1319,6 +1333,8 @@ export function createCharWorldDock({
       return;
     }
     selectedWorldBook = clean;
+    wiCurrentPage = 1;
+    wiGroupPages.clear();
     expandedEntryUid = null;
     wiEntryOpenSnapshot = null;
     confirmDeleteEntryUid = null;
@@ -5726,7 +5742,7 @@ export function createCharWorldDock({
     listContainer,
     filterBarContainer,
     bookName,
-    { preserveScroll = true, anchorUid = null } = {},
+    { preserveScroll = true, anchorUid = null, focusUid = null } = {},
   ) {
     const doc = globalThis.document;
     const scrollHost = bodyEl;
@@ -5893,6 +5909,8 @@ export function createCharWorldDock({
         pill.addEventListener('click', () => {
           if (wiFilterMode === f.id) return;
           wiFilterMode = f.id;
+          wiCurrentPage = 1;
+          wiGroupPages.clear();
           renderWorldEntriesInto(listContainer, filterBarContainer, bookName, {
             preserveScroll: false,
           });
@@ -5914,12 +5932,41 @@ export function createCharWorldDock({
         sortSelect.append(opt);
       }
       sortSelect.addEventListener('change', () => {
+        wiCurrentPage = 1;
+        wiGroupPages.clear();
         updateWorldStudioState({ entrySortMode: sortSelect.value || 'default' });
         renderWorldEntriesInto(listContainer, filterBarContainer, bookName, {
           preserveScroll: false,
         });
       });
       filterBarContainer.append(sortSelect);
+
+      const currentPageSize = getWorldStudioState().entryPageSize || 0;
+      const pageSizeSelect = el(
+        'select',
+        `stm-cw-filter-pill stm-wi-pagesize-select${currentPageSize > 0 ? ' is-active' : ''}`,
+      );
+      pageSizeSelect.title =
+        '限制每页展示的世界书条目数量（全局记住）；条目较多的大世界书切至 25 / 50 / 100 条每页可显著减轻卡顿';
+      pageSizeSelect.setAttribute('aria-label', '世界书每页显示条数');
+      for (const pOpt of WI_PAGE_SIZE_OPTIONS) {
+        const opt = el('option', '', pOpt.label);
+        opt.value = String(pOpt.value);
+        opt.selected = currentPageSize === pOpt.value;
+        pageSizeSelect.append(opt);
+      }
+      pageSizeSelect.addEventListener('change', () => {
+        const nextSize = [0, 25, 50, 100].includes(Number(pageSizeSelect.value))
+          ? Number(pageSizeSelect.value)
+          : 0;
+        wiCurrentPage = 1;
+        wiGroupPages.clear();
+        updateWorldStudioState({ entryPageSize: nextSize });
+        renderWorldEntriesInto(listContainer, filterBarContainer, bookName, {
+          preserveScroll: false,
+        });
+      });
+      filterBarContainer.append(pageSizeSelect);
 
       const worldOrderLocked = Boolean(store.get()?.worldOrderLocked);
       const lockOrderPill = el(
@@ -8344,6 +8391,7 @@ export function createCharWorldDock({
           toastMessage(`已克隆为「${dupRes.entry.comment}」`, 'success');
           renderWorldEntriesInto(listContainer, filterBarContainer, bookName, {
             anchorUid: dupRes.uid,
+            focusUid: dupRes.uid,
           });
         });
 
@@ -8385,9 +8433,150 @@ export function createCharWorldDock({
       return card;
     };
 
+    const activePageSize = getWorldStudioState().entryPageSize || 0;
+    const focusKey =
+      focusUid !== null && focusUid !== undefined && focusUid !== '' ? String(focusUid) : '';
+
+    const paginateEntryList = (items, pageSize, requestedPage) => {
+      const totalItems = items.length;
+      if (pageSize <= 0 || totalItems <= pageSize) {
+        return {
+          paged: items,
+          page: 1,
+          totalPages: 1,
+          startIdx: 0,
+          endIdx: totalItems,
+          totalItems,
+          isPaginated: false,
+        };
+      }
+      const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
+      let nextPage = Math.trunc(Number(requestedPage) || 1);
+      if (focusKey) {
+        const hitIdx = items.findIndex(it => String(it.uid) === focusKey);
+        if (hitIdx >= 0) {
+          nextPage = Math.floor(hitIdx / pageSize) + 1;
+        }
+      }
+      const page = Math.min(totalPages, Math.max(1, nextPage));
+      const startIdx = (page - 1) * pageSize;
+      const endIdx = Math.min(totalItems, startIdx + pageSize);
+      return {
+        paged: items.slice(startIdx, endIdx),
+        page,
+        totalPages,
+        startIdx,
+        endIdx,
+        totalItems,
+        isPaginated: true,
+      };
+    };
+
+    const buildWiPaginationBar = ({
+      page,
+      totalPages,
+      totalItems,
+      startIdx,
+      endIdx,
+      compact = false,
+      onPageChange,
+    }) => {
+      const bar = el('div', `stm-wi-pager${compact ? ' is-compact' : ''}`);
+      const prevBtn = el('button', 'stm-cw-mini-btn stm-wi-pager-prev', '‹ 上一页');
+      prevBtn.type = 'button';
+      prevBtn.disabled = page <= 1;
+      prevBtn.addEventListener('click', () => {
+        if (page > 1) onPageChange(page - 1);
+      });
+
+      const infoWrap = el('div', 'stm-wi-pager-info');
+      const pageSelect = el('select', 'stm-cw-mini-select stm-wi-pager-select');
+      pageSelect.setAttribute('aria-label', '选择世界书页码');
+      for (let p = 1; p <= totalPages; p += 1) {
+        const opt = el('option', '', `第 ${p} / ${totalPages} 页`);
+        opt.value = String(p);
+        opt.selected = p === page;
+        pageSelect.append(opt);
+      }
+      pageSelect.addEventListener('change', () => {
+        const picked = Math.min(totalPages, Math.max(1, Math.trunc(Number(pageSelect.value) || 1)));
+        if (picked !== page) onPageChange(picked);
+      });
+
+      const rangeSpan = el(
+        'span',
+        'stm-wi-pager-range',
+        `（${startIdx + 1}–${endIdx} / 共 ${totalItems} 条）`,
+      );
+      infoWrap.append(pageSelect, rangeSpan);
+
+      const nextBtn = el('button', 'stm-cw-mini-btn stm-wi-pager-next', '下一页 ›');
+      nextBtn.type = 'button';
+      nextBtn.disabled = page >= totalPages;
+      nextBtn.addEventListener('click', () => {
+        if (page < totalPages) onPageChange(page + 1);
+      });
+
+      bar.append(prevBtn, infoWrap, nextBtn);
+      return bar;
+    };
+
+    const buildLargeBookPerfTip = shownCount => {
+      const tip = el('div', 'stm-wi-perf-tip');
+      tip.append(
+        el(
+          'span',
+          'stm-wi-perf-tip-text',
+          `当前一次展开了 ${shownCount} 条条目，翻动卡顿可切分页提速`,
+        ),
+      );
+      const actions = el('div', 'stm-wi-perf-tip-actions');
+      const applyBtn = el('button', 'stm-cw-mini-btn is-accent stm-wi-perf-tip-apply', '切至 50 条/页');
+      applyBtn.type = 'button';
+      applyBtn.addEventListener('click', () => {
+        wiCurrentPage = 1;
+        wiGroupPages.clear();
+        updateWorldStudioState({ entryPageSize: 50 });
+        toastMessage('已切换为每页 50 条，大世界书翻动更流畅（可在筛选栏随时改回「分页：全部」）', 'success');
+        renderWorldEntriesInto(listContainer, filterBarContainer, bookName, {
+          preserveScroll: false,
+        });
+      });
+      const dismissBtn = el('button', 'stm-ghost-link stm-wi-perf-tip-dismiss', '暂不');
+      dismissBtn.type = 'button';
+      dismissBtn.addEventListener('click', () => {
+        wiLargeBookTipDismissed.add(bookName);
+        renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+      });
+      actions.append(applyBtn, dismissBtn);
+      tip.append(actions);
+      return tip;
+    };
+
     if (!wiHasGroups || sortingByWiTokens) {
-      for (const item of visibleEntries) {
+      if (
+        activePageSize === 0 &&
+        visibleEntries.length >= WI_LARGE_BOOK_TIP_THRESHOLD &&
+        !wiLargeBookTipDismissed.has(bookName)
+      ) {
+        outNodes.push(buildLargeBookPerfTip(visibleEntries.length));
+      }
+      const flatPageState = paginateEntryList(visibleEntries, activePageSize, wiCurrentPage);
+      wiCurrentPage = flatPageState.page;
+      const onFlatPageChange = nextPage => {
+        wiCurrentPage = nextPage;
+        renderWorldEntriesInto(listContainer, filterBarContainer, bookName, {
+          preserveScroll: false,
+        });
+      };
+      if (flatPageState.isPaginated) {
+        outNodes.push(buildWiPaginationBar({ ...flatPageState, onPageChange: onFlatPageChange }));
+      }
+      for (const item of flatPageState.paged) {
         outNodes.push(buildWorldEntryCard(item));
+      }
+      if (flatPageState.isPaginated) {
+        outNodes.push(buildWiPaginationBar({ ...flatPageState, onPageChange: onFlatPageChange }));
       }
       commitNodes();
       return;
@@ -8779,8 +8968,29 @@ export function createCharWorldDock({
         }
 
         if (directVisible.length > 0) {
-          for (const item of directVisible) {
+          const grpPageKey = `${bookName}::g:${group.id}`;
+          const grpPageState = paginateEntryList(
+            directVisible,
+            activePageSize,
+            wiGroupPages.get(grpPageKey) || 1,
+          );
+          wiGroupPages.set(grpPageKey, grpPageState.page);
+          const onGrpPageChange = nextPage => {
+            wiGroupPages.set(grpPageKey, nextPage);
+            renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+          };
+          if (grpPageState.isPaginated) {
+            body.append(
+              buildWiPaginationBar({ ...grpPageState, compact: true, onPageChange: onGrpPageChange }),
+            );
+          }
+          for (const item of grpPageState.paged) {
             body.append(buildWorldEntryCard(item));
+          }
+          if (grpPageState.isPaginated) {
+            body.append(
+              buildWiPaginationBar({ ...grpPageState, compact: true, onPageChange: onGrpPageChange }),
+            );
           }
         } else if (renderedChildSecs.length === 0 && !isCreatingSubHere) {
           body.append(
@@ -8797,6 +9007,32 @@ export function createCharWorldDock({
       }
       return sec;
     };
+
+    if (
+      activePageSize === 0 &&
+      !wiLargeBookTipDismissed.has(bookName) &&
+      visibleEntries.length >= WI_LARGE_BOOK_TIP_THRESHOLD
+    ) {
+      let maxOpenDirectCount = 0;
+      for (const g of wiGroupState.groups) {
+        const ptKey = `${bookName}::${g.id}`;
+        const collapsed = isExternalEntryGroups
+          ? ptWiEntryCollapseState.has(ptKey)
+            ? ptWiEntryCollapseState.get(ptKey)
+            : Boolean(g.collapsed)
+          : Boolean(g.collapsed);
+        if (isSearching || !collapsed) {
+          const c = (visibleByGroup.get(g.id) || []).length;
+          if (c > maxOpenDirectCount) maxOpenDirectCount = c;
+        }
+      }
+      if ((isSearching || !ungroupedWiCollapsed) && visibleUngrouped.length > maxOpenDirectCount) {
+        maxOpenDirectCount = visibleUngrouped.length;
+      }
+      if (maxOpenDirectCount >= WI_LARGE_BOOK_TIP_THRESHOLD) {
+        outNodes.push(buildLargeBookPerfTip(maxOpenDirectCount));
+      }
+    }
 
     if (isPtEntryGroups) {
       // 预设转移工具区间分组：严格按世界书真实条目顺序就地交错渲染分组与未分组条目
@@ -8852,8 +9088,29 @@ export function createCharWorldDock({
       unSec.append(unHead);
       if (unOpen) {
         const unBody = el('div', 'stm-entry-group-body');
-        for (const item of visibleUngrouped) {
+        const unPageKey = `${bookName}::ungrouped`;
+        const unPageState = paginateEntryList(
+          visibleUngrouped,
+          activePageSize,
+          wiGroupPages.get(unPageKey) || 1,
+        );
+        wiGroupPages.set(unPageKey, unPageState.page);
+        const onUnPageChange = nextPage => {
+          wiGroupPages.set(unPageKey, nextPage);
+          renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+        };
+        if (unPageState.isPaginated) {
+          unBody.append(
+            buildWiPaginationBar({ ...unPageState, compact: true, onPageChange: onUnPageChange }),
+          );
+        }
+        for (const item of unPageState.paged) {
           unBody.append(buildWorldEntryCard(item));
+        }
+        if (unPageState.isPaginated) {
+          unBody.append(
+            buildWiPaginationBar({ ...unPageState, compact: true, onPageChange: onUnPageChange }),
+          );
         }
         unSec.append(unBody);
       }
@@ -11938,6 +12195,8 @@ export function createCharWorldDock({
 
     searchInput.addEventListener('input', () => {
       wiSearchQuery = searchInput.value;
+      wiCurrentPage = 1;
+      wiGroupPages.clear();
       renderWorldEntriesInto(entriesList, filterBar, selectedWorldBook, {
         preserveScroll: false,
       });
@@ -11969,6 +12228,7 @@ export function createCharWorldDock({
       worldAutoSaver.schedule(selectedWorldBook, loadedBookData);
       renderWorldEntriesInto(entriesList, filterBar, selectedWorldBook, {
         preserveScroll: false,
+        focusUid: created.uid,
       });
       const focusCreatedTitle = () => {
         const input = entriesList.querySelector?.('.stm-wi-comment-input');
@@ -12502,6 +12762,8 @@ export function createCharWorldDock({
     wiBatchNewGroupParentId = '';
     creatingWiSubgroupParentId = '';
     newWiSubgroupDraft = '';
+    wiCurrentPage = 1;
+    wiGroupPages.clear();
     pickingBooksForGroupId = '';
     assigningBookGroupName = '';
     confirmDeleteCharOpen = false;
@@ -12575,6 +12837,8 @@ export function createCharWorldDock({
     wiBatchNewGroupParentId = '';
     creatingWiSubgroupParentId = '';
     newWiSubgroupDraft = '';
+    wiCurrentPage = 1;
+    wiGroupPages.clear();
     pickingBooksForGroupId = '';
     assigningBookGroupName = '';
     confirmDeleteCharOpen = false;
