@@ -25,7 +25,7 @@ import {
   normalizeAppearanceStudio,
   normalizeDayNightAuto,
   normalizeVibeSnapshot,
-} from '../core/schema.js?v=1.1.55';
+} from '../core/schema.js?v=1.1.59';
 
 export { MAX_THEME_GROUPS };
 

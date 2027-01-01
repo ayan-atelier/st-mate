@@ -923,9 +923,9 @@ export function normalizeVibeSnapshot(rawVibe = {}, { omitLargeDataUrl = false }
 
   const derivedBrightness =
     rv.backdropBrightness !== undefined
-      ? clampInt(rv.backdropBrightness, 8, 95, DEFAULT_SETTINGS.vibe.backdropBrightness)
+      ? clampInt(rv.backdropBrightness, 8, 100, DEFAULT_SETTINGS.vibe.backdropBrightness)
       : rv.backdropDim !== undefined
-        ? clampInt(100 - backdropDim, 8, 95, DEFAULT_SETTINGS.vibe.backdropBrightness)
+        ? clampInt(100 - backdropDim, 8, 100, DEFAULT_SETTINGS.vibe.backdropBrightness)
         : DEFAULT_SETTINGS.vibe.backdropBrightness;
 
   const derivedClarity =

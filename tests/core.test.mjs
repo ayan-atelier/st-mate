@@ -52085,3 +52085,62 @@ test('v1.1.58 theme companion allows explicitly binding built-in __transparent.p
     globalThis.window = prevWin;
   }
 });
+
+test('v1.1.59 custom/character backdropBrightness allows up to 100% (0.00 dim scrim) in schema, reader-dock slider, and atmosphere', async () => {
+  const { createSettingsStore, normalizeVibeSnapshot } = await import(
+    '../src/core/schema.js?v=1.1.59'
+  );
+  const { createReaderDock } = await import('../src/shell/reader-dock.js?v=1.1.59');
+
+  // 1) schema 归一化放开至 100%，超界仍钳位在 8~100
+  assert.equal(normalizeVibeSnapshot({ backdropBrightness: 100 }).backdropBrightness, 100);
+  assert.equal(normalizeVibeSnapshot({ backdropBrightness: 120 }).backdropBrightness, 100);
+  assert.equal(normalizeVibeSnapshot({ backdropDim: 0 }).backdropBrightness, 100);
+  assert.equal(normalizeVibeSnapshot({ backdropBrightness: 5 }).backdropBrightness, 8);
+
+  // 2) Aa 抽屉自定义背景亮度滑块 max 为 100 且能拉到 100%
+  const { doc, win } = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  globalThis.document = doc;
+  globalThis.window = win;
+
+  try {
+    const ctx = {
+      characterId: 0,
+      characters: [{ avatar: 'a.png', name: 'A' }],
+      extensionSettings: {
+        st_mate: {
+          shellEnabled: true,
+          vibe: {
+            backdropMode: 'custom',
+            customBackdropUrl: 'https://example.com/bg.png',
+            backdropBrightness: 100,
+          },
+        },
+      },
+      saveSettingsDebounced() {},
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+    assert.equal(store.get().vibe.backdropBrightness, 100);
+
+    const dock = createReaderDock({
+      getContext: () => ctx,
+      store,
+      onOpenStateChange() {},
+      onAppearanceChanged() {},
+    });
+    dock.open('vibe');
+
+    const sliders = Array.from(doc.querySelectorAll('input')).filter(inp => inp.type === 'range');
+    const brightSlider = sliders.find(inp => String(inp.min) === '8');
+    assert.ok(brightSlider, '应渲染自定义/角色图亮度滑块');
+    assert.equal(String(brightSlider.max), '100', '亮度滑块上限应放开至 100');
+    assert.equal(String(brightSlider.value), '100');
+    dock.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});

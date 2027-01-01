@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.1.58",
+  "latest": "1.1.59",
   "releases": [
     {
-      "version": "1.1.58",
+      "version": "1.1.59",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "Aa 排版与背景抽屉的「角色图 / 自定义」背景亮度滑块上限由 95% 放开至 100%：拉到 100% 时彻底去除 5% 暗色遮罩（`--stm-backdrop-dim: 0.00`），呈现原图满亮度；角色专属美化绑定与备份导出同步完整保留 100% 亮度设置。"
+    },
+    {
+      "version": "1.1.58",
+      "branch": "release-1.1.58",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "主题配套背景图放开支持绑定酒馆内置透明背景（`__transparent.png`）：在「Aa → 主题管理 → 配套联动」与「完整美化管理 → 联动」的壁纸下拉列表中新增并保留酒馆内置的「透明背景（__transparent.png · 酒馆内置）」选项（配套显示透明棋盘格缩略图，当前处于透明背景时亦可直接点「绑当前壁纸」）；切到已显式绑定透明背景的纯 CSS/暗色主题时自动清空上一套主题的壁纸恢复透明底，同时保留「未绑定背景的主题绝不误刷空白」的原有防护。"

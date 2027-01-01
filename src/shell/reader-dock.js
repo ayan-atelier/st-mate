@@ -26,7 +26,7 @@ import {
   parseHexColorInput,
   sanitizeAssetUrl,
   sanitizeHexColor,
-} from '../core/schema.js?v=1.1.55';
+} from '../core/schema.js?v=1.1.59';
 import { warmBuiltinFontPreconnect } from './atmosphere.js?v=1.1.55';
 import {
   closeAllNativeDrawers,
@@ -79,7 +79,7 @@ import {
   toggleThemeCompanionScript,
   toggleThemeInGroup,
   unbindAppearanceForEntity,
-} from '../modules/theme-binding.js?v=1.1.58';
+} from '../modules/theme-binding.js?v=1.1.59';
 import {
   buildActiveThemeSnapshotFromContext,
   deleteThemeFromHost,
@@ -3389,7 +3389,7 @@ export function createReaderDock({
         makePercentSlider({
           label: '亮度',
           min: 8,
-          max: 95,
+          max: 100,
           value: vibe.backdropBrightness,
           onInput: val => {
             manualPaletteTone = '';
