@@ -51484,3 +51484,174 @@ test('v1.1.55 worldbook outside delete button, worldbook order lock & styled flo
     globalThis.fetch = prevFetch;
   }
 });
+
+test('v1.1.56 float-capsule manual bottom-bar whitelist mode (default keep bottom bar, opt-in tuck specific quick buttons)', async () => {
+  const { DEFAULT_SETTINGS, createSettingsStore, normalizeSettings } = await import(
+    '../src/core/schema.js?v=1.1.56'
+  );
+  const { createFloatCapsule, discoverInputClutterItems } = await import(
+    '../src/shell/float-capsule.js?v=1.1.56'
+  );
+  const { createSettingsDialog } = await import('../src/shell/settings-dialog.js?v=1.1.56');
+
+  // 1) schema 默认与归一化
+  assert.equal(DEFAULT_SETTINGS.floatCapsuleBottomMode, 'auto');
+  assert.deepEqual(DEFAULT_SETTINGS.floatTuckedBottomKeys, []);
+  assert.equal(normalizeSettings({ floatCapsuleBottomMode: 'manual' }).floatCapsuleBottomMode, 'manual');
+  assert.equal(normalizeSettings({ floatCapsuleBottomMode: 'bad' }).floatCapsuleBottomMode, 'auto');
+  assert.deepEqual(
+    normalizeSettings({ floatTuckedBottomKeys: ['qr:id:btn1', '', 'qr:id:btn1'] }).floatTuckedBottomKeys,
+    ['qr:id:btn1'],
+  );
+
+  const { doc, win } = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  globalThis.document = doc;
+  globalThis.window = win;
+
+  try {
+    // 2) 构造带底栏装饰条 + QR 快捷按钮 + 角色卡自定义底栏按钮的输入区
+    const formSheld = doc.createElement('div');
+    formSheld.id = 'form_sheld';
+    const sendForm = doc.createElement('div');
+    sendForm.id = 'send_form';
+
+    const qrBar = doc.createElement('div');
+    qrBar.id = 'qr--bar';
+    const qrQuickA = doc.createElement('button');
+    qrQuickA.id = 'qr-quick-a';
+    qrQuickA.className = 'qr--button menu_button';
+    qrQuickA.textContent = '快捷指令A';
+    const qrQuickB = doc.createElement('button');
+    qrQuickB.id = 'qr-quick-b';
+    qrQuickB.className = 'qr--button menu_button';
+    qrQuickB.textContent = '快捷指令B';
+    qrBar.append(qrQuickA, qrQuickB);
+
+    const cardDecorBar = doc.createElement('div');
+    cardDecorBar.id = 'card-decor-bar';
+    const cardDecorSpan = doc.createElement('span');
+    cardDecorSpan.textContent = '角色卡纯装饰底栏';
+    cardDecorBar.append(cardDecorSpan);
+
+    const nonQr = doc.createElement('div');
+    nonQr.id = 'nonQRFormItems';
+    const leftSend = doc.createElement('div');
+    leftSend.id = 'leftSendForm';
+    const cardBottomBtn = doc.createElement('button');
+    cardBottomBtn.id = 'card-bottom-theme-btn';
+    cardBottomBtn.textContent = '角色卡底栏美化键';
+    leftSend.append(cardBottomBtn);
+    nonQr.append(leftSend);
+
+    sendForm.append(qrBar, cardDecorBar, nonQr);
+    formSheld.append(sendForm);
+    doc.body.append(formSheld);
+
+    // 2a) 手动白名单模式（空白名单）：绝不隐藏任何底栏装饰或按钮，全部列出在 excludedItems 供挑收
+    const emptyWhitelistScan = discoverInputClutterItems(doc, { includedBottomKeys: new Set() });
+    assert.equal(emptyWhitelistScan.hostNodes.length, 0, '手动模式空白名单时不得隐藏任何底栏节点');
+    assert.equal(emptyWhitelistScan.items.length, 0);
+    assert.equal(
+      emptyWhitelistScan.excludedItems.some(it => it.targetEl === qrQuickA),
+      true,
+      '未收起的快捷按钮应出现在候选列表供按需点 + 收纳',
+    );
+    assert.equal(
+      emptyWhitelistScan.excludedItems.some(it => it.targetEl === cardBottomBtn),
+      true,
+    );
+
+    const keyA = emptyWhitelistScan.excludedItems.find(it => it.targetEl === qrQuickA)?.bottomKey;
+    assert.ok(keyA);
+
+    // 2b) 手动白名单仅选中「快捷指令A」：只隐藏 A，绝不误收 B、角色卡底栏按钮或纯装饰横条
+    const partialWhitelistScan = discoverInputClutterItems(doc, {
+      includedBottomKeys: new Set([keyA]),
+    });
+    assert.deepEqual(partialWhitelistScan.hostNodes, [qrQuickA]);
+    assert.equal(partialWhitelistScan.items.length, 1);
+    assert.equal(partialWhitelistScan.items[0].targetEl, qrQuickA);
+    assert.equal(
+      partialWhitelistScan.excludedItems.some(it => it.targetEl === qrQuickB),
+      true,
+    );
+    assert.equal(
+      partialWhitelistScan.excludedItems.some(it => it.targetEl === cardBottomBtn),
+      true,
+    );
+
+    // 3) 端到端交互：设置页切「默认不收 · 按需挑收」-> 收纳仓按需点 + 只收「快捷指令A」-> 点 × 放回
+    const ctx = {
+      characterId: 0,
+      characters: [{ name: '尘的测试卡', avatar: 'chen.png' }],
+      extensionSettings: {
+        st_mate: {
+          shellEnabled: true,
+          floatCapsuleEnabled: true,
+          floatCapsuleAbsorbBottom: true,
+          floatCapsuleBottomMode: 'auto',
+          floatTuckedBottomKeys: [],
+        },
+      },
+      saveSettingsDebounced() {},
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+
+    const capsule = createFloatCapsule({ root: win, getContext: () => ctx, store });
+    capsule.refresh();
+    // 自动全收模式下，底栏按钮与装饰条都会被收起
+    assert.equal(qrBar.dataset.stmClutterHidden, '1');
+    assert.equal(cardBottomBtn.dataset.stmClutterHidden, '1');
+
+    // 在设置弹窗切换为「默认不收 · 按需挑收」
+    const dlg = createSettingsDialog({ getContext: () => ctx, store });
+    dlg.open('experience');
+    const dlgEl = doc.getElementById('stm-settings-dialog');
+    const floatFoldBtn = dlgEl.querySelector('.stm-row-inline-btn');
+    assert.ok(floatFoldBtn);
+    floatFoldBtn.click();
+    const manualPill = Array.from(dlgEl.querySelectorAll('.stm-float-bottom-mode-pill')).find(
+      b => b.dataset?.bottomMode === 'manual',
+    );
+    assert.ok(manualPill, '悬浮快捷栏设置展开后应展示「默认不收 · 按需挑收」档位');
+    manualPill.click();
+    assert.equal(store.get().floatCapsuleBottomMode, 'manual');
+    dlg.destroy();
+
+    capsule.refresh();
+    assert.equal(qrBar.dataset.stmClutterHidden, undefined, '切到手动挑收模式后，#qr--bar 应立刻恢复原位');
+    assert.equal(cardDecorBar.dataset.stmClutterHidden, undefined, '角色卡装饰底栏应保持原位');
+    assert.equal(cardBottomBtn.dataset.stmClutterHidden, undefined, '角色卡底栏美化按钮应保持原位');
+
+    const bagBtn = doc.querySelector('.stm-float-bag');
+    assert.ok(bagBtn);
+    assert.equal(bagBtn.hidden, false, '手动挑收模式下检测到可挑收底栏按钮时，中间收纳球应保持可见');
+    bagBtn.click();
+
+    const pickA = Array.from(doc.querySelectorAll('.stm-float-reabsorb-btn')).find(b =>
+      b.querySelector('.stm-float-item-label')?.textContent?.includes('快捷指令A'),
+    );
+    assert.ok(pickA, '收纳仓底部应列出「快捷指令A」供点 + 按需收起');
+    pickA.click();
+
+    assert.equal(store.get().floatTuckedBottomKeys.includes(keyA), true, '点 + 后应持久化写入白名单 floatTuckedBottomKeys');
+    assert.equal(qrQuickA.dataset.stmClutterHidden, '1', '「快捷指令A」应被精准收起');
+    assert.equal(qrQuickB.dataset.stmClutterHidden, undefined, '「快捷指令B」仍保持在底栏原位');
+    assert.equal(cardBottomBtn.dataset.stmClutterHidden, undefined, '角色卡底栏美化按钮绝不被误收');
+
+    // 再点已收纳项上的 × 放回原位，白名单清空
+    const releaseA = doc.querySelector('.stm-float-bottom-release');
+    assert.ok(releaseA);
+    releaseA.click();
+    assert.equal(store.get().floatTuckedBottomKeys.includes(keyA), false, '放回后应从手动白名单移除');
+    assert.equal(qrQuickA.dataset.stmClutterHidden, undefined);
+
+    capsule.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});

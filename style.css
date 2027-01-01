@@ -16374,7 +16374,8 @@ html[data-stm-ui-tone="light"] .stm-wi-switch-input:checked + .stm-wi-switch-tra
 .stm-float-step-pill,
 .stm-float-scale-pill,
 .stm-float-style-pill,
-.stm-float-mode-pill {
+.stm-float-mode-pill,
+.stm-float-bottom-mode-pill {
   appearance: none;
   display: inline-flex;
   align-items: center;
@@ -16396,7 +16397,8 @@ html[data-stm-ui-tone="light"] .stm-wi-switch-input:checked + .stm-wi-switch-tra
 .stm-float-step-pill:hover,
 .stm-float-scale-pill:hover,
 .stm-float-style-pill:hover,
-.stm-float-mode-pill:hover {
+.stm-float-mode-pill:hover,
+.stm-float-bottom-mode-pill:hover {
   border-color: var(--stm-accent);
   color: var(--stm-ink);
 }
@@ -16404,7 +16406,8 @@ html[data-stm-ui-tone="light"] .stm-wi-switch-input:checked + .stm-wi-switch-tra
 .stm-float-step-pill.is-active,
 .stm-float-scale-pill.is-active,
 .stm-float-style-pill.is-active,
-.stm-float-mode-pill.is-active {
+.stm-float-mode-pill.is-active,
+.stm-float-bottom-mode-pill.is-active {
   border-color: var(--stm-accent);
   background: color-mix(in srgb, var(--stm-accent) 20%, var(--stm-card-bg));
   color: var(--stm-ink);

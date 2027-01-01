@@ -13,6 +13,7 @@ export const TOPBAR_MODES = Object.freeze(['rp', 'native']);
 export const UI_THEME_MODES = Object.freeze(['follow', 'dark', 'light', 'custom']);
 export const UI_SCALE_MODES = Object.freeze(['xs', 'sm', 'md', 'lg']);
 export const FLOAT_CAPSULE_SIDES = Object.freeze(['left', 'right']);
+export const FLOAT_CAPSULE_BOTTOM_MODES = Object.freeze(['auto', 'manual']);
 export const FLOAT_CAPSULE_JUMP_MODES = Object.freeze(['step', 'latest_floor']);
 export const FLOAT_CAPSULE_VISUAL_STYLES = Object.freeze(['orb', 'pill', 'dot', 'drawer']);
 export const FLOAT_POPOVER_SCALES = Object.freeze(['follow', 'lg', 'xl']);
@@ -202,7 +203,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   floorActionsBottom: true, // 默认开启：将每楼顶部「··· / 编辑」与长段编辑保存栏挪至楼层底部，并升级为手机看得懂的人话菜单
   floorKeepTopEdit: false, // 默认关闭：开启后在保留楼层底部操作条的同时，也在每楼右上角保留酒馆原版编辑小铅笔
   floatCapsuleEnabled: false, // 默认关闭：对话侧边独立圆球快捷组（上翻 N 楼 / 动态收纳球 / 下翻 N 楼，连戳两下浮出到顶到底）
-  floatCapsuleAbsorbBottom: true, // 默认开启：开启悬浮快捷栏时自动收纳底栏外挂按钮；关闭后仅保留侧边翻楼球，不触碰底栏美化按钮
+  floatCapsuleAbsorbBottom: true, // 默认开启：开启悬浮快捷栏时收纳底栏外挂按钮；关闭后仅保留侧边翻楼球，不触碰底栏美化按钮
+  floatCapsuleBottomMode: 'auto', // 底栏收纳方式：auto（自动全收，个别可放回）| manual（默认不自动收，在收纳仓按需点 + 挑收）
   floatCapsuleDragTuck: true, // 默认开启：拖动外部悬浮挂件靠近圆球时自动吸附收纳；关闭后仅可通过收纳仓手动收起或点选收纳，避免窄屏拖动误吸
   floatCapsuleSide: 'right',
   floatCapsuleTopPct: 62,
@@ -214,6 +216,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   worldOrderLocked: false, // 锁定世界书条目排序（隐藏拖拽把手与分组上下移按钮，防手机误触打乱顺序）
   floatTuckedSelectors: Object.freeze({}), // 全局记忆被玩家拖入/点选收纳的野生悬浮挂件标识（跨角色卡生效）
   floatPinnedBottomKeys: Object.freeze([]), // 全局记忆被玩家从底栏收纳仓单独放出、保留在输入框原位的外挂按钮标识
+  floatTuckedBottomKeys: Object.freeze([]), // 全局记忆「默认不收 · 按需挑收」模式下玩家手动勾选收纳的底栏快捷按钮白名单标识
   floatFavoriteKeys: Object.freeze([]), // 全局记忆收纳仓第一层「常用置顶」项标识（其余已收纳项折进次级收纳抽屉）
   floatCustomLabels: Object.freeze({}), // 全局记忆玩家在收纳仓内为已收纳悬浮球 / 底栏按钮设置的自定义名称
   desktopDockLayouts: Object.freeze({}), // 电脑端宽屏工作台停靠布局记忆（左/中/右/自由浮窗、钉住常驻、宽度与坐标）
@@ -1786,6 +1789,7 @@ export function normalizeSettings(raw = {}) {
   }
 
   const floatPinnedBottomKeys = cleanStringList(src.floatPinnedBottomKeys, 120, 220);
+  const floatTuckedBottomKeys = cleanStringList(src.floatTuckedBottomKeys, 120, 220);
   const floatFavoriteKeys = cleanStringList(src.floatFavoriteKeys, 120, 220);
 
   const floatCustomLabels = {};
@@ -1875,6 +1879,11 @@ export function normalizeSettings(raw = {}) {
       src.floatCapsuleAbsorbBottom,
       DEFAULT_SETTINGS.floatCapsuleAbsorbBottom,
     ),
+    floatCapsuleBottomMode: pickEnum(
+      src.floatCapsuleBottomMode,
+      FLOAT_CAPSULE_BOTTOM_MODES,
+      DEFAULT_SETTINGS.floatCapsuleBottomMode,
+    ),
     floatCapsuleDragTuck: pickBool(
       src.floatCapsuleDragTuck,
       DEFAULT_SETTINGS.floatCapsuleDragTuck,
@@ -1906,6 +1915,7 @@ export function normalizeSettings(raw = {}) {
     worldOrderLocked: pickBool(src.worldOrderLocked, DEFAULT_SETTINGS.worldOrderLocked),
     floatTuckedSelectors,
     floatPinnedBottomKeys,
+    floatTuckedBottomKeys,
     floatFavoriteKeys,
     floatCustomLabels,
     desktopDockLayouts,

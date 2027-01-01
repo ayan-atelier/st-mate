@@ -1369,21 +1369,36 @@ export function buildBottomItemKey(targetEl, zone = 'bar') {
 /**
  * 扫描输入框周边（#qr--bar、#send_form 附加横条、#leftSendForm / #rightSendForm 外挂图标）的可收纳按钮：
  * - 绝不触碰三横菜单、魔法棒、伴侣发图键、文本框、附件条、批量删除条与右侧发送/中止键；
- * - 支持按 `excludedBottomKeys` 放行玩家单独放回输入框原位的外挂按钮（同容器内其余按钮仍独立收纳）；
- * - 返回需折叠的宿主容器数组 `hostNodes`、收纳面板项 `items` 与当前页面已放回原位的项 `excludedItems`。
+ * - 支持两种策略：
+ *   1) 自动全收模式 (`excludedBottomKeys`)：默认收纳全部底栏外挂按钮，放行玩家单独放回原位的项；
+ *   2) 手动挑收模式 (`includedBottomKeys`)：默认不自动隐藏任何底栏美化或快捷按钮，仅收纳玩家白名单亲手点选的项，其余未收快捷按钮列出在 `excludedItems` 供按需点 `+` 收起；
+ * - 返回需折叠的宿主容器数组 `hostNodes`、收纳面板项 `items` 与留在原位的项 `excludedItems`。
  */
-export function discoverInputClutterItems(doc, { excludedBottomKeys = null } = {}) {
+export function discoverInputClutterItems(
+  doc,
+  { excludedBottomKeys = null, includedBottomKeys = null } = {},
+) {
   if (!doc?.getElementById) {
     return { hostNodes: [], items: [], excludedItems: [] };
   }
 
+  const isWhitelistMode = includedBottomKeys !== null && includedBottomKeys !== undefined;
+  const includedSet = isWhitelistMode
+    ? includedBottomKeys instanceof Set
+      ? includedBottomKeys
+      : Array.isArray(includedBottomKeys)
+        ? new Set(includedBottomKeys.filter(Boolean))
+        : new Set()
+    : null;
   const excludedSet =
-    excludedBottomKeys instanceof Set
+    !isWhitelistMode && excludedBottomKeys instanceof Set
       ? excludedBottomKeys
-      : Array.isArray(excludedBottomKeys)
+      : !isWhitelistMode && Array.isArray(excludedBottomKeys)
         ? new Set(excludedBottomKeys.filter(Boolean))
         : null;
   const hasExcluded = Boolean(excludedSet && excludedSet.size > 0);
+  const shouldStowBottomKey = bKey =>
+    isWhitelistMode ? Boolean(bKey && includedSet.has(bKey)) : !(bKey && hasExcluded && excludedSet.has(bKey));
 
   const hostNodeSet = new Set();
   const items = [];
@@ -1436,7 +1451,7 @@ export function discoverInputClutterItems(doc, { excludedBottomKeys = null } = {
 
     if (isClickableControl(barNode) && barNode.id !== 'qr--bar') {
       const bKey = buildBottomItemKey(barNode, zone);
-      if (bKey && hasExcluded && excludedSet.has(bKey)) {
+      if (!shouldStowBottomKey(bKey)) {
         pushExcluded(barNode, barNode, zone, bKey);
         return;
       }
@@ -1458,7 +1473,7 @@ export function discoverInputClutterItems(doc, { excludedBottomKeys = null } = {
       return true;
     });
 
-    if (!hasExcluded) {
+    if (!isWhitelistMode && !hasExcluded) {
       // 空的 #qr--bar 容器同样静默压平占高，但只有真正存在可见按钮时才计入 items
       hostNodeSet.add(barNode);
       for (const c of candidates) {
@@ -1467,18 +1482,23 @@ export function discoverInputClutterItems(doc, { excludedBottomKeys = null } = {
       return;
     }
 
+    if (isWhitelistMode && candidates.length === 0) {
+      // 手动挑收模式下，绝不碰纯装饰/美化空横条容器
+      return;
+    }
+
     const stowedCandidates = [];
     const pinnedCandidates = [];
     for (const c of candidates) {
       const bKey = buildBottomItemKey(c, zone);
-      if (bKey && excludedSet.has(bKey)) {
+      if (!shouldStowBottomKey(bKey)) {
         pinnedCandidates.push({ node: c, bKey });
       } else {
         stowedCandidates.push({ node: c, bKey });
       }
     }
 
-    if (pinnedCandidates.length === 0) {
+    if (pinnedCandidates.length === 0 && (!isWhitelistMode || (stowedCandidates.length > 0 && barNode.id === 'qr--bar'))) {
       hostNodeSet.add(barNode);
       for (const { node, bKey } of stowedCandidates) {
         pushTarget(node, barNode, zone, bKey);
@@ -1510,8 +1530,11 @@ export function discoverInputClutterItems(doc, { excludedBottomKeys = null } = {
       if (isIntrinsicallyHidden(child)) continue;
 
       if (isClickableControl(child) || !child.children || child.children.length === 0) {
+        if (isWhitelistMode && !isClickableControl(child)) {
+          continue;
+        }
         const bKey = buildBottomItemKey(child, zone);
-        if (bKey && hasExcluded && excludedSet.has(bKey)) {
+        if (!shouldStowBottomKey(bKey)) {
           pushExcluded(child, child, zone, bKey);
         } else {
           hostNodeSet.add(child);
@@ -1532,13 +1555,13 @@ export function discoverInputClutterItems(doc, { excludedBottomKeys = null } = {
           const pinnedBtns = [];
           for (const btn of innerBtns) {
             const bKey = buildBottomItemKey(btn, zone);
-            if (bKey && hasExcluded && excludedSet.has(bKey)) {
+            if (!shouldStowBottomKey(bKey)) {
               pinnedBtns.push({ btn, bKey });
             } else {
               stowedBtns.push({ btn, bKey });
             }
           }
-          if (pinnedBtns.length === 0) {
+          if (pinnedBtns.length === 0 && !isWhitelistMode) {
             hostNodeSet.add(child);
             for (const { btn, bKey } of stowedBtns) {
               pushTarget(btn, child, zone, bKey);
@@ -1552,9 +1575,9 @@ export function discoverInputClutterItems(doc, { excludedBottomKeys = null } = {
               pushTarget(btn, btn, zone, bKey);
             }
           }
-        } else {
+        } else if (!isWhitelistMode) {
           const bKey = buildBottomItemKey(child, zone);
-          if (bKey && hasExcluded && excludedSet.has(bKey)) {
+          if (!shouldStowBottomKey(bKey)) {
             pushExcluded(child, child, zone, bKey);
           } else {
             hostNodeSet.add(child);
@@ -2141,6 +2164,37 @@ export function createFloatCapsule({
     if (!key) return;
     const next = Array.from(getPinnedBottomKeysSet()).filter(k => k !== key);
     store.update({ floatPinnedBottomKeys: next }, { silent: true });
+  }
+
+  function isBottomManualMode() {
+    return store.get()?.floatCapsuleBottomMode === 'manual';
+  }
+
+  function getTuckedBottomKeysSet() {
+    const raw = store.get().floatTuckedBottomKeys;
+    const out = new Set();
+    if (Array.isArray(raw)) {
+      for (const key of raw) {
+        if (typeof key === 'string' && key.trim()) out.add(key.trim());
+      }
+    }
+    return out;
+  }
+
+  function addTuckedBottomKey(bottomKey) {
+    const key = typeof bottomKey === 'string' ? bottomKey.trim() : '';
+    if (!key) return;
+    const current = Array.from(getTuckedBottomKeysSet());
+    if (current.includes(key)) return;
+    current.push(key);
+    store.update({ floatTuckedBottomKeys: current.slice(-120) }, { silent: true });
+  }
+
+  function removeTuckedBottomKey(bottomKey) {
+    const key = typeof bottomKey === 'string' ? bottomKey.trim() : '';
+    if (!key) return;
+    const next = Array.from(getTuckedBottomKeysSet()).filter(k => k !== key);
+    store.update({ floatTuckedBottomKeys: next }, { silent: true });
   }
 
   function getFavoriteKeysSet() {
@@ -3195,13 +3249,20 @@ export function createFloatCapsule({
 
     // 仅在对话内收纳底栏外挂按钮；在首页仍保持第三方悬浮窗常驻收纳，不破坏首页底栏
     const absorbBottom = inChat && store.get()?.floatCapsuleAbsorbBottom !== false;
-    const pinnedBottomKeys = absorbBottom ? getPinnedBottomKeysSet() : new Set();
+    const manualBottomMode = absorbBottom && isBottomManualMode();
+    const pinnedBottomKeys = absorbBottom && !manualBottomMode ? getPinnedBottomKeysSet() : new Set();
+    const tuckedBottomKeys = manualBottomMode ? getTuckedBottomKeysSet() : null;
     const {
       hostNodes,
       items: barItems,
       excludedItems: pinnedBottomItems,
     } = absorbBottom
-      ? discoverInputClutterItems(doc, { excludedBottomKeys: pinnedBottomKeys })
+      ? discoverInputClutterItems(
+          doc,
+          manualBottomMode
+            ? { includedBottomKeys: tuckedBottomKeys }
+            : { excludedBottomKeys: pinnedBottomKeys },
+        )
       : { hostNodes: [], items: [], excludedItems: [] };
     const wildCandidates = discoverWildFloatingWidgets(doc, root);
     const tuckedKeys = getTuckedKeysSetForCurrentChat();
@@ -3383,7 +3444,8 @@ export function createFloatCapsule({
       )
       .join(';;');
     const favSig = Array.from(getFavoriteKeysSet()).join(',');
-    return `${scaleTag}:${pickModeActive ? 1 : 0}:${bypassClutterHide ? 1 : 0}:${renameModeActive ? 1 : 0}:${editingRenameKey}:${favoriteModeActive ? 1 : 0}:${secondaryOpen ? 1 : 0}:${favSig}:${tuckedSig}::${untuckedSig}::${pinnedSig}`;
+    const bottomModeTag = isBottomManualMode() ? 'm' : 'a';
+    return `${scaleTag}:${bottomModeTag}:${pickModeActive ? 1 : 0}:${bypassClutterHide ? 1 : 0}:${renameModeActive ? 1 : 0}:${editingRenameKey}:${favoriteModeActive ? 1 : 0}:${secondaryOpen ? 1 : 0}:${favSig}:${tuckedSig}::${untuckedSig}::${pinnedSig}`;
   }
 
   const FORM_ATTR_NOISY_IDS = new Set([
@@ -4374,7 +4436,11 @@ export function createFloatCapsule({
             editingRenameKey = '';
             editingRenameDraft = '';
           }
-          addPinnedBottomKey(item.bottomKey);
+          if (isBottomManualMode()) {
+            removeTuckedBottomKey(item.bottomKey);
+          } else {
+            addPinnedBottomKey(item.bottomKey);
+          }
           unhideClutterNode(item.hideHostEl);
           if (item.targetEl && item.targetEl !== item.hideHostEl) {
             unhideClutterNode(item.targetEl);
@@ -4424,15 +4490,13 @@ export function createFloatCapsule({
     };
 
     if (cachedClutterItems.length === 0) {
-      popBody.append(
-        el(
-          'div',
-          'stm-float-pop-empty',
-          isWildDragTuckEnabled()
+      const manualHint =
+        isBottomManualMode() && cachedPinnedBottomItems.length > 0
+          ? '底栏已设为「默认不收 · 按需挑收」；点下方「+」只收你想收的快捷按钮'
+          : isWildDragTuckEnabled()
             ? '可将页面上的悬浮小挂件直接拖进圆球收纳'
-            : '已关闭拖动吸附；可点下方悬浮挂件直接收起，或点上方「点选收纳」',
-        ),
-      );
+            : '已关闭拖动吸附；可点下方悬浮挂件直接收起，或点上方「点选收纳」';
+      popBody.append(el('div', 'stm-float-pop-empty', manualHint));
     } else if (favoriteModeActive) {
       const grid = el('div', 'stm-float-pop-grid');
       for (const item of cachedClutterItems) {
@@ -4523,15 +4587,24 @@ export function createFloatCapsule({
     }
 
     if (cachedPinnedBottomItems.length > 0) {
+      const isManualBottom = isBottomManualMode();
       const pinnedZone = el('div', 'stm-float-wild-suggest stm-float-pinned-bottom-zone');
       pinnedZone.append(
-        el('span', 'stm-float-wild-hint', '已放回输入框原位（点此可重新收纳）：'),
+        el(
+          'span',
+          'stm-float-wild-hint',
+          isManualBottom
+            ? '底栏按钮（默认不自动收，点此按需收进收纳仓）：'
+            : '已放回输入框原位（点此可重新收纳）：',
+        ),
       );
       const pinnedRow = el('div', 'stm-float-pop-grid');
       for (const pItem of cachedPinnedBottomItems) {
         const reabsorbBtn = el('button', 'stm-float-reabsorb-btn');
         reabsorbBtn.type = 'button';
-        reabsorbBtn.title = `将「${pItem.title}」重新收进收纳仓`;
+        reabsorbBtn.title = isManualBottom
+          ? `将「${pItem.title}」手动收进收纳仓（下次也会自动记住）`
+          : `将「${pItem.title}」重新收进收纳仓`;
         reabsorbBtn.append(
           createIconNode(doc, 'plus', 'stm-float-item-svg'),
           el(
@@ -4541,8 +4614,13 @@ export function createFloatCapsule({
           ),
         );
         reabsorbBtn.addEventListener('click', () => {
-          removePinnedBottomKey(pItem.bottomKey);
-          toastMessage(`已重新收纳「${pItem.label}」`, 'success');
+          if (isManualBottom) {
+            addTuckedBottomKey(pItem.bottomKey);
+            toastMessage(`已收起底栏按钮「${pItem.label}」`, 'success');
+          } else {
+            removePinnedBottomKey(pItem.bottomKey);
+            toastMessage(`已重新收纳「${pItem.label}」`, 'success');
+          }
           syncClutterNow();
         });
         pinnedRow.append(reabsorbBtn);

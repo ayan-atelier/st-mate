@@ -13,7 +13,7 @@ import {
   applyCompanionConfigBackup,
   buildCompanionConfigBackup,
   resetCompanionSettings,
-} from '../core/config-backup.js?v=1.1.55';
+} from '../core/config-backup.js?v=1.1.56';
 import {
   BUILTIN_MINI_GAMES,
   CUSTOM_GAME_AI_PROMPT,
@@ -37,7 +37,7 @@ import {
   NATIVE_TOPBAR_DRAWER_ITEMS,
   RP_TOPBAR_ICON_ITEMS,
   parseHexColorInput,
-} from '../core/schema.js?v=1.1.55';
+} from '../core/schema.js?v=1.1.56';
 import {
   batchCheckExtensionUpdates,
   batchDeleteExtensions,
@@ -2612,15 +2612,15 @@ export function createSettingsDialog({
       const absorbRow = el('div', 'stm-float-subswitch-row');
       const absorbCopy = el('div', 'stm-float-subswitch-copy');
       absorbCopy.append(
-        el('span', 'stm-float-step-label', '自动收纳底栏外挂按钮'),
-        el('span', 'stm-float-step-hint', '关掉后只保留侧边翻楼球，不碰底栏美化与快捷按钮'),
+        el('span', 'stm-float-step-label', '收纳底栏外挂与快捷按钮'),
+        el('span', 'stm-float-step-hint', '关掉后彻底不碰底栏，仅保留侧边翻楼球；开启后可在下方选择「自动全收」或「默认不收 · 按需挑收」'),
       );
       const absorbToggle = el('label', 'stm-switch-toggle-wrap');
       const absorbInput = el('input', 'stm-switch-input stm-float-absorb-input');
       absorbInput.type = 'checkbox';
       absorbInput.checked = absorbBottomOn;
       absorbInput.dataset.stmFloatAbsorbBottom = '1';
-      absorbInput.setAttribute('aria-label', '自动收纳底栏外挂按钮');
+      absorbInput.setAttribute('aria-label', '收纳底栏外挂与快捷按钮');
       absorbInput.addEventListener('change', () => {
         updateStoreFromDialog({ floatCapsuleAbsorbBottom: absorbInput.checked });
       });
@@ -2630,6 +2630,42 @@ export function createSettingsDialog({
         updateStoreFromDialog({ floatCapsuleAbsorbBottom: absorbInput.checked });
       });
       absorbRow.append(absorbCopy, absorbToggle);
+
+      const currentBottomMode =
+        current.floatCapsuleBottomMode === 'manual' ? 'manual' : 'auto';
+      let bottomModeRow = null;
+      if (absorbBottomOn) {
+        bottomModeRow = el('div', 'stm-float-scale-row stm-float-bottom-mode-row');
+        const bottomModeHead = el('div', 'stm-float-step-head');
+        bottomModeHead.append(
+          el('span', 'stm-float-step-label', '底栏收纳方式'),
+          el(
+            'span',
+            'stm-float-step-hint',
+            '选「按需挑收」后，角色卡底栏美化与快捷按钮默认全部保留原位，只在收纳仓点「+」收起你想收的那几个并永久记住',
+          ),
+        );
+        const bottomModePills = el('div', 'stm-float-step-pills stm-float-bottom-mode-pills');
+        for (const opt of [
+          { id: 'auto', label: '自动全收' },
+          { id: 'manual', label: '默认不收 · 按需挑收' },
+        ]) {
+          const pill = el(
+            'button',
+            `stm-float-bottom-mode-pill${currentBottomMode === opt.id ? ' is-active' : ''}`,
+            opt.label,
+          );
+          pill.type = 'button';
+          pill.dataset.bottomMode = opt.id;
+          pill.setAttribute('aria-pressed', String(currentBottomMode === opt.id));
+          pill.addEventListener('click', () => {
+            if (currentBottomMode === opt.id) return;
+            updateStoreFromDialog({ floatCapsuleBottomMode: opt.id });
+          });
+          bottomModePills.append(pill);
+        }
+        bottomModeRow.append(bottomModeHead, bottomModePills);
+      }
 
       const dragTuckRow = el('div', 'stm-float-subswitch-row');
       const dragTuckCopy = el('div', 'stm-float-subswitch-copy');
@@ -2721,7 +2757,15 @@ export function createSettingsDialog({
       }
       styleRow.append(styleHead, stylePills);
 
-      stepFold.append(stepHead, stepCtrl, absorbRow, dragTuckRow, styleRow, scaleRow);
+      stepFold.append(
+        stepHead,
+        stepCtrl,
+        absorbRow,
+        ...(bottomModeRow ? [bottomModeRow] : []),
+        dragTuckRow,
+        styleRow,
+        scaleRow,
+      );
       floatCapsuleRow.append(stepFold);
     }
 
