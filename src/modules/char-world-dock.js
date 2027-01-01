@@ -196,8 +196,8 @@ import {
   uploadCharacterGalleryFiles,
   upsertWorldToggleSnapshot,
   writeCharacterCoverGallery,
-} from './char-world-backend.js?v=1.1.57';
-import { openCardUpdateDiffModal } from './card-update-diff.js?v=1.1.4';
+} from './char-world-backend.js?v=1.1.62';
+import { openCardUpdateDiffModal } from './card-update-diff.js?v=1.1.62';
 
 function appendGroupedBindOptions(doc, select, names, groupsState, { formatLabel, isSelected }) {
   const list = Array.isArray(names) ? names : [];
@@ -3124,10 +3124,16 @@ export function createCharWorldDock({
             avatar: profile.avatar,
             doc,
             toastMessage,
-            onCompleted: () => {
+            onCompleted: evt => {
               replaceCardPanelOpen = false;
               loadedBookData = null;
               loadedBookName = '';
+              const nextSyncedBook = String(
+                evt?.result?.syncedWorldBook || evt?.result?.worldBookName || '',
+              ).trim();
+              if (nextSyncedBook) {
+                selectedWorldBook = nextSyncedBook;
+              }
               onCharacterChanged?.();
               if (isOpen) renderBodyPreservingScroll();
             },

@@ -52557,3 +52557,262 @@ test('v1.1.61 built-in Web Audio reply completion sound (schema, lazy AudioConte
     globalThis.window = prevWin;
   }
 });
+
+test('v1.1.62 replaceCharacterCardFromFile auto-syncs & binds embedded worldbook (same-name overwrite, renamed new book, and no-book card)', async () => {
+  const {
+    inspectEmbeddedCharacterBook,
+    replaceCharacterCardFromFile,
+  } = await import('../src/modules/char-world-backend.js?v=1.1.62');
+
+  const { doc, win } = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  globalThis.document = doc;
+  globalThis.window = win;
+
+  try {
+    // Helper to build a minimal mock SillyTavern host for full card replacement
+    const runScenario = async ({
+      initialChar,
+      serverCardAfterImport,
+      initialWorldNames = [],
+    }) => {
+      const worldNames = [...initialWorldNames];
+      const savedWorldBooks = new Map();
+      const mergedPayloads = [];
+      const timeline = [];
+      let reloadedEditorBook = '';
+
+      const wiMod = {
+        world_names: worldNames,
+        selected_world_info: [],
+        world_info: { charLore: [] },
+        async updateWorldInfoList() {
+          for (const k of savedWorldBooks.keys()) {
+            if (!worldNames.includes(k)) worldNames.push(k);
+          }
+        },
+        async saveWorldInfo(name, data) {
+          timeline.push(`saveWorldInfo:${name}`);
+          savedWorldBooks.set(name, structuredClone(data));
+          if (!worldNames.includes(name)) worldNames.push(name);
+        },
+      };
+
+      const ctx = {
+        characterId: 0,
+        chatId: '原存档_01',
+        name1: '阿砚',
+        characters: [structuredClone(initialChar)],
+        extensionSettings: {},
+        getRequestHeaders: () => ({ 'Content-Type': 'application/json' }),
+        saveSettingsDebounced() {},
+        async getCharacters() {
+          timeline.push('getCharacters');
+          // 模拟真实酒馆：getCharacters 返回浅摘要（或旧内存对象），不包含最新 character_book
+          ctx.characters[0] = {
+            name: serverCardAfterImport.name,
+            avatar: serverCardAfterImport.avatar,
+            chat: initialChar.chat,
+            shallow: true,
+            data: {
+              name: serverCardAfterImport.name,
+              extensions: { world: initialChar.data?.extensions?.world || '' },
+            },
+          };
+        },
+        async reloadWorldInfoEditor(name) {
+          reloadedEditorBook = name;
+        },
+      };
+
+      const mockFetch = async (url, init) => {
+        const u = String(url || '');
+        if (u.includes('api/characters/import')) {
+          timeline.push('import');
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ file_name: serverCardAfterImport.avatar.replace(/\.png$/i, '') }),
+          };
+        }
+        if (u.includes('api/characters/get')) {
+          timeline.push('characters/get');
+          return {
+            ok: true,
+            status: 200,
+            json: async () => structuredClone(serverCardAfterImport),
+          };
+        }
+        if (u.includes('api/worldinfo/edit')) {
+          const body = JSON.parse(init?.body || '{}');
+          timeline.push(`worldinfo/edit:${body.name}`);
+          savedWorldBooks.set(body.name, structuredClone(body.data));
+          if (!worldNames.includes(body.name)) worldNames.push(body.name);
+          return { ok: true, status: 200, json: async () => ({ ok: true }) };
+        }
+        if (u.includes('api/characters/merge-attributes')) {
+          const body = JSON.parse(init?.body || '{}');
+          mergedPayloads.push(body);
+          if (body?.data?.extensions?.world !== undefined) {
+            ctx.characters[0].data = ctx.characters[0].data || {};
+            ctx.characters[0].data.extensions = ctx.characters[0].data.extensions || {};
+            ctx.characters[0].data.extensions.world = body.data.extensions.world;
+          }
+          timeline.push(`merge:${body?.data?.extensions?.world || ''}`);
+          return { ok: true, status: 200, json: async () => ({ ok: true }) };
+        }
+        return { ok: true, status: 200, json: async () => ({ ok: true }) };
+      };
+
+      const fakeFile = new Blob(['fake-png'], { type: 'image/png' });
+      fakeFile.name = 'updated_card.png';
+
+      const res = await replaceCharacterCardFromFile(fakeFile, {
+        getContext: () => ctx,
+        avatar: initialChar.avatar,
+        fetchImpl: mockFetch,
+        worldInfoModule: wiMod,
+        selectCharacterByIdImpl: async () => {
+          timeline.push('selectCharacterById');
+        },
+        openCharacterChatImpl: async chatFile => {
+          timeline.push(`openCharacterChat:${chatFile}`);
+        },
+        doc,
+      });
+
+      return { res, ctx, worldNames, savedWorldBooks, mergedPayloads, timeline, reloadedEditorBook };
+    };
+
+    // 1) 同名世界书升级：旧书「兔子世界书」被原地覆盖更新为新卡 2 条设定，且在重载原聊天前完成同步
+    const sameName = await runScenario({
+      initialWorldNames: ['兔子世界书'],
+      initialChar: {
+        name: '小兔',
+        avatar: 'rabbit.png',
+        chat: '原存档_01',
+        data: { name: '小兔', extensions: { world: '兔子世界书' } },
+      },
+      serverCardAfterImport: {
+        name: '小兔',
+        avatar: 'rabbit.png',
+        chat: '原存档_01',
+        data: {
+          name: '小兔',
+          extensions: { world: '兔子世界书' },
+          character_book: {
+            name: '兔子世界书',
+            entries: [
+              { id: 0, comment: '新版条目A', keys: ['胡萝卜'], content: '新版内容A', enabled: true },
+              { id: 1, comment: '新版条目B', keys: ['月亮'], content: '新版内容B', enabled: true },
+            ],
+          },
+        },
+      },
+    });
+    assert.equal(sameName.res.ok, true);
+    assert.equal(sameName.res.syncedWorldBook, '兔子世界书');
+    assert.equal(sameName.res.syncedWorldBookEntries, 2);
+    assert.equal(sameName.res.worldBookSyncError, '');
+    assert.equal(Object.keys(sameName.savedWorldBooks.get('兔子世界书')?.entries || {}).length, 2);
+    assert.equal(sameName.reloadedEditorBook, '兔子世界书');
+    assert.ok(
+      sameName.timeline.indexOf('saveWorldInfo:兔子世界书') <
+        sameName.timeline.indexOf('openCharacterChat:原存档_01'),
+      '内嵌世界书同步应在重载原聊天前完成',
+    );
+
+    // 2) 新版改名世界书（v1 -> v2，即使新卡 extensions.world 仍残留旧名 v1）：必须按新书名 v2 导入并切换绑定为主书，绝不误覆盖旧书 v1
+    const renamed = await runScenario({
+      initialWorldNames: ['兔子世界书 v1'],
+      initialChar: {
+        name: '小兔',
+        avatar: 'rabbit.png',
+        chat: '原存档_01',
+        data: { name: '小兔', extensions: { world: '兔子世界书 v1' } },
+      },
+      serverCardAfterImport: {
+        name: '小兔',
+        avatar: 'rabbit.png',
+        chat: '原存档_01',
+        data: {
+          name: '小兔',
+          extensions: { world: '兔子世界书 v1' },
+          character_book: {
+            name: '兔子世界书 v2',
+            entries: [
+              { id: 0, comment: 'V2 新世界观', keys: ['新纪元'], content: 'V2 全新设定', enabled: true },
+            ],
+          },
+        },
+      },
+    });
+    assert.equal(renamed.res.ok, true);
+    assert.equal(renamed.res.syncedWorldBook, '兔子世界书 v2', '整包替换应优先采用新卡内嵌世界书名 v2');
+    assert.equal(renamed.res.syncedWorldBookEntries, 1);
+    assert.equal(renamed.savedWorldBooks.has('兔子世界书 v2'), true, '应将新版世界书 v2 写入书库');
+    assert.equal(renamed.savedWorldBooks.has('兔子世界书 v1'), false, '绝不误覆盖旧版世界书 v1');
+    assert.equal(
+      renamed.ctx.characters[0].data.extensions.world,
+      '兔子世界书 v2',
+      '角色主世界书绑定应自动切换为新版「兔子世界书 v2」',
+    );
+    assert.equal(renamed.worldNames.includes('兔子世界书 v2'), true);
+
+    // inspectEmbeddedCharacterBook 默认仍保持向后兼容，preferEmbeddedName=true 时精准命中新书名
+    const probeCtx = {
+      characterId: 0,
+      characters: [
+        {
+          name: '小兔',
+          avatar: 'rabbit.png',
+          data: {
+            name: '小兔',
+            extensions: { world: '兔子世界书 v1' },
+            character_book: {
+              name: '兔子世界书 v2',
+              entries: [{ id: 0, comment: 'e', keys: ['k'], content: 'c', enabled: true }],
+            },
+          },
+        },
+      ],
+    };
+    const defaultInspect = inspectEmbeddedCharacterBook(probeCtx, {
+      worldNames: ['兔子世界书 v1'],
+      doc,
+    });
+    assert.equal(defaultInspect.bookName, '兔子世界书 v1');
+    const preferInspect = inspectEmbeddedCharacterBook(probeCtx, {
+      worldNames: ['兔子世界书 v1'],
+      doc,
+      preferEmbeddedName: true,
+    });
+    assert.equal(preferInspect.bookName, '兔子世界书 v2');
+    assert.equal(preferInspect.matchesExisting, false);
+
+    // 3) 不含内嵌世界书的新卡：正常替换，不误触任何世界书
+    const noBook = await runScenario({
+      initialWorldNames: ['原有世界书'],
+      initialChar: {
+        name: '纯人设卡',
+        avatar: 'plain.png',
+        chat: '存档A',
+        data: { name: '纯人设卡', extensions: { world: '原有世界书' } },
+      },
+      serverCardAfterImport: {
+        name: '纯人设卡',
+        avatar: 'plain.png',
+        chat: '存档A',
+        data: { name: '纯人设卡', description: '更新后的纯文本设定', extensions: { world: '原有世界书' } },
+      },
+    });
+    assert.equal(noBook.res.ok, true);
+    assert.equal(noBook.res.syncedWorldBook, '');
+    assert.equal(noBook.res.syncedWorldBookEntries, 0);
+    assert.equal(noBook.savedWorldBooks.size, 0);
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});

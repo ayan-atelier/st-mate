@@ -883,6 +883,7 @@ export async function ensureCharacterUnshallowed({
   avatar = '',
   fetchImpl = globalThis.fetch,
   doc = globalThis.document,
+  force = false,
 } = {}) {
   const ctx = getContext?.();
   const characters = Array.isArray(ctx?.characters) ? ctx.characters : [];
@@ -897,54 +898,65 @@ export async function ensureCharacterUnshallowed({
     }
   }
 
-  if (!char || typeof char !== 'object' || char.shallow !== true) {
+  if (!char || typeof char !== 'object' || (!force && char.shallow !== true)) {
     return char || null;
   }
 
-  // 1. 优先尝试宿主 unshallowCharacter 接口
-  if (typeof ctx?.unshallowCharacter === 'function' && targetChid !== undefined && targetChid !== null) {
-    try {
-      await ctx.unshallowCharacter(String(targetChid));
-    } catch {
-      // fall through to API fallback
-    }
-  } else {
-    const base = doc?.baseURI || globalThis.location?.href || '';
-    if (/^(?:https?|tauri|capacitor|app):\/\//i.test(base) && targetChid !== undefined && targetChid !== null) {
+  // 1. 非强制刷新且处于 shallow 态时，优先尝试宿主 unshallowCharacter 接口
+  if (!force) {
+    if (typeof ctx?.unshallowCharacter === 'function' && targetChid !== undefined && targetChid !== null) {
       try {
-        const scriptMod = await import(new URL('script.js', base).href);
-        if (typeof scriptMod?.unshallowCharacter === 'function') {
-          await scriptMod.unshallowCharacter(String(targetChid));
-        }
+        await ctx.unshallowCharacter(String(targetChid));
       } catch {
         // fall through to API fallback
       }
+    } else {
+      const base = doc?.baseURI || globalThis.location?.href || '';
+      if (/^(?:https?|tauri|capacitor|app):\/\//i.test(base) && targetChid !== undefined && targetChid !== null) {
+        try {
+          const scriptMod = await import(new URL('script.js', base).href);
+          if (typeof scriptMod?.unshallowCharacter === 'function') {
+            await scriptMod.unshallowCharacter(String(targetChid));
+          }
+        } catch {
+          // fall through to API fallback
+        }
+      }
+    }
+
+    char = targetChid !== undefined && targetChid !== null ? characters[targetChid] : char;
+    if (!char || char.shallow !== true) {
+      return char || null;
     }
   }
 
-  char = targetChid !== undefined && targetChid !== null ? characters[targetChid] : char;
-  if (!char || char.shallow !== true) {
-    return char || null;
-  }
-
-  // 2. 兜底直连 /api/characters/get 拉取完整卡片数据
+  // 2. 兜底（或 force=true 强制绕过旧缓存）直连 /api/characters/get 拉取磁盘最新完整卡片数据
   const targetAvatar = String(char.avatar || avatar || '').trim();
   if (targetAvatar && typeof fetchImpl === 'function') {
     const headers =
       typeof ctx?.getRequestHeaders === 'function'
         ? ctx.getRequestHeaders()
         : { 'Content-Type': 'application/json' };
-    const res = await fetchImpl(resolveEndpointHref('api/characters/get', doc), {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ avatar_url: targetAvatar }),
-    });
-    if (res?.ok) {
-      const fullCard = await res.json();
-      if (fullCard && typeof fullCard === 'object') {
-        Object.assign(char, fullCard);
-        delete char.shallow;
+    try {
+      const res = await fetchImpl(resolveEndpointHref('api/characters/get', doc), {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ avatar_url: targetAvatar }),
+        cache: 'no-store',
+      });
+      if (res?.ok) {
+        const fullCard = await res.json().catch(() => null);
+        if (
+          fullCard &&
+          typeof fullCard === 'object' &&
+          (fullCard.data || fullCard.name || fullCard.avatar)
+        ) {
+          Object.assign(char, fullCard);
+          delete char.shallow;
+        }
       }
+    } catch {
+      // 忽略网络兜底失败，保留当前内存中已有字段
     }
   }
 
@@ -4836,6 +4848,7 @@ export function inspectEmbeddedCharacterBook(
     doc = globalThis.document,
     chid = null,
     avatar = '',
+    preferEmbeddedName = false,
   } = {},
 ) {
   const hasExplicitTarget = (chid !== null && chid !== undefined) || Boolean(String(avatar || '').trim());
@@ -4911,8 +4924,12 @@ export function inspectEmbeddedCharacterBook(
         doc,
       }).worldNames;
 
+  const matchCandidates = preferEmbeddedName
+    ? [rawEmbeddedName, linkedWorld, fallbackName]
+    : [linkedWorld, rawEmbeddedName, fallbackName];
+
   let matchedExisting = '';
-  for (const cand of [linkedWorld, rawEmbeddedName, fallbackName]) {
+  for (const cand of matchCandidates) {
     if (!cand) continue;
     const hit = matchExistingWorldBookName(cand, knownWorldNames);
     if (hit) {
@@ -4921,12 +4938,25 @@ export function inspectEmbeddedCharacterBook(
     }
   }
 
-  const preferredRaw = rawEmbeddedName || fallbackName;
-  const bookName =
-    matchedExisting ||
-    sanitizeHostWorldBookName(preferredRaw) ||
-    cleanWorldBookName(preferredRaw) ||
-    `${charName}设定集`;
+  // 整包替换（preferEmbeddedName=true）且新卡显式起了不同于旧绑定的新世界书名时：
+  // 只有当该新书名本身已存在才原地覆盖，绝不误把新版世界书名回落到旧的 linkedWorld！
+  let bookName = '';
+  if (preferEmbeddedName && rawEmbeddedName) {
+    const exactEmbeddedHit = matchExistingWorldBookName(rawEmbeddedName, knownWorldNames);
+    bookName =
+      exactEmbeddedHit ||
+      sanitizeHostWorldBookName(rawEmbeddedName) ||
+      cleanWorldBookName(rawEmbeddedName) ||
+      `${charName}设定集`;
+    matchedExisting = exactEmbeddedHit;
+  } else {
+    const preferredRaw = rawEmbeddedName || fallbackName;
+    bookName =
+      matchedExisting ||
+      sanitizeHostWorldBookName(preferredRaw) ||
+      cleanWorldBookName(preferredRaw) ||
+      `${charName}设定集`;
+  }
 
   return {
     hasEmbedded: true,
@@ -4934,6 +4964,8 @@ export function inspectEmbeddedCharacterBook(
     charName,
     entryCount: rawEntries.length,
     matchesExisting: Boolean(matchedExisting),
+    rawEmbeddedName,
+    linkedWorld,
   };
 }
 
@@ -5078,8 +5110,10 @@ export async function reimportEmbeddedCharacterBook({
   worldInfoModule = null,
   fetchImpl = globalThis.fetch,
   doc = globalThis.document,
+  preferEmbeddedName = false,
+  forceUnshallow = false,
 } = {}) {
-  await ensureCharacterUnshallowed({ getContext, chid, avatar, fetchImpl, doc });
+  await ensureCharacterUnshallowed({ getContext, chid, avatar, fetchImpl, doc, force: forceUnshallow });
   const ctx = getContext?.();
   const characters = Array.isArray(ctx?.characters) ? ctx.characters : [];
   let targetChid = chid !== null && chid !== undefined ? chid : ctx?.characterId;
@@ -5101,6 +5135,7 @@ export async function reimportEmbeddedCharacterBook({
     avatar: char?.avatar || cleanAv,
     worldInfoModule: wiMod,
     doc,
+    preferEmbeddedName,
   });
   if (info.hasEmbedded && !info.matchesExisting) {
     const refreshed = await refreshHostWorldInfoList({ getContext, worldInfoModule: wiMod, doc });
@@ -5110,6 +5145,7 @@ export async function reimportEmbeddedCharacterBook({
         avatar: char?.avatar || cleanAv,
         worldInfoModule: wiMod,
         doc,
+        preferEmbeddedName,
       });
     }
   }
@@ -8873,6 +8909,8 @@ export async function replaceCharacterCardFromFile(
     fetchImpl = globalThis.fetch,
     openCharacterChatImpl = null,
     selectCharacterByIdImpl = null,
+    worldInfoModule = null,
+    syncEmbeddedWorldBook = true,
     doc = globalThis.document,
   } = {},
 ) {
@@ -8978,6 +9016,51 @@ export async function replaceCharacterCardFromFile(
     }
   }
 
+  // 酒馆 /api/characters/import 只会覆盖角色卡文件本身，不会自动把新卡内嵌的 data.character_book 写进 worlds/；
+  // 整包替换后主动强刷完整卡数据，若新卡带有内嵌世界书则自动按新书名覆盖/导入并绑定为角色主世界书。
+  let syncedWorldBook = '';
+  let syncedWorldBookEntries = 0;
+  let worldBookSyncError = '';
+  if (syncEmbeddedWorldBook) {
+    try {
+      const freshCtx = getContext?.() || ctx;
+      const freshChars = Array.isArray(freshCtx?.characters) ? freshCtx.characters : [];
+      const freshIdx = freshChars.findIndex(c => c?.avatar === replacedAvatar);
+      const targetChid = freshIdx >= 0 ? freshIdx : nextIdx >= 0 ? nextIdx : null;
+      await ensureCharacterUnshallowed({
+        getContext,
+        chid: targetChid,
+        avatar: replacedAvatar,
+        fetchImpl,
+        doc,
+        force: true,
+      });
+      const embeddedInfo = inspectEmbeddedCharacterBook(getContext?.() || freshCtx, {
+        chid: targetChid,
+        avatar: replacedAvatar,
+        worldInfoModule,
+        doc,
+        preferEmbeddedName: true,
+      });
+      if (embeddedInfo.hasEmbedded) {
+        const wbRes = await reimportEmbeddedCharacterBook({
+          getContext,
+          chid: targetChid,
+          avatar: replacedAvatar,
+          worldInfoModule,
+          fetchImpl,
+          doc,
+          preferEmbeddedName: true,
+          forceUnshallow: false,
+        });
+        syncedWorldBook = wbRes?.bookName || embeddedInfo.bookName || '';
+        syncedWorldBookEntries = Number(wbRes?.entryCount) || embeddedInfo.entryCount || 0;
+      }
+    } catch (err) {
+      worldBookSyncError = String(err?.message || '同步内嵌世界书失败');
+    }
+  }
+
   const openChatFn =
     typeof openCharacterChatImpl === 'function'
       ? openCharacterChatImpl
@@ -8998,6 +9081,9 @@ export async function replaceCharacterCardFromFile(
     fileName: rawFileName,
     restoredChat: currentChatFile,
     stamp: freshStamp,
+    syncedWorldBook,
+    syncedWorldBookEntries,
+    worldBookSyncError,
   };
 }
 

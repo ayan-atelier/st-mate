@@ -21,7 +21,7 @@ import {
   resolveCharacterCardFileFormat,
   saveCharacterScopedRegexScripts,
   saveHostWorldBook,
-} from './char-world-backend.js?v=1.0.92';
+} from './char-world-backend.js?v=1.1.62';
 
 const PNG_SIG = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
 
@@ -1977,21 +1977,33 @@ export async function openCardUpdateDiffModal({
     );
     fullBtn.type = 'button';
     fullBtn.disabled = busy;
-    fullBtn.title = '与酒馆原生替换一致：用新卡文件整体覆盖设定与封面（完整保留聊天存档与群聊）';
+    fullBtn.title = '用新卡文件整体覆盖设定、封面并自动同步更新/绑定内嵌世界书（完整保留聊天存档与群聊）';
     fullBtn.addEventListener('click', async () => {
       if (busy) return;
       busy = true;
       renderDiffView();
       try {
-        await replaceCharacterCardFromFile(file, {
+        const repRes = await replaceCharacterCardFromFile(file, {
           getContext,
           avatar: targetAvatar,
           fetchImpl,
           doc,
         });
         cleanupAndClose();
-        onCompleted?.({ mode: 'full' });
-        toastMessage('已原地整包替换角色卡（聊天存档与群聊已完整保留）', 'success');
+        onCompleted?.({ mode: 'full', result: repRes });
+        if (repRes?.syncedWorldBook) {
+          toastMessage(
+            `已原地整包替换角色卡，并同步更新绑定内嵌世界书「${repRes.syncedWorldBook}」（${repRes.syncedWorldBookEntries} 条）`,
+            'success',
+          );
+        } else if (repRes?.worldBookSyncError) {
+          toastMessage(
+            `已原地整包替换角色卡，但内嵌世界书同步失败（${repRes.worldBookSyncError}），可到世界书页点「重导卡内书」手动同步`,
+            'warning',
+          );
+        } else {
+          toastMessage('已原地整包替换角色卡（聊天存档与群聊已完整保留）', 'success');
+        }
       } catch (err) {
         busy = false;
         renderDiffView();

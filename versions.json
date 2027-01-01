@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.1.61",
+  "latest": "1.1.62",
   "releases": [
     {
-      "version": "1.1.61",
+      "version": "1.1.62",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "修复伴侣角色卡更新点击「直接整包替换」后，新卡内嵌世界书未同步更新或未切换绑定新版世界书的问题：调用酒馆 /api/characters/import 原地替换后，自动强制拉取磁盘最新完整卡数据，只要新卡带有内嵌 character_book，即自动按新卡世界书名原地覆盖（同名升级）或新建导入（换新书名）并切换绑定为角色主世界书，同时刷新世界书面板选中状态与完成提示（支持 PNG / JSON / YAML / CharX / BYAF 全格式）。"
+    },
+    {
+      "version": "1.1.61",
+      "branch": "release-1.1.61",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "新增内置「AI 回复完成提示音」（伴侣设置 → 体验优化 → 更多聊天与阅读细节 → 生成与阅读习惯）：默认关闭（零 AudioContext 开销），开启后每次 AI 回复完成自动播放本地 Web Audio 合成的清脆提示音；内置 4 款音色（清脆风铃 / 明亮铃声 / 柔和水晶 / 干脆叮咚）并支持 20%～200% 音量增幅配合柔和动态限幅（解决酒馆自带提示音偏小听不清的问题）、一键试听，以及「仅切出页面时提醒」开关；所有设置随一键导出备份持久化。"
