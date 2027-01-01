@@ -52334,26 +52334,24 @@ test('v1.1.61 built-in Web Audio reply completion sound (schema, lazy AudioConte
   const { createSettingsDialog } = await import('../src/shell/settings-dialog.js?v=1.1.61');
 
   // 1) Schema 默认值、非法值兜底与音量 20~200 钳位
-  assert.deepEqual(REPLY_SOUND_TONES, ['chime', 'bell', 'crystal', 'ping']);
-  assert.deepEqual(DEFAULT_SETTINGS.replySound, {
-    enabled: false,
-    tone: 'chime',
-    volume: 140,
-    onlyWhenHidden: false,
-  });
-  assert.equal(REPLY_SOUND_TONE_OPTIONS.length, 4);
-  assert.deepEqual(normalizeReplySound({ enabled: true, tone: 'bad_tone', volume: 999, onlyWhenHidden: true }), {
-    enabled: true,
-    tone: 'chime',
-    volume: 200,
-    onlyWhenHidden: true,
-  });
-  assert.deepEqual(normalizeReplySound({ enabled: 'bad', tone: 'ping', volume: 5, onlyWhenHidden: false }), {
-    enabled: false,
-    tone: 'ping',
-    volume: 20,
-    onlyWhenHidden: false,
-  });
+  for (const baseTone of ['chime', 'bell', 'crystal', 'ping']) {
+    assert.equal(REPLY_SOUND_TONES.includes(baseTone), true);
+  }
+  assert.equal(DEFAULT_SETTINGS.replySound.enabled, false);
+  assert.equal(DEFAULT_SETTINGS.replySound.tone, 'chime');
+  assert.equal(DEFAULT_SETTINGS.replySound.volume, 140);
+  assert.equal(DEFAULT_SETTINGS.replySound.onlyWhenHidden, false);
+  assert.ok(REPLY_SOUND_TONE_OPTIONS.length >= 4);
+  const norm1 = normalizeReplySound({ enabled: true, tone: 'bad_tone', volume: 999, onlyWhenHidden: true });
+  assert.equal(norm1.enabled, true);
+  assert.equal(norm1.tone, 'chime');
+  assert.equal(norm1.volume, 200);
+  assert.equal(norm1.onlyWhenHidden, true);
+  const norm2 = normalizeReplySound({ enabled: 'bad', tone: 'ping', volume: 5, onlyWhenHidden: false });
+  assert.equal(norm2.enabled, false);
+  assert.equal(norm2.tone, 'ping');
+  assert.equal(norm2.volume, 20);
+  assert.equal(norm2.onlyWhenHidden, false);
 
   // 2) Web Audio 合成引擎：默认关闭零 AudioContext、开启与仅后台提醒、试听与销毁清理
   const { doc, win } = createMiniDomHarness();
@@ -52520,7 +52518,7 @@ test('v1.1.61 built-in Web Audio reply completion sound (schema, lazy AudioConte
 
     // 切换音色为「干脆叮咚 (ping)」
     const tonePills = Array.from(dlgEl.querySelectorAll('.stm-reply-sound-tone-pill'));
-    assert.equal(tonePills.length, 4);
+    assert.ok(tonePills.length >= 4);
     const pingPill = tonePills.find(b => b.dataset?.replySoundTone === 'ping');
     assert.ok(pingPill);
     pingPill.click();
@@ -53021,6 +53019,305 @@ test('v1.1.64 scoped/preset regex master-off clearly marks enabled entries as in
     assert.equal(cwEl.querySelector('.stm-cw-regex-list.is-scope-paused'), null);
     cwDock.destroy();
   } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});
+
+test('v1.1.65 reply completion sound adds longer melodies, 1~3 repeats, stop control, and custom local/URL audio import', async () => {
+  const {
+    DEFAULT_SETTINGS,
+    REPLY_SOUND_REPEATS,
+    REPLY_SOUND_TONES,
+    createSettingsStore,
+    normalizeReplySound,
+  } = await import('../src/core/schema.js?v=1.1.65');
+  const {
+    MAX_CUSTOM_REPLY_SOUND_BYTES,
+    REPLY_SOUND_TONE_OPTIONS,
+    createReplySoundNotifier,
+    deleteCustomReplySoundBlob,
+    loadCustomReplySoundBlob,
+    saveCustomReplySoundBlob,
+  } = await import('../src/shell/reply-sound.js?v=1.1.65');
+  const { createSettingsDialog } = await import('../src/shell/settings-dialog.js?v=1.1.65');
+
+  // 1) Schema 归一化：7 款音色、1~3 遍限制、URL 安全过滤
+  assert.deepEqual(REPLY_SOUND_TONES, ['chime', 'bell', 'crystal', 'ping', 'musicbox', 'melody', 'custom']);
+  assert.deepEqual(REPLY_SOUND_REPEATS, [1, 2, 3]);
+  assert.equal(REPLY_SOUND_TONE_OPTIONS.length, 7);
+  assert.equal(DEFAULT_SETTINGS.replySound.repeat, 1);
+  assert.equal(DEFAULT_SETTINGS.replySound.customSource, 'none');
+
+  const safeNorm = normalizeReplySound({
+    enabled: true,
+    tone: 'musicbox',
+    repeat: 3,
+    volume: 160,
+    customSource: 'url',
+    customUrl: 'https://cdn.example.com/ding.mp3',
+    customName: 'ding.mp3',
+  });
+  assert.equal(safeNorm.tone, 'musicbox');
+  assert.equal(safeNorm.repeat, 3);
+  assert.equal(safeNorm.customSource, 'url');
+  assert.equal(safeNorm.customUrl, 'https://cdn.example.com/ding.mp3');
+
+  const badUrlNorm = normalizeReplySound({
+    repeat: 99,
+    customSource: 'url',
+    customUrl: 'javascript:alert(1)',
+  });
+  assert.equal(badUrlNorm.repeat, 1, '非法遍数应安全回落为 1 遍');
+  assert.equal(badUrlNorm.customUrl, '', '禁止非 http(s) / 站内路径协议');
+  assert.equal(badUrlNorm.customSource, 'none');
+
+  // 2) 自定义本地音频存储：超 5MB 拦截、正常保存/读取/删除
+  await deleteCustomReplySoundBlob();
+  const oversized = { size: MAX_CUSTOM_REPLY_SOUND_BYTES + 10, name: 'huge.wav' };
+  const tooBigRes = await saveCustomReplySoundBlob(oversized, { name: 'huge.wav' });
+  assert.equal(tooBigRes.ok, false);
+  assert.equal(tooBigRes.reason, 'too_large');
+
+  const clipBlob = new Blob([new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8])], { type: 'audio/mpeg' });
+  const savedClip = await saveCustomReplySoundBlob(clipBlob, { name: '星光叮咚.mp3' });
+  assert.equal(savedClip.ok, true);
+  assert.equal(savedClip.name, '星光叮咚.mp3');
+  const loadedClip = await loadCustomReplySoundBlob();
+  assert.equal(loadedClip?.name, '星光叮咚.mp3');
+  assert.equal(loadedClip?.blob, clipBlob);
+
+  // 3) 引擎验证：musicbox 长旋律 + repeat: 2 倍增振荡器 + 本地自定义音频解码增幅播放 + URL 播放 + 缺失回退
+  const { doc, win } = createMiniDomHarness();
+  doc.visibilityState = 'visible';
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  globalThis.document = doc;
+  globalThis.window = win;
+
+  const startedOscs = [];
+  let stoppedOscCount = 0;
+  const startedBufferSources = [];
+  const htmlAudioCalls = [];
+
+  class MockAudioContext {
+    constructor() {
+      this.state = 'running';
+      this.currentTime = 0.5;
+      this.destination = { id: 'dest' };
+    }
+    createDynamicsCompressor() {
+      return { threshold: { value: 0 }, knee: { value: 0 }, ratio: { value: 1 }, connect() {} };
+    }
+    createOscillator() {
+      const osc = {
+        type: 'sine',
+        frequency: { setValueAtTime() {} },
+        connect() {},
+        start() {
+          startedOscs.push(osc);
+        },
+        stop() {
+          stoppedOscCount += 1;
+        },
+        disconnect() {},
+      };
+      return osc;
+    }
+    createGain() {
+      return {
+        gain: {
+          value: 1,
+          setValueAtTime(v) {
+            this.value = v;
+          },
+          linearRampToValueAtTime() {},
+          exponentialRampToValueAtTime() {},
+        },
+        connect() {},
+      };
+    }
+    async decodeAudioData() {
+      return { duration: 2.2 };
+    }
+    createBufferSource() {
+      const src = {
+        buffer: null,
+        connect() {},
+        start(when, offset, dur) {
+          startedBufferSources.push({ when, offset, dur });
+        },
+        stop() {},
+        disconnect() {},
+      };
+      return src;
+    }
+    async resume() {
+      this.state = 'running';
+    }
+    async close() {
+      this.state = 'closed';
+    }
+  }
+
+  class MockHtmlAudio {
+    constructor(src) {
+      this.src = src;
+      this.volume = 1;
+      htmlAudioCalls.push(this);
+    }
+    addEventListener() {}
+    play() {
+      this.played = true;
+      return Promise.resolve();
+    }
+    pause() {
+      this.paused = true;
+    }
+  }
+
+  const ctx = {
+    characterId: 0,
+    characters: [{ name: '测试卡', avatar: 'a.png' }],
+    extensionSettings: { st_mate: { shellEnabled: true } },
+    saveSettingsDebounced() {},
+  };
+  const store = createSettingsStore({ getContext: () => ctx });
+  store.hydrate();
+
+  try {
+    const notifier = createReplySoundNotifier({
+      root: { document: doc, AudioContext: MockAudioContext, Audio: MockHtmlAudio },
+      store,
+      minIntervalMs: 0,
+    });
+
+    // musicbox 1 遍 = 6 音 × 2 (基频+泛音) = 12 振荡器；2 遍 = 24 振荡器
+    startedOscs.length = 0;
+    const r1 = notifier.preview({ tone: 'musicbox', volume: 150, repeat: 1 });
+    assert.equal(r1.played, true);
+    assert.equal(r1.repeat, 1);
+    assert.equal(startedOscs.length, 12, '八音盒 1 遍应合成 6 音基频与泛音');
+
+    startedOscs.length = 0;
+    const r2 = notifier.preview({ tone: 'musicbox', volume: 150, repeat: 2 });
+    assert.equal(r2.repeat, 2);
+    assert.equal(startedOscs.length, 24, '八音盒 2 遍应连响两轮共 24 振荡器');
+
+    const prevStopCount = stoppedOscCount;
+    notifier.stop();
+    assert.ok(stoppedOscCount > prevStopCount, 'stop() 应立即停止活动中的振荡器');
+
+    // 本地自定义音频走 decodeAudioData + repeat: 2
+    store.update({
+      replySound: {
+        enabled: true,
+        tone: 'custom',
+        repeat: 2,
+        volume: 180,
+        customSource: 'local',
+        customName: '星光叮咚.mp3',
+      },
+    });
+    startedBufferSources.length = 0;
+    const localRes = notifier.preview({ tone: 'custom', volume: 180, repeat: 2 });
+    assert.equal(localRes.played, true);
+    assert.equal(localRes.customSource, 'local');
+    await new Promise(r => setTimeout(r, 25));
+    assert.equal(startedBufferSources.length, 2, '本地自定义音频应按 2 遍调度两次 BufferSource');
+    assert.equal(startedBufferSources[0].dur, 2.2);
+
+    // 直链自定义音频走 HTML Audio
+    store.update({
+      replySound: {
+        tone: 'custom',
+        customSource: 'url',
+        customUrl: 'https://cdn.example.com/bell.mp3',
+        customName: 'bell.mp3',
+      },
+    });
+    htmlAudioCalls.length = 0;
+    const urlRes = notifier.preview({ tone: 'custom' });
+    assert.equal(urlRes.customSource, 'url');
+    assert.equal(htmlAudioCalls.length, 1);
+    assert.equal(htmlAudioCalls[0].src, 'https://cdn.example.com/bell.mp3');
+    assert.equal(htmlAudioCalls[0].played, true);
+
+    // 未配置自定义音频源时自动降级为内置风铃，不静音
+    store.update({
+      replySound: { tone: 'custom', customSource: 'none', customUrl: '', customName: '' },
+    });
+    startedOscs.length = 0;
+    const fbRes = notifier.preview({ tone: 'custom' });
+    assert.equal(fbRes.fallbackFromCustom, true);
+    assert.equal(fbRes.tone, 'chime');
+    assert.ok(startedOscs.length >= 6);
+    notifier.destroy();
+
+    // 4) 设置弹窗 UI：7 音色 + 遍数选择 + 自定义面板（应用直链/清除）+ 停止按钮
+    await deleteCustomReplySoundBlob();
+    store.update({
+      replySound: { enabled: true, tone: 'chime', repeat: 1, volume: 140, customSource: 'none', customUrl: '', customName: '' },
+    });
+    const previewEvents = [];
+    let stopCalls = 0;
+    const dlg = createSettingsDialog({
+      getContext: () => ctx,
+      store,
+      moduleBridge: { getRegisteredHandle: () => null, syncModuleEnabled: async () => {} },
+      onPreviewReplySound: opts => previewEvents.push(opts),
+      onStopReplySound: () => {
+        stopCalls += 1;
+      },
+    });
+    dlg.open('experience');
+    const dlgEl = doc.getElementById('stm-settings-dialog');
+    dlgEl.querySelector('.stm-exp-more-bar').click();
+
+    // 点开提示音设置展开区
+    const soundCard = Array.from(dlgEl.querySelectorAll('.stm-switch-card')).find(
+      c => c.querySelector('.stm-switch-title')?.textContent === 'AI 回复完成提示音',
+    );
+    assert.ok(soundCard);
+    soundCard.querySelector('.stm-row-inline-btn').click();
+
+    const pills = Array.from(dlgEl.querySelectorAll('.stm-reply-sound-tone-pill'));
+    assert.equal(pills.length, 7, '应呈现 6 款内置音色 + 自定义共 7 项');
+
+    // 选择「八音盒」与「2 遍」
+    pills.find(p => p.dataset.replySoundTone === 'musicbox').click();
+    assert.equal(store.get().replySound.tone, 'musicbox');
+
+    const rep2Btn = Array.from(dlgEl.querySelectorAll('.stm-reply-sound-repeat-pill')).find(
+      b => b.dataset.replySoundRepeat === '2',
+    );
+    assert.ok(rep2Btn);
+    rep2Btn.click();
+    assert.equal(store.get().replySound.repeat, 2);
+    assert.equal(previewEvents.at(-1)?.repeat, 2);
+
+    // 切到「自定义」-> 渲染上传与直链框 -> 应用直链 -> 清除
+    Array.from(dlgEl.querySelectorAll('.stm-reply-sound-tone-pill'))
+      .find(p => p.dataset.replySoundTone === 'custom')
+      .click();
+    assert.ok(dlgEl.querySelector('.stm-reply-sound-custom-box'), '选择自定义后应展示导入区域');
+    const urlInput = dlgEl.querySelector('.stm-reply-sound-url-input');
+    urlInput.value = 'https://cdn.example.com/custom-chime.mp3';
+    dlgEl.querySelector('.stm-reply-sound-url-apply-btn').click();
+    await new Promise(r => setTimeout(r, 20));
+    assert.equal(store.get().replySound.customSource, 'url');
+    assert.equal(store.get().replySound.customUrl, 'https://cdn.example.com/custom-chime.mp3');
+
+    dlgEl.querySelector('.stm-reply-sound-stop-btn').click();
+    assert.equal(stopCalls, 1, '点停止按钮应触发 onStopReplySound');
+
+    dlgEl.querySelector('.stm-reply-sound-clear-btn').click();
+    await new Promise(r => setTimeout(r, 20));
+    assert.equal(store.get().replySound.customSource, 'none');
+
+    dlg.destroy();
+  } finally {
+    await deleteCustomReplySoundBlob();
     globalThis.document = prevDoc;
     globalThis.window = prevWin;
   }

@@ -199,10 +199,14 @@ export const DEFAULT_SETTINGS = Object.freeze({
   lockRootScroll: false, // 默认关闭：开启后在移动端也锁定根页面纵向滚动并归零偏移，防止第三方外挂 fixed 面板溢出撑高页面导致底栏整页滑动（可移动 UI 与浮层软键盘打字时自动放行）
   autoScrollReplyTop: false, // 默认关闭：开启后每当 AI 回复生成结束，自动平滑滚回本条最新回复正文开头，长回复阅读免手动上翻
   replySound: Object.freeze({
-    enabled: false, // 默认关闭：开启后每次 AI 回复生成完毕播放清脆提示音（纯 Web Audio 合成，零外链与待机负担）
-    tone: 'chime', // chime | bell | crystal | ping
+    enabled: false, // 默认关闭：开启后每次 AI 回复生成完毕播放提示音（内置 Web Audio 合成或自定义短音频，未开启零后台负担）
+    tone: 'chime', // chime | bell | crystal | ping | musicbox | melody | custom
+    repeat: 1, // 1 | 2 | 3（提醒遍数，怕走神错过可设 2~3 遍自动连响）
     volume: 140, // 20 ~ 200（百分比，>100% 走柔和限幅增幅，解决自带提示音太小听不见）
     onlyWhenHidden: false, // false = 每次回复完成都响；true = 仅切出标签页或页面在后台时响
+    customSource: 'none', // none | local | url（local 二进制存本机 IndexedDB，不膨胀 settings.json）
+    customName: '', // 自定义提示音显示名称
+    customUrl: '', // 自定义音频直链 URL（仅允许 http/https 或站点相对路径）
   }),
   confirmReroll: false, // 默认关闭：开启后在最新一条 AI 回复的末页右滑或点击「>」即将发起新一次重Roll 生成前弹出轻量二次确认，防止滑屏误触白烧 Token
   keepAliveDuringGeneration: false, // 默认关闭：开启后仅在 AI 生成期间启用轻量静音保活与防息屏，降低手机切后台/息屏断连概率，生成完自动释放
@@ -1105,7 +1109,17 @@ export const WORLD_ENTRY_SORT_MODES = Object.freeze([
   'position',
 ]);
 export const WORLD_ENTRY_PAGE_SIZES = Object.freeze([0, 25, 50, 100]);
-export const REPLY_SOUND_TONES = Object.freeze(['chime', 'bell', 'crystal', 'ping']);
+export const REPLY_SOUND_TONES = Object.freeze([
+  'chime',
+  'bell',
+  'crystal',
+  'ping',
+  'musicbox',
+  'melody',
+  'custom',
+]);
+export const REPLY_SOUND_REPEATS = Object.freeze([1, 2, 3]);
+const REPLY_SOUND_CUSTOM_SOURCES = Object.freeze(['none', 'local', 'url']);
 
 export const CHAR_LIBRARY_SORT_MODES = Object.freeze([
   'recent',
@@ -1662,17 +1676,45 @@ export function normalizeContextFloorLimit(raw = {}) {
   };
 }
 
+function sanitizeReplySoundUrl(raw) {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim().slice(0, 1000);
+  if (!trimmed) return '';
+  if (/^(?:https?:\/\/|\/(?!\/))/i.test(trimmed)) {
+    return trimmed;
+  }
+  return '';
+}
+
 export function normalizeReplySound(raw = {}) {
   const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const rawVol = Math.round(Number(src.volume));
   const volume = Number.isFinite(rawVol)
     ? Math.min(200, Math.max(20, rawVol))
     : DEFAULT_SETTINGS.replySound.volume;
+  const rawRepeat = Math.round(Number(src.repeat));
+  const repeat = REPLY_SOUND_REPEATS.includes(rawRepeat)
+    ? rawRepeat
+    : DEFAULT_SETTINGS.replySound.repeat;
+  const customSource = pickEnum(
+    src.customSource,
+    REPLY_SOUND_CUSTOM_SOURCES,
+    DEFAULT_SETTINGS.replySound.customSource,
+  );
+  const customName =
+    typeof src.customName === 'string' ? src.customName.trim().slice(0, 80) : '';
+  const customUrl = sanitizeReplySoundUrl(src.customUrl);
+  const resolvedCustomSource =
+    customSource === 'url' && !customUrl ? 'none' : customSource;
   return {
     enabled: pickBool(src.enabled, DEFAULT_SETTINGS.replySound.enabled),
     tone: pickEnum(src.tone, REPLY_SOUND_TONES, DEFAULT_SETTINGS.replySound.tone),
+    repeat,
     volume,
     onlyWhenHidden: pickBool(src.onlyWhenHidden, DEFAULT_SETTINGS.replySound.onlyWhenHidden),
+    customSource: resolvedCustomSource,
+    customName,
+    customUrl,
   };
 }
 

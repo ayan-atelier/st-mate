@@ -37,7 +37,13 @@ import {
   NATIVE_TOPBAR_DRAWER_ITEMS,
   RP_TOPBAR_ICON_ITEMS,
   parseHexColorInput,
-} from '../core/schema.js?v=1.1.61';
+} from '../core/schema.js?v=1.1.65';
+import {
+  MAX_CUSTOM_REPLY_SOUND_BYTES,
+  REPLY_SOUND_TONE_OPTIONS,
+  deleteCustomReplySoundBlob,
+  saveCustomReplySoundBlob,
+} from './reply-sound.js?v=1.1.65';
 import {
   batchCheckExtensionUpdates,
   batchDeleteExtensions,
@@ -251,6 +257,7 @@ export function createSettingsDialog({
   onOpenMusicFloat = null,
   onPauseMusic = null,
   onPreviewReplySound = null,
+  onStopReplySound = null,
   onOpenContextLimit = null,
   onOpenStateChange,
   onAfterOpenNativeDrawer,
@@ -2936,15 +2943,23 @@ export function createSettingsDialog({
     const rsCfg = current.replySound || {
       enabled: false,
       tone: 'chime',
+      repeat: 1,
       volume: 140,
       onlyWhenHidden: false,
+      customSource: 'none',
+      customName: '',
+      customUrl: '',
     };
     const replySoundOn = Boolean(rsCfg.enabled);
+    const rsRepeat = rsCfg.repeat === 2 || rsCfg.repeat === 3 ? rsCfg.repeat : 1;
+    const hasCustomReady =
+      rsCfg.customSource === 'local' ||
+      (rsCfg.customSource === 'url' && Boolean(String(rsCfg.customUrl || '').trim()));
     const replySoundRow = makeSwitchRow({
       helpKey: 'reply_sound',
       icon: 'volume',
       title: 'AI 回复完成提示音',
-      desc: '默认关闭；开启后每次 AI 回复生成完毕自动播放清脆的本地合成提示音，支持 4 款音色与最高 200% 音量增幅（解决酒馆自带提示音太小听不见的问题），未开启时零后台音频开销。',
+      desc: '默认关闭；开启后每次 AI 回复生成完毕自动播放提示音。内置 6 款音色（含八音盒、清扬铃韵等更长旋律），支持 1～3 遍连响防走神错过、自定义上传本地音频或直链 URL，以及最高 200% 音量增幅；未开启时零后台音频开销。',
       actionLabel: replySoundOn ? (replySoundFoldOpen ? '收起' : '设置') : '',
       onAction: () => {
         replySoundFoldOpen = !replySoundFoldOpen;
@@ -2955,7 +2970,9 @@ export function createSettingsDialog({
         replySoundFoldOpen = Boolean(val);
         updateStoreFromDialog({ replySound: { enabled: val } });
         if (val) {
-          onPreviewReplySound?.({ tone: rsCfg.tone, volume: rsCfg.volume });
+          onPreviewReplySound?.({ tone: rsCfg.tone, volume: rsCfg.volume, repeat: rsRepeat });
+        } else {
+          onStopReplySound?.();
         }
       },
     });
@@ -2967,13 +2984,7 @@ export function createSettingsDialog({
       const toneHead = el('div', 'stm-float-step-row');
       toneHead.append(el('span', 'stm-float-step-label', '提示音色（点选即时试听）'));
       const tonePills = el('div', 'stm-float-side-pills stm-reply-sound-tones');
-      const toneDefs = [
-        { id: 'chime', label: '清脆风铃' },
-        { id: 'bell', label: '明亮铃声' },
-        { id: 'crystal', label: '柔和水晶' },
-        { id: 'ping', label: '干脆叮咚' },
-      ];
-      for (const td of toneDefs) {
+      for (const td of REPLY_SOUND_TONE_OPTIONS) {
         const pill = el(
           'button',
           `stm-mini-pill stm-reply-sound-tone-pill${rsCfg.tone === td.id ? ' is-active' : ''}`,
@@ -2984,11 +2995,165 @@ export function createSettingsDialog({
         pill.setAttribute('aria-pressed', String(rsCfg.tone === td.id));
         pill.addEventListener('click', () => {
           updateStoreFromDialog({ replySound: { tone: td.id } });
-          onPreviewReplySound?.({ tone: td.id, volume: store.get()?.replySound?.volume ?? rsCfg.volume });
+          const liveRs = store.get()?.replySound || rsCfg;
+          const liveHasCustom =
+            liveRs.customSource === 'local' ||
+            (liveRs.customSource === 'url' && Boolean(String(liveRs.customUrl || '').trim()));
+          if (td.id !== 'custom' || liveHasCustom) {
+            onPreviewReplySound?.({
+              tone: td.id,
+              volume: liveRs.volume ?? rsCfg.volume,
+              repeat: liveRs.repeat ?? rsRepeat,
+            });
+          }
         });
         tonePills.append(pill);
       }
       toneHead.append(tonePills);
+
+      let customBox = null;
+      if (rsCfg.tone === 'custom') {
+        customBox = el('div', 'stm-reply-sound-custom-box');
+        const statusRow = el('div', 'stm-reply-sound-custom-head');
+        const statusLabel =
+          rsCfg.customSource === 'local'
+            ? `已载入本地音频：${rsCfg.customName || '自定义提示音'}`
+            : rsCfg.customSource === 'url' && rsCfg.customUrl
+              ? `已绑定直链：${rsCfg.customName || rsCfg.customUrl}`
+              : '尚未导入自定义音频（未导入前暂回退内置风铃）';
+        statusRow.append(el('span', 'stm-reply-sound-custom-status', statusLabel));
+
+        const customActs = el('div', 'stm-reply-sound-custom-actions');
+        const uploadLabel = el(
+          'label',
+          'stm-mini-pill is-accent stm-reply-sound-upload-label',
+        );
+        const fileInput = el('input', 'stm-cw-visually-hidden-file stm-reply-sound-file-input');
+        fileInput.type = 'file';
+        fileInput.accept = 'audio/*,.mp3,.wav,.ogg,.m4a,.flac,.aac,.webm';
+        fileInput.addEventListener('change', async () => {
+          const picked = fileInput.files?.[0];
+          fileInput.value = '';
+          if (!picked) return;
+          const saved = await saveCustomReplySoundBlob(picked, { name: picked.name });
+          if (!saved?.ok) {
+            if (saved?.reason === 'too_large') {
+              const mb = Math.round((MAX_CUSTOM_REPLY_SOUND_BYTES / (1024 * 1024)) * 10) / 10;
+              toastMessage(`提示音文件请控制在 ${mb}MB 以内（建议剪短至 10 秒内）`, 'warning');
+            } else {
+              toastMessage('读取本地音频文件失败，请确认文件未损坏', 'error');
+            }
+            return;
+          }
+          updateStoreFromDialog({
+            replySound: {
+              tone: 'custom',
+              customSource: 'local',
+              customName: saved.name,
+              customUrl: '',
+            },
+          });
+          toastMessage(`已导入自定义提示音「${saved.name}」`, 'success');
+          const liveRs = store.get()?.replySound || rsCfg;
+          onPreviewReplySound?.({
+            tone: 'custom',
+            volume: liveRs.volume ?? rsCfg.volume,
+            repeat: liveRs.repeat ?? rsRepeat,
+          });
+        });
+        uploadLabel.append(
+          el('span', '', rsCfg.customSource === 'local' ? '更换本地音频' : '上传本地音频'),
+          fileInput,
+        );
+        customActs.append(uploadLabel);
+
+        if (hasCustomReady) {
+          const clearBtn = el('button', 'stm-mini-pill stm-reply-sound-clear-btn', '清除');
+          clearBtn.type = 'button';
+          clearBtn.addEventListener('click', async () => {
+            onStopReplySound?.();
+            await deleteCustomReplySoundBlob();
+            updateStoreFromDialog({
+              replySound: {
+                customSource: 'none',
+                customName: '',
+                customUrl: '',
+              },
+            });
+            toastMessage('已清除自定义提示音', 'info');
+          });
+          customActs.append(clearBtn);
+        }
+        statusRow.append(customActs);
+
+        const urlRow = el('div', 'stm-reply-sound-url-row');
+        const urlInput = el('input', 'stm-api-input stm-compact-input stm-reply-sound-url-input');
+        urlInput.type = 'url';
+        urlInput.placeholder = '或粘贴音频直链 URL（如 https://...mp3 / .wav）';
+        urlInput.value = rsCfg.customUrl || '';
+        const urlApplyBtn = el('button', 'stm-mini-pill stm-reply-sound-url-apply-btn', '应用直链');
+        urlApplyBtn.type = 'button';
+        urlApplyBtn.addEventListener('click', async () => {
+          const rawUrl = String(urlInput.value || '').trim();
+          if (!rawUrl || !/^(?:https?:\/\/|\/(?!\/))/i.test(rawUrl)) {
+            toastMessage('请输入以 http://、https:// 或 / 开头的音频直链', 'warning');
+            return;
+          }
+          await deleteCustomReplySoundBlob();
+          const tailName = decodeURIComponent(rawUrl.split('?')[0].split('/').pop() || '外链提示音').slice(0, 60);
+          updateStoreFromDialog({
+            replySound: {
+              tone: 'custom',
+              customSource: 'url',
+              customName: tailName || '外链提示音',
+              customUrl: rawUrl,
+            },
+          });
+          toastMessage('已应用自定义提示音直链', 'success');
+          const liveRs = store.get()?.replySound || rsCfg;
+          onPreviewReplySound?.({
+            tone: 'custom',
+            volume: liveRs.volume ?? rsCfg.volume,
+            repeat: liveRs.repeat ?? rsRepeat,
+          });
+        });
+        urlRow.append(urlInput, urlApplyBtn);
+
+        customBox.append(
+          statusRow,
+          urlRow,
+          el(
+            'div',
+            'stm-float-step-hint',
+            '支持 MP3 / WAV / OGG / M4A（本地上传上限 5MB，存本机浏览器不占酒馆配置；单次最长播放 10 秒防误传整首歌）。',
+          ),
+        );
+      }
+
+      const repeatRow = el('div', 'stm-float-step-row stm-reply-sound-repeat-row');
+      repeatRow.append(el('span', 'stm-float-step-label', '响铃遍数（怕走神可设连响）'));
+      const repeatPills = el('div', 'stm-float-side-pills');
+      for (const repCount of [1, 2, 3]) {
+        const rBtn = el(
+          'button',
+          `stm-mini-pill stm-reply-sound-repeat-pill${rsRepeat === repCount ? ' is-active' : ''}`,
+          `${repCount} 遍`,
+        );
+        rBtn.type = 'button';
+        rBtn.dataset.replySoundRepeat = String(repCount);
+        rBtn.setAttribute('aria-pressed', String(rsRepeat === repCount));
+        rBtn.addEventListener('click', () => {
+          updateStoreFromDialog({ replySound: { repeat: repCount } });
+          const liveRs = store.get()?.replySound || rsCfg;
+          onPreviewReplySound?.({
+            tone: liveRs.tone || rsCfg.tone,
+            volume: liveRs.volume ?? rsCfg.volume,
+            repeat: repCount,
+          });
+        });
+        repeatPills.append(rBtn);
+      }
+      repeatRow.append(repeatPills);
 
       const volRow = el('div', 'stm-float-step-row stm-reply-sound-vol-row');
       const volLabel = el('span', 'stm-float-step-label', `音量增幅：${rsCfg.volume}%`);
@@ -3005,16 +3170,31 @@ export function createSettingsDialog({
       volSlider.addEventListener('change', () => {
         const nextVol = Math.min(200, Math.max(20, Math.round(Number(volSlider.value) || 140)));
         updateStoreFromDialog({ replySound: { volume: nextVol } }, { reRender: false });
-        onPreviewReplySound?.({ tone: store.get()?.replySound?.tone || rsCfg.tone, volume: nextVol });
+        const liveRs = store.get()?.replySound || rsCfg;
+        onPreviewReplySound?.({
+          tone: liveRs.tone || rsCfg.tone,
+          volume: nextVol,
+          repeat: liveRs.repeat ?? rsRepeat,
+        });
       });
       const testBtn = el('button', 'stm-mini-pill stm-reply-sound-preview-btn', '试听');
       testBtn.type = 'button';
-      testBtn.title = '立即播放一次当前音色与音量';
+      testBtn.title = '立即播放当前音色、遍数与音量';
       testBtn.addEventListener('click', () => {
         const liveRs = store.get()?.replySound || rsCfg;
-        onPreviewReplySound?.({ tone: liveRs.tone, volume: liveRs.volume });
+        onPreviewReplySound?.({
+          tone: liveRs.tone,
+          volume: liveRs.volume,
+          repeat: liveRs.repeat ?? rsRepeat,
+        });
       });
-      volRow.append(volLabel, volSlider, testBtn);
+      const stopBtn = el('button', 'stm-mini-pill stm-reply-sound-stop-btn', '停止');
+      stopBtn.type = 'button';
+      stopBtn.title = '立即停止当前试听声音';
+      stopBtn.addEventListener('click', () => {
+        onStopReplySound?.();
+      });
+      volRow.append(volLabel, volSlider, testBtn, stopBtn);
 
       const hiddenRow = el('div', 'stm-float-subswitch-row');
       const hiddenCopy = el('div', 'stm-float-subswitch-copy');
@@ -3040,9 +3220,11 @@ export function createSettingsDialog({
       const noteEl = el(
         'div',
         'stm-float-step-hint stm-reply-sound-hint',
-        '超过 100% 会柔和限幅提亮清晰度；手机若彻底切去后台刷全屏视频受系统限制可能静音，前台、分屏或电脑端后台标签页均可清晰提醒。',
+        '内置音色与本地上传音频超过 100% 会柔和限幅提亮清晰度；手机若彻底切去后台刷全屏视频受系统限制可能静音，前台、分屏或电脑端后台标签页均可清晰提醒。',
       );
-      rsFold.append(toneHead, volRow, hiddenRow, noteEl);
+      rsFold.append(toneHead);
+      if (customBox) rsFold.append(customBox);
+      rsFold.append(repeatRow, volRow, hiddenRow, noteEl);
       replySoundRow.append(rsFold);
     }
 
