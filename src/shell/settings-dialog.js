@@ -5634,6 +5634,9 @@ export function createSettingsDialog({
       if (snap.unavailableReason === 'no_character') return '未进卡';
       if (snap.unavailableReason === 'group_chat') return '群聊不支持';
       if (snap.unavailableReason === 'no_preset') return '未就绪';
+      if (snap.scope !== 'global' && !snap.scopeAllowed && snap.totalCount > 0) {
+        return `总关 · 0/${snap.totalCount}`;
+      }
       return `${snap.enabledCount}/${snap.totalCount}`;
     };
 
@@ -5787,35 +5790,44 @@ export function createSettingsDialog({
       const scopeLabel =
         REGEX_BATCH_SCOPES.find(s => s.id === regexMgrUi.scope)?.label || '正则';
 
-      // 2. 通知栏 + 预设/局部正则总开关提醒
+      // 2. 通知栏 + 预设/局部正则总开关提醒与双向控制
       bannerSlot.replaceChildren();
-      if (regexMgrUi.scope !== 'global' && !snap.unavailableReason && !snap.scopeAllowed) {
-        const allowBanner = el('div', 'stm-extmgr-banner stm-rxmgr-allow-banner');
+      const scopePaused = regexMgrUi.scope !== 'global' && !snap.unavailableReason && !snap.scopeAllowed;
+      if (regexMgrUi.scope !== 'global' && !snap.unavailableReason) {
         const targetTip = snap.scopeTargetName ? `「${snap.scopeTargetName}」` : '';
+        const allowBanner = el(
+          'div',
+          `stm-extmgr-banner stm-rxmgr-allow-banner${scopePaused ? '' : ' is-active-bar'}`,
+        );
         allowBanner.append(
           el(
             'span',
             'stm-rxmgr-allow-text',
-            `当前${regexMgrUi.scope === 'preset' ? '预设' : '角色'}${targetTip}未开启「允许${scopeLabel}」总开关，以下勾选启用暂不会生效。`,
+            scopePaused
+              ? `当前${regexMgrUi.scope === 'preset' ? '预设' : '角色'}${targetTip}未开启「允许${scopeLabel}」整组总开关，下方单条即使开启也暂不生效。`
+              : `当前${regexMgrUi.scope === 'preset' ? '预设' : '角色'}${targetTip}已开启「允许${scopeLabel}」整组总开关。`,
           ),
         );
         const allowBtn = el(
           'button',
-          'stm-pill-btn is-primary stm-rxmgr-allow-scope-btn',
-          `开启${scopeLabel}`,
+          `stm-pill-btn ${scopePaused ? 'is-primary' : ''} stm-rxmgr-allow-scope-btn`,
+          scopePaused ? `开启${scopeLabel}` : `暂停${scopeLabel}`,
         );
         allowBtn.type = 'button';
         allowBtn.addEventListener('click', () => {
-          const res = setRegexScopeAllowed(regexMgrUi.scope, true, {
+          const wantAllow = scopePaused;
+          const res = setRegexScopeAllowed(regexMgrUi.scope, wantAllow, {
             getContext,
             doc: globalThis.document,
           });
           if (res.ok) {
             regexMgrUi.error = '';
-            regexMgrUi.notice = `已开启当前${scopeLabel}总开关。`;
-            toastMessage(regexMgrUi.notice, 'success');
+            regexMgrUi.notice = wantAllow
+              ? `已开启当前${scopeLabel}整组总开关。`
+              : `已暂停当前${scopeLabel}整组总开关（组内条目均暂不生效）。`;
+            toastMessage(regexMgrUi.notice, wantAllow ? 'success' : 'info');
           } else {
-            regexMgrUi.error = `开启${scopeLabel}总开关失败，请在酒馆原生正则面板确认。`;
+            regexMgrUi.error = `${wantAllow ? '开启' : '暂停'}${scopeLabel}总开关失败，请在酒馆原生正则面板确认。`;
           }
           renderRegexDynamicParts({ reloadFromHost: true });
         });
@@ -5833,7 +5845,7 @@ export function createSettingsDialog({
       const filterRow = el('div', 'stm-extmgr-filter-row');
       for (const [fid, label] of [
         ['all', `全部 (${snap.totalCount})`],
-        ['enabled', `已启用 (${snap.enabledCount})`],
+        ['enabled', scopePaused ? `条目已开 (${snap.enabledCount}·未生效)` : `已启用 (${snap.enabledCount})`],
         ['disabled', `已停用 (${disabledCount})`],
       ]) {
         const fBtn = el(
@@ -5916,12 +5928,26 @@ export function createSettingsDialog({
           if (!res.ok) {
             regexMgrUi.error = `批量${targetEnabled ? '启用' : '停用'}${scopeLabel}失败，请稍后重试。`;
           } else {
+            let autoAllowedScope = false;
+            if (targetEnabled && scopePaused) {
+              const allowRes = setRegexScopeAllowed(regexMgrUi.scope, true, {
+                getContext,
+                doc: globalThis.document,
+              });
+              autoAllowedScope = Boolean(allowRes?.ok);
+            }
             regexMgrUi.error = '';
+            const allowSuffix = autoAllowedScope ? `（已同步开启整组${scopeLabel}总开关）` : '';
             regexMgrUi.notice =
               res.affectedCount > 0
-                ? `已批量${targetEnabled ? '启用' : '停用'} ${res.affectedCount} 条${scopeLabel}。`
-                : `所选${scopeLabel}均已处于${targetEnabled ? '启用' : '停用'}状态。`;
-            toastMessage(regexMgrUi.notice, res.affectedCount > 0 ? 'success' : 'info');
+                ? `已批量${targetEnabled ? '启用' : '停用'} ${res.affectedCount} 条${scopeLabel}${allowSuffix}。`
+                : autoAllowedScope
+                  ? `已开启整组${scopeLabel}总开关，所选条目现已生效。`
+                  : `所选${scopeLabel}均已处于${targetEnabled ? '启用' : '停用'}状态。`;
+            toastMessage(
+              regexMgrUi.notice,
+              res.affectedCount > 0 || autoAllowedScope ? 'success' : 'info',
+            );
           }
         } finally {
           regexMgrUi.busy = false;
@@ -6200,9 +6226,10 @@ export function createSettingsDialog({
       const listEl = el('div', 'stm-extmgr-list');
       for (const item of filtered) {
         const checked = regexMgrUi.selected.has(item.id);
+        const isPausedOn = Boolean(item.enabled && scopePaused);
         const row = el(
           'label',
-          `stm-extmgr-row stm-rxmgr-row${checked ? ' is-selected' : ''}${item.enabled ? '' : ' is-disabled'}`,
+          `stm-extmgr-row stm-rxmgr-row${checked ? ' is-selected' : ''}${item.enabled ? '' : ' is-disabled'}${isPausedOn ? ' is-scope-muted' : ''}`,
         );
         row.dataset.regexId = item.id;
 
@@ -6232,8 +6259,8 @@ export function createSettingsDialog({
         head.append(
           el(
             'span',
-            `stm-extmgr-tag ${item.enabled ? 'is-on' : 'is-off'}`,
-            item.enabled ? '已启用' : '已停用',
+            `stm-extmgr-tag ${isPausedOn ? 'is-warn' : item.enabled ? 'is-on' : 'is-off'}`,
+            isPausedOn ? '未生效（总开关已关）' : item.enabled ? '已启用' : '已停用',
           ),
         );
         info.append(head);

@@ -15391,6 +15391,22 @@ select.stm-wi-pagesize-select {
   opacity: 0.85;
 }
 
+.stm-extmgr-tag.is-warn {
+  color: #c87f20;
+  background: color-mix(in srgb, #d48a29 12%, transparent);
+  border-color: color-mix(in srgb, #d48a29 36%, var(--stm-border));
+}
+
+.stm-rxmgr-row.is-scope-muted {
+  opacity: 0.72;
+}
+
+.stm-rxmgr-allow-banner.is-active-bar {
+  border-color: var(--stm-border);
+  background: color-mix(in srgb, var(--stm-sub-bg) 82%, transparent);
+  color: var(--stm-muted);
+}
+
 .stm-extmgr-tag.is-self {
   color: var(--stm-ink);
   background: color-mix(in srgb, var(--stm-accent) 16%, transparent);
@@ -18496,6 +18512,11 @@ body.stm-shell-active #user-settings-block:not([data-stm-us-searching="1"]) [dat
 }
 
 .stm-cw-regex-warn-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
   padding: 8px 10px;
   border-radius: 8px;
   font-size: 12px;
@@ -18503,6 +18524,19 @@ body.stm-shell-active #user-settings-block:not([data-stm-us-searching="1"]) [dat
   color: #c87f20;
   background: color-mix(in srgb, #d48a29 11%, transparent);
   border: 1px solid color-mix(in srgb, #d48a29 28%, transparent);
+}
+
+.stm-cw-regex-warn-text {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.stm-cw-regex-list.is-scope-paused .stm-cw-regex-card.is-scope-paused {
+  opacity: 0.74;
+}
+
+.stm-cw-regex-list.is-scope-paused .stm-cw-regex-item-switch .stm-switch-input:checked + .stm-switch-track {
+  background: color-mix(in srgb, #d48a29 48%, var(--stm-border));
 }
 
 .stm-cw-regex-picker {
@@ -18704,6 +18738,11 @@ body.stm-shell-active #user-settings-block:not([data-stm-us-searching="1"]) [dat
 .stm-cw-regex-badge.is-prompt {
   color: #3f8a6e;
   background: color-mix(in srgb, #3f8a6e 14%, transparent);
+}
+
+.stm-cw-regex-badge.is-warn {
+  color: #c87f20;
+  background: color-mix(in srgb, #d48a29 15%, transparent);
 }
 
 .stm-cw-regex-item-actions {
@@ -26247,6 +26286,13 @@ body.stm-shell-active #regex_container [data-stm-rx-head="1"] > .stm-rx-count {
 body.stm-shell-active #rm_extensions_block #regex_container [data-stm-rx-head="1"] > .stm-rx-count:empty,
 body.stm-shell-active #regex_container [data-stm-rx-head="1"] > .stm-rx-count:empty {
   display: none;
+}
+
+body.stm-shell-active #rm_extensions_block #regex_container [data-stm-rx-head="1"] > .stm-rx-count.is-scope-off,
+body.stm-shell-active #regex_container [data-stm-rx-head="1"] > .stm-rx-count.is-scope-off {
+  color: #c87f20;
+  border-color: color-mix(in srgb, #d48a29 40%, var(--stm-border));
+  background: color-mix(in srgb, #d48a29 12%, transparent);
 }
 
 .stm-rx-toolbar {

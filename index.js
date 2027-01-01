@@ -48,7 +48,7 @@ import {
 } from './src/shell/wand-entries.js?v=1.1.54';
 import { createDrawerBridge } from './src/shell/drawer-bridge.js?v=1.0.8';
 import { createExtensionsTidy } from './src/shell/extensions-tidy.js?v=1.1.15';
-import { createRegexOrganizer } from './src/shell/regex-organizer.js?v=1.1.54';
+import { createRegexOrganizer } from './src/shell/regex-organizer.js?v=1.1.64';
 import { createChatVision } from './src/shell/chat-vision.js?v=1.0.8';
 import { createComposerExpand } from './src/shell/composer-expand.js?v=1.0.8';
 import { createMobileKeyboardGuard } from './src/shell/mobile-keyboard-guard.js?v=1.0.42';
@@ -89,8 +89,8 @@ import {
   syncThemeCompanionsForActiveTheme,
 } from './src/modules/theme-binding.js?v=1.1.59';
 
-const STM_VERSION = '1.1.63';
-const STM_ASSET_REV = '1.1.63';
+const STM_VERSION = '1.1.64';
+const STM_ASSET_REV = '1.1.64';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，
@@ -2220,7 +2220,7 @@ function createStMateRuntime() {
   function ensureCharWorldDock() {
     if (charWorldDock) return Promise.resolve(charWorldDock);
     return loadLazy('charWorldDock', async gen => {
-      const mod = await import('./src/modules/char-world-dock.js?v=1.1.62');
+      const mod = await import('./src/modules/char-world-dock.js?v=1.1.64');
       if (!enabled || gen !== bootGeneration) return null;
       if (!charWorldDock) {
         charWorldDock = mod.createCharWorldDock({
@@ -2303,7 +2303,7 @@ function createStMateRuntime() {
   function ensureSettingsDialog() {
     if (settingsDialog) return Promise.resolve(settingsDialog);
     return loadLazy('settingsDialog', async gen => {
-      const mod = await import('./src/shell/settings-dialog.js?v=1.1.61');
+      const mod = await import('./src/shell/settings-dialog.js?v=1.1.64');
       if (!enabled || gen !== bootGeneration) return null;
       if (!settingsDialog) {
         settingsDialog = mod.createSettingsDialog({

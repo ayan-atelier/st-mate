@@ -3958,13 +3958,30 @@ export function createCharWorldDock({
     bodyBox.append(topBar);
 
     if (state.totalCount > 0 && !state.allowed) {
-      bodyBox.append(
+      const warnBanner = el('div', 'stm-cw-regex-warn-banner');
+      warnBanner.append(
         el(
-          'div',
-          'stm-cw-regex-warn-banner',
-          '当前已关闭本卡「允许局部正则」，下方状态栏/气泡正则暂不生效；拨开左上角开关即可立刻启用。',
+          'span',
+          'stm-cw-regex-warn-text',
+          '当前已关闭本卡「允许局部正则」总开关，下方条目即使开启也暂不生效。',
         ),
       );
+      const quickAllowBtn = el('button', 'stm-cw-mini-btn is-accent stm-cw-regex-warn-enable-btn', '立即开启');
+      quickAllowBtn.type = 'button';
+      quickAllowBtn.disabled = scopedRegexBusy;
+      quickAllowBtn.addEventListener('click', () => {
+        void runScopedRegexOp(async () => {
+          await setCharacterScopedRegexAllowed(true, {
+            getContext,
+            chid: state.chid,
+            avatar: state.avatar,
+            doc,
+          });
+          toastMessage(`已启用「${state.charName}」局部正则`, 'success');
+        });
+      });
+      warnBanner.append(quickAllowBtn);
+      bodyBox.append(warnBanner);
     }
 
     // 按需展开：从全局正则挑选复制到本卡
@@ -4252,7 +4269,7 @@ export function createCharWorldDock({
       bodyBox.append(buildRegexEditorPanel(regexEditorDraft, { isNew: true }));
     }
 
-    const listWrap = el('div', 'stm-cw-regex-list');
+    const listWrap = el('div', `stm-cw-regex-list${!state.allowed ? ' is-scope-paused' : ''}`);
 
     const renderScopedRegexCardsInto = targetWrap => {
       targetWrap.replaceChildren();
@@ -4286,16 +4303,21 @@ export function createCharWorldDock({
         const isConfirmDel = confirmDeleteRegexId === script.id;
         const scopeMeta = summarizeRegexScriptScope(script);
 
+        const isPausedOn = !script.disabled && !state.allowed;
         const card = el(
           'div',
-          `stm-cw-regex-card${script.disabled ? ' is-disabled' : ''}${isEditingThis ? ' is-editing' : ''}`,
+          `stm-cw-regex-card${script.disabled ? ' is-disabled' : ''}${isPausedOn ? ' is-scope-paused' : ''}${isEditingThis ? ' is-editing' : ''}`,
         );
         card.dataset.regexId = script.id;
 
         const row = el('div', 'stm-cw-regex-row');
 
         const toggleWrap = el('label', 'stm-switch stm-cw-regex-item-switch');
-        toggleWrap.title = script.disabled ? '启用这条局部正则' : '停用这条局部正则';
+        toggleWrap.title = isPausedOn
+          ? '单条已勾选但整组局部正则总开关未开（暂不生效）；开启顶部「允许本卡局部正则」后生效'
+          : script.disabled
+            ? '启用这条局部正则'
+            : '停用这条局部正则';
         const toggleInput = el('input', 'stm-switch-input');
         toggleInput.type = 'checkbox';
         toggleInput.checked = !script.disabled;
@@ -4328,6 +4350,9 @@ export function createCharWorldDock({
 
         const subRow = el('div', 'stm-cw-regex-subrow');
         const badgesWrap = el('div', 'stm-cw-regex-badges');
+        if (isPausedOn) {
+          badgesWrap.append(el('span', 'stm-cw-regex-badge is-warn', '总开关未开 · 未生效'));
+        }
         badgesWrap.append(
           el('span', `stm-cw-regex-badge is-${scopeMeta.modeKind}`, scopeMeta.modeLabel),
         );

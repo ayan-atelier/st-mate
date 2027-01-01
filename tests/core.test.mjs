@@ -52836,3 +52836,192 @@ test('v1.1.63 entry group headers wrap actions onto second line on narrow screen
   const actionsBlock = css.match(/\.stm-entry-group-actions\s*\{[\s\S]*?\}/)?.[0] || '';
   assert.match(actionsBlock, /margin-left:\s*auto;/, '折行后的操作按钮应整洁右对齐');
 });
+
+test('v1.1.64 scoped/preset regex master-off clearly marks enabled entries as inactive across batch manager, char dock, and native organizer', async () => {
+  const { createSettingsStore } = await import('../src/core/schema.js?v=1.1.61');
+  const { createSettingsDialog } = await import('../src/shell/settings-dialog.js?v=1.1.64');
+  const { createCharWorldDock } = await import('../src/modules/char-world-dock.js?v=1.1.64');
+  const { createRegexOrganizer } = await import('../src/shell/regex-organizer.js?v=1.1.64');
+
+  const { doc, win } = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  globalThis.document = doc;
+  globalThis.window = win;
+
+  try {
+    // 构造原生正则面板 DOM（局部正则总开关关闭，但内部有 1 条勾选开启的正则）
+    const rmExt = doc.createElement('div');
+    rmExt.id = 'rm_extensions_block';
+    const rxCont = doc.createElement('div');
+    rxCont.id = 'regex_container';
+    const rxSettings = doc.createElement('div');
+    rxSettings.className = 'regex_settings';
+    const rxDrawer = doc.createElement('div');
+    rxDrawer.className = 'inline-drawer';
+    const rxContent = doc.createElement('div');
+    rxContent.className = 'inline-drawer-content';
+
+    const scopedBlock = doc.createElement('div');
+    scopedBlock.id = 'scoped_scripts_block';
+    const scopedHead = doc.createElement('div');
+    scopedHead.className = 'flex-container alignItemsBaseline';
+    const scopedTitle = doc.createElement('strong');
+    scopedTitle.className = 'flex1';
+    scopedTitle.textContent = '局部脚本';
+    const toggleLabel = doc.createElement('label');
+    toggleLabel.id = 'toggle_scoped_regex';
+    const scopedToggle = doc.createElement('input');
+    scopedToggle.id = 'regex_scoped_toggle';
+    scopedToggle.type = 'checkbox';
+    scopedToggle.checked = false;
+    toggleLabel.append(scopedToggle);
+    scopedHead.append(scopedTitle, toggleLabel);
+
+    const savedScoped = doc.createElement('div');
+    savedScoped.id = 'saved_scoped_scripts';
+    const rowEl = doc.createElement('div');
+    rowEl.className = 'regex-script-label';
+    rowEl.id = 'sc_on';
+    const nameEl = doc.createElement('span');
+    nameEl.className = 'regex_script_name';
+    nameEl.textContent = '状态栏美化';
+    const cbEl = doc.createElement('input');
+    cbEl.className = 'disable_regex';
+    cbEl.type = 'checkbox';
+    cbEl.checked = false; // 未勾选禁用 = 单条开启
+    rowEl.append(nameEl, cbEl);
+    savedScoped.append(rowEl);
+    scopedBlock.append(scopedHead, savedScoped);
+    rxContent.append(scopedBlock);
+    rxDrawer.append(rxContent);
+    rxSettings.append(rxDrawer);
+    rxCont.append(rxSettings);
+    rmExt.append(rxCont);
+    doc.body.append(rmExt);
+
+    const ctx = {
+      characterId: 0,
+      chatId: 'chat_rx_test',
+      characters: [
+        {
+          name: '测试角色',
+          avatar: 'rx_char.png',
+          data: {
+            name: '测试角色',
+            extensions: {
+              regex_scripts: [
+                { id: 'sc_on', scriptName: '状态栏美化', findRegex: '/a/g', replaceString: 'b', placement: [2], markdownOnly: true, disabled: false },
+                { id: 'sc_off', scriptName: '备用气泡', findRegex: '/c/g', replaceString: 'd', placement: [2], markdownOnly: true, disabled: true },
+              ],
+            },
+          },
+        },
+      ],
+      extensionSettings: {
+        st_mate: { shellEnabled: true },
+        regex: [],
+        character_allowed_regex: [], // 整组局部正则未开启
+      },
+      async writeExtensionField(chid, key, val) {
+        ctx.characters[chid].data.extensions[key] = structuredClone(val);
+      },
+      saveSettingsDebounced() {},
+      reloadCurrentChat() {},
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+
+    // 1) 原生正则面板整理增强：总开关关闭时计数显示「总关 · 0/1」且「只看已启」不误列出未生效条目
+    const organizer = createRegexOrganizer({
+      root: { document: doc },
+      getContext: () => ctx,
+      store,
+    });
+    organizer.sync();
+    const scopedBadge = scopedHead.querySelector('.stm-rx-count');
+    assert.equal(scopedBadge?.textContent, '总关 · 0/1', '原版局部正则总开关关闭时分区徽标应明确标为总关');
+    assert.equal(scopedBadge?.classList.contains('is-scope-off'), true);
+
+    const enabledOnlyBtn = rxContent.querySelector('.stm-rx-enabled-only-btn');
+    assert.ok(enabledOnlyBtn);
+    enabledOnlyBtn.click();
+    assert.equal(rowEl.dataset.stmRxHidden, '1', '只看已启筛选不得把总开关关闭的未生效条目当成已启用');
+    assert.match(scopedBlock.querySelector('.stm-rx-empty-note')?.textContent || '', /整组总开关未开启/);
+
+    scopedToggle.checked = true;
+    organizer.sync();
+    assert.equal(scopedBadge?.textContent, '1/1', '总开关打开后计数应恢复 1/1');
+    assert.equal(scopedBadge?.classList.contains('is-scope-off'), false);
+    assert.equal(rowEl.dataset.stmRxHidden, undefined);
+    organizer.destroy();
+
+    // 2) 伴侣设置 -> 批量工具 -> 正则管理：未开总开关时标「总关 · 0/2」与「未生效（总开关已关）」、批量启用顺手放行总开关、支持暂停整组
+    scopedToggle.checked = false;
+    const sDlg = createSettingsDialog({ getContext: () => ctx, store });
+    sDlg.open('regex');
+    const sEl = doc.getElementById('stm-settings-dialog');
+    const getScopedTabBtn = () =>
+      Array.from(sEl.querySelectorAll('.stm-rxmgr-scope-btn')).find(
+        b => b.dataset.regexScope === 'scoped',
+      );
+    const scopedTabBtn = getScopedTabBtn();
+    assert.ok(scopedTabBtn);
+    assert.equal(
+      scopedTabBtn.querySelector('.stm-rxmgr-scope-count')?.textContent,
+      '总关 · 0/2',
+      '批量正则管理顶部局部正则标签应标示总关而非误显 1/2',
+    );
+
+    scopedTabBtn.click();
+    const rxRows = sEl.querySelectorAll('.stm-rxmgr-row');
+    assert.equal(rxRows.length, 2);
+    assert.equal(rxRows[0].classList.contains('is-scope-muted'), true, '总开关关闭时单条开启的行应降噪区分');
+    const warnTag = rxRows[0].querySelector('.stm-extmgr-tag.is-warn');
+    assert.equal(warnTag?.textContent, '未生效（总开关已关）', '单条开启但总开关关闭必须标为未生效而非绿色已启用');
+    assert.equal(rxRows[1].querySelector('.stm-extmgr-tag.is-off')?.textContent, '已停用');
+
+    // 勾选全选并点「批量启用」-> 自动放行整组总开关，恢复为「2/2」与「已启用」
+    sEl.querySelector('.stm-rxmgr-select-all-btn').click();
+    sEl.querySelector('.stm-rxmgr-batch-enable-btn').click();
+    await new Promise(r => setTimeout(r, 25));
+    assert.equal(ctx.extensionSettings.character_allowed_regex.includes('rx_char.png'), true);
+    assert.equal(getScopedTabBtn()?.querySelector('.stm-rxmgr-scope-count')?.textContent, '2/2');
+    const pauseScopeBtn = sEl.querySelector('.stm-rxmgr-allow-scope-btn');
+    assert.equal(pauseScopeBtn?.textContent, '暂停局部正则', '总开关已开时应支持一键暂停整组');
+
+    // 点击「暂停局部正则」关闭总开关
+    pauseScopeBtn.click();
+    assert.equal(ctx.extensionSettings.character_allowed_regex.includes('rx_char.png'), false);
+    assert.equal(getScopedTabBtn()?.querySelector('.stm-rxmgr-scope-count')?.textContent, '总关 · 0/2');
+    sDlg.destroy();
+
+    // 3) 角色档案 -> 局部正则与美化：总开关关闭时列表降噪、卡片标「总开关未开 · 未生效」、横幅「立即开启」一键放行
+    const cwDock = createCharWorldDock({ getContext: () => ctx, store });
+    cwDock.open('char');
+    const cwEl = doc.getElementById('stm-char-world-dock');
+    const rxFoldHead = cwEl.querySelector('.stm-cw-regex-fold-head');
+    assert.ok(rxFoldHead);
+    rxFoldHead.click();
+
+    assert.ok(cwEl.querySelector('.stm-cw-regex-list.is-scope-paused'), '总开关未开时列表应挂暂停态样式');
+    const cwCards = cwEl.querySelectorAll('.stm-cw-regex-card');
+    assert.equal(cwCards[0].classList.contains('is-scope-paused'), true);
+    assert.equal(
+      cwCards[0].querySelector('.stm-cw-regex-badge.is-warn')?.textContent,
+      '总开关未开 · 未生效',
+      '单条开启但总开关未开时卡片应明确标注未生效',
+    );
+
+    const quickAllowBtn = cwEl.querySelector('.stm-cw-regex-warn-enable-btn');
+    assert.ok(quickAllowBtn, '提醒横幅内应提供一键立即开启按钮');
+    quickAllowBtn.click();
+    await new Promise(r => setTimeout(r, 150));
+    assert.equal(ctx.extensionSettings.character_allowed_regex.includes('rx_char.png'), true);
+    assert.equal(cwEl.querySelector('.stm-cw-regex-list.is-scope-paused'), null);
+    cwDock.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});

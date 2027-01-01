@@ -989,6 +989,16 @@ export function createRegexOrganizer({
       const listEl = doc.getElementById?.(spec.listId);
       const scripts = readDomRegexList(listEl);
       const enabledCount = scripts.filter(s => s.enabled).length;
+      const scopeMasterToggleId =
+        spec.key === 'scoped'
+          ? 'regex_scoped_toggle'
+          : spec.key === 'preset'
+            ? 'regex_preset_toggle'
+            : '';
+      const scopeMasterToggleEl = scopeMasterToggleId
+        ? doc.getElementById?.(scopeMasterToggleId)
+        : null;
+      const sectionAllowed = scopeMasterToggleEl ? Boolean(scopeMasterToggleEl.checked) : true;
 
       let groupMemberSet = null;
       let uncategorizedSet = null;
@@ -1020,7 +1030,7 @@ export function createRegexOrganizer({
       for (const item of scripts) {
         let match = true;
         if (q && !item.name.toLowerCase().includes(q)) match = false;
-        if (match && enabledOnly && !item.enabled) match = false;
+        if (match && enabledOnly && (!sectionAllowed || !item.enabled)) match = false;
         if (match && groupMemberSet && !groupMemberSet.has(item.id)) match = false;
         if (match && uncategorizedSet && !uncategorizedSet.has(item.id)) match = false;
 
@@ -1036,7 +1046,14 @@ export function createRegexOrganizer({
 
       const badge = blockEl.querySelector?.('.stm-rx-count');
       if (badge) {
-        badge.textContent = `${enabledCount}/${scripts.length}`;
+        const isPausedWithScripts = !sectionAllowed && scripts.length > 0;
+        badge.textContent = isPausedWithScripts
+          ? `总关 · 0/${scripts.length}`
+          : `${enabledCount}/${scripts.length}`;
+        badge.classList?.toggle?.('is-scope-off', isPausedWithScripts);
+        badge.title = isPausedWithScripts
+          ? '该分区整组总开关未开启，组内单条虽勾选但暂不生效'
+          : '';
       }
 
       if (blockEl.dataset && !skipFold) {
@@ -1064,6 +1081,8 @@ export function createRegexOrganizer({
           emptyMsg = `「${activeGroupName}」暂未分配全局正则，点上方「分配正则」即可勾选`;
         } else if (q) {
           emptyMsg = `该分区没有包含「${searchQuery.trim()}」的正则`;
+        } else if (enabledOnly && !sectionAllowed) {
+          emptyMsg = '该分区整组总开关未开启，组内正则当前均未生效';
         } else if (enabledOnly) {
           emptyMsg = '该分区当前暂无已启用的正则';
         } else if (activeGroupFilter === '__uncategorized__') {
