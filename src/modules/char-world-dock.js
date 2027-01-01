@@ -102,6 +102,7 @@ import {
   buildAddAlternateGreetingPatch,
   buildDeleteAlternateGreetingPatch,
   buildGreetingEditPatch,
+  buildOrderedWorldInfoEntryGroupOptions,
   cleanupDeletedWorldBookFavorites,
   countUnicodeChars,
   createCharacterProfileAutoSaver,
@@ -127,6 +128,7 @@ import {
   formatWorldInfoKeywords,
   getCachedHostWorldInfoModule,
   getCoverCacheRevision,
+  getWorldInfoEntryGroupSubtreeIds,
   importAndBindEmbeddedPersona,
   importScopedRegexScriptsToCharacter,
   inspectEmbeddedCharacterBook,
@@ -194,7 +196,7 @@ import {
   uploadCharacterGalleryFiles,
   upsertWorldToggleSnapshot,
   writeCharacterCoverGallery,
-} from './char-world-backend.js?v=1.1.55';
+} from './char-world-backend.js?v=1.1.57';
 import { openCardUpdateDiffModal } from './card-update-diff.js?v=1.1.4';
 
 function appendGroupedBindOptions(doc, select, names, groupsState, { formatLabel, isSelected }) {
@@ -478,6 +480,10 @@ export function createCharWorldDock({
   let wiUndoStepSeq = 0;
   let wiGroupManageOpen = false;
   let newWiGroupDraft = '';
+  let newWiGroupParentId = '';
+  let wiBatchNewGroupParentId = '';
+  let creatingWiSubgroupParentId = '';
+  let newWiSubgroupDraft = '';
   let renamingWiGroupId = '';
   let renameWiGroupDraft = '';
   let confirmDeleteWiGroupId = '';
@@ -695,7 +701,7 @@ export function createCharWorldDock({
           if (wiGroupState.source === 'presetTransfer' || wiGroupState.source === 'worldbookOrganizer') {
             ptWiEntryCollapseState.set(`${bookName}::${gid}`, false);
           } else {
-            setWorldInfoEntryGroupCollapsed(loadedBookData, gid, false);
+            setWorldInfoEntryGroupCollapsed(loadedBookData, gid, false, { expandAncestors: true });
           }
         } else {
           ungroupedWiCollapsed = false;
@@ -1322,6 +1328,10 @@ export function createCharWorldDock({
     confirmBatchDoubleRecAction = '';
     wiBatchCreateGroupOpen = false;
     wiBatchNewGroupDraft = '';
+    wiBatchNewGroupParentId = '';
+    newWiGroupParentId = '';
+    creatingWiSubgroupParentId = '';
+    newWiSubgroupDraft = '';
     wiTransferPanelOpen = false;
     wiTransferPresetGroupDirty = false;
     wiTransferPresetGroupDraft = '';
@@ -5947,6 +5957,8 @@ export function createCharWorldDock({
         wiGroupManageOpen = !wiGroupManageOpen;
         renamingWiGroupId = '';
         confirmDeleteWiGroupId = '';
+        creatingWiSubgroupParentId = '';
+        newWiSubgroupDraft = '';
         renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
       });
       filterBarContainer.append(groupTogglePill);
@@ -6173,16 +6185,46 @@ export function createCharWorldDock({
       worldFindReplacePanel.mountInto(liveRefs.wiFindReplaceSlotEl);
     }
 
-    // 轻量世界书条目分组管理条（按需展开）
+    // 轻量世界书条目分组管理条（按需展开，支持一级分组与二级嵌套子分组）
+    const topLevelWiGroupsForSelect = isExternalEntryGroups
+      ? []
+      : wiGroupState.groups.filter(g => !g.parentId);
+
     if (wiGroupManageOpen) {
       const gBar = el('div', 'stm-entry-group-bar');
       const gInput = el('input', 'stm-cw-input stm-entry-group-input');
       gInput.type = 'text';
-      gInput.placeholder = '输入世界书分组名（如：主要人物 / 势力地点）…';
+      gInput.placeholder = topLevelWiGroupsForSelect.length > 0
+        ? '输入分组或子分组名（可选上级父分组）…'
+        : '输入世界书分组名（如：主要人物 / 势力地点）…';
       gInput.value = newWiGroupDraft;
       gInput.addEventListener('input', () => {
         newWiGroupDraft = gInput.value;
       });
+
+      if (newWiGroupParentId && !topLevelWiGroupsForSelect.some(g => g.id === newWiGroupParentId)) {
+        newWiGroupParentId = '';
+      }
+
+      let parentSelect = null;
+      if (topLevelWiGroupsForSelect.length > 0) {
+        parentSelect = el('select', 'stm-cw-mini-select stm-wi-group-parent-select');
+        parentSelect.title = '选择创建为一级顶级分组，或归属到某个父分组下作为二级子分组';
+        parentSelect.setAttribute('aria-label', '上级分组');
+        const rootOpt = el('option', '', '顶级分组');
+        rootOpt.value = '';
+        rootOpt.selected = !newWiGroupParentId;
+        parentSelect.append(rootOpt);
+        for (const pg of topLevelWiGroupsForSelect) {
+          const opt = el('option', '', `归于：${pg.name}`);
+          opt.value = pg.id;
+          opt.selected = newWiGroupParentId === pg.id;
+          parentSelect.append(opt);
+        }
+        parentSelect.addEventListener('change', () => {
+          newWiGroupParentId = parentSelect.value || '';
+        });
+      }
 
       const doCreateWiGroup = () => {
         const clean = String(newWiGroupDraft || gInput.value || '').trim();
@@ -6190,25 +6232,46 @@ export function createCharWorldDock({
           toastMessage('请先输入分组名称', 'warning');
           return;
         }
-        const res = createWorldInfoEntryGroup(loadedBookData, clean);
+        const selectedParentId = parentSelect ? parentSelect.value || '' : '';
+        const res = createWorldInfoEntryGroup(loadedBookData, clean, {
+          parentId: selectedParentId,
+        });
         if (res.ok) {
           newWiGroupDraft = '';
           worldAutoSaver.schedule(bookName, loadedBookData);
-          toastMessage(`已新建世界书分组「${res.group.name}」`, 'success');
+          if (res.group?.parentId) {
+            const pObj = topLevelWiGroupsForSelect.find(pg => pg.id === res.group.parentId);
+            toastMessage(
+              `已在「${pObj?.name || '父分组'}」下新建子分组「${res.group.name}」`,
+              'success',
+            );
+          } else {
+            toastMessage(`已新建世界书分组「${res.group.name}」`, 'success');
+          }
           renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
         }
       };
 
       gInput.addEventListener('keydown', evt => {
-        if (evt.key === 'Enter') {
+        if (evt.key === 'Enter' && !evt.isComposing) {
           evt.preventDefault();
           doCreateWiGroup();
         }
       });
 
-      const createBtn = el('button', 'stm-cw-mini-btn stm-wi-group-create-btn', '+ 新建分组');
+      const createBtn = el(
+        'button',
+        'stm-cw-mini-btn stm-wi-group-create-btn',
+        newWiGroupParentId ? '+ 新建子组' : '+ 新建分组',
+      );
       createBtn.type = 'button';
       createBtn.addEventListener('click', doCreateWiGroup);
+
+      if (parentSelect) {
+        parentSelect.addEventListener('change', () => {
+          createBtn.textContent = parentSelect.value ? '+ 新建子组' : '+ 新建分组';
+        });
+      }
 
       const barActions = el('div', 'stm-entry-group-bar-actions');
       if (wiHasGroups) {
@@ -6243,7 +6306,11 @@ export function createCharWorldDock({
         barActions.append(expAllBtn, colAllBtn);
       }
 
-      gBar.append(gInput, createBtn, barActions);
+      if (parentSelect) {
+        gBar.append(gInput, parentSelect, createBtn, barActions);
+      } else {
+        gBar.append(gInput, createBtn, barActions);
+      }
       outNodes.push(gBar);
     }
 
@@ -6536,9 +6603,14 @@ export function createCharWorldDock({
         phOpt.selected = true;
         batchGroupSelect.append(phOpt);
 
-        for (const g of wiGroupState.groups) {
-          const opt = el('option', '', `移入：${g.name}`);
-          opt.value = g.id;
+        const orderedBatchOpts = buildOrderedWorldInfoEntryGroupOptions(wiGroupState);
+        for (const gOpt of orderedBatchOpts) {
+          const opt = el(
+            'option',
+            '',
+            gOpt.depth > 0 ? `移入：↳ ${gOpt.displayPath}` : `移入：${gOpt.displayPath}`,
+          );
+          opt.value = gOpt.id;
           batchGroupSelect.append(opt);
         }
 
@@ -6568,11 +6640,16 @@ export function createCharWorldDock({
           const res = batchAssignWorldInfoEntriesToGroup(loadedBookData, targetUids, targetGid);
           if (res.ok) {
             wiBatchCreateGroupOpen = false;
+            if (targetGid) {
+              setWorldInfoEntryGroupCollapsed(loadedBookData, targetGid, false, {
+                expandAncestors: true,
+              });
+            }
             worldAutoSaver.schedule(bookName, loadedBookData);
             if (targetGid) {
-              const targetGrp = wiGroupState.groups.find(g => g.id === targetGid);
+              const targetGrp = orderedBatchOpts.find(g => g.id === targetGid);
               toastMessage(
-                `已将 ${res.updatedCount} 条条目归入分组「${targetGrp?.name || ''}」`,
+                `已将 ${res.updatedCount} 条条目归入分组「${targetGrp?.displayPath || ''}」`,
                 'success',
               );
             } else {
@@ -7146,13 +7223,43 @@ export function createCharWorldDock({
           wiBatchNewGroupDraft = gNameInput.value;
         });
 
+        if (
+          wiBatchNewGroupParentId &&
+          !topLevelWiGroupsForSelect.some(g => g.id === wiBatchNewGroupParentId)
+        ) {
+          wiBatchNewGroupParentId = '';
+        }
+
+        let batchParentSelect = null;
+        if (topLevelWiGroupsForSelect.length > 0) {
+          batchParentSelect = el('select', 'stm-cw-mini-select stm-wi-group-parent-select');
+          batchParentSelect.title = '可选归属为某个父分组下的二级子分组';
+          batchParentSelect.setAttribute('aria-label', '新建分组所属父分组');
+          const bRootOpt = el('option', '', '顶级分组');
+          bRootOpt.value = '';
+          bRootOpt.selected = !wiBatchNewGroupParentId;
+          batchParentSelect.append(bRootOpt);
+          for (const pg of topLevelWiGroupsForSelect) {
+            const opt = el('option', '', `归于：${pg.name}`);
+            opt.value = pg.id;
+            opt.selected = wiBatchNewGroupParentId === pg.id;
+            batchParentSelect.append(opt);
+          }
+          batchParentSelect.addEventListener('change', () => {
+            wiBatchNewGroupParentId = batchParentSelect.value || '';
+          });
+        }
+
         const commitBatchGroupCreate = () => {
           const clean = String(wiBatchNewGroupDraft || gNameInput.value || '').trim();
           if (!clean) {
             toastMessage('请先输入分组名称', 'warning');
             return;
           }
-          const createRes = createWorldInfoEntryGroup(loadedBookData, clean);
+          const targetParentId = batchParentSelect ? batchParentSelect.value || '' : '';
+          const createRes = createWorldInfoEntryGroup(loadedBookData, clean, {
+            parentId: targetParentId,
+          });
           if (createRes?.ok && createRes.group) {
             const targetUids = Array.from(wiSelectedEntryUids);
             const assignRes = batchAssignWorldInfoEntriesToGroup(
@@ -7162,9 +7269,13 @@ export function createCharWorldDock({
             );
             wiBatchCreateGroupOpen = false;
             wiBatchNewGroupDraft = '';
+            wiBatchNewGroupParentId = '';
             worldAutoSaver.schedule(bookName, loadedBookData);
+            const parentPrefix = createRes.group.parentId
+              ? `${topLevelWiGroupsForSelect.find(pg => pg.id === createRes.group.parentId)?.name || ''} / `
+              : '';
             toastMessage(
-              `已新建分组「${createRes.group.name}」并归入 ${assignRes?.updatedCount || targetUids.length} 条条目`,
+              `已新建${createRes.group.parentId ? '子分组' : '分组'}「${parentPrefix}${createRes.group.name}」并归入 ${assignRes?.updatedCount || targetUids.length} 条条目`,
               'success',
             );
             renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
@@ -7193,7 +7304,11 @@ export function createCharWorldDock({
           renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
         });
 
-        createRow.append(gNameInput, confirmCreateBtn, cancelCreateBtn);
+        if (batchParentSelect) {
+          createRow.append(gNameInput, batchParentSelect, confirmCreateBtn, cancelCreateBtn);
+        } else {
+          createRow.append(gNameInput, confirmCreateBtn, cancelCreateBtn);
+        }
         outNodes.push(createRow);
         queueMicrotask(() => {
           if (gNameInput.isConnected) gNameInput.focus?.({ preventScroll: true });
@@ -7479,7 +7594,9 @@ export function createCharWorldDock({
 
           if (finalTarget.kind === 'group' && wiHasGroups && !isExternalEntryGroups) {
             assignWorldInfoEntryToGroup(loadedBookData, item.uid, finalTarget.groupId);
-            setWorldInfoEntryGroupCollapsed(loadedBookData, finalTarget.groupId, false);
+            setWorldInfoEntryGroupCollapsed(loadedBookData, finalTarget.groupId, false, {
+              expandAncestors: true,
+            });
             worldAutoSaver.schedule(bookName, loadedBookData);
             renderWorldEntriesInto(listContainer, filterBarContainer, bookName, {
               preserveScroll: true,
@@ -7741,17 +7858,24 @@ export function createCharWorldDock({
           unOpt.value = '';
           unOpt.selected = !curWiGid;
           grpSelect.append(unOpt);
-          for (const g of wiGroupState.groups) {
-            const opt = el('option', '', g.name);
-            opt.value = g.id;
-            opt.selected = curWiGid === g.id;
+          const orderedGroupOpts = buildOrderedWorldInfoEntryGroupOptions(wiGroupState);
+          for (const gOpt of orderedGroupOpts) {
+            const opt = el(
+              'option',
+              '',
+              gOpt.depth > 0 ? `↳ ${gOpt.displayPath}` : gOpt.displayPath,
+            );
+            opt.value = gOpt.id;
+            opt.selected = curWiGid === gOpt.id;
             grpSelect.append(opt);
           }
           grpSelect.addEventListener('change', () => {
             markWorldEntryDirty(bookName, item);
             assignWorldInfoEntryToGroup(loadedBookData, item.uid, grpSelect.value);
             if (grpSelect.value) {
-              setWorldInfoEntryGroupCollapsed(loadedBookData, grpSelect.value, false);
+              setWorldInfoEntryGroupCollapsed(loadedBookData, grpSelect.value, false, {
+                expandAncestors: true,
+              });
             }
             worldAutoSaver.schedule(bookName, loadedBookData);
             renderWorldEntriesInto(listContainer, filterBarContainer, bookName, {
@@ -8291,37 +8415,75 @@ export function createCharWorldDock({
       else visibleUngrouped.push(item);
     }
 
-    const buildWiEntryGroupSection = (group, gIdx) => {
-      const groupAll = allByGroup.get(group.id) || [];
-      const groupVisible = visibleByGroup.get(group.id) || [];
-      if (isSearching && groupVisible.length === 0) return null;
-      if (wiFilterMode !== 'all' && groupVisible.length === 0 && groupAll.length > 0) return null;
+    // 构建二级树形分组索引（外部插件分组保持扁平一层，伴侣分组支持顶级 -> 二级子分组嵌套）
+    const topLevelGroups = [];
+    const childrenByParentId = new Map();
+    const validTopGroupIds = new Set(
+      wiGroupState.groups.filter(g => !g.parentId).map(g => g.id),
+    );
+    for (const g of wiGroupState.groups) {
+      if (!isExternalEntryGroups && g.parentId && validTopGroupIds.has(g.parentId)) {
+        if (!childrenByParentId.has(g.parentId)) childrenByParentId.set(g.parentId, []);
+        childrenByParentId.get(g.parentId).push(g);
+      } else {
+        topLevelGroups.push(g);
+      }
+    }
 
-      const enabledInGroup = groupAll.filter(e => e.enabled).length;
+    const buildWiEntryGroupSection = (
+      group,
+      siblingIdx,
+      { depth = 0, siblingCount = topLevelGroups.length, parentGroup = null } = {},
+    ) => {
+      const childGroups =
+        depth === 0 && !isExternalEntryGroups ? childrenByParentId.get(group.id) || [] : [];
+      const directVisible = visibleByGroup.get(group.id) || [];
+      const subtreeIds = getWorldInfoEntryGroupSubtreeIds(wiGroupState, group.id);
+      const subtreeAll = [];
+      const subtreeVisible = [];
+      for (const sid of subtreeIds) {
+        subtreeAll.push(...(allByGroup.get(sid) || []));
+        subtreeVisible.push(...(visibleByGroup.get(sid) || []));
+      }
+      if (isSearching && subtreeVisible.length === 0) return null;
+      if (wiFilterMode !== 'all' && subtreeVisible.length === 0 && subtreeAll.length > 0) {
+        return null;
+      }
+
+      const enabledInGroup = subtreeAll.filter(e => e.enabled).length;
       const ptKey = `${bookName}::${group.id}`;
       const effectiveCollapsed = isExternalEntryGroups
         ? ptWiEntryCollapseState.has(ptKey)
           ? ptWiEntryCollapseState.get(ptKey)
           : Boolean(group.collapsed)
         : Boolean(group.collapsed);
-      const groupOpen = isSearching ? true : !effectiveCollapsed;
-      const sec = el('div', `stm-entry-group-section${groupOpen ? ' is-open' : ''}`);
+      const isCreatingSubHere =
+        depth === 0 && !isExternalEntryGroups && creatingWiSubgroupParentId === group.id;
+      const groupOpen = isSearching || isCreatingSubHere ? true : !effectiveCollapsed;
+      const sec = el(
+        'div',
+        `stm-entry-group-section${depth > 0 ? ' is-subgroup' : ''}${groupOpen ? ' is-open' : ''}`,
+      );
       sec.dataset.stmWiGroupId = group.id;
+      if (depth > 0 && group.parentId) {
+        sec.dataset.stmWiParentGroupId = group.parentId;
+      }
 
       const head = el('div', 'stm-entry-group-head');
 
-      const anyOn = groupAll.length > 0 && enabledInGroup > 0;
-      const groupMemberUids = new Set(groupAll.map(e => String(e.uid)));
+      const anyOn = subtreeAll.length > 0 && enabledInGroup > 0;
+      const groupMemberUids = new Set(subtreeAll.map(e => String(e.uid)));
       const rememberedCount = !anyOn
         ? readWorldInfoEntryGroupToggleMemory(loadedBookData, group.id, groupMemberUids).length
         : 0;
-      const hasPartialMemory = !anyOn && rememberedCount > 0 && rememberedCount < groupAll.length;
+      const hasPartialMemory = !anyOn && rememberedCount > 0 && rememberedCount < subtreeAll.length;
+      const scopeHint = childGroups.length > 0 ? '（含全部子分组）' : '';
       const swLabel = el('label', 'stm-wi-switch');
       swLabel.title = anyOn
-        ? `停用「${group.name}」组内条目（自动记住当前 ${enabledInGroup} 条开关状态）`
+        ? `停用「${group.name}」组内条目${scopeHint}（自动记住当前 ${enabledInGroup} 条开关状态）`
         : hasPartialMemory
-          ? `恢复「${group.name}」上次开启的 ${rememberedCount} 条`
-          : `启用「${group.name}」组内全部条目`;
+          ? `恢复「${group.name}」上次开启的 ${rememberedCount} 条${scopeHint}`
+          : `启用「${group.name}」组内全部条目${scopeHint}`;
       const swInput = el('input', 'stm-wi-switch-input stm-wi-group-master-input');
       swInput.type = 'checkbox';
       swInput.checked = anyOn;
@@ -8356,7 +8518,7 @@ export function createCharWorldDock({
           renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
         };
         rInput.addEventListener('keydown', evt => {
-          if (evt.key === 'Enter') {
+          if (evt.key === 'Enter' && !evt.isComposing) {
             evt.preventDefault();
             commitRename();
           } else if (evt.key === 'Escape') {
@@ -8392,14 +8554,15 @@ export function createCharWorldDock({
             );
           }
         }
+        const countParts = [`${enabledInGroup}/${subtreeAll.length}`];
+        if (childGroups.length > 0) {
+          countParts.push(`${childGroups.length}子组`);
+        }
+        if (hasPartialMemory) {
+          countParts.push(`记${rememberedCount}条`);
+        }
         toggleHeadBtn.append(
-          el(
-            'span',
-            'stm-entry-group-count',
-            hasPartialMemory
-              ? `${enabledInGroup}/${groupAll.length} · 记${rememberedCount}条`
-              : `${enabledInGroup}/${groupAll.length}`,
-          ),
+          el('span', 'stm-entry-group-count', countParts.join(' · ')),
         );
         toggleHeadBtn.addEventListener('click', () => {
           if (isExternalEntryGroups) {
@@ -8415,11 +8578,11 @@ export function createCharWorldDock({
         const showGroupActions = !isWboEntryGroups && (!isPtEntryGroups || wiGroupManageOpen);
         if (showGroupActions) {
           const gActions = el('div', 'stm-entry-group-actions');
-          if (!isPtEntryGroups && !worldOrderLocked && wiGroupState.groups.length > 1) {
+          if (!isPtEntryGroups && !worldOrderLocked && siblingCount > 1) {
             const gUp = el('button', 'stm-prompt-order-btn');
             gUp.type = 'button';
-            gUp.disabled = gIdx === 0;
-            gUp.title = '分组上移';
+            gUp.disabled = siblingIdx === 0;
+            gUp.title = depth > 0 ? '同级子分组上移' : '分组上移';
             gUp.innerHTML = svgMarkup('arrowup');
             gUp.addEventListener('click', evt => {
               evt.stopPropagation();
@@ -8430,8 +8593,8 @@ export function createCharWorldDock({
             });
             const gDown = el('button', 'stm-prompt-order-btn');
             gDown.type = 'button';
-            gDown.disabled = gIdx >= wiGroupState.groups.length - 1;
-            gDown.title = '分组下移';
+            gDown.disabled = siblingIdx >= siblingCount - 1;
+            gDown.title = depth > 0 ? '同级子分组下移' : '分组下移';
             gDown.innerHTML = svgMarkup('arrowdown');
             gDown.addEventListener('click', evt => {
               evt.stopPropagation();
@@ -8443,11 +8606,40 @@ export function createCharWorldDock({
             gActions.append(gUp, gDown);
           }
 
+          if (depth === 0 && !isExternalEntryGroups) {
+            const addSubBtn = el(
+              'button',
+              `stm-ghost-link stm-wi-add-subgroup-btn${isCreatingSubHere ? ' is-active' : ''}`,
+              '+子组',
+            );
+            addSubBtn.type = 'button';
+            addSubBtn.title = `在「${group.name}」下新建二级子分组`;
+            addSubBtn.addEventListener('click', evt => {
+              evt.stopPropagation();
+              confirmDeleteWiGroupId = '';
+              renamingWiGroupId = '';
+              if (creatingWiSubgroupParentId === group.id) {
+                creatingWiSubgroupParentId = '';
+                newWiSubgroupDraft = '';
+              } else {
+                creatingWiSubgroupParentId = group.id;
+                newWiSubgroupDraft = '';
+                if (group.collapsed) {
+                  setWorldInfoEntryGroupCollapsed(loadedBookData, group.id, false);
+                  worldAutoSaver.schedule(bookName, loadedBookData);
+                }
+              }
+              renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+            });
+            gActions.append(addSubBtn);
+          }
+
           const renBtn = el('button', 'stm-ghost-link', '改名');
           renBtn.type = 'button';
           renBtn.addEventListener('click', evt => {
             evt.stopPropagation();
             confirmDeleteWiGroupId = '';
+            creatingWiSubgroupParentId = '';
             renamingWiGroupId = group.id;
             renameWiGroupDraft = group.name;
             renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
@@ -8460,7 +8652,12 @@ export function createCharWorldDock({
             isConfirmDel ? '确认解散?' : '解散',
           );
           delBtn.type = 'button';
-          delBtn.title = '仅解散分组，条目全部保留并回到未分组';
+          delBtn.title =
+            depth > 0
+              ? '仅解散此子分组，组内条目保留并自动退回上级父分组'
+              : childGroups.length > 0
+                ? '仅解散此父分组，旗下子分组自动升为一级分组，直属条目退回未分组（不删条目）'
+                : '仅解散分组，条目全部保留并回到未分组';
           delBtn.addEventListener('click', evt => {
             evt.stopPropagation();
             if (!isConfirmDel) {
@@ -8468,10 +8665,28 @@ export function createCharWorldDock({
               renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
               return;
             }
-            deleteWorldInfoEntryGroup(loadedBookData, group.id);
+            const delRes = deleteWorldInfoEntryGroup(loadedBookData, group.id);
             confirmDeleteWiGroupId = '';
+            if (creatingWiSubgroupParentId === group.id) {
+              creatingWiSubgroupParentId = '';
+              newWiSubgroupDraft = '';
+            }
+            if (newWiGroupParentId === group.id) newWiGroupParentId = '';
+            if (wiBatchNewGroupParentId === group.id) wiBatchNewGroupParentId = '';
             worldAutoSaver.schedule(bookName, loadedBookData);
-            toastMessage(`已解散分组「${group.name}」，条目已保留`, 'info');
+            if (delRes?.returnedToParentId) {
+              toastMessage(
+                `已解散子分组「${group.name}」，组内条目已退回「${parentGroup?.name || '上级分组'}」`,
+                'info',
+              );
+            } else if (delRes?.promotedChildrenCount > 0) {
+              toastMessage(
+                `已解散分组「${group.name}」，旗下 ${delRes.promotedChildrenCount} 个子分组已升为一级分组`,
+                'info',
+              );
+            } else {
+              toastMessage(`已解散分组「${group.name}」，条目已保留`, 'info');
+            }
             renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
           });
 
@@ -8483,14 +8698,100 @@ export function createCharWorldDock({
       sec.append(head);
       if (groupOpen) {
         const body = el('div', 'stm-entry-group-body');
-        if (groupVisible.length === 0) {
-          body.append(
-            el('div', 'stm-entry-group-empty', '暂无条目，展开任意条目后可在「所属分组」里移入此组'),
+
+        if (isCreatingSubHere) {
+          const subCreateRow = el('div', 'stm-wi-subgroup-create-row');
+          const subInput = el('input', 'stm-cw-input stm-wi-subgroup-input');
+          subInput.type = 'text';
+          subInput.placeholder = `在「${group.name}」下新建子分组名…`;
+          subInput.value = newWiSubgroupDraft;
+          subInput.addEventListener('input', () => {
+            newWiSubgroupDraft = subInput.value;
+          });
+
+          const commitSubCreate = () => {
+            const clean = String(newWiSubgroupDraft || subInput.value || '').trim();
+            if (!clean) {
+              toastMessage('请先输入子分组名称', 'warning');
+              return;
+            }
+            const res = createWorldInfoEntryGroup(loadedBookData, clean, {
+              parentId: group.id,
+            });
+            if (res.ok) {
+              creatingWiSubgroupParentId = '';
+              newWiSubgroupDraft = '';
+              worldAutoSaver.schedule(bookName, loadedBookData);
+              toastMessage(`已在「${group.name}」下新建子分组「${res.group.name}」`, 'success');
+              renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+            }
+          };
+
+          subInput.addEventListener('keydown', evt => {
+            if (evt.key === 'Enter' && !evt.isComposing) {
+              evt.preventDefault();
+              commitSubCreate();
+            } else if (evt.key === 'Escape') {
+              evt.preventDefault();
+              creatingWiSubgroupParentId = '';
+              newWiSubgroupDraft = '';
+              renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+            }
+          });
+
+          const subOkBtn = el(
+            'button',
+            'stm-cw-mini-btn is-accent stm-wi-subgroup-submit-btn',
+            '创建',
           );
-        } else {
-          for (const item of groupVisible) {
+          subOkBtn.type = 'button';
+          subOkBtn.addEventListener('click', commitSubCreate);
+
+          const subCancelBtn = el('button', 'stm-ghost-link', '取消');
+          subCancelBtn.type = 'button';
+          subCancelBtn.addEventListener('click', () => {
+            creatingWiSubgroupParentId = '';
+            newWiSubgroupDraft = '';
+            renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+          });
+
+          subCreateRow.append(subInput, subOkBtn, subCancelBtn);
+          body.append(subCreateRow);
+          queueMicrotask(() => {
+            if (subInput.isConnected) subInput.focus?.({ preventScroll: true });
+          });
+        }
+
+        const renderedChildSecs = [];
+        if (childGroups.length > 0) {
+          childGroups.forEach((childGrp, cIdx) => {
+            const cSec = buildWiEntryGroupSection(childGrp, cIdx, {
+              depth: 1,
+              siblingCount: childGroups.length,
+              parentGroup: group,
+            });
+            if (cSec) renderedChildSecs.push(cSec);
+          });
+        }
+
+        for (const cSec of renderedChildSecs) {
+          body.append(cSec);
+        }
+
+        if (directVisible.length > 0) {
+          for (const item of directVisible) {
             body.append(buildWorldEntryCard(item));
           }
+        } else if (renderedChildSecs.length === 0 && !isCreatingSubHere) {
+          body.append(
+            el(
+              'div',
+              'stm-entry-group-empty',
+              depth === 0 && !isExternalEntryGroups
+                ? '暂无条目，展开任意条目可在「所属分组」移入此组，或点右上角「+子组」继续细分'
+                : '暂无条目，展开任意条目后可在「所属分组」里移入此子组',
+            ),
+          );
         }
         sec.append(body);
       }
@@ -8507,7 +8808,11 @@ export function createCharWorldDock({
           if (renderedPtGroups.has(gid)) continue;
           renderedPtGroups.add(gid);
           const meta = groupById.get(gid);
-          const sec = buildWiEntryGroupSection(meta.group, meta.idx);
+          const sec = buildWiEntryGroupSection(meta.group, meta.idx, {
+            depth: 0,
+            siblingCount: wiGroupState.groups.length,
+            parentGroup: null,
+          });
           if (sec) outNodes.push(sec);
         } else {
           outNodes.push(buildWorldEntryCard(item));
@@ -8517,8 +8822,12 @@ export function createCharWorldDock({
       return;
     }
 
-    wiGroupState.groups.forEach((group, gIdx) => {
-      const sec = buildWiEntryGroupSection(group, gIdx);
+    topLevelGroups.forEach((group, gIdx) => {
+      const sec = buildWiEntryGroupSection(group, gIdx, {
+        depth: 0,
+        siblingCount: topLevelGroups.length,
+        parentGroup: null,
+      });
       if (sec) outNodes.push(sec);
     });
 
@@ -12189,6 +12498,10 @@ export function createCharWorldDock({
     creatingLibGroupOpen = false;
     renamingLibGroupId = '';
     confirmDeleteLibGroupId = '';
+    newWiGroupParentId = '';
+    wiBatchNewGroupParentId = '';
+    creatingWiSubgroupParentId = '';
+    newWiSubgroupDraft = '';
     pickingBooksForGroupId = '';
     assigningBookGroupName = '';
     confirmDeleteCharOpen = false;
@@ -12258,6 +12571,10 @@ export function createCharWorldDock({
     creatingLibGroupOpen = false;
     renamingLibGroupId = '';
     confirmDeleteLibGroupId = '';
+    newWiGroupParentId = '';
+    wiBatchNewGroupParentId = '';
+    creatingWiSubgroupParentId = '';
+    newWiSubgroupDraft = '';
     pickingBooksForGroupId = '';
     assigningBookGroupName = '';
     confirmDeleteCharOpen = false;

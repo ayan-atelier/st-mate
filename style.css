@@ -29549,3 +29549,49 @@ input[type="checkbox"].stm-param-stream-input:checked {
     padding: 8px 10px;
   }
 }
+
+/* v1.1.57 世界书条目二级子分组 */
+.stm-entry-group-section.is-subgroup {
+  margin-left: 10px;
+  margin-top: 6px;
+  border-left: 2px solid color-mix(in srgb, var(--stm-accent) 42%, var(--stm-border));
+  background: color-mix(in srgb, var(--stm-sub-bg) 78%, var(--stm-card-bg));
+}
+
+.stm-entry-group-section.is-subgroup > .stm-entry-group-head {
+  padding-top: 5px;
+  padding-bottom: 5px;
+}
+
+.stm-wi-group-parent-select {
+  width: auto !important;
+  max-width: 140px;
+  min-width: 92px;
+  flex: 0 1 auto;
+  height: 28px;
+  font-size: 11.5px;
+}
+
+.stm-wi-add-subgroup-btn.is-active {
+  color: var(--stm-accent);
+  font-weight: 600;
+}
+
+.stm-wi-subgroup-create-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 8px;
+  margin-bottom: 6px;
+  border-radius: 8px;
+  border: 1px dashed color-mix(in srgb, var(--stm-accent) 44%, var(--stm-border));
+  background: color-mix(in srgb, var(--stm-accent) 6%, var(--stm-sub-bg));
+}
+
+.stm-wi-subgroup-input {
+  flex: 1 1 140px;
+  min-width: 0;
+  height: 28px;
+  font-size: 12px;
+}

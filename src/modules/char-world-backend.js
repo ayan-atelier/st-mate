@@ -7845,21 +7845,51 @@ function readWorldbookOrganizerEntryGroups({ getContext = null, bookName = '', v
 function normalizeWorldInfoEntryGroupState(rawState, validUids = null) {
   const rawGroups = Array.isArray(rawState?.groups) ? rawState.groups : [];
   const seen = new Set();
-  const groups = rawGroups
+  const baseGroups = rawGroups
     .filter(g => g && typeof g === 'object' && String(g.id || '').trim())
     .map((g, idx) => ({
       id: String(g.id).trim(),
       name: String(g.name || '未命名分组').trim().slice(0, 60) || '未命名分组',
       order: Number.isFinite(Number(g.order)) ? Number(g.order) : idx,
       collapsed: Boolean(g.collapsed),
+      rawParentId: typeof g.parentId === 'string' ? g.parentId.trim() : '',
     }))
     .sort((a, b) => a.order - b.order)
     .filter(g => {
       if (seen.has(g.id)) return false;
       seen.add(g.id);
       return true;
-    })
-    .map((g, idx) => ({ ...g, order: idx }));
+    });
+
+  // 校验并收敛嵌套层级至最多 2 级（一级父组 -> 二级子组），防止自引用、循环或缺失父组造成分组丢失
+  const byId = new Map(baseGroups.map(g => [g.id, g]));
+  const groups = baseGroups.map((g, idx) => {
+    let resolvedParentId = '';
+    if (g.rawParentId && g.rawParentId !== g.id && byId.has(g.rawParentId)) {
+      const parentObj = byId.get(g.rawParentId);
+      // 仅允许挂在一级分组下；若目标父组本身也有有效父组，则自动归平至该顶级父组防 3 级过深
+      if (parentObj && !parentObj.rawParentId) {
+        resolvedParentId = parentObj.id;
+      } else if (
+        parentObj?.rawParentId &&
+        parentObj.rawParentId !== g.id &&
+        byId.has(parentObj.rawParentId) &&
+        !byId.get(parentObj.rawParentId)?.rawParentId
+      ) {
+        resolvedParentId = parentObj.rawParentId;
+      }
+    }
+    const clean = {
+      id: g.id,
+      name: g.name,
+      order: idx,
+      collapsed: g.collapsed,
+    };
+    if (resolvedParentId) {
+      clean.parentId = resolvedParentId;
+    }
+    return clean;
+  });
 
   const validGroupIds = new Set(groups.map(g => g.id));
   const entries = {};
@@ -7871,6 +7901,57 @@ function normalizeWorldInfoEntryGroupState(rawState, validUids = null) {
     entries[String(uidKey)] = { groupId: gid };
   }
   return { groups, entries };
+}
+
+/**
+ * 获取指定分组及其所有直系子分组的 ID 列表（包含自身，供整组开关与计数聚合使用）。
+ */
+export function getWorldInfoEntryGroupSubtreeIds(groupState, groupId) {
+  const cleanId = String(groupId || '').trim();
+  if (!cleanId) return [];
+  const groups = Array.isArray(groupState?.groups) ? groupState.groups : [];
+  if (!groups.some(g => g.id === cleanId)) return [];
+  const out = [cleanId];
+  for (const g of groups) {
+    if (g.parentId === cleanId) {
+      out.push(g.id);
+    }
+  }
+  return out;
+}
+
+/**
+ * 按树形层级顺序输出扁平分组选项列表（一级分组紧跟其全部二级子分组，带 `depth` 与 `displayPath`）。
+ */
+export function buildOrderedWorldInfoEntryGroupOptions(groupState) {
+  const groups = Array.isArray(groupState?.groups) ? groupState.groups : [];
+  const topGroups = groups.filter(g => !g.parentId);
+  const childrenByParent = new Map();
+  for (const g of groups) {
+    if (!g.parentId) continue;
+    if (!childrenByParent.has(g.parentId)) childrenByParent.set(g.parentId, []);
+    childrenByParent.get(g.parentId).push(g);
+  }
+  const out = [];
+  for (const parent of topGroups) {
+    out.push({
+      id: parent.id,
+      name: parent.name,
+      parentId: '',
+      depth: 0,
+      displayPath: parent.name,
+    });
+    for (const child of childrenByParent.get(parent.id) || []) {
+      out.push({
+        id: child.id,
+        name: child.name,
+        parentId: parent.id,
+        depth: 1,
+        displayPath: `${parent.name} / ${child.name}`,
+      });
+    }
+  }
+  return out;
 }
 
 function parsePresetTransferWorldEntryGroups(rawList, orderedUids = []) {
@@ -8004,18 +8085,34 @@ export function writeWorldInfoEntryGroups(bookData, groupState) {
   return normalized;
 }
 
-export function createWorldInfoEntryGroup(bookData, name, { initialUids = [] } = {}) {
+export function createWorldInfoEntryGroup(
+  bookData,
+  name,
+  { initialUids = [], parentId = '' } = {},
+) {
   const cleanName = String(name || '').trim().slice(0, 60);
   if (!cleanName || !bookData || typeof bookData !== 'object') {
     return { ok: false, reason: 'invalid_name' };
   }
   const state = readWorldInfoEntryGroups(bookData);
+  const cleanParentId = String(parentId || '').trim();
+  let resolvedParent = null;
+  if (cleanParentId) {
+    const found = state.groups.find(g => g.id === cleanParentId) || null;
+    if (found) {
+      resolvedParent = found.parentId
+        ? state.groups.find(g => g.id === found.parentId) || found
+        : found;
+      resolvedParent.collapsed = false;
+    }
+  }
   const id = `stm_wg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
   const group = {
     id,
     name: cleanName,
     order: state.groups.length,
     collapsed: false,
+    ...(resolvedParent ? { parentId: resolvedParent.id } : {}),
   };
   state.groups.push(group);
   for (const uid of Array.isArray(initialUids) ? initialUids : []) {
@@ -8024,7 +8121,8 @@ export function createWorldInfoEntryGroup(bookData, name, { initialUids = [] } =
     }
   }
   const saved = writeWorldInfoEntryGroups(bookData, state);
-  return { ok: true, group, state: saved };
+  const savedGroup = saved.groups.find(g => g.id === id) || group;
+  return { ok: true, group: savedGroup, state: saved };
 }
 
 export function renameWorldInfoEntryGroup(bookData, groupId, newName) {
@@ -8118,22 +8216,55 @@ export function deleteWorldInfoEntryGroup(bookData, groupId) {
     }
   }
 
-  const nextGroups = state.groups.filter(g => g.id !== groupId);
+  // 解散一级父组：旗下子分组自动安全提升为一级分组，直属条目退回未分组；
+  // 解散二级子组：组内条目自动退回其上级父分组（绝不删除任何条目）
+  const promotedChildren = [];
+  const nextGroups = state.groups
+    .filter(g => g.id !== groupId)
+    .map(g => {
+      if (g.parentId === groupId) {
+        promotedChildren.push(g.id);
+        const copy = { ...g };
+        delete copy.parentId;
+        return copy;
+      }
+      return g;
+    });
+  const fallbackParentId =
+    target.parentId && nextGroups.some(g => g.id === target.parentId) ? target.parentId : '';
   const nextEntries = {};
   for (const [uidKey, meta] of Object.entries(state.entries)) {
-    if (meta?.groupId !== groupId) {
+    if (meta?.groupId === groupId) {
+      if (fallbackParentId) {
+        nextEntries[uidKey] = { groupId: fallbackParentId };
+      }
+    } else {
       nextEntries[uidKey] = meta;
     }
   }
   const saved = writeWorldInfoEntryGroups(bookData, { groups: nextGroups, entries: nextEntries });
-  return { ok: true, state: saved };
+  return {
+    ok: true,
+    state: saved,
+    promotedChildrenCount: promotedChildren.length,
+    returnedToParentId: fallbackParentId,
+  };
 }
 
-export function setWorldInfoEntryGroupCollapsed(bookData, groupId, collapsed) {
+export function setWorldInfoEntryGroupCollapsed(
+  bookData,
+  groupId,
+  collapsed,
+  { expandAncestors = false } = {},
+) {
   const state = readWorldInfoEntryGroups(bookData);
   const target = state.groups.find(g => g.id === groupId);
   if (!target) return { ok: false, reason: 'not_found' };
   target.collapsed = Boolean(collapsed);
+  if (expandAncestors && !target.collapsed && target.parentId) {
+    const parent = state.groups.find(g => g.id === target.parentId);
+    if (parent) parent.collapsed = false;
+  }
   const saved = writeWorldInfoEntryGroups(bookData, state);
   return { ok: true, collapsed: target.collapsed, state: saved };
 }
@@ -8155,13 +8286,14 @@ export function setWorldInfoEntryGroupEnabled(
   { getContext = null, bookName = '' } = {},
 ) {
   const state = readWorldInfoEntryGroups(bookData, { getContext, bookName });
-  if (!state.groups.some(g => g.id === groupId)) {
+  const subtreeIds = new Set(getWorldInfoEntryGroupSubtreeIds(state, groupId));
+  if (subtreeIds.size === 0) {
     return { ok: false, reason: 'not_found' };
   }
   const nextEnabled = Boolean(enabled);
   const memberUids = [];
   for (const [uidKey, meta] of Object.entries(state.entries)) {
-    if (meta?.groupId === groupId) {
+    if (subtreeIds.has(meta?.groupId)) {
       memberUids.push(uidKey);
     }
   }
@@ -8262,12 +8394,22 @@ export function batchAssignWorldInfoEntriesToGroup(bookData, uids = [], groupId 
 
 export function moveWorldInfoEntryGroupOrder(bookData, groupId, direction = 'up') {
   const state = readWorldInfoEntryGroups(bookData);
-  const idx = state.groups.findIndex(g => g.id === groupId);
-  if (idx < 0) return false;
-  const nextIdx = direction === 'down' ? idx + 1 : idx - 1;
-  if (nextIdx < 0 || nextIdx >= state.groups.length) return false;
-  const [moved] = state.groups.splice(idx, 1);
-  state.groups.splice(nextIdx, 0, moved);
+  const target = state.groups.find(g => g.id === groupId);
+  if (!target) return false;
+  const targetParentId = target.parentId || '';
+  const siblingIndices = [];
+  state.groups.forEach((g, i) => {
+    if ((g.parentId || '') === targetParentId) {
+      siblingIndices.push(i);
+    }
+  });
+  const posInSiblings = siblingIndices.findIndex(i => state.groups[i].id === groupId);
+  if (posInSiblings < 0) return false;
+  const nextPos = direction === 'down' ? posInSiblings + 1 : posInSiblings - 1;
+  if (nextPos < 0 || nextPos >= siblingIndices.length) return false;
+  const idxA = siblingIndices[posInSiblings];
+  const idxB = siblingIndices[nextPos];
+  [state.groups[idxA], state.groups[idxB]] = [state.groups[idxB], state.groups[idxA]];
   state.groups.forEach((g, i) => {
     g.order = i;
   });

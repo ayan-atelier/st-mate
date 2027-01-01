@@ -51655,3 +51655,306 @@ test('v1.1.56 float-capsule manual bottom-bar whitelist mode (default keep botto
     globalThis.window = prevWin;
   }
 });
+
+test('v1.1.57 worldbook entry 2-level nested sub-groups (backend hierarchy + subtree master toggle + safe dissolve + dock UI)', async () => {
+  const {
+    buildOrderedWorldInfoEntryGroupOptions,
+    createWorldInfoEntryGroup,
+    deleteWorldInfoEntryGroup,
+    getWorldInfoEntryGroupSubtreeIds,
+    moveWorldInfoEntryGroupOrder,
+    readWorldInfoEntryGroups,
+    setWorldInfoEntryGroupCollapsed,
+    setWorldInfoEntryGroupEnabled,
+  } = await import('../src/modules/char-world-backend.js?v=1.1.57');
+  const { createCharWorldDock } = await import('../src/modules/char-world-dock.js?v=1.1.57');
+  const { createSettingsStore } = await import('../src/core/schema.js?v=1.1.57');
+
+  // 1) Backend: 创建顶级分组、二级子分组、三级钳位为二级、父组自动展开
+  const book = {
+    entries: {
+      0: { uid: 0, comment: '势力总览', key: ['势力'], content: '大陆势力格局', disable: false },
+      1: { uid: 1, comment: '教皇圣座', key: ['教皇'], content: '光明教廷首脑', disable: false },
+      2: { uid: 2, comment: '黑塔首领', key: ['黑塔'], content: '反派暗影议会', disable: true },
+      3: { uid: 3, comment: '地点总纲', key: ['地点'], content: '主要城邦', disable: false },
+    },
+  };
+
+  const p1 = createWorldInfoEntryGroup(book, '势力与人物', { initialUids: [0] });
+  assert.equal(p1.ok, true);
+  assert.equal('parentId' in p1.group, false, '一级分组不得冗余写入 parentId 字段');
+
+  const p2 = createWorldInfoEntryGroup(book, '地理风貌', { initialUids: [3] });
+  assert.equal(p2.ok, true);
+
+  // 先收起 p1，再在 p1 下新建子分组，应自动展开 p1
+  setWorldInfoEntryGroupCollapsed(book, p1.group.id, true);
+  assert.equal(readWorldInfoEntryGroups(book).groups.find(g => g.id === p1.group.id).collapsed, true);
+
+  const c1 = createWorldInfoEntryGroup(book, '正派阵营', {
+    parentId: p1.group.id,
+    initialUids: [1],
+  });
+  assert.equal(c1.ok, true);
+  assert.equal(c1.group.parentId, p1.group.id);
+  assert.equal(
+    readWorldInfoEntryGroups(book).groups.find(g => g.id === p1.group.id).collapsed,
+    false,
+    '新建子分组时应自动展开上级父分组',
+  );
+
+  // 尝试把子分组作为父级创建第三层：自动钳位挂载到同一一级父组 p1 下（最多两级）
+  const c2 = createWorldInfoEntryGroup(book, '反派阵营', {
+    parentId: c1.group.id,
+    initialUids: [2],
+  });
+  assert.equal(c2.ok, true);
+  assert.equal(c2.group.parentId, p1.group.id, '超过两级时应安全钳位为同一顶级父组下的二级子分组');
+
+  const st1 = readWorldInfoEntryGroups(book);
+  assert.deepEqual(
+    getWorldInfoEntryGroupSubtreeIds(st1, p1.group.id),
+    [p1.group.id, c1.group.id, c2.group.id],
+  );
+  assert.deepEqual(getWorldInfoEntryGroupSubtreeIds(st1, c1.group.id), [c1.group.id]);
+
+  // 层级下拉选项顺序与路径展示
+  const orderedOpts = buildOrderedWorldInfoEntryGroupOptions(st1);
+  assert.deepEqual(
+    orderedOpts.map(o => `${o.depth}:${o.displayPath}`),
+    [
+      '0:势力与人物',
+      '1:势力与人物 / 正派阵营',
+      '1:势力与人物 / 反派阵营',
+      '0:地理风貌',
+    ],
+  );
+
+  // 2) 父组总控开关联动全部子分组，并带开关记忆（原本 uid 0/1 开、uid 2 关）
+  const offRes = setWorldInfoEntryGroupEnabled(book, p1.group.id, false);
+  assert.equal(offRes.ok, true);
+  assert.equal(book.entries[0].disable, true);
+  assert.equal(book.entries[1].disable, true, '关闭父组必须同步停用子分组条目');
+  assert.equal(book.entries[2].disable, true);
+  assert.equal(book.entries[3].disable, false, '其他父组条目不得受影响');
+
+  const onRes = setWorldInfoEntryGroupEnabled(book, p1.group.id, true);
+  assert.equal(onRes.ok, true);
+  assert.equal(onRes.restoredFromMemory, true);
+  assert.equal(book.entries[0].disable, false);
+  assert.equal(book.entries[1].disable, false);
+  assert.equal(book.entries[2].disable, true, '恢复父组开关记忆应精准还原先前停用的子分组条目');
+
+  // 3) 同级排序：子分组上移仅在同父子组间交换，绝不串到顶级；顶级组下移仅在顶级组间交换
+  assert.equal(moveWorldInfoEntryGroupOrder(book, c2.group.id, 'up'), true);
+  assert.deepEqual(
+    buildOrderedWorldInfoEntryGroupOptions(readWorldInfoEntryGroups(book)).map(o => o.displayPath),
+    [
+      '势力与人物',
+      '势力与人物 / 反派阵营',
+      '势力与人物 / 正派阵营',
+      '地理风貌',
+    ],
+  );
+  assert.equal(moveWorldInfoEntryGroupOrder(book, c2.group.id, 'up'), false, '已是首子组时不可再上移越界');
+
+  // 4) 展开子分组带 expandAncestors=true 时同步展开上级父组
+  setWorldInfoEntryGroupCollapsed(book, p1.group.id, true);
+  setWorldInfoEntryGroupCollapsed(book, c1.group.id, true);
+  setWorldInfoEntryGroupCollapsed(book, c1.group.id, false, { expandAncestors: true });
+  const stExpand = readWorldInfoEntryGroups(book);
+  assert.equal(stExpand.groups.find(g => g.id === p1.group.id).collapsed, false);
+  assert.equal(stExpand.groups.find(g => g.id === c1.group.id).collapsed, false);
+
+  // 5) 安全解散：解散子组 -> 条目退回父组；解散父组 -> 旗下子组安全提升为一级分组，零条目删除
+  const delChild = deleteWorldInfoEntryGroup(book, c1.group.id);
+  assert.equal(delChild.ok, true);
+  assert.equal(delChild.returnedToParentId, p1.group.id);
+  assert.equal(
+    readWorldInfoEntryGroups(book).entries['1']?.groupId,
+    p1.group.id,
+    '解散子分组后条目应安全退回上级父分组',
+  );
+  assert.ok(book.entries[1], '解散子分组绝不删除条目');
+
+  const delParent = deleteWorldInfoEntryGroup(book, p1.group.id);
+  assert.equal(delParent.ok, true);
+  assert.equal(delParent.promotedChildrenCount, 1);
+  const stAfterDelParent = readWorldInfoEntryGroups(book);
+  const promotedC2 = stAfterDelParent.groups.find(g => g.id === c2.group.id);
+  assert.ok(promotedC2, '解散父组后子分组必须保留');
+  assert.equal('parentId' in promotedC2, false, '解散父组后子分组应提升为一级分组');
+  assert.equal(stAfterDelParent.entries['2']?.groupId, c2.group.id, '提升后的子分组条目归属保持不变');
+  assert.equal(stAfterDelParent.entries['0'], undefined, '原父组直属条目退回未分组');
+  assert.equal(Object.keys(book.entries).length, 4, '所有世界书条目完整无损');
+
+  // 6) 端到端 UI 验证：+子组内联创建、嵌套 .is-subgroup 渲染、所属分组层级路径、父组开关联动、搜索穿透展开
+  const { doc, win } = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevFetch = globalThis.fetch;
+  globalThis.document = doc;
+  globalThis.window = win;
+
+  const uiBook = {
+    entries: {
+      10: { uid: 10, comment: '序章世界观', key: ['世界观'], content: '宏观背景', disable: false },
+      11: { uid: 11, comment: '隐秘刺客团', key: ['刺客'], content: '暗夜组织秘密档案', disable: false },
+    },
+  };
+  const uiParent = createWorldInfoEntryGroup(uiBook, '剧情设定', { initialUids: [10] });
+  assert.equal(uiParent.ok, true);
+
+  let savedBookPayload = null;
+  globalThis.fetch = async (url, init) => {
+    const u = String(url || '');
+    if (u.includes('/api/worldinfo/get')) {
+      return { ok: true, status: 200, json: async () => structuredClone(uiBook) };
+    }
+    if (u.includes('/api/worldinfo/edit')) {
+      savedBookPayload = JSON.parse(init?.body || '{}');
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    }
+    return { ok: true, status: 200, json: async () => ({}) };
+  };
+
+  try {
+    const wiSel = doc.createElement('select');
+    wiSel.id = 'world_editor_select';
+    const wiOpt = doc.createElement('option');
+    wiOpt.value = '0';
+    wiOpt.textContent = '二级分组测试书';
+    wiSel.append(wiOpt);
+    doc.body.append(wiSel);
+
+    const ctx = {
+      characterId: 0,
+      characters: [
+        {
+          name: '九九测试卡',
+          avatar: 'jiujiu.png',
+          data: { extensions: { world: '二级分组测试书' } },
+        },
+      ],
+      chat: [],
+      extensionSettings: { st_mate: { shellEnabled: true } },
+      getRequestHeaders: () => ({ 'Content-Type': 'application/json' }),
+      saveSettingsDebounced() {},
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+
+    const dock = createCharWorldDock({
+      getContext: () => ctx,
+      store,
+      onOpenStateChange() {},
+    });
+    dock.open('world');
+    await new Promise(r => setTimeout(r, 40));
+
+    // 点击一级父组上的「+子组」并在内联输入框新建子分组「暗线伏笔」
+    const addSubBtn = doc.querySelector('.stm-wi-add-subgroup-btn');
+    assert.ok(addSubBtn, '一级伴侣分组头应渲染「+子组」快捷入口');
+    addSubBtn.click();
+
+    const subInput = doc.querySelector('.stm-wi-subgroup-input');
+    const subOkBtn = doc.querySelector('.stm-wi-subgroup-submit-btn');
+    assert.ok(subInput && subOkBtn, '点击「+子组」后应在父组内部展开内联子组创建行');
+    subInput.value = '暗线伏笔';
+    subInput.dispatchEvent({ type: 'input', target: subInput });
+    subOkBtn.click();
+
+    const parentSec = Array.from(doc.querySelectorAll('.stm-entry-group-section')).find(
+      s => s.dataset?.stmWiGroupId === uiParent.group.id,
+    );
+    assert.ok(parentSec);
+    const subSec = parentSec.querySelector('.stm-entry-group-section.is-subgroup');
+    assert.ok(subSec, '新建的二级子分组应带 .is-subgroup 嵌套渲染在父组内部');
+    const subGid = subSec.dataset.stmWiGroupId;
+    assert.equal(subSec.dataset.stmWiParentGroupId, uiParent.group.id);
+    assert.match(
+      parentSec.querySelector('.stm-entry-group-count')?.textContent || '',
+      /1子组/,
+      '父组计数徽标应展示子组数量',
+    );
+
+    // 展开未分组条目「隐秘刺客团」，验证所属分组下拉含层级路径并移入二级子分组
+    const card11 = Array.from(doc.querySelectorAll('.stm-wi-entry-card')).find(
+      c => c.dataset?.entryUid === '11',
+    );
+    assert.ok(card11);
+    card11.querySelector('.stm-wi-entry-main').click();
+
+    const grpSelect = doc.querySelector('.stm-wi-group-select');
+    assert.ok(grpSelect);
+    const subOpt = Array.from(grpSelect.querySelectorAll('option')).find(o => o.value === subGid);
+    assert.ok(subOpt);
+    assert.equal(subOpt.textContent, '↳ 剧情设定 / 暗线伏笔');
+
+    grpSelect.value = subGid;
+    grpSelect.dispatchEvent({ type: 'change', target: grpSelect });
+
+    // 验证父组总控开关可一键停用并恢复二级子分组内条目
+    const freshParentSec = Array.from(doc.querySelectorAll('.stm-entry-group-section')).find(
+      s => s.dataset?.stmWiGroupId === uiParent.group.id,
+    );
+    const parentMaster = freshParentSec.querySelector('.stm-wi-group-master-input');
+    assert.equal(parentMaster.checked, true);
+    parentMaster.checked = false;
+    parentMaster.dispatchEvent({ type: 'change', target: parentMaster });
+
+    const subSecAfterOff = Array.from(doc.querySelectorAll('.stm-entry-group-section')).find(
+      s => s.dataset?.stmWiGroupId === subGid,
+    );
+    assert.equal(
+      subSecAfterOff.querySelector('.stm-wi-group-master-input').checked,
+      false,
+      '关闭父组总控开关后，二级子分组也应同步显示停用状态',
+    );
+
+    // 收起父组后按子组条目关键词搜索：父组与匹配子组必须自动穿透展开并命中条目
+    doc.querySelector('.stm-wi-group-btn').click();
+    const parentSelectInBar = doc.querySelector('.stm-wi-group-parent-select');
+    assert.ok(parentSelectInBar, '顶部分组管理条在存在一级分组时应提供父分组下拉选择');
+    const barActionsEl = doc.querySelector('.stm-entry-group-bar-actions');
+    const colAllBtn = Array.from(barActionsEl?.querySelectorAll('button') || []).find(
+      b => b.textContent === '全部收起',
+    );
+    assert.ok(colAllBtn);
+    colAllBtn.click();
+
+    const searchInput = doc.querySelector('.stm-wi-search-input');
+    assert.ok(searchInput);
+    searchInput.value = '暗夜组织';
+    searchInput.dispatchEvent({ type: 'input', target: searchInput });
+
+    const hitParent = Array.from(doc.querySelectorAll('.stm-entry-group-section')).find(
+      s => s.dataset?.stmWiGroupId === uiParent.group.id,
+    );
+    assert.ok(hitParent?.classList?.contains('is-open'), '搜索命中二级子组内条目时父组应自动保持展开');
+    assert.ok(
+      Array.from(hitParent.querySelectorAll('.stm-entry-group-section')).some(
+        s => s.dataset?.stmWiGroupId === subGid,
+      ),
+      '搜索命中二级子组内条目时匹配子组应可见',
+    );
+    assert.ok(
+      Array.from(hitParent.querySelectorAll('.stm-wi-entry-card')).some(
+        c => c.dataset?.entryUid === '11',
+      ),
+      '搜索命中的子组条目卡片应完整展示',
+    );
+
+    await dock.flushPendingSave();
+    assert.ok(
+      savedBookPayload?.data?.extensions?.stmEntryGroups?.groups?.some(
+        g => g.parentId === uiParent.group.id,
+      ),
+    );
+    dock.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.fetch = prevFetch;
+  }
+});
