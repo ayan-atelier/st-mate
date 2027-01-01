@@ -19,7 +19,7 @@ import {
   hexLuminance,
   sanitizeHexColor,
   sanitizeSystemFontName,
-} from '../core/schema.js?v=1.1.5';
+} from '../core/schema.js?v=1.1.54';
 import { closeNativeOptionsMenu, getCurrentEntityMeta, resolveAssetHref } from './host-actions.js?v=1.1.12';
 
 export const LOW_FREQ_OPTION_IDS = Object.freeze([
@@ -588,19 +588,24 @@ html body.stm-shell-active:not(.stm-home-cloak):not(.stm-backdrop-live) #chat#ch
 }`);
   }
 
+  const TH_STREAMING_HOST = '.mes_text ~ .TH-streaming > div:not(.TH-render)';
+
   if (vibe.fontSizePx > 0) {
     rules.push(`
 ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) {
   --nt-body: ${vibe.fontSizePx}px !important;
 }
 ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text,
-${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text :is(p, li, q, blockquote) {
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text :is(p, li, q, blockquote),
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) ${TH_STREAMING_HOST},
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) ${TH_STREAMING_HOST} :is(p, li, q, blockquote) {
   font-size: ${vibe.fontSizePx}px !important;
 }`);
   } else if (vibe.fontScale !== 100) {
     const scale = (vibe.fontScale / 100).toFixed(2);
     rules.push(`
-${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text {
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text,
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) ${TH_STREAMING_HOST} {
   font-size: calc(var(--mainFontSize, 1rem) * ${scale}) !important;
 }`);
   }
@@ -732,7 +737,9 @@ ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) {
   --jd-leading: ${lh} !important;
 }
 ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text,
-${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text p {
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text p,
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) ${TH_STREAMING_HOST},
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) ${TH_STREAMING_HOST} p {
   line-height: ${lh} !important;
 }`);
   }
@@ -743,19 +750,28 @@ ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text p {
       ? Math.min(4, Math.max(1, Math.round(rawIndentEm * 2) / 2))
       : 2;
     rules.push(`
-${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text p:not(:is(blockquote p, details p, li p, td p, th p, figure p)):not(:has(> :is(img, picture, video, audio, canvas, iframe, figure, button, .mes_img, .mes_img_container):first-child)):not(:not(:has(br)):has(img, picture, video, audio, canvas, iframe, .mes_img, .mes_img_container)) {
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text p:not(:is(blockquote p, details p, li p, td p, th p, figure p)):not(:has(> :is(img, picture, video, audio, canvas, iframe, figure, button, .mes_img, .mes_img_container):first-child)):not(:not(:has(br)):has(img, picture, video, audio, canvas, iframe, .mes_img, .mes_img_container)),
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) ${TH_STREAMING_HOST} p:not(:is(blockquote p, details p, li p, td p, th p, figure p)):not(:has(> :is(img, picture, video, audio, canvas, iframe, figure, button, .mes_img, .mes_img_container):first-child)):not(:not(:has(br)):has(img, picture, video, audio, canvas, iframe, .mes_img, .mes_img_container)) {
   text-indent: ${indentEm}em !important;
 }
-${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text :is(img, picture, video, audio, canvas, iframe, figure, button, [role="button"], .mes_img, .mes_img_container) {
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text :is(img, picture, video, audio, canvas, iframe, figure, button, [role="button"], .mes_img, .mes_img_container),
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) ${TH_STREAMING_HOST} :is(img, picture, video, audio, canvas, iframe, figure, button, [role="button"], .mes_img, .mes_img_container) {
   text-indent: 0 !important;
 }
 ${CHAT_OVERRIDE_SCOPE}.stm-has-q-bubbles .mes:not(.smallSysMes) .mes_text p.stm-q-solo {
   text-indent: 0 !important;
 }
+${CHAT_OVERRIDE_SCOPE}.stm-has-q-bubbles .mes:not(.smallSysMes) ${TH_STREAMING_HOST} p.stm-q-solo {
+  text-indent: 0 !important;
+}
 ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text q {
   text-indent: 0 !important;
 }
-${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text .stm-br-indent {
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) ${TH_STREAMING_HOST} q {
+  text-indent: 0 !important;
+}
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text .stm-br-indent,
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) ${TH_STREAMING_HOST} .stm-br-indent {
   display: inline-block !important;
   width: ${indentEm}em !important;
   height: 0 !important;
@@ -767,7 +783,8 @@ ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text .stm-br-indent {
 }`);
   } else if (vibe.paragraphIndent === 'flush') {
     rules.push(`
-${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text p {
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text p,
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) ${TH_STREAMING_HOST} p {
   text-indent: 0 !important;
 }`);
   }
@@ -784,12 +801,14 @@ ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text p {
     vibe.paragraphIndent !== 'default';
   if (effectiveTextAlign === 'left') {
     rules.push(`
-${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text p:not([align]):not([style*="text-align"]):not(:is(blockquote p, details p, td p, th p)) {
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text p:not([align]):not([style*="text-align"]):not(:is(blockquote p, details p, td p, th p)),
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) ${TH_STREAMING_HOST} p:not([align]):not([style*="text-align"]):not(:is(blockquote p, details p, td p, th p)) {
   text-align: left !important;
 }`);
   } else if (effectiveTextAlign === 'justify' && hasTypographyAdjustment) {
     rules.push(`
-${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text p:not([align]):not([style*="text-align"]):not(:is(blockquote p, details p, td p, th p)):not(:has(.lx-bi, lang, zh)) {
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text p:not([align]):not([style*="text-align"]):not(:is(blockquote p, details p, td p, th p)):not(:has(.lx-bi, lang, zh)),
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) ${TH_STREAMING_HOST} p:not([align]):not([style*="text-align"]):not(:is(blockquote p, details p, td p, th p)):not(:has(.lx-bi, lang, zh)) {
   text-align: justify !important;
   text-justify: inter-ideograph;
 }`);
@@ -834,7 +853,9 @@ ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) {
   --jd-font: ${stack} !important;
 }
 ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text,
-${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text :not(:is(pre, code, kbd, samp, .fa, .fas, .far, .fab, .fa-solid, .fa-regular, .fa-brands, i[class*="fa-"])) {
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text :not(:is(pre, code, kbd, samp, .fa, .fas, .far, .fab, .fa-solid, .fa-regular, .fa-brands, i[class*="fa-"])),
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) ${TH_STREAMING_HOST},
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) ${TH_STREAMING_HOST} :not(:is(pre, code, kbd, samp, .fa, .fas, .far, .fab, .fa-solid, .fa-regular, .fa-brands, i[class*="fa-"])) {
   font-family: ${stack} !important;
 }`);
     } else {
@@ -844,10 +865,14 @@ ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text :not(:is(pre, code, kbd,
       rules.push(`
 ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text,
 ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text > :is(p, blockquote, ul, ol, h1, h2, h3, h4, h5, h6, q, em, strong, b, i, u, s, del, ins, mark, small, sub, sup, a, span):not(:is(.fa, .fas, .far, .fab, .fa-solid, .fa-regular, .fa-brands, i[class*="fa-"], [style*="font-family"])),
-${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text > :is(p, blockquote, ul, ol, h1, h2, h3, h4, h5, h6) :not(:is(pre, code, kbd, samp, .fa, .fas, .far, .fab, .fa-solid, .fa-regular, .fa-brands, i[class*="fa-"], [style*="font-family"], div, div *, section, section *, article, article *, aside, aside *, header, header *, footer, footer *, nav, nav *, details, details *, summary, summary *, table, table *, figure, figure *, fieldset, fieldset *, form, form *)) {
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text > :is(p, blockquote, ul, ol, h1, h2, h3, h4, h5, h6) :not(:is(pre, code, kbd, samp, .fa, .fas, .far, .fab, .fa-solid, .fa-regular, .fa-brands, i[class*="fa-"], [style*="font-family"], div, div *, section, section *, article, article *, aside, aside *, header, header *, footer, footer *, nav, nav *, details, details *, summary, summary *, table, table *, figure, figure *, fieldset, fieldset *, form, form *)),
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) ${TH_STREAMING_HOST},
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) ${TH_STREAMING_HOST} > :is(p, blockquote, ul, ol, h1, h2, h3, h4, h5, h6, q, em, strong, b, i, u, s, del, ins, mark, small, sub, sup, a, span):not(:is(.fa, .fas, .far, .fab, .fa-solid, .fa-regular, .fa-brands, i[class*="fa-"], [style*="font-family"])),
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) ${TH_STREAMING_HOST} > :is(p, blockquote, ul, ol, h1, h2, h3, h4, h5, h6) :not(:is(pre, code, kbd, samp, .fa, .fas, .far, .fab, .fa-solid, .fa-regular, .fa-brands, i[class*="fa-"], [style*="font-family"], div, div *, section, section *, article, article *, aside, aside *, header, header *, footer, footer *, nav, nav *, details, details *, summary, summary *, table, table *, figure, figure *, fieldset, fieldset *, form, form *)) {
   font-family: ${stack} !important;
 }
-:where(${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text :is(div, section, article, aside, header, footer, nav, details, table, figure, fieldset, form)) {
+:where(${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text :is(div, section, article, aside, header, footer, nav, details, table, figure, fieldset, form)),
+:where(${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) ${TH_STREAMING_HOST} :is(div, section, article, aside, header, footer, nav, details, table, figure, fieldset, form)) {
   font-family: var(--mainFontFamily, system-ui, -apple-system, sans-serif);
 }`);
     }
@@ -857,7 +882,9 @@ ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text > :is(p, blockquote, ul,
   if (quoteFontStack) {
     rules.push(`
 ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text q:not([style*="font-family"]):not(.mes_text [style*="font-family"] *),
-${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text q:not([style*="font-family"]):not(.mes_text [style*="font-family"] *) :not(:is(pre, code, kbd, samp, .fa, .fas, .far, .fab, .fa-solid, .fa-regular, .fa-brands, i[class*="fa-"], [style*="font-family"])) {
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text q:not([style*="font-family"]):not(.mes_text [style*="font-family"] *) :not(:is(pre, code, kbd, samp, .fa, .fas, .far, .fab, .fa-solid, .fa-regular, .fa-brands, i[class*="fa-"], [style*="font-family"])),
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) ${TH_STREAMING_HOST} q:not([style*="font-family"]):not(.TH-streaming [style*="font-family"] *),
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) ${TH_STREAMING_HOST} q:not([style*="font-family"]):not(.TH-streaming [style*="font-family"] *) :not(:is(pre, code, kbd, samp, .fa, .fas, .far, .fab, .fa-solid, .fa-regular, .fa-brands, i[class*="fa-"], [style*="font-family"])) {
   font-family: ${quoteFontStack} !important;
 }`);
   }
@@ -942,7 +969,10 @@ ${mesVarLines.join('\n')}
     rules.push(`
 ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text,
 ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text > :is(p, ul, ol):not([style*="color"]),
-${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text > :is(p, ul, ol) :is(strong, b):not([class]):not([style*="color"]):not(.mes_text [style*="color"] *):not(q *):not(em *):not(i *):not(font[color] *) {
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text > :is(p, ul, ol) :is(strong, b):not([class]):not([style*="color"]):not(.mes_text [style*="color"] *):not(q *):not(em *):not(i *):not(font[color] *),
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) ${TH_STREAMING_HOST},
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) ${TH_STREAMING_HOST} > :is(p, ul, ol):not([style*="color"]),
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) ${TH_STREAMING_HOST} > :is(p, ul, ol) :is(strong, b):not([class]):not([style*="color"]):not(.TH-streaming [style*="color"] *):not(q *):not(em *):not(i *):not(font[color] *) {
   color: ${bodyColor} !important;
 }`);
   }
@@ -950,14 +980,17 @@ ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text > :is(p, ul, ol) :is(str
   if (quoteColor) {
     rules.push(`
 ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text q:not([style*="color"]):not(.mes_text [style*="color"] *):not(font[color] *),
-${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text q:not([style*="color"]):not(.mes_text [style*="color"] *):not(font[color] *) :is(em, i, strong, b):not([style*="color"]) {
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text q:not([style*="color"]):not(.mes_text [style*="color"] *):not(font[color] *) :is(em, i, strong, b):not([style*="color"]),
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) ${TH_STREAMING_HOST} q:not([style*="color"]):not(.TH-streaming [style*="color"] *):not(font[color] *),
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) ${TH_STREAMING_HOST} q:not([style*="color"]):not(.TH-streaming [style*="color"] *):not(font[color] *) :is(em, i, strong, b):not([style*="color"]) {
   color: ${quoteColor} !important;
 }`);
   }
 
   if (emColor) {
     rules.push(`
-${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text :is(em, i):not(q *):not([class*="fa-"]):not(.fa):not(.fas):not(.far):not(.fab):not([style*="color"]):not(.mes_text [style*="color"] *):not(font[color] *) {
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text :is(em, i):not(q *):not([class*="fa-"]):not(.fa):not(.fas):not(.far):not(.fab):not([style*="color"]):not(.mes_text [style*="color"] *):not(font[color] *),
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) ${TH_STREAMING_HOST} :is(em, i):not(q *):not([class*="fa-"]):not(.fa):not(.fas):not(.far):not(.fab):not([style*="color"]):not(.TH-streaming [style*="color"] *):not(font[color] *) {
   color: ${emColor} !important;
 }`);
   }
@@ -970,14 +1003,16 @@ ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text :is(em, i):not(q *):not(
   });
   if (quoteDecoDecls) {
     rules.push(`
-${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text q:not([style*="color"]):not([style*="background"]):not(.mes_text [style*="color"] *):not(font[color] *) {
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text q:not([style*="color"]):not([style*="background"]):not(.mes_text [style*="color"] *):not(font[color] *),
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) ${TH_STREAMING_HOST} q:not([style*="color"]):not([style*="background"]):not(.TH-streaming [style*="color"] *):not(font[color] *) {
 ${quoteDecoDecls}
 }`);
   }
 
   if (vibe.quoteBold) {
     rules.push(`
-${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text q:not([style*="font-weight"]) {
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text q:not([style*="font-weight"]),
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) ${TH_STREAMING_HOST} q:not([style*="font-weight"]) {
   font-weight: 700 !important;
 }`);
   }
@@ -991,7 +1026,8 @@ ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text q:not([style*="font-weig
         ? `0 0 6px color-mix(in srgb, ${safeGlowColor} 74%, transparent), 0 0 13px color-mix(in srgb, ${safeGlowColor} 42%, transparent)`
         : `0 0 5px color-mix(in srgb, currentColor 48%, transparent), 0 0 11px color-mix(in srgb, currentColor 24%, transparent)`;
     rules.push(`
-${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text q:not([style*="text-shadow"]) {
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text q:not([style*="text-shadow"]),
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) ${TH_STREAMING_HOST} q:not([style*="text-shadow"]) {
   text-shadow: ${glowShadow} !important;
 }`);
   }
@@ -1004,7 +1040,8 @@ ${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text q:not([style*="text-shad
   });
   if (emDecoDecls) {
     rules.push(`
-${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text :is(em, i):not(q *):not([class*="fa-"]):not(.fa):not(.fas):not(.far):not(.fab):not([style*="color"]):not([style*="background"]):not(.mes_text [style*="color"] *):not(font[color] *) {
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text :is(em, i):not(q *):not([class*="fa-"]):not(.fa):not(.fas):not(.far):not(.fab):not([style*="color"]):not([style*="background"]):not(.mes_text [style*="color"] *):not(font[color] *),
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) ${TH_STREAMING_HOST} :is(em, i):not(q *):not([class*="fa-"]):not(.fa):not(.fas):not(.far):not(.fab):not([style*="color"]):not([style*="background"]):not(.TH-streaming [style*="color"] *):not(font[color] *) {
 ${emDecoDecls}
 }`);
   }
@@ -1012,7 +1049,8 @@ ${emDecoDecls}
   const emItalic = EM_ITALIC_MODES.includes(vibe.emItalic) ? vibe.emItalic : 'default';
   if (emItalic !== 'default') {
     rules.push(`
-${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text :is(em, i):not(q *):not([class*="fa-"]):not(.fa):not(.fas):not(.far):not(.fab):not([style*="font-style"]):not([style*="color"]):not(.mes_text [style*="color"] *):not(font[color] *) {
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) .mes_text :is(em, i):not(q *):not([class*="fa-"]):not(.fa):not(.fas):not(.far):not(.fab):not([style*="font-style"]):not([style*="color"]):not(.mes_text [style*="color"] *):not(font[color] *),
+${CHAT_OVERRIDE_SCOPE} .mes:not(.smallSysMes) ${TH_STREAMING_HOST} :is(em, i):not(q *):not([class*="fa-"]):not(.fa):not(.fas):not(.far):not(.fab):not([style*="font-style"]):not([style*="color"]):not(.TH-streaming [style*="color"] *):not(font[color] *) {
   font-style: ${emItalic} !important;
 }`);
   }
@@ -1153,79 +1191,96 @@ export function syncSoftBreakIndentsInRoot(
 
   for (const mesEl of mesList) {
     if (!mesEl || mesEl.classList?.contains?.('smallSysMes')) continue;
-    const mesText = mesEl.querySelector?.('.mes_text');
-    if (!mesText || typeof mesText.querySelectorAll !== 'function') continue;
-
-    // 清理已被宿主重绘/正则剥离原 <br> 的孤儿占位节点
-    const existingSpans = [...mesText.querySelectorAll('.stm-br-indent')];
-    for (const span of existingSpans) {
-      const prevTag = String(span.previousSibling?.tagName || '').toUpperCase();
-      if (prevTag !== 'BR') {
-        span.remove?.();
+    const textHosts = [];
+    const primaryMesText = mesEl.querySelector?.('.mes_text');
+    if (primaryMesText) textHosts.push(primaryMesText);
+    if (typeof mesEl.querySelectorAll === 'function') {
+      for (const streamRoot of mesEl.querySelectorAll('.TH-streaming')) {
+        for (const child of streamRoot?.children || []) {
+          if (
+            String(child?.tagName || '').toUpperCase() === 'DIV' &&
+            !child.classList?.contains?.('TH-render') &&
+            !textHosts.includes(child)
+          ) {
+            textHosts.push(child);
+          }
+        }
       }
     }
+    for (const mesText of textHosts) {
+      if (!mesText || typeof mesText.querySelectorAll !== 'function') continue;
 
-    const paragraphs = [...mesText.querySelectorAll('p')];
-    for (const p of paragraphs) {
-      if (!p || hasSkippedBrIndentAncestor(p, mesText)) continue;
-      if (p.hasAttribute?.('align')) continue;
-      const inlineAlign = String(p.style?.textAlign || '').trim().toLowerCase();
-      if (inlineAlign === 'center' || inlineAlign === 'right') continue;
-
-      const brs = typeof p.querySelectorAll === 'function' ? [...p.querySelectorAll('br')] : [];
-      if (brs.length === 0) continue;
-
-      for (const br of brs) {
-        if (!br?.parentNode || hasSkippedBrIndentAncestor(br, p)) continue;
-
-        const existingSpacer = isBrIndentElement(br.nextSibling) ? br.nextSibling : null;
-        let next = existingSpacer ? existingSpacer.nextSibling : br.nextSibling;
-        while (next && isPureAsciiBlankText(next)) {
-          next = next.nextSibling;
+      // 清理已被宿主重绘/正则剥离原 <br> 的孤儿占位节点
+      const existingSpans = [...mesText.querySelectorAll('.stm-br-indent')];
+      for (const span of existingSpans) {
+        const prevTag = String(span.previousSibling?.tagName || '').toUpperCase();
+        if (prevTag !== 'BR') {
+          span.remove?.();
         }
-        if (!next) {
-          existingSpacer?.remove?.();
-          continue;
-        }
+      }
 
-        // 逐个 <br> 精准判断：仅跳过生图按钮/图片/媒体容器，或紧贴生图块之前的 [图片...] 图注行，
-        // 绝不因同一 <p> 尾部带生图按钮而误伤整条 AI 回复的正文软分段缩进！
-        let skipThisBreak = false;
-        if (next.nodeType === 1) {
-          if (isMediaOrWidgetNode(next) || isBrIndentElement(next)) {
-            skipThisBreak = true;
+      const paragraphs = [...mesText.querySelectorAll('p')];
+      for (const p of paragraphs) {
+        if (!p || hasSkippedBrIndentAncestor(p, mesText)) continue;
+        if (p.hasAttribute?.('align')) continue;
+        const inlineAlign = String(p.style?.textAlign || '').trim().toLowerCase();
+        if (inlineAlign === 'center' || inlineAlign === 'right') continue;
+
+        const brs = typeof p.querySelectorAll === 'function' ? [...p.querySelectorAll('br')] : [];
+        if (brs.length === 0) continue;
+
+        for (const br of brs) {
+          if (!br?.parentNode || hasSkippedBrIndentAncestor(br, p)) continue;
+
+          const existingSpacer = isBrIndentElement(br.nextSibling) ? br.nextSibling : null;
+          let next = existingSpacer ? existingSpacer.nextSibling : br.nextSibling;
+          while (next && isPureAsciiBlankText(next)) {
+            next = next.nextSibling;
           }
-        }
-        if (!skipThisBreak && shouldSkipIndentForNextText(next.textContent || '')) {
-          skipThisBreak = true;
-        }
-        if (!skipThisBreak) {
-          const leadText = String(next.textContent || '').trim();
-          if (/^(?:\[图片[^\]]*\]|!\[[^\]]*\])/.test(leadText)) {
-            let probe = next.nextSibling;
-            let steps = 0;
-            while (probe && steps < 4) {
-              steps += 1;
-              if (probe.nodeType === 1 && isMediaOrWidgetNode(probe)) {
-                skipThisBreak = true;
-                break;
-              }
-              probe = probe.nextSibling;
+          if (!next) {
+            existingSpacer?.remove?.();
+            continue;
+          }
+
+          // 逐个 <br> 精准判断：仅跳过生图按钮/图片/媒体容器，或紧贴生图块之前的 [图片...] 图注行，
+          // 绝不因同一 <p> 尾部带生图按钮而误伤整条 AI 回复的正文软分段缩进！
+          let skipThisBreak = false;
+          if (next.nodeType === 1) {
+            if (isMediaOrWidgetNode(next) || isBrIndentElement(next)) {
+              skipThisBreak = true;
             }
           }
-        }
+          if (!skipThisBreak && shouldSkipIndentForNextText(next.textContent || '')) {
+            skipThisBreak = true;
+          }
+          if (!skipThisBreak) {
+            const leadText = String(next.textContent || '').trim();
+            if (/^(?:\[图片[^\]]*\]|!\[[^\]]*\])/.test(leadText)) {
+              let probe = next.nextSibling;
+              let steps = 0;
+              while (probe && steps < 4) {
+                steps += 1;
+                if (probe.nodeType === 1 && isMediaOrWidgetNode(probe)) {
+                  skipThisBreak = true;
+                  break;
+                }
+                probe = probe.nextSibling;
+              }
+            }
+          }
 
-        if (skipThisBreak) {
-          existingSpacer?.remove?.();
-          continue;
-        }
-        if (existingSpacer) continue;
+          if (skipThisBreak) {
+            existingSpacer?.remove?.();
+            continue;
+          }
+          if (existingSpacer) continue;
 
-        const spacer = doc.createElement('span');
-        spacer.className = 'stm-br-indent';
-        spacer.setAttribute('aria-hidden', 'true');
-        br.parentNode.insertBefore(spacer, br.nextSibling);
-        inserted += 1;
+          const spacer = doc.createElement('span');
+          spacer.className = 'stm-br-indent';
+          spacer.setAttribute('aria-hidden', 'true');
+          br.parentNode.insertBefore(spacer, br.nextSibling);
+          inserted += 1;
+        }
       }
     }
   }

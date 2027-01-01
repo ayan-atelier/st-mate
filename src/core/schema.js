@@ -225,6 +225,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   }),
   tapPureReading: false, // 新用户默认关闭防误触，已存储的老用户状态原样保留
   tapPureReadingScope: 'all',
+  pureReadingShowAaPill: true, // 全屏纯享阅读时右下角半透明 Aa 入口球（默认开启，可在设置中心关闭防遮挡）
   homeEntryMode: 'bookshelf-bar',
   drawerBridgeMode: 'inline-switch',
   modules: Object.freeze({
@@ -1909,6 +1910,10 @@ export function normalizeSettings(raw = {}) {
     uiTheme,
     tapPureReading: pickBool(src.tapPureReading, DEFAULT_SETTINGS.tapPureReading),
     tapPureReadingScope: 'all',
+    pureReadingShowAaPill: pickBool(
+      src.pureReadingShowAaPill,
+      DEFAULT_SETTINGS.pureReadingShowAaPill,
+    ),
     homeEntryMode: pickEnum(src.homeEntryMode, HOME_ENTRY_MODES, DEFAULT_SETTINGS.homeEntryMode),
     drawerBridgeMode: pickEnum(src.drawerBridgeMode, DRAWER_BRIDGE_MODES, DEFAULT_SETTINGS.drawerBridgeMode),
     modules: {

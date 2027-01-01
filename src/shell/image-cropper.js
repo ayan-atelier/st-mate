@@ -13,10 +13,41 @@ export function openImageCropDialog({ file, aspectRatio = 0.62 }) {
     const objectUrl = globalThis.URL.createObjectURL(file);
     const img = new globalThis.Image();
     let settled = false;
+    let previewCanvasRef = null;
+    let previewRafId = 0;
+
+    const ua = String(globalThis.navigator?.userAgent || '');
+    const isMobileOrTouch =
+      /iPhone|iPad|iPod|Android|Mobile/i.test(ua) ||
+      (Number(globalThis.navigator?.maxTouchPoints || 0) > 1 && /Macintosh/i.test(ua)) ||
+      Number(globalThis.window?.innerWidth || 0) <= 1024;
+
+    const releaseCanvasMemory = canvas => {
+      if (!canvas) return;
+      try {
+        canvas.width = 0;
+        canvas.height = 0;
+      } catch {
+        // ignore
+      }
+    };
 
     const finish = resultFile => {
       if (settled) return;
       settled = true;
+      if (previewRafId) {
+        globalThis.cancelAnimationFrame?.(previewRafId);
+        previewRafId = 0;
+      }
+      releaseCanvasMemory(previewCanvasRef);
+      previewCanvasRef = null;
+      try {
+        img.onload = null;
+        img.onerror = null;
+        img.src = '';
+      } catch {
+        // ignore
+      }
       try {
         globalThis.URL.revokeObjectURL(objectUrl);
       } catch {
@@ -51,6 +82,7 @@ export function openImageCropDialog({ file, aspectRatio = 0.62 }) {
 
       const previewCanvas = doc.createElement('canvas');
       previewCanvas.className = 'stm-crop-canvas';
+      previewCanvasRef = previewCanvas;
       const gridOverlay = doc.createElement('div');
       gridOverlay.className = 'stm-crop-grid';
       viewport.append(previewCanvas, gridOverlay);
@@ -132,11 +164,14 @@ export function openImageCropDialog({ file, aspectRatio = 0.62 }) {
         };
       }
 
-      function drawPreview() {
+      function drawPreviewNow() {
+        previewRafId = 0;
+        if (settled) return;
         const rect = viewport.getBoundingClientRect();
-        const dpr = Math.min(3, Math.max(1.5, Number(globalThis.devicePixelRatio || 2)));
-        const cw = Math.max(240, Math.round((rect.width || 260) * dpr));
-        const ch = Math.max(300, Math.round((rect.height || cw / safeAspect) * dpr));
+        const maxDpr = isMobileOrTouch ? 1.5 : 2.5;
+        const dpr = Math.min(maxDpr, Math.max(1, Number(globalThis.devicePixelRatio || 1.5)));
+        const cw = Math.max(200, Math.round((rect.width || 240) * dpr));
+        const ch = Math.max(240, Math.round((rect.height || cw / safeAspect) * dpr));
         if (previewCanvas.width !== cw || previewCanvas.height !== ch) {
           previewCanvas.width = cw;
           previewCanvas.height = ch;
@@ -145,11 +180,20 @@ export function openImageCropDialog({ file, aspectRatio = 0.62 }) {
         if (!ctx) return;
         ctx.imageSmoothingEnabled = true;
         if ('imageSmoothingQuality' in ctx) {
-          ctx.imageSmoothingQuality = 'high';
+          ctx.imageSmoothingQuality = isMobileOrTouch ? 'medium' : 'high';
         }
         const { sx, sy, sw, sh } = computeSourceRect();
         ctx.clearRect(0, 0, cw, ch);
         ctx.drawImage(img, sx, sy, sw, sh, 0, 0, cw, ch);
+      }
+
+      function drawPreview() {
+        if (settled || previewRafId) return;
+        if (typeof globalThis.requestAnimationFrame === 'function') {
+          previewRafId = globalThis.requestAnimationFrame(drawPreviewNow);
+        } else {
+          drawPreviewNow();
+        }
       }
 
       const syncZoomUi = () => {
@@ -218,8 +262,11 @@ export function openImageCropDialog({ file, aspectRatio = 0.62 }) {
       });
 
       applyBtn.addEventListener('click', () => {
+        if (applyBtn.disabled) return;
+        applyBtn.disabled = true;
         const { sx, sy, sw, sh } = computeSourceRect();
-        const maxOutH = 2560;
+        // iOS / 移动端 WKWebView 对大画布瞬时显存敏感：导出高度收敛至 1920px，并在导出完成后立即归零释放画布显存
+        const maxOutH = isMobileOrTouch ? 1920 : 2560;
         const outH = Math.min(maxOutH, Math.max(720, Math.round(sh)));
         const outW = Math.max(480, Math.round(outH * safeAspect));
 
@@ -228,6 +275,7 @@ export function openImageCropDialog({ file, aspectRatio = 0.62 }) {
         outCanvas.height = outH;
         const ctx = outCanvas.getContext('2d', { alpha: false });
         if (!ctx) {
+          releaseCanvasMemory(outCanvas);
           finish(file);
           return;
         }
@@ -236,8 +284,10 @@ export function openImageCropDialog({ file, aspectRatio = 0.62 }) {
           ctx.imageSmoothingQuality = 'high';
         }
         ctx.drawImage(img, sx, sy, sw, sh, 0, 0, outW, outH);
+        const exportQuality = isMobileOrTouch ? 0.9 : 0.94;
         outCanvas.toBlob(
           blob => {
+            releaseCanvasMemory(outCanvas);
             if (!blob) {
               finish(file);
               return;
@@ -249,7 +299,7 @@ export function openImageCropDialog({ file, aspectRatio = 0.62 }) {
             finish(croppedFile);
           },
           'image/webp',
-          0.95,
+          exportQuality,
         );
       });
     };

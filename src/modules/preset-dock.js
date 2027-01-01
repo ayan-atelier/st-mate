@@ -103,11 +103,11 @@ import {
   deletePresetSceneSnapshot,
   renamePresetSceneSnapshot,
   upsertPresetSceneSnapshot,
-} from './preset-scene-snapshots.js?v=1.1.39';
+} from './preset-scene-snapshots.js?v=1.1.54';
 import {
   readHostGlobalRegexScripts,
   readHostTavernHelperGlobalScripts,
-} from './theme-binding.js?v=1.1.53';
+} from './theme-binding.js?v=1.1.54';
 import {
   applyDiffItemToCurrent,
   computeLineDiff,

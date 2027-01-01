@@ -26,8 +26,8 @@ import {
   parseHexColorInput,
   sanitizeAssetUrl,
   sanitizeHexColor,
-} from '../core/schema.js?v=1.1.5';
-import { warmBuiltinFontPreconnect } from './atmosphere.js?v=1.1.7';
+} from '../core/schema.js?v=1.1.54';
+import { warmBuiltinFontPreconnect } from './atmosphere.js?v=1.1.54';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,
@@ -37,10 +37,11 @@ import {
   toastMessage,
   uploadBackgroundAsset,
 } from './host-actions.js?v=1.0.64';
-import { openImageCropDialog } from './image-cropper.js?v=1.0.8';
+import { openImageCropDialog } from './image-cropper.js?v=1.1.54';
 import {
   applyDayNightProfileNow,
   bindCurrentAppearanceToEntity,
+  buildHostBackgroundThumbUrl,
   buildHostBackgroundUrlPath,
   captureDayNightProfile,
   clearDayNightProfile,
@@ -75,7 +76,7 @@ import {
   toggleThemeCompanionScript,
   toggleThemeInGroup,
   unbindAppearanceForEntity,
-} from '../modules/theme-binding.js?v=1.1.53';
+} from '../modules/theme-binding.js?v=1.1.54';
 import {
   buildActiveThemeSnapshotFromContext,
   deleteThemeFromHost,
@@ -84,7 +85,7 @@ import {
   parseThemeJsonFileText,
   renameThemeInHost,
   saveThemeToHost,
-} from '../modules/theme-studio-backend.js?v=1.1.53';
+} from '../modules/theme-studio-backend.js?v=1.1.54';
 import { readSmartGroupsThemeGroups } from '../modules/preset-backend.js?v=1.1.24';
 
 const FONT_OPTIONS = Object.freeze([
@@ -554,11 +555,22 @@ export function createReaderDock({
   let renameThemeDraft = '';
   let confirmDeleteTheme = '';
   let themeImporting = false;
+  const THEME_IMPORT_AUTO_APPLY_STORAGE_KEY = 'stm_theme_import_auto_apply_v1';
+  let themeImportAutoApply = (() => {
+    try {
+      const saved = globalThis.localStorage?.getItem?.(THEME_IMPORT_AUTO_APPLY_STORAGE_KEY);
+      if (saved === '0' || saved === 'false') return false;
+    } catch {
+      // ignore storage read error
+    }
+    return true;
+  })();
   let cachedThemeCatalogMap = new Map();
   let companionScriptFilter = '';
   let companionRegexFilter = '';
   let cachedHostBgFiles = [];
   let hostBgFetchInFlight = false;
+  let themeBgPreloadAttempted = false;
   let themeCatalogFallbackInFlight = false;
   let themeCatalogFallbackAttempted = false;
   let themeListWrapEl = null;
@@ -1252,15 +1264,27 @@ export function createReaderDock({
 
         // --- 子区 0：酒馆原生配套背景图 ---
         const bgBlock = el('div', 'stm-theme-comp-block');
+        const curHostBg = readCurrentHostBackground({ getContext, doc });
+        const bgChoices = [...new Set([
+          ...readHostBackgroundLibraryFromDom({ doc, getContext }),
+          ...cachedHostBgFiles,
+          ...(curHostBg ? [curHostBg] : []),
+          ...(companion.background ? [companion.background] : []),
+        ])].filter(Boolean);
         const bgHead = el('div', 'stm-theme-comp-head');
+        const bgCountText =
+          bgChoices.length > 0
+            ? `共 ${bgChoices.length} 张`
+            : hostBgFetchInFlight
+              ? '图库加载中…'
+              : '暂无壁纸';
         bgHead.append(
           el(
             'span',
             'stm-theme-comp-title',
-            `酒馆图库 · 配套背景图${companion.background ? '（已绑定）' : ''}`,
+            `酒馆图库 · 配套背景图（${bgCountText}${companion.background ? ' · 已绑定' : ''}）`,
           ),
         );
-        const curHostBg = readCurrentHostBackground({ getContext, doc });
         if (curHostBg && curHostBg !== companion.background) {
           const bindCurBgBtn = el('button', 'stm-theme-sub-close', '绑当前壁纸');
           bindCurBgBtn.type = 'button';
@@ -1286,13 +1310,6 @@ export function createReaderDock({
         noneOpt.value = '';
         noneOpt.selected = !companion.background;
         bgSelect.append(noneOpt);
-
-        const bgChoices = [...new Set([
-          ...readHostBackgroundLibraryFromDom({ doc, getContext }),
-          ...cachedHostBgFiles,
-          ...(curHostBg ? [curHostBg] : []),
-          ...(companion.background ? [companion.background] : []),
-        ])].filter(Boolean);
 
         for (const bgName of bgChoices) {
           const opt = el(
@@ -1321,6 +1338,7 @@ export function createReaderDock({
               doc,
               activeThemeOverride: themeName,
               explicitRestoreBackground: !chosen,
+              forceBackground: Boolean(chosen),
             });
           }
           onAppearanceChanged?.();
@@ -1336,10 +1354,19 @@ export function createReaderDock({
 
         if (companion.background) {
           const thumb = el('img', 'stm-theme-bg-thumb');
-          thumb.src = buildHostBackgroundUrlPath(companion.background);
+          const thumbUrl = buildHostBackgroundThumbUrl(companion.background);
+          const rawUrl = buildHostBackgroundUrlPath(companion.background);
+          let thumbFallbackUsed = false;
+          thumb.src = thumbUrl || rawUrl;
           thumb.alt = companion.background;
           thumb.loading = 'lazy';
+          thumb.decoding = 'async';
           thumb.addEventListener('error', () => {
+            if (!thumbFallbackUsed && rawUrl && thumb.src !== rawUrl) {
+              thumbFallbackUsed = true;
+              thumb.src = rawUrl;
+              return;
+            }
             thumb.hidden = true;
           });
           bgRow.prepend(thumb);
@@ -2056,6 +2083,24 @@ export function createReaderDock({
     void primeHostBackgroundsModule({ doc });
     void primeHostWindowBackdropModule({ doc });
     void primeHostPowerUserModule({ doc });
+    if (!hostBgFetchInFlight && !themeBgPreloadAttempted) {
+      hostBgFetchInFlight = true;
+      themeBgPreloadAttempted = true;
+      const prevBgSig = cachedHostBgFiles.join('\n');
+      void fetchHostBackgroundLibrary({ getContext, doc })
+        .then(list => {
+          if (Array.isArray(list) && list.length > 0) {
+            cachedHostBgFiles = list;
+            if (isOpen && activeTab === 'themes' && expandedCompanionTheme && list.join('\n') !== prevBgSig) {
+              renderBodyPreservingScroll();
+            }
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          hostBgFetchInFlight = false;
+        });
+    }
     if (!doc?.getElementById?.('themes') && hostTheme.themeNames.length <= 1 && !themeCatalogFallbackInFlight && !themeCatalogFallbackAttempted) {
       themeCatalogFallbackInFlight = true;
       themeCatalogFallbackAttempted = true;
@@ -2385,8 +2430,8 @@ export function createReaderDock({
       let importedCount = 0;
       let lastImportedName = '';
       const failedNames = [];
+      const activateEach = Boolean(themeImportAutoApply && files.length === 1);
       try {
-        const activateEach = files.length === 1;
         for (const file of files) {
           const fileName = String(file?.name || 'theme.json');
           try {
@@ -2415,7 +2460,12 @@ export function createReaderDock({
       if (importedCount > 0) {
         onAppearanceChanged?.();
         if (importedCount === 1 && failedNames.length === 0) {
-          toastMessage(`已导入并应用美化「${lastImportedName}」`, 'success');
+          toastMessage(
+            activateEach
+              ? `已导入并应用美化「${lastImportedName}」`
+              : `已导入美化「${lastImportedName}」至主题库（保持当前主题不变）`,
+            'success',
+          );
         } else if (failedNames.length > 0) {
           toastMessage(
             `已导入 ${importedCount} 套美化，跳过 ${failedNames.length} 个无效文件`,
@@ -2450,6 +2500,31 @@ export function createReaderDock({
 
     toolbar.append(searchBox, importLabel, manageGrpBtn);
     secThemes.append(toolbar);
+
+    const importOptRow = el('div', 'stm-theme-import-opt-row');
+    const importOptLabel = el('label', 'stm-theme-import-opt-label');
+    const importOptCb = el('input', 'stm-theme-import-opt-cb');
+    importOptCb.type = 'checkbox';
+    importOptCb.checked = themeImportAutoApply;
+    importOptCb.dataset.themeImportAutoApply = '1';
+    importOptCb.addEventListener('change', () => {
+      themeImportAutoApply = Boolean(importOptCb.checked);
+      try {
+        globalThis.localStorage?.setItem?.(
+          THEME_IMPORT_AUTO_APPLY_STORAGE_KEY,
+          themeImportAutoApply ? '1' : '0',
+        );
+      } catch {
+        // ignore storage write error
+      }
+      lastRenderedSignature = buildRefreshSignature();
+    });
+    importOptLabel.append(
+      importOptCb,
+      el('span', '', '单文件导入后立即切换（取消则仅入库，保持当前主题不变）'),
+    );
+    importOptRow.append(importOptLabel);
+    secThemes.append(importOptRow);
 
     // 2.1 分组管理轻量展开栏
     if (themeGroupManageOpen) {
@@ -4830,6 +4905,8 @@ export function createReaderDock({
       expandedMoreTheme,
       confirmDeleteTheme,
       themeImporting ? '1' : '0',
+      themeImportAutoApply ? '1' : '0',
+      String(cachedHostBgFiles.length),
       entity?.active ? `${entity.name || ''}|${entity.thumbUrl || ''}` : '',
       bindIncludeTheme ? '1' : '0',
       bindIncludeVibe ? '1' : '0',
@@ -4907,7 +4984,8 @@ export function createReaderDock({
     purePillBtn = doc.getElementById('stm-pure-aa-pill') || el('button', 'stm-pure-aa-pill');
     purePillBtn.id = 'stm-pure-aa-pill';
     purePillBtn.type = 'button';
-    purePillBtn.hidden = !hasActiveChatSelection(getContext?.());
+    purePillBtn.hidden =
+      !hasActiveChatSelection(getContext?.()) || store.get()?.pureReadingShowAaPill === false;
     purePillBtn.title = '页面排版与背景';
     purePillBtn.setAttribute('aria-label', '页面排版与背景');
     purePillBtn.innerHTML = svgMarkup('typography');
@@ -5015,6 +5093,7 @@ export function createReaderDock({
     batchAssignGroupId = '';
     expandedMoreTheme = '';
     confirmDeleteTheme = '';
+    themeBgPreloadAttempted = false;
     themeCatalogFallbackAttempted = false;
     lastRenderedSignature = '';
     if (dockEl) dockEl.hidden = true;
@@ -5043,7 +5122,7 @@ export function createReaderDock({
       ensureDom();
     }
     if (purePillBtn) {
-      purePillBtn.hidden = !hasChat;
+      purePillBtn.hidden = !hasChat || s.pureReadingShowAaPill === false;
     }
     if (isOpen) {
       syncBoundsToSheldNow();

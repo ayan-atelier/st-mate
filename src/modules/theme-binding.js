@@ -25,7 +25,7 @@ import {
   normalizeAppearanceStudio,
   normalizeDayNightAuto,
   normalizeVibeSnapshot,
-} from '../core/schema.js?v=1.1.5';
+} from '../core/schema.js?v=1.1.54';
 
 export { MAX_THEME_GROUPS };
 
@@ -122,12 +122,17 @@ export async function primeHostPowerUserModule({ doc = globalThis.document } = {
             cachedHostPowerUserMod = mod;
             return mod;
           }
+          hostPowerUserModPromise = null;
           return null;
         })
-        .catch(() => null);
+        .catch(() => {
+          hostPowerUserModPromise = null;
+          return null;
+        });
     }
     return await hostPowerUserModPromise;
   } catch {
+    hostPowerUserModPromise = null;
     return null;
   }
 }
@@ -2074,6 +2079,24 @@ export function buildHostBackgroundUrlPath(bgFile, { backgroundsMod = null } = {
   return `backgrounds/${encoded}`;
 }
 
+export function buildHostBackgroundThumbUrl(bgFile, { backgroundsMod = null } = {}) {
+  const target = String(bgFile || '').trim();
+  if (!target) return '';
+  if (/^(?:https?:|data:|blob:)/i.test(target) || target.startsWith('user/') || target.startsWith('/')) {
+    return buildHostBackgroundUrlPath(target, { backgroundsMod });
+  }
+  const stripped = target.replace(/^backgrounds\//i, '');
+  if (typeof globalThis.__TAURITAVERN_THUMBNAIL__ === 'function') {
+    try {
+      const ttThumb = String(globalThis.__TAURITAVERN_THUMBNAIL__('bg', stripped) || '').trim();
+      if (ttThumb) return ttThumb;
+    } catch {
+      // fall through
+    }
+  }
+  return `/thumbnail?type=bg&file=${encodeURIComponent(stripped)}`;
+}
+
 export function buildHostBackgroundCssUrl(bgFile, { backgroundsMod = null } = {}) {
   const pathUrl = buildHostBackgroundUrlPath(bgFile, { backgroundsMod });
   return pathUrl ? `url("${pathUrl}")` : '';
@@ -2105,12 +2128,17 @@ export async function primeHostBackgroundsModule({ doc = globalThis.document } =
             cachedHostBackgroundsMod = mod;
             return mod;
           }
+          hostBackgroundsModPromise = null;
           return null;
         })
-        .catch(() => null);
+        .catch(() => {
+          hostBackgroundsModPromise = null;
+          return null;
+        });
     }
     return await hostBackgroundsModPromise;
   } catch {
+    hostBackgroundsModPromise = null;
     return null;
   }
 }
@@ -2131,12 +2159,17 @@ export async function primeHostWindowBackdropModule({ doc = globalThis.document 
             cachedHostWindowBackdropMod = mod;
             return mod;
           }
+          hostWindowBackdropModPromise = null;
           return null;
         })
-        .catch(() => null);
+        .catch(() => {
+          hostWindowBackdropModPromise = null;
+          return null;
+        });
     }
     return await hostWindowBackdropModPromise;
   } catch {
+    hostWindowBackdropModPromise = null;
     return null;
   }
 }
@@ -2224,10 +2257,14 @@ export function readHostBackgroundLibraryFromDom({
   }
   try {
     const ctx = typeof getContext === 'function' ? getContext() : null;
-    const customList = ctx?.chatMetadata?.custom_background_list;
-    if (Array.isArray(customList)) {
-      for (const item of customList) {
-        pushFile(typeof item === 'string' ? item : item?.filename || item?.path || '');
+    for (const rawList of [
+      ctx?.chatMetadata?.chat_backgrounds,
+      ctx?.chatMetadata?.custom_background_list,
+    ]) {
+      if (Array.isArray(rawList)) {
+        for (const item of rawList) {
+          pushFile(typeof item === 'string' ? item : item?.filename || item?.path || '');
+        }
       }
     }
   } catch {
@@ -2433,11 +2470,16 @@ export function selectHostBackgroundByFile(
   if (bg1?.style) {
     bg1.style.backgroundImage = cssUrl;
   }
-  const bgSettings = ctx?.backgroundSettings || ctx?.background_settings || null;
-  if (bgSettings && typeof bgSettings === 'object') {
-    bgSettings.name = target;
-    bgSettings.url = cssUrl;
-  }
+
+  // 严禁在此提前改写 ctx.backgroundSettings：在酒馆/TT 中它与 scripts/backgrounds.js 的 background_settings
+  // 是同一对象引用，提前写入会导致 TT 官方 applyGlobalBackground() 命中“已是当前壁纸”早退而跳过 Rust 换壁纸！
+  const syncCtxBackgroundSettings = effectiveCssUrl => {
+    const bgSettings = ctx?.backgroundSettings || ctx?.background_settings || null;
+    if (bgSettings && typeof bgSettings === 'object') {
+      bgSettings.name = target;
+      bgSettings.url = effectiveCssUrl;
+    }
+  };
 
   const seq = ++bgFallbackSyncSeq;
 
@@ -2454,7 +2496,7 @@ export function selectHostBackgroundByFile(
     return false;
   };
 
-  const syncDomAndEvents = effectiveCssUrl => {
+  const syncDomAndEvents = (effectiveCssUrl, { flushSettings = false } = {}) => {
     if (bg1?.style && bg1.style.backgroundImage !== effectiveCssUrl) {
       bg1.style.backgroundImage = effectiveCssUrl;
     }
@@ -2477,11 +2519,15 @@ export function selectHostBackgroundByFile(
       // ignore event emit error
     }
     ctx?.saveSettingsDebounced?.();
+    if (flushSettings) {
+      void flushHostSettingsNow({ getContext, doc });
+    }
   };
 
   const syncHostBgModState = mod => {
     const effectiveCssUrl = buildHostBackgroundCssUrl(target, { backgroundsMod: mod });
     const applyFallbackWrite = () => {
+      syncCtxBackgroundSettings(effectiveCssUrl);
       const hostSettings = mod?.background_settings;
       if (hostSettings && typeof hostSettings === 'object') {
         hostSettings.name = target;
@@ -2500,11 +2546,11 @@ export function selectHostBackgroundByFile(
           pushWindowBackdrop(effectiveCssUrl, wb);
         });
       }
-      syncDomAndEvents(effectiveCssUrl);
+      syncDomAndEvents(effectiveCssUrl, { flushSettings: true });
     };
 
-    // TT 专属快车道：在改动 background_settings 之前先调用 TT 官方 `applyGlobalBackground`，
-    // 防止因提前写入相同 name/url 触发其内部早退并跳过 `applyWindowBackdrop`（Rust set_window_backdrop）。
+    // TT 专属快车道：在未改动 background_settings 的干净状态下调用 TT 官方 `applyGlobalBackground`，
+    // 确保触发其内部 `setBackground()` -> `applyWindowBackdrop()`（Rust set_window_backdrop）。
     if (!isCustomOrUrl && typeof mod?.applyGlobalBackground === 'function') {
       const runTtApply = async () => {
         try {
@@ -2523,9 +2569,10 @@ export function selectHostBackgroundByFile(
           const prevUrl = mod?.background_settings?.url;
           await mod.applyGlobalBackground(normalizedTarget);
           if (seq !== bgFallbackSyncSeq) return;
-          // 若此前 background_settings 已与目标一致导致 applyGlobalBackground 早退，补推一次 window-backdrop
           const effectiveAfter = mod?.background_settings?.url || effectiveCssUrl;
-          if (prevName === normalizedTarget && prevUrl === effectiveAfter) {
+          syncCtxBackgroundSettings(effectiveAfter);
+          // 无论 applyGlobalBackground 是否因相同 name/url 早退，强制补推一次 window-backdrop 确保真机 Rust 层同步到位
+          if (force || prevName === normalizedTarget && prevUrl === effectiveAfter) {
             if (!pushWindowBackdrop(effectiveAfter)) {
               const wb = await primeHostWindowBackdropModule({ doc });
               if (wb && seq === bgFallbackSyncSeq) {
@@ -2533,7 +2580,7 @@ export function selectHostBackgroundByFile(
               }
             }
           }
-          syncDomAndEvents(effectiveAfter);
+          syncDomAndEvents(effectiveAfter, { flushSettings: true });
         } catch {
           if (seq !== bgFallbackSyncSeq) return;
           applyFallbackWrite();
@@ -2556,10 +2603,14 @@ export function selectHostBackgroundByFile(
         pushWindowBackdrop(cssUrl, wb);
       });
     }
-    syncDomAndEvents(cssUrl);
     void primeHostBackgroundsModule({ doc }).then(mod => {
-      if (!mod || seq !== bgFallbackSyncSeq) return;
-      syncHostBgModState(mod);
+      if (seq !== bgFallbackSyncSeq) return;
+      if (mod) {
+        syncHostBgModState(mod);
+      } else {
+        syncCtxBackgroundSettings(cssUrl);
+        syncDomAndEvents(cssUrl, { flushSettings: true });
+      }
     });
   }
 
@@ -2583,6 +2634,7 @@ export function syncThemeCompanionsForActiveTheme({
   root = globalThis,
   activeThemeOverride = '',
   force = false,
+  forceBackground = false,
   explicitDisableScriptIds = [],
   explicitDisableRegexIds = [],
   explicitRestoreBackground = false,
@@ -2715,7 +2767,11 @@ export function syncThemeCompanionsForActiveTheme({
         { silent: true },
       );
     }
-    const bgRes = selectHostBackgroundByFile(validDesiredBg, { getContext, doc });
+    const bgRes = selectHostBackgroundByFile(validDesiredBg, {
+      getContext,
+      doc,
+      force: Boolean(forceBackground),
+    });
     backgroundChatLocked = Boolean(bgRes.chatLocked);
     if (bgRes.ok && bgRes.changed) {
       backgroundChanged = true;
@@ -2727,7 +2783,11 @@ export function syncThemeCompanionsForActiveTheme({
   } else if (studio.defaultBackground && (anyThemeHasBg || explicitRestoreBackground)) {
     clearBgPostReloadGuards();
     if (validDefaultBg) {
-      const bgRes = selectHostBackgroundByFile(validDefaultBg, { getContext, doc });
+      const bgRes = selectHostBackgroundByFile(validDefaultBg, {
+        getContext,
+        doc,
+        force: Boolean(forceBackground),
+      });
       backgroundChatLocked = Boolean(bgRes.chatLocked);
       if (bgRes.ok && bgRes.changed) {
         backgroundChanged = true;
@@ -2936,6 +2996,7 @@ export function applyDayNightProfileNow({
               store,
               doc,
               activeThemeOverride: profile.theme,
+              forceBackground: true,
             });
           }
           onAsyncApplied?.(info);
@@ -2951,16 +3012,19 @@ export function applyDayNightProfileNow({
         store,
         doc,
         activeThemeOverride: profile.theme,
+        forceBackground: Boolean(force || themeChanged),
       });
     }
   }
 
+  // 重读最新 appearanceStudio，保留刚刚 syncThemeCompanionsForActiveTheme 写入的 defaultBackground，杜绝旧快照覆写抹掉默认壁纸
+  const latestStudio = normalizeAppearanceStudio(store.get().appearanceStudio);
   const nextStudio = normalizeAppearanceStudio({
-    ...studio,
-    defaultTheme: profile.theme || studio.defaultTheme,
+    ...latestStudio,
+    defaultTheme: profile.theme || latestStudio.defaultTheme,
     defaultVibe: profile.vibe
       ? normalizeVibeSnapshot(profile.vibe, { omitLargeDataUrl: true })
-      : studio.defaultVibe,
+      : latestStudio.defaultVibe,
     colorSchemeLock: nextColorSchemeLock,
   });
 

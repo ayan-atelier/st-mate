@@ -50421,3 +50421,539 @@ test('v1.1.53 TT panel parking themes/day-night/window-backdrop & CW3 mobile pre
     globalThis.window = prevWin;
   }
 });
+
+test('v1.1.54 TT wallpaper shared-ref fix & day/night preservation, fullscreen Aa toggle, external game iframe clicks, TH-streaming typography & API auto-connect', async () => {
+  const {
+    applyDayNightProfileNow,
+    buildHostBackgroundThumbUrl,
+    fetchHostBackgroundLibrary,
+    resetCachedHostThemeRuntimeForTests,
+    selectHostBackgroundByFile,
+  } = await import('../src/modules/theme-binding.js?v=1.1.54');
+  const { DEFAULT_SETTINGS, createSettingsStore, normalizeSettings } = await import(
+    '../src/core/schema.js?v=1.1.54'
+  );
+  const { buildPageOverrideCss, syncSoftBreakIndentsInRoot } = await import(
+    '../src/shell/atmosphere.js?v=1.1.54'
+  );
+  const { syncPureReaderPill } = await import('../src/shell/wand-entries.js?v=1.1.54');
+  const { createGamesFloat } = await import('../src/shell/games-float.js?v=1.1.54');
+  const { createApiDock } = await import('../src/modules/api-dock.js?v=1.1.54');
+  const { createReaderDock } = await import('../src/shell/reader-dock.js?v=1.1.54');
+
+  const css = fs.readFileSync(
+    path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../style.css'),
+    'utf8',
+  );
+  assert.match(
+    css,
+    /\.stm-gf-custom-frame\s*\{[\s\S]{0,400}pointer-events:\s*auto;/,
+    'style.css 应确保小游戏外链 iframe 显式可点击 (pointer-events: auto)',
+  );
+  assert.match(
+    css,
+    /\.stm-games-float\.is-dragging\s+\.stm-gf-custom-frame\s*\{[\s\S]{0,120}pointer-events:\s*none;/,
+    'style.css 应在拖拽小游戏浮窗期间临时屏蔽 iframe 吞指针',
+  );
+
+  // 1) TH-streaming 前端渲染卡排版与文字样式规则 + 不误伤 .TH-render 状态栏
+  const thCss = buildPageOverrideCss(
+    {
+      fontSizePx: 18,
+      lineHeight: 1.9,
+      paddingX: 8,
+      fontChoice: 'serif',
+      quoteFontChoice: 'kaiti',
+      paragraphIndent: 'indent',
+      indentChars: 2,
+      textAlign: 'justify',
+      bodyColor: '#262422',
+      quoteColor: '#3d6082',
+      quoteStyle: 'marker',
+      emColor: '#6b655e',
+      emStyle: 'dashed',
+      emItalic: 'normal',
+    },
+    { readerActive: true },
+  );
+  assert.equal(
+    thCss.includes('.mes_text ~ .TH-streaming > div:not(.TH-render)'),
+    true,
+    'buildPageOverrideCss 应覆盖 .TH-streaming 前端渲染正文并排除 .TH-render 状态栏',
+  );
+  assert.equal(
+    thCss.includes('.mes_text ~ .TH-streaming > div:not(.TH-render) q'),
+    true,
+    'buildPageOverrideCss 应把对话字色与样式同步套用到 .TH-streaming 正文',
+  );
+  assert.equal(
+    thCss.includes('.mes_text ~ .TH-streaming > div:not(.TH-render) :is(em, i)'),
+    true,
+    'buildPageOverrideCss 应把内心字色与样式同步套用到 .TH-streaming 正文',
+  );
+  assert.equal(
+    thCss.includes('.mes_text :is(p, li, q, blockquote)'),
+    true,
+    '必须原样保留既有 .mes_text 规则',
+  );
+
+  // 2) schema 默认与归一化 + 全屏右下角 Aa 悬浮球开关
+  assert.equal(DEFAULT_SETTINGS.pureReadingShowAaPill, true);
+  assert.equal(normalizeSettings({ pureReadingShowAaPill: false }).pureReadingShowAaPill, false);
+  assert.equal(normalizeSettings({ pureReadingShowAaPill: true }).pureReadingShowAaPill, true);
+
+  const { doc } = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevTtThumb = globalThis.__TAURITAVERN_THUMBNAIL__;
+  const prevTtBgPath = globalThis.__TAURITAVERN_BACKGROUND_PATH__;
+  globalThis.document = doc;
+  globalThis.window = {
+    innerWidth: 440,
+    innerHeight: 860,
+    addEventListener() {},
+    removeEventListener() {},
+    getComputedStyle: () => ({ getPropertyValue: () => '', display: 'block', color: 'rgb(38, 36, 34)' }),
+  };
+
+  try {
+    resetCachedHostThemeRuntimeForTests();
+
+    // 2a) syncPureReaderPill 在 pureReadingShowAaPill=false 时隐藏 #stm-pure-aa-pill
+    const pillCtx = {
+      characterId: 0,
+      characters: [{ name: '测试角色', avatar: 'test.png' }],
+      extensionSettings: {
+        st_mate: {
+          shellEnabled: true,
+          modules: { reader: true },
+          pureReadingShowAaPill: true,
+        },
+      },
+      saveSettingsDebounced() {},
+    };
+    const pillStore = createSettingsStore({ getContext: () => pillCtx });
+    pillStore.hydrate();
+    syncPureReaderPill({ doc, store: pillStore, getContext: () => pillCtx });
+    const pillBtn = doc.getElementById('stm-pure-aa-pill');
+    assert.ok(pillBtn, '开启 pureReadingShowAaPill 时应挂载 #stm-pure-aa-pill');
+    assert.equal(pillBtn.hidden, false);
+
+    pillStore.update({ pureReadingShowAaPill: false });
+    syncPureReaderPill({ doc, store: pillStore, getContext: () => pillCtx });
+    assert.equal(pillBtn.hidden, true, '关闭 pureReadingShowAaPill 时必须隐藏右下角 Aa 按钮');
+
+    // 2b) atmosphere 软换行缩进同步：覆盖 .TH-streaming 正文，但严禁碰 .TH-render 状态栏
+    const makeThNode = (nodeType, tagName = '', text = '') => {
+      const cls = new Set();
+      const n = {
+        nodeType,
+        tagName: tagName.toUpperCase(),
+        textContent: text,
+        style: {},
+        parentNode: null,
+        childNodes: [],
+        get children() {
+          return this.childNodes.filter(c => c.nodeType === 1);
+        },
+        classList: {
+          add: c => cls.add(c),
+          contains: c => cls.has(c),
+        },
+        set className(v) {
+          cls.clear();
+          String(v || '')
+            .split(/\s+/)
+            .filter(Boolean)
+            .forEach(c => cls.add(c));
+        },
+        get className() {
+          return [...cls].join(' ');
+        },
+        setAttribute() {},
+        getAttribute: () => '',
+        hasAttribute: () => false,
+        get nextSibling() {
+          if (!this.parentNode) return null;
+          const i = this.parentNode.childNodes.indexOf(this);
+          return i >= 0 ? this.parentNode.childNodes[i + 1] || null : null;
+        },
+        get previousSibling() {
+          if (!this.parentNode) return null;
+          const i = this.parentNode.childNodes.indexOf(this);
+          return i > 0 ? this.parentNode.childNodes[i - 1] || null : null;
+        },
+        append(...items) {
+          for (const it of items) {
+            it.parentNode = this;
+            this.childNodes.push(it);
+          }
+        },
+        insertBefore(newNode, refNode) {
+          newNode.parentNode = this;
+          const idx = refNode ? this.childNodes.indexOf(refNode) : -1;
+          if (idx >= 0) this.childNodes.splice(idx, 0, newNode);
+          else this.childNodes.push(newNode);
+        },
+        remove() {
+          if (!this.parentNode) return;
+          const idx = this.parentNode.childNodes.indexOf(this);
+          if (idx >= 0) this.parentNode.childNodes.splice(idx, 1);
+          this.parentNode = null;
+        },
+        querySelectorAll(sel) {
+          const parts = sel
+            .split(',')
+            .map(s => s.trim())
+            .filter(Boolean);
+          const out = [];
+          const walk = cur => {
+            for (const c of cur.childNodes || []) {
+              if (c.nodeType === 1) {
+                const hit = parts.some(p => {
+                  if (p.startsWith('.')) return c.classList.contains(p.slice(1));
+                  if (/^[a-z]+$/i.test(p)) return c.tagName === p.toUpperCase();
+                  return false;
+                });
+                if (hit) out.push(c);
+                walk(c);
+              }
+            }
+          };
+          walk(this);
+          return out;
+        },
+        querySelector(sel) {
+          return this.querySelectorAll(sel)[0] || null;
+        },
+      };
+      return n;
+    };
+    const thFakeDoc = { createElement: tag => makeThNode(1, tag) };
+    const mes = makeThNode(1, 'div');
+    mes.className = 'mes';
+    const mesText = makeThNode(1, 'div');
+    mesText.className = 'mes_text';
+    const thStream = makeThNode(1, 'div');
+    thStream.className = 'TH-streaming';
+    const thBody = makeThNode(1, 'div');
+    const thP = makeThNode(1, 'p');
+    thP.append(makeThNode(3, '', '第一段正文。'), makeThNode(1, 'br'), makeThNode(3, '', '第二段正文。'));
+    thBody.append(thP);
+    const thStatus = makeThNode(1, 'div');
+    thStatus.className = 'TH-render';
+    const statusP = makeThNode(1, 'p');
+    statusP.append(makeThNode(3, '', '状态栏行一'), makeThNode(1, 'br'), makeThNode(3, '', '状态栏行二'));
+    thStatus.append(statusP);
+    thStream.append(thBody, thStatus);
+    mes.append(mesText, thStream);
+
+    const insertedCount = syncSoftBreakIndentsInRoot(mes, { active: true, doc: thFakeDoc });
+    assert.equal(insertedCount, 1);
+    assert.equal(
+      Boolean(thP.querySelector('.stm-br-indent')),
+      true,
+      '.TH-streaming 正文内的软换行应自动插入 .stm-br-indent 缩进占位',
+    );
+    assert.equal(
+      Boolean(statusP.querySelector('.stm-br-indent')),
+      false,
+      '.TH-render 状态栏内的换行绝不可被插入首行缩进占位',
+    );
+
+    // 3) TT 共享 background_settings 引用修复 + 昼夜切换联动壁纸 + chat_backgrounds + 缩略图 URL
+    globalThis.__TAURITAVERN_BACKGROUND_PATH__ = file => `/backgrounds/${encodeURIComponent(file)}`;
+    globalThis.__TAURITAVERN_THUMBNAIL__ = (type, file) =>
+      `/thumbnail?type=${encodeURIComponent(type)}&file=${encodeURIComponent(file)}`;
+    assert.equal(
+      buildHostBackgroundThumbUrl('night room.png'),
+      '/thumbnail?type=bg&file=night%20room.png',
+    );
+
+    const sharedBgSettings = {
+      name: 'day_cat.png',
+      url: 'url("/backgrounds/day_cat.png")',
+    };
+    const ttBackdropPushes = [];
+    const ttApplyGlobalCalls = [];
+    const ttBgEntries = [
+      { filename: 'day_cat.png', isAnimated: false },
+      { filename: 'night_moon.png', isAnimated: false },
+    ];
+    const mockBgMod = {
+      background_settings: sharedBgSettings,
+      getBackgroundPath: file => `/backgrounds/${encodeURIComponent(file)}`,
+      getSystemBackgroundEntries: () => ttBgEntries,
+      refreshSystemBackgroundEntries: async () => ttBgEntries,
+      async applyGlobalBackground(bg) {
+        const url = `url("/backgrounds/${encodeURIComponent(bg)}")`;
+        // 严格复刻 TauriTavern backgrounds.js L1627 的早退判断
+        if (sharedBgSettings.name === bg && sharedBgSettings.url === url) {
+          return;
+        }
+        ttApplyGlobalCalls.push(bg);
+        sharedBgSettings.name = bg;
+        sharedBgSettings.url = url;
+        mockWbMod.applyWindowBackdrop({ image: url });
+      },
+    };
+    const mockWbMod = {
+      applyWindowBackdrop(payload) {
+        ttBackdropPushes.push(payload);
+      },
+    };
+
+    const bg1 = doc.createElement('div');
+    bg1.id = 'bg1';
+    bg1.style.backgroundImage = 'url("/backgrounds/day_cat.png")';
+    doc.body.append(bg1);
+
+    const ttThemes = ['布偶也过冬', 'Otome_Drama_CD'];
+    const ttCtx = {
+      backgroundSettings: sharedBgSettings, // 与 mockBgMod.background_settings 是同一对象引用！
+      powerUserSettings: { theme: '布偶也过冬', theme_fallback: '布偶也过冬', auto_connect: false },
+      chatMetadata: {
+        chat_backgrounds: ['user/images/chat_only_bg.webp'],
+      },
+      extensionSettings: {
+        st_mate: {
+          shellEnabled: true,
+          appearanceStudio: {
+            companionAutoSync: true,
+            themeCompanions: {
+              '布偶也过冬': { background: 'day_cat.png', scripts: [], regexIds: [] },
+              Otome_Drama_CD: { background: 'night_moon.png', scripts: [], regexIds: [] },
+            },
+            dayNightAuto: {
+              mode: 'system',
+              dayProfile: { theme: '布偶也过冬', vibe: null, colorSchemeLock: 'auto' },
+              nightProfile: { theme: 'Otome_Drama_CD', vibe: null, colorSchemeLock: 'auto' },
+            },
+          },
+        },
+      },
+      SlashCommandParser: {
+        commands: {
+          theme: {
+            unnamedArgumentList: [{ enumProvider: () => ttThemes.map(name => ({ value: name })) }],
+            callback: (_args, name) => {
+              ttCtx.powerUserSettings.theme = name;
+              ttCtx.powerUserSettings.theme_fallback = name;
+              return '';
+            },
+          },
+        },
+      },
+      saveSettingsDebounced() {},
+    };
+
+    // 3a) fetchHostBackgroundLibrary 应同时收录 TT 系统背景与 chat_backgrounds
+    const bgs = await fetchHostBackgroundLibrary({
+      getContext: () => ttCtx,
+      doc,
+      backgroundsMod: mockBgMod,
+    });
+    assert.equal(bgs.includes('day_cat.png'), true);
+    assert.equal(bgs.includes('night_moon.png'), true);
+    assert.equal(bgs.includes('user/images/chat_only_bg.webp'), true);
+
+    // 3b) 共享 background_settings 对象引用下，selectHostBackgroundByFile 不得提前覆写导致 applyGlobalBackground 早退
+    const directBgRes = selectHostBackgroundByFile('night_moon.png', {
+      getContext: () => ttCtx,
+      doc,
+      backgroundsMod: mockBgMod,
+      windowBackdropMod: mockWbMod,
+    });
+    assert.equal(directBgRes.ok, true);
+    await new Promise(resolve => setTimeout(resolve, 25));
+    assert.deepEqual(
+      ttApplyGlobalCalls,
+      ['night_moon.png'],
+      '不得提前篡改共享 ctx.backgroundSettings，否则 TT applyGlobalBackground 会早退跳过换壁纸',
+    );
+    assert.equal(
+      ttBackdropPushes.some(p => p?.image === 'url("/backgrounds/night_moon.png")'),
+      true,
+    );
+
+    // 3c) 昼夜切回白天方案后，伴侣既保留 companionAutoState.defaultBackground，也强制同步白天配套壁纸
+    sharedBgSettings.name = 'night_moon.png';
+    sharedBgSettings.url = 'url("/backgrounds/night_moon.png")';
+    bg1.style.backgroundImage = 'url("/backgrounds/night_moon.png")';
+    ttCtx.powerUserSettings.theme = 'Otome_Drama_CD';
+    const dnStore = createSettingsStore({ getContext: () => ttCtx });
+    dnStore.hydrate();
+    const dayRes = applyDayNightProfileNow({
+      period: 'day',
+      getContext: () => ttCtx,
+      store: dnStore,
+      doc,
+      respectCharBinding: false,
+      force: true,
+    });
+    assert.equal(dayRes.ok, true);
+    assert.equal(dayRes.themeChanged, true);
+    assert.equal(dayRes.companionSyncRes?.backgroundChanged, true);
+    assert.equal(dayRes.companionSyncRes?.backgroundName, 'day_cat.png');
+    assert.equal(
+      dnStore.get().appearanceStudio.defaultBackground,
+      'night_moon.png',
+      'applyDayNightProfileNow 不得用旧 studio 覆盖刚写入的 appearanceStudio.defaultBackground',
+    );
+
+    // 4) 候场小游戏外链 URL iframe 解除 sandbox 限制以便正常点击，本地 HTML 游戏保留严格沙箱
+    const { saveCustomGameHtml } = await import('../src/core/custom-games-store.js?v=1.1.48');
+    await saveCustomGameHtml('local_html_test', '<html><body>hi</body></html>');
+    const gfCtx = {
+      extensionSettings: {
+        st_mate: {
+          shellEnabled: true,
+          tapPureReading: true,
+          pureReadingShowAaPill: true,
+          gamesConfig: {
+            hiddenBuiltins: [],
+            customGames: [
+              {
+                id: 'ext_showdown_test',
+                name: '宝可梦外链测试',
+                kind: 'url',
+                url: 'https://play.pokemonshowdown.com/',
+                createdAt: 1000,
+              },
+              {
+                id: 'local_html_test',
+                name: '本地HTML测试',
+                kind: 'html',
+                createdAt: 1001,
+              },
+            ],
+          },
+        },
+      },
+      saveSettingsDebounced() {},
+    };
+    const gfStore = createSettingsStore({ getContext: () => gfCtx });
+    gfStore.hydrate();
+    const gfWin = {
+      ...globalThis.window,
+      document: doc,
+      requestAnimationFrame: fn => {
+        fn();
+        return 1;
+      },
+      cancelAnimationFrame() {},
+    };
+    const gf = createGamesFloat({
+      root: gfWin,
+      store: gfStore,
+      getContext: () => gfCtx,
+    });
+    gf.open('custom:ext_showdown_test');
+    const extFrame = doc.querySelector('.stm-gf-custom-frame');
+    assert.ok(extFrame, '外链模式应挂载 .stm-gf-custom-frame');
+    assert.equal(
+      extFrame.getAttribute('sandbox'),
+      null,
+      'http/https 外链网页 iframe 不应再设过度严格的 sandbox 导致站内点击失效',
+    );
+    assert.match(extFrame.getAttribute('allow') || '', /fullscreen/);
+
+    gf.open('custom:local_html_test');
+    await new Promise(resolve => setTimeout(resolve, 25));
+    const htmlWrap = Array.from(doc.querySelectorAll('.stm-gf-custom-wrap')).find(
+      w => w.dataset?.customGameId === 'local_html_test',
+    );
+    const htmlFrame = htmlWrap?.querySelector('.stm-gf-custom-frame');
+    assert.ok(htmlFrame, '本地自定义 HTML 模式应挂载 .stm-gf-custom-frame');
+    assert.equal(
+      htmlFrame.getAttribute('sandbox'),
+      'allow-scripts',
+      '本地自定义 HTML srcdoc 小游戏仍应保持 allow-scripts 沙箱',
+    );
+    gf.destroy();
+
+    // 4b) 设置中心在开启「轻触正文全屏」时展示子开关「全屏时显示右下角 Aa 按钮」，点一下可关闭并同步到 store
+    const { createSettingsDialog } = await import('../src/shell/settings-dialog.js?v=1.1.54');
+    const dlg = createSettingsDialog({ getContext: () => gfCtx, store: gfStore });
+    dlg.open('experience');
+    const dlgEl = doc.getElementById('stm-settings-dialog');
+    const aaSubRow = dlgEl?.querySelector('.stm-sub-switch-row');
+    assert.ok(aaSubRow, '设置中心体验优化区应展示「全屏时显示右下角 Aa 按钮」子开关');
+    const aaSubTitle = aaSubRow.querySelector('.stm-switch-title');
+    assert.equal(aaSubTitle?.textContent, '全屏时显示右下角 Aa 按钮');
+    const aaSubSwitch = aaSubRow.querySelector('input') || aaSubRow.querySelector('.stm-switch');
+    assert.ok(aaSubSwitch);
+    if (aaSubSwitch.tagName === 'INPUT') {
+      aaSubSwitch.checked = false;
+      aaSubSwitch.dispatchEvent({ type: 'change', target: aaSubSwitch });
+    } else {
+      aaSubSwitch.click();
+    }
+    assert.equal(
+      gfStore.get().pureReadingShowAaPill,
+      false,
+      '点击子开关应立即将 pureReadingShowAaPill 切为 false',
+    );
+    dlg.destroy();
+
+    // 5) API 工作台「自动重连」开关同步酒馆原生 power_user.auto_connect + #auto-connect-checkbox
+    const nativeAutoCb = doc.createElement('input');
+    nativeAutoCb.id = 'auto-connect-checkbox';
+    nativeAutoCb.type = 'checkbox';
+    nativeAutoCb.checked = false;
+    doc.body.append(nativeAutoCb);
+
+    const apiCtx = {
+      ...ttCtx,
+      extensionSettings: {
+        st_mate: {
+          shellEnabled: true,
+          modules: { api: true },
+          apiStation: {
+            defaultStationId: 'st_auto_1',
+            stations: [
+              {
+                id: 'st_auto_1',
+                name: '测试站',
+                source: 'custom',
+                endpoint: 'https://api.example.com/v1',
+                model: 'gpt-4o',
+              },
+            ],
+          },
+        },
+      },
+    };
+    const apiStore = createSettingsStore({ getContext: () => apiCtx });
+    apiStore.hydrate();
+    const apiDock = createApiDock({ getContext: () => apiCtx, store: apiStore });
+    apiDock.open();
+    const autoBtn = doc.querySelector('.stm-auto-connect-btn');
+    assert.ok(autoBtn, 'API 工作台顶部应展示「自动重连」开关按钮');
+    assert.equal(autoBtn.getAttribute('aria-pressed'), 'false');
+    autoBtn.click();
+    assert.equal(apiCtx.powerUserSettings.auto_connect, true);
+    assert.equal(nativeAutoCb.checked, true);
+    const autoBtnAfter = doc.querySelector('.stm-auto-connect-btn');
+    assert.equal(autoBtnAfter?.getAttribute('aria-pressed'), 'true');
+    apiDock.destroy();
+
+    // 6) 主题管理「单文件导入后立即切换」复选框
+    const rdStore = createSettingsStore({ getContext: () => ttCtx });
+    rdStore.hydrate();
+    const readerDock = createReaderDock({ getContext: () => ttCtx, store: rdStore });
+    readerDock.open('themes');
+    const importOptCb = doc.querySelector('.stm-theme-import-opt-cb');
+    assert.ok(importOptCb, '主题管理导入栏下方应展示「单文件导入后立即切换」勾选框');
+    assert.equal(importOptCb.checked, true);
+    readerDock.destroy();
+  } finally {
+    resetCachedHostThemeRuntimeForTests();
+    if (prevTtThumb === undefined) delete globalThis.__TAURITAVERN_THUMBNAIL__;
+    else globalThis.__TAURITAVERN_THUMBNAIL__ = prevTtThumb;
+    if (prevTtBgPath === undefined) delete globalThis.__TAURITAVERN_BACKGROUND_PATH__;
+    else globalThis.__TAURITAVERN_BACKGROUND_PATH__ = prevTtBgPath;
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});

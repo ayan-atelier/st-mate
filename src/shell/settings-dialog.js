@@ -13,7 +13,7 @@ import {
   applyCompanionConfigBackup,
   buildCompanionConfigBackup,
   resetCompanionSettings,
-} from '../core/config-backup.js?v=1.1.48';
+} from '../core/config-backup.js?v=1.1.54';
 import {
   BUILTIN_MINI_GAMES,
   CUSTOM_GAME_AI_PROMPT,
@@ -31,13 +31,13 @@ import { createIconNode, svgMarkup } from '../core/icons.js?v=1.0.8';
 import {
   installWandFallbackEntries,
   removeWandFallbackEntries,
-} from './wand-entries.js?v=1.1.27';
+} from './wand-entries.js?v=1.1.54';
 import {
   DEFAULT_RP_TOPBAR_RIGHT_ICONS,
   NATIVE_TOPBAR_DRAWER_ITEMS,
   RP_TOPBAR_ICON_ITEMS,
   parseHexColorInput,
-} from '../core/schema.js?v=1.1.48';
+} from '../core/schema.js?v=1.1.54';
 import {
   batchCheckExtensionUpdates,
   batchDeleteExtensions,
@@ -66,7 +66,7 @@ import {
 import { getContextLimitChatKey, resolveEffectiveContextLimit } from './context-floor-limit.js?v=1.0.79';
 import { copyTextSafely, openDiagnosticCopyFallback } from '../core/suite-guard.js?v=1.1.10';
 import { createVersionManager } from '../core/version-manager.js?v=1.0.94';
-import { discoverOptionsMenuEntries } from './atmosphere.js?v=1.1.7';
+import { discoverOptionsMenuEntries } from './atmosphere.js?v=1.1.54';
 import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=1.0.100';
 import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=1.0.8';
 import { discoverExternalTopbarDrawers } from './topbar.js?v=1.1.53';
@@ -2796,6 +2796,22 @@ export function createSettingsDialog({
       );
     }
 
+    const pureReadingAaSubRow = current.tapPureReading
+      ? makeSwitchRow({
+          helpKey: 'pure_reading_show_aa_pill',
+          icon: 'typography',
+          title: '全屏时显示右下角 Aa 按钮',
+          desc: '进入轻触正文全屏后，是否在右下角保留半透明「Aa」悬浮球（方便不退出全屏调排版）；觉得挡字时关掉即可彻底净空，轻点正文退出全屏仍可随时从顶栏打开 Aa。',
+          checked: current.pureReadingShowAaPill !== false,
+          onChange: val => {
+            updateStoreFromDialog({ pureReadingShowAaPill: val });
+          },
+        })
+      : null;
+    if (pureReadingAaSubRow) {
+      pureReadingAaSubRow.classList.add('stm-sub-switch-row');
+    }
+
     expGroup.append(
       floatCapsuleRow,
       makeSwitchRow({
@@ -2808,6 +2824,7 @@ export function createSettingsDialog({
           updateStoreFromDialog({ tapPureReading: val });
         },
       }),
+      ...(pureReadingAaSubRow ? [pureReadingAaSubRow] : []),
       makeTurboEngineCard(current),
       makeSwitchRow({
         helpKey: 'context_floor_limit',

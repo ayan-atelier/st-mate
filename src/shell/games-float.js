@@ -601,10 +601,12 @@ export function createGamesFloat({
 
     const frame = doc.createElement('iframe');
     frame.className = 'stm-gf-custom-frame';
-    frame.setAttribute(
-      'sandbox',
-      isUrlMode ? 'allow-scripts allow-same-origin allow-forms allow-popups' : 'allow-scripts',
-    );
+    if (isUrlMode) {
+      // 外链网页本身受浏览器跨源安全策略隔离，移除过严 sandbox 避免移动端/WebView 拦截站内点击、弹窗、登录与游戏交互
+      frame.setAttribute('allow', 'fullscreen; autoplay; clipboard-read; clipboard-write; gamepad');
+    } else {
+      frame.setAttribute('sandbox', 'allow-scripts');
+    }
     frame.setAttribute('referrerpolicy', 'no-referrer');
     frame.setAttribute('title', tabSpec.label);
 

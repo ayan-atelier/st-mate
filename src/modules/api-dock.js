@@ -9,8 +9,8 @@
 import { computeDockContentBounds } from '../core/env.js?v=1.0.8';
 import { createDesktopDockController } from '../core/desktop-dock-layout.js?v=1.1.21';
 import { createIconNode, svgMarkup } from '../core/icons.js?v=1.0.34';
-import { normalizeApiStation, sanitizeEndpointUrl } from '../core/schema.js?v=1.0.58';
-import { flushHostSettingsNow } from './theme-binding.js?v=1.1.53';
+import { normalizeApiStation, sanitizeEndpointUrl } from '../core/schema.js?v=1.1.54';
+import { flushHostSettingsNow } from './theme-binding.js?v=1.1.54';
 import {
   closeAllNativeDrawers,
   isExternalFloatingOverlayTarget,
@@ -1795,11 +1795,17 @@ export function createApiDock({
         ),
       );
     } else if (isHostDisconnected && secStatus.valid && !busyConnecting && !busyTesting) {
+      const autoConnNow = Boolean(
+        getContext?.()?.powerUserSettings?.auto_connect ??
+          doc?.getElementById?.('auto-connect-checkbox')?.checked,
+      );
       summaryBar.append(
         el(
           'div',
           'stm-station-banner-note is-warn',
-          '酒馆当前处于未连接状态（底栏发送按钮会暂时隐藏），点下方「连接」即可一键连通',
+          autoConnNow
+            ? '酒馆当前处于未连接状态（底栏发送按钮会暂时隐藏），点下方「连接」即可一键连通'
+            : '酒馆当前处于未连接状态（底栏发送按钮会暂时隐藏），点下方「连接」即可一键连通；打开「自动重连」后刷新将自动连接',
         ),
       );
     }
@@ -1821,6 +1827,46 @@ export function createApiDock({
       });
       leftQuickBtns.append(connectNowBtn);
     }
+
+    const autoConnectOn = Boolean(
+      getContext?.()?.powerUserSettings?.auto_connect ??
+        doc?.getElementById?.('auto-connect-checkbox')?.checked,
+    );
+    const autoConnectBtn = el(
+      'button',
+      `stm-mini-action-btn stm-auto-connect-btn${autoConnectOn ? ' is-on' : ''}`,
+    );
+    autoConnectBtn.type = 'button';
+    autoConnectBtn.dataset.autoConnectToggle = '1';
+    autoConnectBtn.setAttribute('aria-pressed', String(autoConnectOn));
+    autoConnectBtn.title = autoConnectOn
+      ? '已开启酒馆原生「启动自动连接」：每次刷新或重进酒馆会自动连接上次 API（点击关闭）'
+      : '开启酒馆原生「启动自动连接」：刷新或重进酒馆时自动连通 API，不再亮红感叹号';
+    autoConnectBtn.append(
+      createIconNode(doc, 'refresh', 'stm-inline-svg'),
+      el('span', '', autoConnectOn ? '自动重连: 开' : '自动重连: 关'),
+    );
+    autoConnectBtn.addEventListener('click', () => {
+      const liveCtx = getContext?.();
+      const nextVal = !autoConnectOn;
+      if (liveCtx?.powerUserSettings && typeof liveCtx.powerUserSettings === 'object') {
+        liveCtx.powerUserSettings.auto_connect = nextVal;
+      }
+      const nativeCb = doc?.getElementById?.('auto-connect-checkbox');
+      if (nativeCb && 'checked' in nativeCb) {
+        nativeCb.checked = nextVal;
+      }
+      liveCtx?.saveSettingsDebounced?.();
+      void flushHostSettingsNow({ getContext, doc });
+      toastMessage(
+        nextVal
+          ? '已开启「启动自动连接」，下次刷新或重进酒馆将自动连通 API'
+          : '已关闭「启动自动连接」',
+        nextVal ? 'success' : 'info',
+      );
+      renderBody();
+    });
+    leftQuickBtns.append(autoConnectBtn);
 
     const toggleCfgBtn = el('button', `stm-mini-action-btn stm-cfg-toggle-btn${showConfigForm ? ' is-active' : ''}`);
     toggleCfgBtn.type = 'button';

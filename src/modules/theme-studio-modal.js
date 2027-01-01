@@ -20,7 +20,7 @@ import {
 } from '../core/companion-kit.js?v=1.0.98';
 import { hasActiveChatSelection } from '../core/env.js?v=1.0.8';
 import { createIconNode, svgMarkup } from '../core/icons.js?v=1.0.8';
-import { MAX_THEME_GROUPS, normalizeAppearanceStudio } from '../core/schema.js?v=1.1.5';
+import { MAX_THEME_GROUPS, normalizeAppearanceStudio } from '../core/schema.js?v=1.1.54';
 import { toastMessage } from '../shell/host-actions.js?v=1.0.8';
 import { readSecretsMap } from './api-backend.js?v=1.0.89';
 import {
@@ -52,7 +52,7 @@ import {
   toggleThemeCompanionRegex,
   toggleThemeCompanionScript,
   toggleThemeInGroup,
-} from './theme-binding.js?v=1.1.53';
+} from './theme-binding.js?v=1.1.54';
 import {
   CHARACTER_THEME_QUICK_PROMPTS,
   DEFAULT_THEME_LAYOUT_ID,
@@ -81,7 +81,7 @@ import {
   saveThemeToHost,
   scanThemeConflicts,
   unbindThemeFromEntityKey,
-} from './theme-studio-backend.js?v=1.1.53';
+} from './theme-studio-backend.js?v=1.1.54';
 
 function formatByteLabel(bytes = 0) {
   const n = Number(bytes) || 0;
@@ -1504,10 +1504,12 @@ export function createThemeStudioModal({
     const binding = getThemeCompanionBinding(studio, themeName);
     const thInfo = readHostTavernHelperGlobalScripts({ getContext });
     const rxInfo = readHostGlobalRegexScripts({ getContext });
-    const bgFiles =
-      cachedBackgroundFiles.length > 0
-        ? cachedBackgroundFiles
-        : readHostBackgroundLibraryFromDom({ doc, getContext });
+    const bgFiles = [
+      ...new Set([
+        ...readHostBackgroundLibraryFromDom({ doc, getContext }),
+        ...cachedBackgroundFiles,
+      ]),
+    ];
 
     if (!loadingBackgrounds && bgFetchForTheme !== themeName) {
       bgFetchForTheme = themeName;
@@ -1542,7 +1544,13 @@ export function createThemeStudioModal({
 
     // 1. 配套背景图
     const bgRow = el('div', 'stm-ts-comp-bg-row');
-    bgRow.append(el('span', 'stm-ts-comp-label', '配套背景图'));
+    bgRow.append(
+      el(
+        'span',
+        'stm-ts-comp-label',
+        bgFiles.length > 0 ? `配套背景图（共 ${bgFiles.length} 张）` : '配套背景图',
+      ),
+    );
     const bgSelect = el('select', 'stm-ts-inline-select');
     const noneOpt = doc.createElement('option');
     noneOpt.value = '';
@@ -1568,8 +1576,10 @@ export function createThemeStudioModal({
         syncThemeCompanionsForActiveTheme({
           getContext,
           store,
+          doc,
           activeThemeOverride: themeName,
           explicitRestoreBackground: !bgSelect.value,
+          forceBackground: Boolean(bgSelect.value),
         });
       }
       renderLibraryFilterPills();

@@ -212,9 +212,10 @@ export function syncPureReaderPill({
   const s = store.get();
   const hasChat = hasActiveChatSelection(getContext?.());
   const readerModuleEnabled = Boolean(s?.shellEnabled && s?.modules?.reader !== false);
+  const showAaPill = Boolean(readerModuleEnabled && s?.pureReadingShowAaPill !== false);
 
   let purePillBtn = doc.getElementById('stm-pure-aa-pill');
-  if (!readerModuleEnabled) {
+  if (!showAaPill) {
     if (purePillBtn) purePillBtn.hidden = true;
     return purePillBtn || null;
   }
