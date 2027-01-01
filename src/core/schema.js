@@ -198,6 +198,12 @@ export const DEFAULT_SETTINGS = Object.freeze({
   mobileKeyboardGuard: true, // 默认开启（仅移动端生效）：拦截酒馆发送/重生成/切卡后的程序自动抢焦点，告别手机软键盘一伸一缩乱弹
   lockRootScroll: false, // 默认关闭：开启后在移动端也锁定根页面纵向滚动并归零偏移，防止第三方外挂 fixed 面板溢出撑高页面导致底栏整页滑动（可移动 UI 与浮层软键盘打字时自动放行）
   autoScrollReplyTop: false, // 默认关闭：开启后每当 AI 回复生成结束，自动平滑滚回本条最新回复正文开头，长回复阅读免手动上翻
+  replySound: Object.freeze({
+    enabled: false, // 默认关闭：开启后每次 AI 回复生成完毕播放清脆提示音（纯 Web Audio 合成，零外链与待机负担）
+    tone: 'chime', // chime | bell | crystal | ping
+    volume: 140, // 20 ~ 200（百分比，>100% 走柔和限幅增幅，解决自带提示音太小听不见）
+    onlyWhenHidden: false, // false = 每次回复完成都响；true = 仅切出标签页或页面在后台时响
+  }),
   confirmReroll: false, // 默认关闭：开启后在最新一条 AI 回复的末页右滑或点击「>」即将发起新一次重Roll 生成前弹出轻量二次确认，防止滑屏误触白烧 Token
   keepAliveDuringGeneration: false, // 默认关闭：开启后仅在 AI 生成期间启用轻量静音保活与防息屏，降低手机切后台/息屏断连概率，生成完自动释放
   floorActionsBottom: true, // 默认开启：将每楼顶部「··· / 编辑」与长段编辑保存栏挪至楼层底部，并升级为手机看得懂的人话菜单
@@ -1099,6 +1105,7 @@ export const WORLD_ENTRY_SORT_MODES = Object.freeze([
   'position',
 ]);
 export const WORLD_ENTRY_PAGE_SIZES = Object.freeze([0, 25, 50, 100]);
+export const REPLY_SOUND_TONES = Object.freeze(['chime', 'bell', 'crystal', 'ping']);
 
 export const CHAR_LIBRARY_SORT_MODES = Object.freeze([
   'recent',
@@ -1655,6 +1662,20 @@ export function normalizeContextFloorLimit(raw = {}) {
   };
 }
 
+export function normalizeReplySound(raw = {}) {
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const rawVol = Math.round(Number(src.volume));
+  const volume = Number.isFinite(rawVol)
+    ? Math.min(200, Math.max(20, rawVol))
+    : DEFAULT_SETTINGS.replySound.volume;
+  return {
+    enabled: pickBool(src.enabled, DEFAULT_SETTINGS.replySound.enabled),
+    tone: pickEnum(src.tone, REPLY_SOUND_TONES, DEFAULT_SETTINGS.replySound.tone),
+    volume,
+    onlyWhenHidden: pickBool(src.onlyWhenHidden, DEFAULT_SETTINGS.replySound.onlyWhenHidden),
+  };
+}
+
 export function normalizeSettings(raw = {}) {
   const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const rawModules = src.modules && typeof src.modules === 'object' ? src.modules : {};
@@ -1875,6 +1896,7 @@ export function normalizeSettings(raw = {}) {
     mobileKeyboardGuard: pickBool(src.mobileKeyboardGuard, DEFAULT_SETTINGS.mobileKeyboardGuard),
     lockRootScroll: pickBool(src.lockRootScroll, DEFAULT_SETTINGS.lockRootScroll),
     autoScrollReplyTop: pickBool(src.autoScrollReplyTop, DEFAULT_SETTINGS.autoScrollReplyTop),
+    replySound: normalizeReplySound(src.replySound),
     confirmReroll: pickBool(src.confirmReroll, DEFAULT_SETTINGS.confirmReroll),
     keepAliveDuringGeneration: pickBool(
       src.keepAliveDuringGeneration,
@@ -2067,6 +2089,9 @@ export function createSettingsStore({ getContext }) {
       turboConfig: patch?.turboConfig
         ? { ...cache.turboConfig, ...patch.turboConfig }
         : cache.turboConfig,
+      replySound: patch?.replySound
+        ? { ...cache.replySound, ...patch.replySound }
+        : cache.replySound,
       contextFloorLimit: patch?.contextFloorLimit
         ? { ...cache.contextFloorLimit, ...patch.contextFloorLimit }
         : cache.contextFloorLimit,

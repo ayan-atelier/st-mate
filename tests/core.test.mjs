@@ -39825,7 +39825,7 @@ test('v1.0.72 生成中后台防断连：默认关闭零开销、生成期静音
     dlg.open('experience');
     const moreBar = harness.doc.querySelector('.stm-exp-more-bar');
     assert.ok(moreBar, '体验优化页应存在「更多聊天与阅读细节」入口');
-    assert.equal(moreBar.querySelector('.stm-badge')?.textContent, '8 项细调');
+    assert.equal(moreBar.querySelector('.stm-badge')?.textContent, '9 项细调');
     assert.ok(
       (moreBar.querySelector('.stm-exp-more-sub')?.textContent || '').includes('生成防断连'),
       '入口文案应体现新增的生成防断连项',
@@ -52318,5 +52318,242 @@ test('v1.1.60 worldbook entry pagination (default all + 25/50/100 per page + lar
     globalThis.document = prevDoc;
     globalThis.window = prevWin;
     globalThis.fetch = prevFetch;
+  }
+});
+
+test('v1.1.61 built-in Web Audio reply completion sound (schema, lazy AudioContext, volume boost, visibility guard, settings UI)', async () => {
+  const {
+    DEFAULT_SETTINGS,
+    REPLY_SOUND_TONES,
+    createSettingsStore,
+    normalizeReplySound,
+  } = await import('../src/core/schema.js?v=1.1.61');
+  const { createReplySoundNotifier, REPLY_SOUND_TONE_OPTIONS } = await import(
+    '../src/shell/reply-sound.js?v=1.1.61'
+  );
+  const { createSettingsDialog } = await import('../src/shell/settings-dialog.js?v=1.1.61');
+
+  // 1) Schema 默认值、非法值兜底与音量 20~200 钳位
+  assert.deepEqual(REPLY_SOUND_TONES, ['chime', 'bell', 'crystal', 'ping']);
+  assert.deepEqual(DEFAULT_SETTINGS.replySound, {
+    enabled: false,
+    tone: 'chime',
+    volume: 140,
+    onlyWhenHidden: false,
+  });
+  assert.equal(REPLY_SOUND_TONE_OPTIONS.length, 4);
+  assert.deepEqual(normalizeReplySound({ enabled: true, tone: 'bad_tone', volume: 999, onlyWhenHidden: true }), {
+    enabled: true,
+    tone: 'chime',
+    volume: 200,
+    onlyWhenHidden: true,
+  });
+  assert.deepEqual(normalizeReplySound({ enabled: 'bad', tone: 'ping', volume: 5, onlyWhenHidden: false }), {
+    enabled: false,
+    tone: 'ping',
+    volume: 20,
+    onlyWhenHidden: false,
+  });
+
+  // 2) Web Audio 合成引擎：默认关闭零 AudioContext、开启与仅后台提醒、试听与销毁清理
+  const { doc, win } = createMiniDomHarness();
+  doc.visibilityState = 'visible';
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  globalThis.document = doc;
+  globalThis.window = win;
+
+  let createdAudioCtxCount = 0;
+  let closedAudioCtxCount = 0;
+  const playedOscs = [];
+
+  class MockAudioContext {
+    constructor() {
+      createdAudioCtxCount += 1;
+      this.state = 'running';
+      this.currentTime = 1.0;
+      this.destination = { id: 'dest' };
+    }
+    createDynamicsCompressor() {
+      return {
+        threshold: { value: 0 },
+        knee: { value: 0 },
+        ratio: { value: 1 },
+        connect() {},
+      };
+    }
+    createOscillator() {
+      const osc = {
+        type: 'sine',
+        freqValues: [],
+        frequency: {
+          setValueAtTime: v => {
+            osc.freqValues.push(v);
+          },
+        },
+        started: false,
+        stopped: false,
+        connect() {},
+        start() {
+          osc.started = true;
+          playedOscs.push(osc);
+        },
+        stop() {
+          osc.stopped = true;
+        },
+      };
+      return osc;
+    }
+    createGain() {
+      return {
+        gain: {
+          setValueAtTime() {},
+          linearRampToValueAtTime() {},
+          exponentialRampToValueAtTime() {},
+        },
+        connect() {},
+      };
+    }
+    async resume() {
+      this.state = 'running';
+    }
+    async close() {
+      this.state = 'closed';
+      closedAudioCtxCount += 1;
+    }
+  }
+
+  const audioRoot = {
+    document: doc,
+    AudioContext: MockAudioContext,
+  };
+
+  try {
+    const ctx = {
+      characterId: 0,
+      characters: [{ name: '测试角色', avatar: 'a.png' }],
+      extensionSettings: { st_mate: { shellEnabled: true } },
+      saveSettingsDebounced() {},
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+
+    const notifier = createReplySoundNotifier({
+      root: audioRoot,
+      store,
+      minIntervalMs: 0,
+    });
+
+    // 关闭态绝不创建 AudioContext，也不响铃
+    assert.equal(createdAudioCtxCount, 0);
+    const offRes = notifier.notifyReplyFinished();
+    assert.equal(offRes.played, false);
+    assert.equal(offRes.reason, 'disabled');
+    assert.equal(createdAudioCtxCount, 0, '关闭态绝不初始化 AudioContext');
+
+    // 试听可直接发声（即使总开关尚未打开，且支持 200% 音量增幅）
+    const prevRes = notifier.preview({ tone: 'bell', volume: 200 });
+    assert.equal(prevRes.ok, true);
+    assert.equal(prevRes.played, true);
+    assert.equal(prevRes.tone, 'bell');
+    assert.equal(prevRes.volume, 200);
+    assert.equal(createdAudioCtxCount, 1);
+    assert.ok(playedOscs.length >= 4, 'bell 音色应生成基频与泛音振荡器');
+
+    // 开启「仅切出页面时提醒」：前台跳过，切后台立即发声
+    store.update({
+      replySound: { enabled: true, tone: 'crystal', volume: 180, onlyWhenHidden: true },
+    });
+    notifier.refresh();
+    assert.equal(store.get().replySound.tone, 'crystal');
+    assert.equal(store.get().replySound.volume, 180);
+
+    doc.visibilityState = 'visible';
+    const visSkip = notifier.notifyReplyFinished();
+    assert.equal(visSkip.played, false);
+    assert.equal(visSkip.reason, 'page_visible');
+
+    doc.visibilityState = 'hidden';
+    const beforeOscCount = playedOscs.length;
+    const hiddenPlay = notifier.notifyReplyFinished();
+    assert.equal(hiddenPlay.played, true);
+    assert.equal(hiddenPlay.tone, 'crystal');
+    assert.equal(hiddenPlay.volume, 180);
+    assert.ok(playedOscs.length > beforeOscCount, '切后台后应合成播放 crystal 提示音');
+
+    // 销毁释放 AudioContext
+    notifier.destroy();
+    assert.equal(closedAudioCtxCount, 1);
+
+    // 3) 设置弹窗 UI：体验优化 -> 更多聊天与阅读细节 -> AI 回复完成提示音
+    store.update({ replySound: { enabled: false, tone: 'chime', volume: 140, onlyWhenHidden: false } });
+    const previewCalls = [];
+    const dlg = createSettingsDialog({
+      getContext: () => ctx,
+      store,
+      moduleBridge: { getRegisteredHandle: () => null, syncModuleEnabled: async () => {} },
+      onPreviewReplySound: opts => previewCalls.push(opts),
+    });
+    dlg.open('experience');
+    const dlgEl = doc.getElementById('stm-settings-dialog');
+    assert.ok(dlgEl);
+
+    // 进入「更多聊天与阅读细节」子页面
+    const moreBar = dlgEl.querySelector('.stm-exp-more-bar');
+    assert.ok(moreBar, '体验优化页应存在「更多聊天与阅读细节」入口');
+    moreBar.click();
+
+    const soundRow = Array.from(dlgEl.querySelectorAll('.stm-switch-card')).find(
+      row => row.querySelector('.stm-switch-title')?.textContent === 'AI 回复完成提示音',
+    );
+    assert.ok(soundRow, '展开细调后应展示「AI 回复完成提示音」主开关行');
+    const soundToggle = soundRow.querySelector('.stm-switch-input');
+    assert.ok(soundToggle);
+    assert.equal(soundToggle.checked, false);
+
+    // 开启主开关 -> 自动展开配置区并立即试听一次
+    soundToggle.checked = true;
+    soundToggle.dispatchEvent({ type: 'change', target: soundToggle });
+    assert.equal(store.get().replySound.enabled, true);
+    assert.equal(previewCalls.length, 1, '首次开启提示音应自动试听一次');
+    assert.ok(dlgEl.querySelector('.stm-reply-sound-fold'), '开启后应自动展开音色/音量微调区');
+
+    // 切换音色为「干脆叮咚 (ping)」
+    const tonePills = Array.from(dlgEl.querySelectorAll('.stm-reply-sound-tone-pill'));
+    assert.equal(tonePills.length, 4);
+    const pingPill = tonePills.find(b => b.dataset?.replySoundTone === 'ping');
+    assert.ok(pingPill);
+    pingPill.click();
+    assert.equal(store.get().replySound.tone, 'ping');
+    assert.equal(previewCalls.at(-1)?.tone, 'ping');
+
+    // 拖动音量滑块至 190% 并点击试听
+    const volSlider = dlgEl.querySelector('.stm-reply-sound-vol-slider');
+    assert.ok(volSlider);
+    assert.equal(String(volSlider.min), '20');
+    assert.equal(String(volSlider.max), '200');
+    volSlider.value = '190';
+    volSlider.dispatchEvent({ type: 'input', target: volSlider });
+    volSlider.dispatchEvent({ type: 'change', target: volSlider });
+    assert.equal(store.get().replySound.volume, 190);
+
+    const previewBtn = dlgEl.querySelector('.stm-reply-sound-preview-btn');
+    assert.ok(previewBtn);
+    const prevCountBefore = previewCalls.length;
+    previewBtn.click();
+    assert.equal(previewCalls.length, prevCountBefore + 1);
+    assert.equal(previewCalls.at(-1)?.volume, 190);
+
+    // 勾选「仅切出页面时提醒」
+    const hiddenChk = dlgEl.querySelector('.stm-reply-sound-hidden-input');
+    assert.ok(hiddenChk);
+    hiddenChk.checked = true;
+    hiddenChk.dispatchEvent({ type: 'change', target: hiddenChk });
+    assert.equal(store.get().replySound.onlyWhenHidden, true);
+
+    dlg.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
   }
 });

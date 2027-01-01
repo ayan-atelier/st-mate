@@ -29688,3 +29688,26 @@ input[type="checkbox"].stm-param-stream-input:checked {
   opacity: 0.44;
   cursor: not-allowed;
 }
+
+/* v1.1.61 AI 回复完成提示音设置折叠区 */
+.stm-reply-sound-tones {
+  flex-wrap: wrap;
+}
+
+.stm-reply-sound-vol-row {
+  gap: 8px;
+}
+
+.stm-reply-sound-vol-slider {
+  flex: 1 1 110px;
+  min-width: 90px;
+}
+
+.stm-reply-sound-preview-btn {
+  flex-shrink: 0;
+}
+
+.stm-reply-sound-hint {
+  margin-top: 4px;
+  line-height: 1.45;
+}

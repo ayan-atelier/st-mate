@@ -25,7 +25,7 @@ import {
   isExportFallbackDialogOpen,
   shouldKeepOtherDockOpen,
 } from './src/core/host-bridge.js?v=1.1.27';
-import { STM_SCHEMA_VERSION, createSettingsStore } from './src/core/schema.js?v=1.1.60';
+import { STM_SCHEMA_VERSION, createSettingsStore } from './src/core/schema.js?v=1.1.61';
 import { CONTROL_REGISTRY_KEY, STM_RUNTIME_KEY, createModuleBridge, ensureControlRegistry } from './src/core/registry.js?v=1.0.94';
 import {
   createRuntimeErrorRecorder,
@@ -89,8 +89,8 @@ import {
   syncThemeCompanionsForActiveTheme,
 } from './src/modules/theme-binding.js?v=1.1.59';
 
-const STM_VERSION = '1.1.60';
-const STM_ASSET_REV = '1.1.60';
+const STM_VERSION = '1.1.61';
+const STM_ASSET_REV = '1.1.61';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，
@@ -155,6 +155,7 @@ function createStMateRuntime() {
   let gamesFloat = null;
   let musicEngine = null;
   let generationKeepAlive = null;
+  let replySoundNotifier = null;
   let musicFloat = null;
   let unsubscribeMusic = null;
   let topbar = null;
@@ -646,6 +647,12 @@ function createStMateRuntime() {
       generationKeepAlive.syncEnabled?.();
     } else if (active && s?.keepAliveDuringGeneration) {
       void ensureGenerationKeepAlive().then(ctrl => ctrl?.syncEnabled?.());
+    }
+
+    if (replySoundNotifier) {
+      replySoundNotifier.refresh?.();
+    } else if (active && s?.replySound?.enabled) {
+      void ensureReplySoundNotifier().then(ctrl => ctrl?.refresh?.());
     }
 
     if (floatCapsule) {
@@ -1210,6 +1217,13 @@ function createStMateRuntime() {
       } else if (store.get()?.shellEnabled && store.get()?.keepAliveDuringGeneration) {
         void ensureGenerationKeepAlive().then(ctrl => ctrl?.setGenerating?.(true));
       }
+      if (normalReplyGenPending) {
+        if (replySoundNotifier) {
+          replySoundNotifier.prime?.();
+        } else if (store.get()?.shellEnabled && store.get()?.replySound?.enabled) {
+          void ensureReplySoundNotifier().then(ctrl => ctrl?.prime?.());
+        }
+      }
       chatVision?.setGenerating?.(true);
       gamesFloat?.setGenerating?.(true);
       scheduleBaibaiGroupGuardCheck(120, { allowPersist: false });
@@ -1250,6 +1264,13 @@ function createStMateRuntime() {
       scheduleBaibaiGroupGuardCheck(1150, { allowPersist: true, slot: 'debounced' });
       if (wasNormalReply) {
         scheduleAutoScrollReplyTopIfEnabled();
+        if (store.get()?.shellEnabled && store.get()?.replySound?.enabled) {
+          if (replySoundNotifier) {
+            replySoundNotifier.notifyReplyFinished?.();
+          } else {
+            void ensureReplySoundNotifier().then(ctrl => ctrl?.notifyReplyFinished?.());
+          }
+        }
       }
     });
 
@@ -1301,6 +1322,7 @@ function createStMateRuntime() {
             stMateRaw.modules,
             stMateRaw.vibe,
             stMateRaw.autoScrollReplyTop,
+            stMateRaw.replySound,
             stMateRaw.confirmReroll,
             stMateRaw.floatCapsuleEnabled,
             stMateRaw.floorActionsBottom,
@@ -1829,6 +1851,21 @@ function createStMateRuntime() {
     });
   }
 
+  function ensureReplySoundNotifier() {
+    if (replySoundNotifier) return Promise.resolve(replySoundNotifier);
+    return loadLazy('replySoundNotifier', async gen => {
+      const mod = await import('./src/shell/reply-sound.js?v=1.1.61');
+      if (!enabled || gen !== bootGeneration) return null;
+      if (!replySoundNotifier) {
+        replySoundNotifier = mod.createReplySoundNotifier({
+          root: globalThis,
+          store,
+        });
+      }
+      return replySoundNotifier;
+    });
+  }
+
   function ensureRerollConfirmGuard() {
     if (rerollConfirmGuard) return Promise.resolve(rerollConfirmGuard);
     return loadLazy('rerollConfirmGuard', async gen => {
@@ -2266,7 +2303,7 @@ function createStMateRuntime() {
   function ensureSettingsDialog() {
     if (settingsDialog) return Promise.resolve(settingsDialog);
     return loadLazy('settingsDialog', async gen => {
-      const mod = await import('./src/shell/settings-dialog.js?v=1.1.56');
+      const mod = await import('./src/shell/settings-dialog.js?v=1.1.61');
       if (!enabled || gen !== bootGeneration) return null;
       if (!settingsDialog) {
         settingsDialog = mod.createSettingsDialog({
@@ -2288,6 +2325,9 @@ function createStMateRuntime() {
             ]);
           },
           onPreviewAtmosphere: () => atmosphere?.refresh(),
+          onPreviewReplySound: opts => {
+            void ensureReplySoundNotifier().then(ctrl => ctrl?.preview?.(opts));
+          },
           onConfigImported: () => {
             syncUiThemeAndSurface();
             syncDayNightWatchers();
@@ -3033,6 +3073,7 @@ function createStMateRuntime() {
     gamesFloat?.destroy();
     musicFloat?.destroy();
     generationKeepAlive?.destroy();
+    replySoundNotifier?.destroy();
     musicEngine?.destroy();
     composerExpand?.destroy();
     mobileKeyboardGuard?.destroy();
@@ -3068,6 +3109,7 @@ function createStMateRuntime() {
     gamesFloat = null;
     musicFloat = null;
     generationKeepAlive = null;
+    replySoundNotifier = null;
     musicEngine = null;
     composerExpand = null;
     mobileKeyboardGuard = null;

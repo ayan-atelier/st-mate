@@ -37,7 +37,7 @@ import {
   NATIVE_TOPBAR_DRAWER_ITEMS,
   RP_TOPBAR_ICON_ITEMS,
   parseHexColorInput,
-} from '../core/schema.js?v=1.1.56';
+} from '../core/schema.js?v=1.1.61';
 import {
   batchCheckExtensionUpdates,
   batchDeleteExtensions,
@@ -250,6 +250,7 @@ export function createSettingsDialog({
   onCloseGamesFloat = null,
   onOpenMusicFloat = null,
   onPauseMusic = null,
+  onPreviewReplySound = null,
   onOpenContextLimit = null,
   onOpenStateChange,
   onAfterOpenNativeDrawer,
@@ -274,6 +275,7 @@ export function createSettingsDialog({
   let rpBarFoldOpen = false;
   let floatStepFoldOpen = false;
   let floorActionsFoldOpen = false;
+  let replySoundFoldOpen = false;
   let turboFoldOpen = false;
   let themePickerOpen = false;
   let applyingThemeBusy = false;
@@ -2793,6 +2795,7 @@ export function createSettingsDialog({
     const moreHead = el('div', 'stm-switch-head');
     const moreActiveTags = [];
     if (current.autoScrollReplyTop) moreActiveTags.push('输出回楼顶');
+    if (current.replySound?.enabled) moreActiveTags.push('完成提示音');
     if (current.confirmReroll) moreActiveTags.push('重Roll确认');
     if (current.keepAliveDuringGeneration) moreActiveTags.push('生成防断连');
     if (current.lockRootScroll) moreActiveTags.push('防底栏滑动');
@@ -2801,7 +2804,7 @@ export function createSettingsDialog({
         ? `${moreActiveTags[0]}已开`
         : moreActiveTags.length > 1
           ? `${moreActiveTags.length} 项进阶已开`
-          : '8 项细调';
+          : '9 项细调';
     moreHead.append(
       createIconNode(doc, 'sliders', 'stm-row-icon'),
       el('strong', 'stm-switch-title', '更多聊天与阅读细节'),
@@ -2810,7 +2813,7 @@ export function createSettingsDialog({
     );
     moreCopy.append(
       moreHead,
-      el('span', 'stm-exp-more-sub', '输出回楼顶 · 重Roll确认 · 生成防断连 · 楼层底部菜单 · 快捷发图 · 首页底栏 · 防键盘乱弹 · 防底栏滑动'),
+      el('span', 'stm-exp-more-sub', '输出回楼顶 · 完成提示音 · 重Roll确认 · 生成防断连 · 楼层底部菜单 · 快捷发图 · 首页底栏 · 防键盘乱弹 · 防底栏滑动'),
     );
     moreBar.append(moreCopy, el('span', 'stm-shortcut-arrow', '›'));
     const openMoreDetails = evt => {
@@ -2930,6 +2933,119 @@ export function createSettingsDialog({
 
     container.append(el('div', 'stm-settings-subhead is-first', '生成与阅读习惯'));
     const readGroup = el('div', 'stm-settings-group');
+    const rsCfg = current.replySound || {
+      enabled: false,
+      tone: 'chime',
+      volume: 140,
+      onlyWhenHidden: false,
+    };
+    const replySoundOn = Boolean(rsCfg.enabled);
+    const replySoundRow = makeSwitchRow({
+      helpKey: 'reply_sound',
+      icon: 'volume',
+      title: 'AI 回复完成提示音',
+      desc: '默认关闭；开启后每次 AI 回复生成完毕自动播放清脆的本地合成提示音，支持 4 款音色与最高 200% 音量增幅（解决酒馆自带提示音太小听不见的问题），未开启时零后台音频开销。',
+      actionLabel: replySoundOn ? (replySoundFoldOpen ? '收起' : '设置') : '',
+      onAction: () => {
+        replySoundFoldOpen = !replySoundFoldOpen;
+        render();
+      },
+      checked: replySoundOn,
+      onChange: val => {
+        replySoundFoldOpen = Boolean(val);
+        updateStoreFromDialog({ replySound: { enabled: val } });
+        if (val) {
+          onPreviewReplySound?.({ tone: rsCfg.tone, volume: rsCfg.volume });
+        }
+      },
+    });
+
+    if (replySoundOn && replySoundFoldOpen) {
+      replySoundRow.classList.add('is-fold-open');
+      const rsFold = el('div', 'stm-native-bar-fold stm-float-step-fold stm-reply-sound-fold');
+
+      const toneHead = el('div', 'stm-float-step-row');
+      toneHead.append(el('span', 'stm-float-step-label', '提示音色（点选即时试听）'));
+      const tonePills = el('div', 'stm-float-side-pills stm-reply-sound-tones');
+      const toneDefs = [
+        { id: 'chime', label: '清脆风铃' },
+        { id: 'bell', label: '明亮铃声' },
+        { id: 'crystal', label: '柔和水晶' },
+        { id: 'ping', label: '干脆叮咚' },
+      ];
+      for (const td of toneDefs) {
+        const pill = el(
+          'button',
+          `stm-mini-pill stm-reply-sound-tone-pill${rsCfg.tone === td.id ? ' is-active' : ''}`,
+          td.label,
+        );
+        pill.type = 'button';
+        pill.dataset.replySoundTone = td.id;
+        pill.setAttribute('aria-pressed', String(rsCfg.tone === td.id));
+        pill.addEventListener('click', () => {
+          updateStoreFromDialog({ replySound: { tone: td.id } });
+          onPreviewReplySound?.({ tone: td.id, volume: store.get()?.replySound?.volume ?? rsCfg.volume });
+        });
+        tonePills.append(pill);
+      }
+      toneHead.append(tonePills);
+
+      const volRow = el('div', 'stm-float-step-row stm-reply-sound-vol-row');
+      const volLabel = el('span', 'stm-float-step-label', `音量增幅：${rsCfg.volume}%`);
+      const volSlider = el('input', 'stm-float-step-slider stm-reply-sound-vol-slider');
+      volSlider.type = 'range';
+      volSlider.min = '20';
+      volSlider.max = '200';
+      volSlider.step = '10';
+      volSlider.value = String(rsCfg.volume);
+      volSlider.setAttribute('aria-label', '提示音音量百分比');
+      volSlider.addEventListener('input', () => {
+        volLabel.textContent = `音量增幅：${volSlider.value}%`;
+      });
+      volSlider.addEventListener('change', () => {
+        const nextVol = Math.min(200, Math.max(20, Math.round(Number(volSlider.value) || 140)));
+        updateStoreFromDialog({ replySound: { volume: nextVol } }, { reRender: false });
+        onPreviewReplySound?.({ tone: store.get()?.replySound?.tone || rsCfg.tone, volume: nextVol });
+      });
+      const testBtn = el('button', 'stm-mini-pill stm-reply-sound-preview-btn', '试听');
+      testBtn.type = 'button';
+      testBtn.title = '立即播放一次当前音色与音量';
+      testBtn.addEventListener('click', () => {
+        const liveRs = store.get()?.replySound || rsCfg;
+        onPreviewReplySound?.({ tone: liveRs.tone, volume: liveRs.volume });
+      });
+      volRow.append(volLabel, volSlider, testBtn);
+
+      const hiddenRow = el('div', 'stm-float-subswitch-row');
+      const hiddenCopy = el('div', 'stm-float-subswitch-copy');
+      hiddenCopy.append(
+        el('span', 'stm-float-step-label', '仅切出页面时提醒'),
+        el('span', 'stm-float-step-hint', '开启后只有切到其他标签页/窗口时才响；关闭则每次回复完成都响'),
+      );
+      const hiddenToggle = el('label', 'stm-switch-toggle-wrap');
+      const hiddenInput = el('input', 'stm-switch-input stm-reply-sound-hidden-input');
+      hiddenInput.type = 'checkbox';
+      hiddenInput.checked = Boolean(rsCfg.onlyWhenHidden);
+      hiddenInput.setAttribute('aria-label', '仅切出页面时播放回复完成提示音');
+      hiddenInput.addEventListener('change', () => {
+        updateStoreFromDialog({ replySound: { onlyWhenHidden: hiddenInput.checked } });
+      });
+      hiddenToggle.append(hiddenInput, el('span', 'stm-switch-track'));
+      hiddenCopy.addEventListener('click', () => {
+        hiddenInput.checked = !hiddenInput.checked;
+        updateStoreFromDialog({ replySound: { onlyWhenHidden: hiddenInput.checked } });
+      });
+      hiddenRow.append(hiddenCopy, hiddenToggle);
+
+      const noteEl = el(
+        'div',
+        'stm-float-step-hint stm-reply-sound-hint',
+        '超过 100% 会柔和限幅提亮清晰度；手机若彻底切去后台刷全屏视频受系统限制可能静音，前台、分屏或电脑端后台标签页均可清晰提醒。',
+      );
+      rsFold.append(toneHead, volRow, hiddenRow, noteEl);
+      replySoundRow.append(rsFold);
+    }
+
     readGroup.append(
       makeSwitchRow({
         helpKey: 'auto_scroll_reply_top',
@@ -2941,6 +3057,7 @@ export function createSettingsDialog({
           updateStoreFromDialog({ autoScrollReplyTop: val });
         },
       }),
+      replySoundRow,
       makeSwitchRow({
         helpKey: 'confirm_reroll',
         icon: 'spark',
