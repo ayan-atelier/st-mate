@@ -26,8 +26,8 @@ import {
   parseHexColorInput,
   sanitizeAssetUrl,
   sanitizeHexColor,
-} from '../core/schema.js?v=1.1.54';
-import { warmBuiltinFontPreconnect } from './atmosphere.js?v=1.1.54';
+} from '../core/schema.js?v=1.1.55';
+import { warmBuiltinFontPreconnect } from './atmosphere.js?v=1.1.55';
 import {
   closeAllNativeDrawers,
   getCurrentEntityMeta,
@@ -76,7 +76,7 @@ import {
   toggleThemeCompanionScript,
   toggleThemeInGroup,
   unbindAppearanceForEntity,
-} from '../modules/theme-binding.js?v=1.1.54';
+} from '../modules/theme-binding.js?v=1.1.55';
 import {
   buildActiveThemeSnapshotFromContext,
   deleteThemeFromHost,
@@ -85,7 +85,7 @@ import {
   parseThemeJsonFileText,
   renameThemeInHost,
   saveThemeToHost,
-} from '../modules/theme-studio-backend.js?v=1.1.54';
+} from '../modules/theme-studio-backend.js?v=1.1.55';
 import { readSmartGroupsThemeGroups } from '../modules/preset-backend.js?v=1.1.24';
 
 const FONT_OPTIONS = Object.freeze([

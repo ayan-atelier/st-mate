@@ -50957,3 +50957,530 @@ test('v1.1.54 TT wallpaper shared-ref fix & day/night preservation, fullscreen A
     globalThis.window = prevWin;
   }
 });
+
+test('v1.1.55 worldbook outside delete button, worldbook order lock & styled floor snapshot favorites', async () => {
+  const { DEFAULT_SETTINGS, createSettingsStore, normalizeSettings } = await import(
+    '../src/core/schema.js?v=1.1.55'
+  );
+  const {
+    buildFloorSnapshotFilename,
+    captureStyledFloorSnapshot,
+    clearAllFloorSnapshots,
+    deleteFloorSnapshot,
+    getFloorSnapshot,
+    listFloorSnapshots,
+    saveFloorSnapshot,
+    updateFloorSnapshotNote,
+  } = await import('../src/core/floor-snapshot-store.js?v=1.1.55');
+  const { createCharWorldDock } = await import('../src/modules/char-world-dock.js?v=1.1.55');
+  const { createFloorActions } = await import('../src/shell/floor-actions.js?v=1.1.55');
+  const { createReadingTools } = await import('../src/shell/reading-tools.js?v=1.1.55');
+
+  // 1) schema worldOrderLocked 默认值与归一化
+  assert.equal(DEFAULT_SETTINGS.worldOrderLocked, false);
+  assert.equal(normalizeSettings({ worldOrderLocked: true }).worldOrderLocked, true);
+  assert.equal(normalizeSettings({ worldOrderLocked: false }).worldOrderLocked, false);
+
+  const { doc } = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevFetch = globalThis.fetch;
+  globalThis.document = doc;
+  const testWin = {
+    document: doc,
+    innerWidth: 430,
+    innerHeight: 860,
+    location: { href: 'http://127.0.0.1:8000/' },
+    addEventListener() {},
+    removeEventListener() {},
+    requestAnimationFrame: fn => {
+      fn();
+      return 1;
+    },
+    cancelAnimationFrame() {},
+    getComputedStyle: () => ({
+      display: 'block',
+      visibility: 'visible',
+      backgroundColor: 'rgb(245, 241, 234)',
+      backgroundImage: 'none',
+      color: 'rgb(38, 36, 34)',
+      fontFamily: '"Noto Serif SC", serif',
+      fontSize: '16px',
+      getPropertyValue: prop =>
+        prop === '--SmartThemeBodyColor'
+          ? 'rgba(38, 36, 34, 1)'
+          : prop === '--SmartThemeQuoteColor'
+            ? 'rgba(61, 96, 130, 1)'
+            : '',
+    }),
+  };
+  globalThis.window = testWin;
+
+  try {
+    await clearAllFloorSnapshots();
+
+    // 2) 世界书外置删除按钮（带内联二次确认）+ 世界书条目锁排序（隐藏/恢复拖拽抓手）
+    const deletedBooks = [];
+    const worldBooksStore = {
+      测试设定书: {
+        entries: {
+          0: { uid: 0, key: ['主角'], comment: '条目一', content: '设定内容一', disable: false, constant: true, order: 100 },
+          1: { uid: 1, key: ['配角'], comment: '条目二', content: '设定内容二', disable: false, constant: false, order: 90 },
+        },
+      },
+      备用书: { entries: {} },
+    };
+    const wiSelect = doc.createElement('select');
+    wiSelect.id = 'world_editor_select';
+    for (const name of Object.keys(worldBooksStore)) {
+      const opt = doc.createElement('option');
+      opt.value = name;
+      opt.textContent = name;
+      wiSelect.append(opt);
+    }
+    doc.body.append(wiSelect);
+
+    globalThis.fetch = async (url, opts) => {
+      const href = String(url || '');
+      const body = opts?.body ? JSON.parse(opts.body) : {};
+      if (href.includes('/api/worldinfo/get')) {
+        const data = worldBooksStore[body.name] || { entries: {} };
+        return { ok: true, status: 200, json: async () => structuredClone(data) };
+      }
+      if (href.includes('/api/worldinfo/delete')) {
+        deletedBooks.push(body.name);
+        delete worldBooksStore[body.name];
+        for (const opt of [...wiSelect.children]) {
+          if (opt.textContent === body.name) opt.remove();
+        }
+        return { ok: true, status: 200, json: async () => ({ ok: true }) };
+      }
+      return { ok: true, status: 200, json: async () => ({}) };
+    };
+
+    const cwCtx = {
+      characterId: 0,
+      chatId: 'chat_v1155',
+      name2: '清砚',
+      characters: [
+        {
+          name: '清砚',
+          avatar: 'qingyan.png',
+          data: { extensions: { world: '测试设定书' } },
+        },
+      ],
+      chat: [],
+      chatMetadata: {},
+      powerUserSettings: { theme: '观月札记 · 浅昼' },
+      extensionSettings: {
+        st_mate: {
+          shellEnabled: true,
+          modules: { charWorld: true },
+          worldOrderLocked: false,
+        },
+      },
+      getRequestHeaders: () => ({}),
+      saveSettingsDebounced() {},
+      updateWorldInfoList: async () => {},
+    };
+    const cwStore = createSettingsStore({ getContext: () => cwCtx });
+    cwStore.hydrate();
+
+    const cwDock = createCharWorldDock({ getContext: () => cwCtx, store: cwStore });
+    cwDock.open('world');
+    await new Promise(resolve => setTimeout(resolve, 40));
+
+    // 2a) 验证世界书条目「锁排序」切换隐藏/恢复拖拽抓手
+    const lockBtn = doc.querySelector('.stm-wi-lock-btn');
+    assert.ok(lockBtn, '世界书筛选栏应展示「锁排序」按钮');
+    assert.equal(lockBtn.getAttribute('aria-pressed'), 'false');
+    assert.equal(
+      doc.querySelectorAll('.stm-wi-drag-handle').length >= 2,
+      true,
+      '未锁排序时默认排序的多条目世界书应显示拖拽抓手',
+    );
+
+    lockBtn.click();
+    assert.equal(cwStore.get().worldOrderLocked, true, '点击锁排序应持久化 worldOrderLocked=true');
+    assert.equal(
+      doc.querySelectorAll('.stm-wi-drag-handle').length,
+      0,
+      '锁排序后必须隐藏所有世界书条目拖拽抓手防误触',
+    );
+    const lockBtnAfter = doc.querySelector('.stm-wi-lock-btn');
+    assert.equal(lockBtnAfter?.getAttribute('aria-pressed'), 'true');
+
+    lockBtnAfter.click();
+    assert.equal(cwStore.get().worldOrderLocked, false);
+    assert.equal(
+      doc.querySelectorAll('.stm-wi-drag-handle').length >= 2,
+      true,
+      '再次点击解锁后应恢复拖拽抓手',
+    );
+
+    // 2b) 验证世界书顶部外置「删除」按钮 + 二次确认真删
+    const outDelBtn = doc.querySelector('.stm-cw-delete-book-btn');
+    assert.ok(outDelBtn, '世界书顶部工具栏外面应提供单独的「删除」按钮');
+    outDelBtn.click();
+    const delDrawer = doc.querySelector('.stm-cw-delete-book-drawer');
+    assert.ok(delDrawer, '点击外置删除按钮应展开内联二次确认防误删条');
+    const confirmDelBtn = delDrawer.querySelector('.stm-cw-delete-book-confirm');
+    assert.ok(confirmDelBtn);
+    confirmDelBtn.click();
+    await new Promise(resolve => setTimeout(resolve, 40));
+    assert.deepEqual(deletedBooks, ['测试设定书'], '确认删除后应直接从酒馆书库删除当前世界书');
+    cwDock.destroy();
+
+    // 3) 带美化楼层快照捕获（保留主题 CSS + Aa 样式 + TH-streaming + 同源状态栏 iframe，剥离 script/on*/伴侣操作条）
+    const customStyle = doc.createElement('style');
+    customStyle.id = 'custom-style';
+    customStyle.textContent = '.mes { border: 1px solid #d4c8b8; } .status-card { color: #5d6b54; }';
+    doc.head.append(customStyle);
+
+    const stmOverride = doc.createElement('style');
+    stmOverride.id = 'stm-page-override-style';
+    stmOverride.textContent = '.mes_text { font-size: 17px !important; }';
+    doc.head.append(stmOverride);
+
+    const chatEl = doc.createElement('div');
+    chatEl.id = 'chat';
+    const mesEl = doc.createElement('div');
+    mesEl.className = 'mes';
+    mesEl.setAttribute('mesid', '3');
+    mesEl.setAttribute('is_user', 'false');
+    mesEl.setAttribute('onclick', 'alert(1)');
+    const mesBlock = doc.createElement('div');
+    mesBlock.className = 'mes_block';
+    const mesText = doc.createElement('div');
+    mesText.className = 'mes_text';
+    const p1 = doc.createElement('p');
+    p1.textContent = '雨落青瓦，灯火可亲。';
+    const badScript = doc.createElement('script');
+    badScript.textContent = 'window.__xss = true;';
+    const statusBox = doc.createElement('div');
+    statusBox.className = 'status-card';
+    statusBox.textContent = '好感度：98';
+    const nestedIframe = doc.createElement('iframe');
+    const nestedHtmlRoot = doc.createElement('html');
+    const nestedBody = doc.createElement('body');
+    const nestedDiv = doc.createElement('div');
+    nestedDiv.textContent = '状态栏实时数值：晴';
+    const nestedBadScript = doc.createElement('script');
+    nestedBadScript.textContent = 'evil()';
+    nestedBody.append(nestedDiv, nestedBadScript);
+    nestedHtmlRoot.append(nestedBody);
+    nestedHtmlRoot.outerHTML = '<html><body><div>状态栏实时数值：晴</div></body></html>';
+    nestedIframe.contentDocument = { documentElement: nestedHtmlRoot };
+    mesText.append(p1, badScript, statusBox, nestedIframe);
+    const floorBarNoise = doc.createElement('div');
+    floorBarNoise.className = 'stm-floor-bar';
+    floorBarNoise.textContent = '编辑复制';
+    mesBlock.append(mesText, floorBarNoise);
+    mesEl.append(mesBlock);
+    chatEl.append(mesEl);
+    doc.body.append(chatEl);
+
+    const attachSnapCloneHelpers = node => {
+      const cloneSubtree = src => {
+        const cloned = doc.createElement(String(src.tagName || 'div').toLowerCase());
+        cloned.className = src.className || '';
+        cloned.textContent = src.textContent || '';
+        if (src.attributes instanceof Map) {
+          for (const [k, v] of src.attributes.entries()) {
+            cloned.setAttribute(k, v);
+          }
+        }
+        if (src.id) cloned.id = src.id;
+        for (const ch of src.children || []) {
+          cloned.append(cloneSubtree(ch));
+        }
+        const rawQsa = cloned.querySelectorAll.bind(cloned);
+        cloned.querySelectorAll = sel => {
+          if (sel === '*') {
+            const all = [];
+            const walk = cur => {
+              for (const child of cur.children || []) {
+                all.push(child);
+                walk(child);
+              }
+            };
+            walk(cloned);
+            return all;
+          }
+          return rawQsa(sel);
+        };
+        Object.defineProperty(cloned, 'outerHTML', {
+          get() {
+            const ser = cur => {
+              const tag = String(cur.tagName || 'div').toLowerCase();
+              const attrs = cur.attributes instanceof Map
+                ? [...cur.attributes.entries()]
+                    .map(([n, val]) => ` ${n}="${String(val || '').replace(/"/g, '&quot;')}"`)
+                    .join('')
+                : '';
+              const clsAttr = cur.className ? ` class="${cur.className}"` : '';
+              const kids = cur.children || [];
+              const inner = kids.length > 0 ? kids.map(ser).join('') : String(cur.textContent || '');
+              return `<${tag}${clsAttr}${attrs}>${inner}</${tag}>`;
+            };
+            return ser(cloned);
+          },
+          configurable: true,
+        });
+        return cloned;
+      };
+      node.cloneNode = () => cloneSubtree(node);
+    };
+    attachSnapCloneHelpers(nestedHtmlRoot);
+    attachSnapCloneHelpers(mesEl);
+
+    const snapCtx = {
+      ...cwCtx,
+      chat: [
+        { name: '清砚', is_user: false, mes: '开场白' },
+        { name: '我', is_user: true, mes: '你好' },
+        { name: '清砚', is_user: false, mes: '第二段' },
+        { name: '清砚', is_user: false, mes: '雨落青瓦，灯火可亲。' },
+      ],
+    };
+
+    const capRes = captureStyledFloorSnapshot(mesEl, {
+      doc,
+      win: testWin,
+      getContext: () => snapCtx,
+      titleHint: '雨夜重逢',
+    });
+    assert.equal(capRes.ok, true);
+    assert.equal(capRes.record.charName, '清砚');
+    assert.equal(capRes.record.mesId, 3);
+    assert.equal(capRes.record.themeName, '观月札记 · 浅昼');
+    assert.match(capRes.record.htmlDoc, /\.status-card\s*\{\s*color:\s*#5d6b54;\s*\}/, '应保留酒馆主题自定义 CSS');
+    assert.match(capRes.record.htmlDoc, /font-size:\s*17px\s*!important;/, '应保留伴侣 Aa 排版样式');
+    assert.match(capRes.record.htmlDoc, /--SmartThemeBodyColor:\s*rgba\(38, 36, 34, 1\);/, '应保留 --SmartTheme* 配色变量');
+    assert.match(capRes.record.htmlDoc, /状态栏实时数值：晴/, '应冻结同源嵌套状态栏 iframe 的实渲染内容');
+    assert.doesNotMatch(capRes.record.htmlDoc, /<script/i, '快照 HTML 严禁残留任何 <script>');
+    assert.doesNotMatch(capRes.record.htmlDoc, /onclick=/i, '快照 HTML 严禁残留内联 on* 事件');
+    assert.doesNotMatch(capRes.record.htmlDoc, /stm-floor-bar/, '快照 HTML 应自动剥离伴侣底部操作栏');
+
+    const fname = buildFloorSnapshotFilename(capRes.record);
+    assert.equal(fname, '清砚_F3_雨夜重逢.html');
+
+    // 3b) 仓库 CRUD 与 0 字节 settings.json 污染校验
+    const settingsBefore = JSON.stringify(snapCtx.extensionSettings);
+    const saved = await saveFloorSnapshot(capRes.record);
+    assert.ok(saved.id);
+    const listed = await listFloorSnapshots();
+    assert.equal(listed.length, 1);
+    assert.equal(listed[0].id, saved.id);
+    await updateFloorSnapshotNote(saved.id, '最爱的一幕');
+    const loaded = await getFloorSnapshot(saved.id);
+    assert.equal(loaded?.note, '最爱的一幕');
+    assert.equal(
+      JSON.stringify(snapCtx.extensionSettings),
+      settingsBefore,
+      '带美化收藏必须走本地仓库，严禁往 extension_settings / settings.json 写数据',
+    );
+
+    // 4) 楼层底部「···」菜单带美化收藏入口 + 楼层目录「美化收藏」页签与隔离重温浮窗
+    floorBarNoise.remove();
+    const collectedFromMenu = [];
+    const faCtx = {
+      ...snapCtx,
+      extensionSettings: { st_mate: { shellEnabled: true, floorActionsBottom: true } },
+    };
+    const faStore = createSettingsStore({ getContext: () => faCtx });
+    faStore.hydrate();
+    const fa = createFloorActions({
+      root: testWin,
+      getContext: () => faCtx,
+      store: faStore,
+      onCollectStyledFloor: targetMes => {
+        collectedFromMenu.push(targetMes);
+      },
+    });
+    fa.refresh();
+    const moreBtn = mesEl.querySelector('.stm-floor-more-btn');
+    assert.ok(moreBtn, '楼层底部操作栏应存在「···」更多按钮');
+    moreBtn.click();
+    const collectItem = Array.from(doc.querySelectorAll('.stm-floor-menu-item')).find(b =>
+      b.dataset?.floorAction === 'collect_styled',
+    );
+    assert.ok(collectItem, '楼层「···」菜单内应展示「带美化收藏此楼」入口');
+    collectItem.click();
+    assert.equal(collectedFromMenu.length, 1);
+    assert.equal(collectedFromMenu[0], mesEl);
+    fa.destroy();
+
+    const rt = createReadingTools({
+      root: testWin,
+      getContext: () => snapCtx,
+    });
+    rt.openCatalog('snapshots');
+    await new Promise(resolve => setTimeout(resolve, 25));
+    const snapTabBtn = Array.from(doc.querySelectorAll('.stm-catalog-tab')).find(
+      b => b.dataset?.catalogFilter === 'snapshots',
+    );
+    assert.ok(snapTabBtn, '楼层目录应展示「美化收藏」页签');
+    const snapCard = doc.querySelector('.stm-catalog-snap-card');
+    assert.ok(snapCard, '美化收藏页签应渲染已存的带美化楼层卡片');
+
+    const mainSnapBtn = snapCard.querySelector('.stm-catalog-snap-main');
+    mainSnapBtn.click();
+    await new Promise(resolve => setTimeout(resolve, 25));
+    assert.equal(rt.isSnapshotViewerOpen(), true, '点击收藏卡片应打开隔离重温浮窗');
+    const viewerFrame = doc.querySelector('.stm-snap-viewer-frame');
+    assert.ok(viewerFrame);
+    assert.equal(
+      viewerFrame.getAttribute('sandbox'),
+      'allow-same-origin',
+      '美化重温预览窗 iframe 必须采用无脚本 allow-same-origin 沙箱',
+    );
+    assert.match(viewerFrame.getAttribute('srcdoc') || '', /雨落青瓦，灯火可亲。/);
+    rt.closeSnapshotViewer();
+    assert.equal(rt.isSnapshotViewerOpen(), false);
+
+    await deleteFloorSnapshot(saved.id);
+    assert.equal((await listFloorSnapshots()).length, 0);
+    rt.destroy();
+
+    // 5) 导出角色卡 JSON/PNG 前同步最新版主世界书至 data.character_book 并抵御服务端旧缓存
+    const { convertWorldInfoToCharacterBook, exportActiveCharacterCard } = await import(
+      '../src/modules/char-world-backend.js?v=1.1.55'
+    );
+    const convertedBook = convertWorldInfoToCharacterBook('新版设定书', {
+      0: {
+        uid: 0,
+        key: ['新关键词'],
+        keysecondary: [],
+        comment: '第7版设定',
+        content: '这是修改第7次后的最新世界书内容',
+        constant: true,
+        selective: false,
+        order: 120,
+        disable: false,
+        position: 0,
+      },
+    });
+    assert.equal(convertedBook.name, '新版设定书');
+    assert.equal(convertedBook.entries.length, 1);
+    assert.equal(convertedBook.entries[0].content, '这是修改第7次后的最新世界书内容');
+    assert.equal(convertedBook.entries[0].position, 'before_char');
+
+    const mergePayloads = [];
+    const expCtx = {
+      characterId: 0,
+      characters: [
+        {
+          avatar: 'author_card.png',
+          name: '奶油骑士v7',
+          description: '第7版最新人物设定',
+          personality: '温柔认真',
+          scenario: '新场景',
+          first_mes: '第7版开场白',
+          mes_example: '',
+          creatorcomment: 'v7 注释',
+          fav: true,
+          chat: 'private_chat_id',
+          data: {
+            name: '奶油骑士v7',
+            description: '第7版最新人物设定',
+            personality: '温柔认真',
+            scenario: '新场景',
+            first_mes: '第7版开场白',
+            mes_example: '',
+            creator_notes: 'v7 注释',
+            system_prompt: '',
+            post_history_instructions: '',
+            alternate_greetings: ['备用开场白v7'],
+            extensions: { world: '新版设定书', fav: true, custom_flag: 'keep_me' },
+          },
+        },
+      ],
+      getRequestHeaders: () => ({ 'Content-Type': 'application/json' }),
+    };
+
+    let exportedBlobText = '';
+    const staleServerJson = JSON.stringify({
+      spec: 'chara_card_v2',
+      spec_version: '2.0',
+      name: '奶油骑士v1',
+      description: '旧的第1版设定',
+      fav: false,
+      data: {
+        name: '奶油骑士v1',
+        description: '旧的第1版设定',
+        character_book: { name: '新版设定书', entries: [{ id: 0, content: '旧的第1版世界书' }] },
+        extensions: { world: '新版设定书', fav: false, custom_flag: 'keep_me' },
+      },
+    });
+    const expFetch = async (url, opts) => {
+      const href = String(url || '');
+      const body = opts?.body ? JSON.parse(opts.body) : {};
+      if (href.includes('/api/worldinfo/get')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            entries: {
+              0: {
+                uid: 0,
+                key: ['新关键词'],
+                comment: '第7版设定',
+                content: '这是修改第7次后的最新世界书内容',
+                constant: true,
+                order: 120,
+                disable: false,
+                position: 0,
+              },
+            },
+          }),
+        };
+      }
+      if (href.includes('/api/characters/merge-attributes')) {
+        mergePayloads.push(body);
+        return { ok: true, status: 200, json: async () => ({ ok: true }) };
+      }
+      if (href.includes('/api/characters/export')) {
+        assert.equal(opts?.cache, 'no-store', '导出请求必须显式声明 cache: no-store');
+        return {
+          ok: true,
+          status: 200,
+          blob: async () => new globalThis.Blob([staleServerJson], { type: 'application/json' }),
+        };
+      }
+      return { ok: false, status: 404 };
+    };
+
+    await exportActiveCharacterCard('json', {
+      getContext: () => expCtx,
+      fetchImpl: expFetch,
+      doc,
+      root: testWin,
+      triggerDownload: async blob => {
+        exportedBlobText = await blob.text();
+      },
+    });
+
+    assert.equal(mergePayloads.length, 1, '导出前应把最新主世界书回写到角色卡 data.character_book');
+    assert.equal(
+      mergePayloads[0].data.character_book.entries[0].content,
+      '这是修改第7次后的最新世界书内容',
+    );
+    const finalExported = JSON.parse(exportedBlobText);
+    assert.equal(finalExported.description, '第7版最新人物设定', '导出 JSON 必须反映最新角色设定而非旧缓存');
+    assert.equal(finalExported.data.description, '第7版最新人物设定');
+    assert.equal(
+      finalExported.data.character_book.entries[0].content,
+      '这是修改第7次后的最新世界书内容',
+      '导出 JSON 必须包含最新世界书内容',
+    );
+    assert.equal(finalExported.data.extensions.custom_flag, 'keep_me', '不得误删无关扩展字段');
+    assert.equal(finalExported.fav, false, '必须严格保持酒馆导出脱敏：fav=false');
+    assert.equal(finalExported.chat, undefined, '必须严格保持酒馆导出脱敏：不含 chat');
+  } finally {
+    await clearAllFloorSnapshots();
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.fetch = prevFetch;
+  }
+});

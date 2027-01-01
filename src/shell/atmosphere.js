@@ -19,7 +19,7 @@ import {
   hexLuminance,
   sanitizeHexColor,
   sanitizeSystemFontName,
-} from '../core/schema.js?v=1.1.54';
+} from '../core/schema.js?v=1.1.55';
 import { closeNativeOptionsMenu, getCurrentEntityMeta, resolveAssetHref } from './host-actions.js?v=1.1.12';
 
 export const LOW_FREQ_OPTION_IDS = Object.freeze([

@@ -2242,9 +2242,139 @@ export async function importAndBindEmbeddedPersona({
 }
 
 /**
+ * 将酒馆 World Info 词条映射表转换为 TavernCard V2 标准 `data.character_book` 对象
+ * （严格对齐酒馆服务端 `src/endpoints/characters.js` 的 `convertWorldInfoToCharacterBook`）。
+ */
+export function convertWorldInfoToCharacterBook(name, entries) {
+  const result = { entries: [], name: String(name || '') };
+  if (!entries || typeof entries !== 'object') return result;
+
+  for (const index of Object.keys(entries)) {
+    const entry = entries[index];
+    if (!entry || typeof entry !== 'object') continue;
+
+    result.entries.push({
+      id: entry.uid,
+      keys: Array.isArray(entry.key) ? [...entry.key] : [],
+      secondary_keys: Array.isArray(entry.keysecondary) ? [...entry.keysecondary] : [],
+      comment: entry.comment ?? '',
+      content: entry.content ?? '',
+      constant: Boolean(entry.constant),
+      selective: Boolean(entry.selective),
+      insertion_order: entry.order ?? 100,
+      enabled: !entry.disable,
+      position: entry.position == 0 ? 'before_char' : 'after_char',
+      use_regex: true,
+      extensions: {
+        ...(entry.extensions && typeof entry.extensions === 'object' ? entry.extensions : {}),
+        position: entry.position,
+        exclude_recursion: entry.excludeRecursion,
+        display_index: entry.displayIndex,
+        probability: entry.probability ?? null,
+        useProbability: entry.useProbability ?? false,
+        depth: entry.depth ?? 4,
+        selectiveLogic: entry.selectiveLogic ?? 0,
+        outlet_name: entry.outletName ?? '',
+        group: entry.group ?? '',
+        group_override: entry.groupOverride ?? false,
+        group_weight: entry.groupWeight ?? null,
+        prevent_recursion: entry.preventRecursion ?? false,
+        delay_until_recursion: entry.delayUntilRecursion ?? false,
+        scan_depth: entry.scanDepth ?? null,
+        match_whole_words: entry.matchWholeWords ?? null,
+        use_group_scoring: entry.useGroupScoring ?? false,
+        case_sensitive: entry.caseSensitive ?? null,
+        automation_id: entry.automationId ?? '',
+        role: entry.role ?? 0,
+        vectorized: entry.vectorized ?? false,
+        sticky: entry.sticky ?? null,
+        cooldown: entry.cooldown ?? null,
+        delay: entry.delay ?? null,
+        match_persona_description: entry.matchPersonaDescription ?? false,
+        match_character_description: entry.matchCharacterDescription ?? false,
+        match_character_personality: entry.matchCharacterPersonality ?? false,
+        match_character_depth_prompt: entry.matchCharacterDepthPrompt ?? false,
+        match_scenario: entry.matchScenario ?? false,
+        match_creator_notes: entry.matchCreatorNotes ?? false,
+        triggers: Array.isArray(entry.triggers) ? [...entry.triggers] : [],
+        ignore_budget: entry.ignoreBudget ?? false,
+      },
+    });
+  }
+
+  return result;
+}
+
+function reconcileExportedCharacterJson(rawJsonText, liveChar, freshCharacterBook = null) {
+  let parsed = null;
+  try {
+    parsed = JSON.parse(String(rawJsonText || ''));
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return null;
+  }
+
+  const next = { ...parsed };
+  if (next.data && typeof next.data === 'object' && !Array.isArray(next.data)) {
+    next.data = { ...next.data };
+  }
+
+  if (liveChar && typeof liveChar === 'object' && liveChar.shallow !== true) {
+    const merged = buildCharacterMergePayload(liveChar, {});
+    next.name = merged.name;
+    next.description = merged.description;
+    next.personality = merged.personality;
+    next.scenario = merged.scenario;
+    next.first_mes = merged.first_mes;
+    next.mes_example = merged.mes_example;
+    next.creatorcomment = merged.creatorcomment;
+    if (next.data && typeof next.data === 'object') {
+      next.data.name = merged.data.name;
+      next.data.description = merged.data.description;
+      next.data.personality = merged.data.personality;
+      next.data.scenario = merged.data.scenario;
+      next.data.first_mes = merged.data.first_mes;
+      next.data.mes_example = merged.data.mes_example;
+      next.data.creator_notes = merged.data.creator_notes;
+      next.data.system_prompt = merged.data.system_prompt;
+      next.data.post_history_instructions = merged.data.post_history_instructions;
+      next.data.alternate_greetings = [...merged.data.alternate_greetings];
+      next.data.extensions = {
+        ...(next.data.extensions && typeof next.data.extensions === 'object'
+          ? next.data.extensions
+          : {}),
+        world: merged.data.extensions.world,
+        fav: false,
+      };
+    }
+  }
+
+  if (freshCharacterBook && typeof freshCharacterBook === 'object') {
+    if (!next.data || typeof next.data !== 'object') {
+      next.data = {};
+    }
+    next.data.character_book = freshCharacterBook;
+  }
+
+  // 严格维持酒馆导出脱敏规则（不含私人 fav/chat）
+  next.fav = false;
+  delete next.chat;
+  if (next.data?.extensions && typeof next.data.extensions === 'object') {
+    next.data.extensions.fav = false;
+  }
+
+  return JSON.stringify(next, null, 4);
+}
+
+/**
  * 导出当前角色卡为 PNG 或 JSON 文件：
- * - 若有尚未落盘的角色字段编辑草稿，先自动 `await flushPendingSave()` 确保导出的文件包含最新内容；
- * - 调用酒馆标准 `POST /api/characters/export` 获取脱敏后的文件流并触发安全下载（TauriTavern 自动走系统分享或保底框）；
+ * - 若有尚未落盘的角色字段或世界书编辑草稿，先自动 `await flushPendingSave()` 确保最新改动已写盘；
+ * - 若角色绑定了主世界书，自动向服务端现拉最新版世界书并按酒馆官方 V2 规则同步回写 `data.character_book`
+ *   （对齐原生导出前执行 `createOrEditCharacter` 的世界书重封行为，杜绝导出 JSON/PNG 仍停留在旧版世界书）；
+ * - 调用酒馆标准 `POST /api/characters/export`（带 `cache: 'no-store'`），并对 JSON 导出额外核对最新内存字段与世界书，
+ *   彻底免疫酒馆服务端 `readCharacterData` 同毫秒 `mtimeMs` 缓存命中导致的反复改卡仍导出旧版 JSON；
  * - 若用户显式勾选 `includeBoundPersona`，无损将绑定的 User 人设写入 `data.extensions.yantai_bound_persona`（默认 false 严防误泄隐私）。
  */
 export async function exportActiveCharacterCard(
@@ -2281,9 +2411,66 @@ export async function exportActiveCharacterCard(
       ? ctx.getRequestHeaders()
       : { 'Content-Type': 'application/json' };
 
+  const characters = Array.isArray(ctx?.characters) ? ctx.characters : [];
+  const liveChar =
+    (profile.chid !== null && profile.chid !== undefined ? characters[profile.chid] : null) ||
+    characters.find(item => item && item.avatar === profile.avatar) ||
+    null;
+
+  // 同步最新绑定主世界书至角色卡内嵌 `data.character_book`（修复多次改卡/改世界书后导出仍为旧版的根因）
+  let freshCharacterBook = null;
+  const primaryWorld = String(profile.primaryWorld || '').trim();
+  if (primaryWorld) {
+    try {
+      const wiRes = await fetchImpl(resolveEndpointHref('api/worldinfo/get', doc), {
+        method: 'POST',
+        headers,
+        cache: 'no-store',
+        body: JSON.stringify({ name: primaryWorld }),
+      });
+      if (wiRes?.ok) {
+        const wiData = await wiRes.json();
+        if (wiData && typeof wiData === 'object') {
+          if (wiData.entries && typeof wiData.entries === 'object') {
+            freshCharacterBook = convertWorldInfoToCharacterBook(primaryWorld, wiData.entries);
+          } else if (wiData.originalData && typeof wiData.originalData === 'object') {
+            freshCharacterBook = wiData.originalData;
+          }
+        }
+      }
+    } catch {
+      // 远端拉取失败时不阻断后续标准导出流程
+    }
+  }
+
+  if (freshCharacterBook) {
+    try {
+      const mergeRes = await fetchImpl(resolveEndpointHref('api/characters/merge-attributes', doc), {
+        method: 'POST',
+        headers,
+        cache: 'no-store',
+        body: JSON.stringify({
+          avatar: profile.avatar,
+          data: {
+            character_book: freshCharacterBook,
+          },
+        }),
+      });
+      if (mergeRes?.ok && liveChar && typeof liveChar === 'object') {
+        if (!liveChar.data || typeof liveChar.data !== 'object') {
+          liveChar.data = {};
+        }
+        liveChar.data.character_book = freshCharacterBook;
+      }
+    } catch {
+      // 服务端合并失败时仍会在 JSON 导出阶段做最终兜底合入
+    }
+  }
+
   const res = await fetchImpl(resolveEndpointHref('api/characters/export', doc), {
     method: 'POST',
     headers,
+    cache: 'no-store',
     body: JSON.stringify({
       format: fmt,
       avatar_url: profile.avatar,
@@ -2297,6 +2484,19 @@ export async function exportActiveCharacterCard(
   let blob = await res.blob();
   let includedPersonaName = '';
   let includedPersonaAvatar = false;
+
+  // JSON 导出双保险：抵御酒馆服务端 readCharacterData() 同毫秒 mtimeMs 磁盘缓存命中返回旧快照
+  if (fmt === 'json' && (liveChar || freshCharacterBook) && typeof blob?.text === 'function') {
+    try {
+      const rawJsonText = await blob.text();
+      const reconciled = reconcileExportedCharacterJson(rawJsonText, liveChar, freshCharacterBook);
+      if (reconciled) {
+        blob = new globalThis.Blob([reconciled], { type: 'application/json;charset=utf-8' });
+      }
+    } catch {
+      // 保留原始返回流
+    }
+  }
 
   if (includeBoundPersona) {
     const rawPersona =

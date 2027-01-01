@@ -44,7 +44,7 @@ import {
   reapplyBoundAppearanceForEntity,
   resolveEffectiveThemeGroups,
   setBoundThemeForEntity,
-} from './theme-binding.js?v=1.1.54';
+} from './theme-binding.js?v=1.1.55';
 import {
   bindQrSetToScope,
   createAndBindQrSet,
@@ -194,7 +194,7 @@ import {
   uploadCharacterGalleryFiles,
   upsertWorldToggleSnapshot,
   writeCharacterCoverGallery,
-} from './char-world-backend.js?v=1.1.50';
+} from './char-world-backend.js?v=1.1.55';
 import { openCardUpdateDiffModal } from './card-update-diff.js?v=1.1.4';
 
 function appendGroupedBindOptions(doc, select, names, groupsState, { formatLabel, isSelected }) {
@@ -413,6 +413,7 @@ export function createCharWorldDock({
   let libraryBatchMode = false;
   const librarySelectedBooks = new Set();
   let confirmDeleteBookName = '';
+  let confirmDeleteOutsideBook = '';
   let confirmBatchDeleteBooks = false;
   let deletingBooksBusy = false;
   let importingBooksBusy = false;
@@ -1325,6 +1326,7 @@ export function createCharWorldDock({
     wiTransferPresetGroupDirty = false;
     wiTransferPresetGroupDraft = '';
     creatingBookOpen = false;
+    confirmDeleteOutsideBook = '';
     if (switchToWorldTab) {
       activeTab = 'world';
     }
@@ -5909,6 +5911,31 @@ export function createCharWorldDock({
       });
       filterBarContainer.append(sortSelect);
 
+      const worldOrderLocked = Boolean(store.get()?.worldOrderLocked);
+      const lockOrderPill = el(
+        'button',
+        `stm-cw-filter-pill stm-wi-lock-btn${worldOrderLocked ? ' is-locked is-active' : ''}`,
+      );
+      lockOrderPill.type = 'button';
+      lockOrderPill.dataset.worldOrderLock = '1';
+      lockOrderPill.setAttribute('aria-pressed', String(worldOrderLocked));
+      lockOrderPill.title = worldOrderLocked
+        ? '已锁定世界书条目排序（隐藏拖拽抓手与分组上下移键，不影响开关与编辑）；点击解锁'
+        : '锁定世界书条目排序（隐藏拖拽抓手与分组上下移键，防止手机误触拖乱顺序）';
+      lockOrderPill.append(
+        createIconNode(doc, worldOrderLocked ? 'lock' : 'unlock', 'stm-inline-svg'),
+        el('span', '', worldOrderLocked ? '已锁序' : '锁排序'),
+      );
+      lockOrderPill.addEventListener('click', () => {
+        const nextLocked = !Boolean(store.get()?.worldOrderLocked);
+        if (nextLocked) {
+          cancelWiEntryDrag();
+        }
+        store.update({ worldOrderLocked: nextLocked }, { silent: true });
+        renderWorldEntriesInto(listContainer, filterBarContainer, bookName);
+      });
+      filterBarContainer.append(lockOrderPill);
+
       const groupTogglePill = el(
         'button',
         `stm-cw-filter-pill stm-wi-group-btn${wiGroupManageOpen ? ' is-active' : ''}`,
@@ -7198,8 +7225,10 @@ export function createCharWorldDock({
     }
 
     const currentSortMode = getWorldStudioState().entrySortMode || 'default';
+    const worldOrderLocked = Boolean(store.get()?.worldOrderLocked);
     const canDragReorderEntries = Boolean(
-      currentSortMode === 'default' &&
+      !worldOrderLocked &&
+        currentSortMode === 'default' &&
         !sortingByWiTokens &&
         !wiBatchMode &&
         !wiSearchQuery.trim() &&
@@ -8386,7 +8415,7 @@ export function createCharWorldDock({
         const showGroupActions = !isWboEntryGroups && (!isPtEntryGroups || wiGroupManageOpen);
         if (showGroupActions) {
           const gActions = el('div', 'stm-entry-group-actions');
-          if (!isPtEntryGroups && wiGroupState.groups.length > 1) {
+          if (!isPtEntryGroups && !worldOrderLocked && wiGroupState.groups.length > 1) {
             const gUp = el('button', 'stm-prompt-order-btn');
             gUp.type = 'button';
             gUp.disabled = gIdx === 0;
@@ -8635,6 +8664,7 @@ export function createCharWorldDock({
 
         const res = await deleteHostWorldBooks(list, { getContext, preferDirectApi: true });
         confirmDeleteBookName = '';
+        confirmDeleteOutsideBook = '';
         confirmBatchDeleteBooks = false;
         for (const name of res.deleted) {
           librarySelectedBooks.delete(name);
@@ -8834,6 +8864,7 @@ export function createCharWorldDock({
       creatingBookOpen = !creatingBookOpen;
       libraryOpen = false;
       reimportBookOpen = false;
+      confirmDeleteOutsideBook = '';
       if (creatingBookOpen && !newBookNameDraft) {
         newBookNameDraft =
           profile.kind === 'char' && profile.name ? `${profile.name}设定集` : '新建世界书';
@@ -8899,6 +8930,38 @@ export function createCharWorldDock({
         creatingBookOpen = false;
         reimportBookOpen = false;
         snapshotPanelOpen = false;
+        confirmDeleteOutsideBook = '';
+      }
+      renderBodyPreservingScroll();
+    });
+
+    const isConfirmDeleteOutside = Boolean(
+      confirmDeleteOutsideBook && confirmDeleteOutsideBook === selectedWorldBook && !libraryOpen,
+    );
+    const deleteBookBtn = el(
+      'button',
+      `stm-cw-mini-btn stm-cw-delete-book-btn${isConfirmDeleteOutside ? ' is-danger' : ''}`,
+    );
+    deleteBookBtn.type = 'button';
+    deleteBookBtn.disabled = deletingBooksBusy || !selectedWorldBook;
+    deleteBookBtn.title = selectedWorldBook
+      ? `从酒馆书库永久删除当前世界书「${selectedWorldBook}」`
+      : '请先选择一本世界书';
+    deleteBookBtn.append(
+      createIconNode(doc, 'trash', 'stm-inline-svg'),
+      el('span', '', deletingBooksBusy ? '删除中…' : '删除'),
+    );
+    deleteBookBtn.addEventListener('click', () => {
+      if (!selectedWorldBook || deletingBooksBusy) return;
+      if (confirmDeleteOutsideBook === selectedWorldBook && !libraryOpen) {
+        confirmDeleteOutsideBook = '';
+      } else {
+        confirmDeleteOutsideBook = selectedWorldBook;
+        libraryOpen = false;
+        creatingBookOpen = false;
+        reimportBookOpen = false;
+        snapshotPanelOpen = false;
+        renamingBookTarget = '';
       }
       renderBodyPreservingScroll();
     });
@@ -8921,13 +8984,22 @@ export function createCharWorldDock({
         creatingBookOpen = false;
         reimportBookOpen = false;
         renamingBookTarget = '';
+        confirmDeleteOutsideBook = '';
         renamingSnapshotId = '';
         confirmDeleteSnapshotId = '';
       }
       renderBodyPreservingScroll();
     });
 
-    headRight.append(libBtn, importBookBtn, exportBookBtn, renameBookBtn, newBookBtn, snapshotBtn);
+    headRight.append(
+      libBtn,
+      importBookBtn,
+      exportBookBtn,
+      renameBookBtn,
+      deleteBookBtn,
+      newBookBtn,
+      snapshotBtn,
+    );
 
     if (embeddedInfo.hasEmbedded) {
       const reimportBtn = el(
@@ -8945,6 +9017,7 @@ export function createCharWorldDock({
         libraryOpen = false;
         creatingBookOpen = false;
         snapshotPanelOpen = false;
+        confirmDeleteOutsideBook = '';
         renderBodyPreservingScroll();
       });
       headRight.append(reimportBtn);
@@ -9316,6 +9389,7 @@ export function createCharWorldDock({
           reimportBookOpen = false;
           snapshotPanelOpen = false;
           renamingBookTarget = '';
+          confirmDeleteOutsideBook = '';
           renderBodyPreservingScroll();
         });
 
@@ -9560,6 +9634,40 @@ export function createCharWorldDock({
       renameRow.append(renameInput, confirmRenameBtn, cancelRenameBtn);
       renameBar.append(renameRow);
       topCard.append(renameBar);
+    }
+
+    // 内联「删除当前世界书」二次确认微面板（防误删，自动安全解绑角色主书、全局与聊天书引用）
+    if (confirmDeleteOutsideBook && confirmDeleteOutsideBook === selectedWorldBook && !libraryOpen) {
+      const delBar = el('div', 'stm-cw-subdrawer stm-cw-delete-book-drawer');
+      delBar.append(
+        el('strong', 'stm-cw-sublabel', `确认删除世界书「${selectedWorldBook}」？`),
+        el(
+          'small',
+          'stm-cw-muted-note',
+          '将从酒馆书库永久删除该世界书文件，并自动安全解绑角色主书、全局启用与当前对话引用，此操作不可撤销。',
+        ),
+      );
+      const delRow = el('div', 'stm-cw-inline-actions');
+      const confirmDelBtn = el(
+        'button',
+        'stm-cw-primary-btn is-danger stm-cw-delete-book-confirm',
+        deletingBooksBusy ? '正在删除…' : '确认永久删除',
+      );
+      confirmDelBtn.type = 'button';
+      confirmDelBtn.disabled = deletingBooksBusy;
+      confirmDelBtn.addEventListener('click', () => {
+        void runDeleteWorldBooks(selectedWorldBook);
+      });
+      const cancelDelBtn = el('button', 'stm-cw-secondary-btn', '取消');
+      cancelDelBtn.type = 'button';
+      cancelDelBtn.disabled = deletingBooksBusy;
+      cancelDelBtn.addEventListener('click', () => {
+        confirmDeleteOutsideBook = '';
+        renderBodyPreservingScroll();
+      });
+      delRow.append(confirmDelBtn, cancelDelBtn);
+      delBar.append(delRow);
+      topCard.append(delBar);
     }
 
     // 显式提醒：当角色卡自带内嵌世界书但酒馆书库尚未导入（书目缺失）时，直接展示一键导入横幅，无需用户到处找「重导卡内书」
@@ -12090,6 +12198,7 @@ export function createCharWorldDock({
     libraryBatchMode = false;
     librarySelectedBooks.clear();
     confirmDeleteBookName = '';
+    confirmDeleteOutsideBook = '';
     confirmBatchDeleteBooks = false;
     confirmDeleteGreeting = false;
     exportMenuOpen = false;
@@ -12158,6 +12267,7 @@ export function createCharWorldDock({
     libraryBatchMode = false;
     librarySelectedBooks.clear();
     confirmDeleteBookName = '';
+    confirmDeleteOutsideBook = '';
     confirmBatchDeleteBooks = false;
     confirmDeleteGreeting = false;
     exportMenuOpen = false;

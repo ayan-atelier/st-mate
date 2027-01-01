@@ -211,6 +211,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   floatCapsuleVisualStyle: 'orb', // 悬浮栏外观样式：orb（冰透圆球，默认）| pill（磨砂胶囊）| dot（贴边微点）| drawer（贴边抽屉）
   floatPopoverScale: 'follow', // 收纳仓大小：follow（跟随面板字号）| lg（偏大，适合平板）| xl（大号）
   presetOrderLocked: false, // 锁定预设条目排序（隐藏拖拽把手与上下移按钮，防手机误触打乱顺序）
+  worldOrderLocked: false, // 锁定世界书条目排序（隐藏拖拽把手与分组上下移按钮，防手机误触打乱顺序）
   floatTuckedSelectors: Object.freeze({}), // 全局记忆被玩家拖入/点选收纳的野生悬浮挂件标识（跨角色卡生效）
   floatPinnedBottomKeys: Object.freeze([]), // 全局记忆被玩家从底栏收纳仓单独放出、保留在输入框原位的外挂按钮标识
   floatFavoriteKeys: Object.freeze([]), // 全局记忆收纳仓第一层「常用置顶」项标识（其余已收纳项折进次级收纳抽屉）
@@ -1902,6 +1903,7 @@ export function normalizeSettings(raw = {}) {
       DEFAULT_SETTINGS.floatPopoverScale,
     ),
     presetOrderLocked: pickBool(src.presetOrderLocked, DEFAULT_SETTINGS.presetOrderLocked),
+    worldOrderLocked: pickBool(src.worldOrderLocked, DEFAULT_SETTINGS.worldOrderLocked),
     floatTuckedSelectors,
     floatPinnedBottomKeys,
     floatFavoriteKeys,

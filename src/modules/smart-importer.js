@@ -30,7 +30,7 @@ import {
   sanitizeHostWorldBookName,
 } from './char-world-backend.js?v=1.1.50';
 import { importPresetItems } from './preset-backend.js?v=1.1.24';
-import { flushHostSettingsNow } from './theme-binding.js?v=1.1.54';
+import { flushHostSettingsNow } from './theme-binding.js?v=1.1.55';
 import { toastMessage } from '../shell/host-actions.js?v=1.0.8';
 
 const PNG_SIGNATURE = [137, 80, 78, 71, 13, 10, 26, 10];

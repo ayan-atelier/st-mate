@@ -25,7 +25,7 @@ import {
   isExportFallbackDialogOpen,
   shouldKeepOtherDockOpen,
 } from './src/core/host-bridge.js?v=1.1.27';
-import { STM_SCHEMA_VERSION, createSettingsStore } from './src/core/schema.js?v=1.1.54';
+import { STM_SCHEMA_VERSION, createSettingsStore } from './src/core/schema.js?v=1.1.55';
 import { CONTROL_REGISTRY_KEY, STM_RUNTIME_KEY, createModuleBridge, ensureControlRegistry } from './src/core/registry.js?v=1.0.94';
 import {
   createRuntimeErrorRecorder,
@@ -53,11 +53,11 @@ import { createChatVision } from './src/shell/chat-vision.js?v=1.0.8';
 import { createComposerExpand } from './src/shell/composer-expand.js?v=1.0.8';
 import { createMobileKeyboardGuard } from './src/shell/mobile-keyboard-guard.js?v=1.0.42';
 import { createRootScrollGuard } from './src/shell/root-scroll-guard.js?v=1.1.41';
-import { createFloorActions } from './src/shell/floor-actions.js?v=1.1.48';
+import { createFloorActions } from './src/shell/floor-actions.js?v=1.1.55';
 import { createTopbar } from './src/shell/topbar.js?v=1.1.53';
 import { createHomeCloak } from './src/shell/home-cloak.js?v=1.1.12';
 import { createTapImmersive } from './src/shell/tap-immersive.js?v=1.1.40';
-import { createAtmosphere } from './src/shell/atmosphere.js?v=1.1.54';
+import { createAtmosphere } from './src/shell/atmosphere.js?v=1.1.55';
 import { createPerfEngine, sanitizeStreamingReasoningHeadingIds } from './src/shell/perf-engine.js?v=1.1.16';
 import {
   applyReasoningBindingForPreset,
@@ -87,10 +87,10 @@ import {
   syncAppearanceForActiveChat,
   syncDayNightAppearanceIfNeeded,
   syncThemeCompanionsForActiveTheme,
-} from './src/modules/theme-binding.js?v=1.1.54';
+} from './src/modules/theme-binding.js?v=1.1.55';
 
-const STM_VERSION = '1.1.54';
-const STM_ASSET_REV = '1.1.54';
+const STM_VERSION = '1.1.55';
+const STM_ASSET_REV = '1.1.55';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，
@@ -1689,7 +1689,7 @@ function createStMateRuntime() {
   function ensureCharWorldBackendMod() {
     if (cachedCharWorldBackend) return Promise.resolve(cachedCharWorldBackend);
     return loadLazy('charWorldBackend', async gen => {
-      const mod = await import('./src/modules/char-world-backend.js?v=1.1.50');
+      const mod = await import('./src/modules/char-world-backend.js?v=1.1.55');
       if (!enabled || gen !== bootGeneration) return null;
       cachedCharWorldBackend = mod;
       return cachedCharWorldBackend;
@@ -1873,7 +1873,7 @@ function createStMateRuntime() {
   function ensureReadingTools() {
     if (readingTools) return Promise.resolve(readingTools);
     return loadLazy('readingTools', async gen => {
-      const mod = await import('./src/shell/reading-tools.js?v=1.1.48');
+      const mod = await import('./src/shell/reading-tools.js?v=1.1.55');
       if (!enabled || gen !== bootGeneration) return null;
       if (!readingTools) {
         readingTools = mod.createReadingTools({
@@ -1935,7 +1935,7 @@ function createStMateRuntime() {
   function ensureReaderDock() {
     if (readerDock) return Promise.resolve(readerDock);
     return loadLazy('readerDock', async gen => {
-      const mod = await import('./src/shell/reader-dock.js?v=1.1.54');
+      const mod = await import('./src/shell/reader-dock.js?v=1.1.55');
       if (!enabled || gen !== bootGeneration) return null;
       if (!readerDock) {
         readerDock = mod.createReaderDock({
@@ -1986,7 +1986,7 @@ function createStMateRuntime() {
   function ensureApiDock() {
     if (apiDock) return Promise.resolve(apiDock);
     return loadLazy('apiDock', async gen => {
-      const mod = await import('./src/modules/api-dock.js?v=1.1.54');
+      const mod = await import('./src/modules/api-dock.js?v=1.1.55');
       if (!enabled || gen !== bootGeneration) return null;
       if (!apiDock) {
         apiDock = mod.createApiDock({
@@ -2142,7 +2142,7 @@ function createStMateRuntime() {
   function ensureThemeStudioModal() {
     if (themeStudioModal) return Promise.resolve(themeStudioModal);
     return loadLazy('themeStudioModal', async gen => {
-      const mod = await import('./src/modules/theme-studio-modal.js?v=1.1.54');
+      const mod = await import('./src/modules/theme-studio-modal.js?v=1.1.55');
       if (!enabled || gen !== bootGeneration) return null;
       if (!themeStudioModal) {
         themeStudioModal = mod.createThemeStudioModal({
@@ -2183,7 +2183,7 @@ function createStMateRuntime() {
   function ensureCharWorldDock() {
     if (charWorldDock) return Promise.resolve(charWorldDock);
     return loadLazy('charWorldDock', async gen => {
-      const mod = await import('./src/modules/char-world-dock.js?v=1.1.54');
+      const mod = await import('./src/modules/char-world-dock.js?v=1.1.55');
       if (!enabled || gen !== bootGeneration) return null;
       if (!charWorldDock) {
         charWorldDock = mod.createCharWorldDock({
@@ -2266,7 +2266,7 @@ function createStMateRuntime() {
   function ensureSettingsDialog() {
     if (settingsDialog) return Promise.resolve(settingsDialog);
     return loadLazy('settingsDialog', async gen => {
-      const mod = await import('./src/shell/settings-dialog.js?v=1.1.54');
+      const mod = await import('./src/shell/settings-dialog.js?v=1.1.55');
       if (!enabled || gen !== bootGeneration) return null;
       if (!settingsDialog) {
         settingsDialog = mod.createSettingsDialog({
@@ -2577,6 +2577,9 @@ function createStMateRuntime() {
       onOpenStateChange: () => {
         ttOverlayBackGuard?.sync();
       },
+      onCollectStyledFloor: mesEl => {
+        return ensureReadingTools().then(ctrl => ctrl?.collectStyledFloorFromDom?.(mesEl));
+      },
     });
 
     topbar = createTopbar({
@@ -2715,6 +2718,7 @@ function createStMateRuntime() {
           Boolean(welcomeGuide?.isOpen?.()) ||
           Boolean(settingsDialog?.isOpen?.()) ||
           Boolean(readerDock?.isOpen?.()) ||
+          Boolean(readingTools?.isSnapshotViewerOpen?.()) ||
           Boolean(readingTools?.isCatalogOpen?.()) ||
           Boolean(contextFloorLimit?.isOpen?.()) ||
           Boolean(apiDock?.isOpen?.()) ||
@@ -2769,6 +2773,10 @@ function createStMateRuntime() {
           }
           if (readerDock?.isOpen?.()) {
             readerDock.close();
+            return true;
+          }
+          if (readingTools?.isSnapshotViewerOpen?.()) {
+            readingTools.closeSnapshotViewer();
             return true;
           }
           if (readingTools?.isCatalogOpen?.()) {

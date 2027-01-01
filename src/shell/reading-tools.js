@@ -5,6 +5,16 @@
  * 2. 自动滚动从顶栏「Aa → 其它」一键触发，仅在运行时于屏幕右下角浮出单颗极简半透明药丸（暂停/调速/关闭），触屏/滚轮/切后台/到底自动暂停，绝不抢手。
  */
 
+import { saveExportBlob } from '../core/file-saver.js?v=1.1.40';
+import {
+  buildFloorSnapshotFilename,
+  captureStyledFloorSnapshot,
+  deleteFloorSnapshot,
+  getFloorSnapshot,
+  listFloorSnapshots,
+  saveFloorSnapshot,
+  updateFloorSnapshotNote,
+} from '../core/floor-snapshot-store.js?v=1.1.55';
 import { createIconNode, svgMarkup } from '../core/icons.js?v=1.0.8';
 import { closeAllNativeDrawers, toastMessage } from './host-actions.js?v=1.0.8';
 
@@ -872,6 +882,15 @@ export function createReadingTools({
   let catalogQuery = '';
   let editingBookmarkMesId = -1;
   let editingBookmarkDraft = '';
+  let cachedSnapshots = [];
+  let snapshotsLoaded = false;
+  let snapshotScope = 'all'; // 'all' | 'char'
+  let editingSnapshotId = '';
+  let editingSnapshotNoteDraft = '';
+  let confirmDeleteSnapshotId = '';
+  let snapshotViewerEl = null;
+  let activeViewerSnapshot = null;
+  let viewerKeydownCleanup = null;
   let outsideCleanup = null;
   let flashTimer = 0;
 
@@ -1152,6 +1171,428 @@ export function createReadingTools({
     return true;
   }
 
+  function formatSnapshotTime(ts) {
+    const num = Number(ts) || 0;
+    if (!num) return '';
+    try {
+      const d = new Date(num);
+      const pad = n => String(n).padStart(2, '0');
+      return `${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    } catch {
+      return '';
+    }
+  }
+
+  async function refreshSnapshotCache({ reRender = true } = {}) {
+    try {
+      cachedSnapshots = await listFloorSnapshots();
+      snapshotsLoaded = true;
+    } catch {
+      // ignore read errors
+    }
+    if (reRender && catalogOpen) {
+      renderCatalogListOnly();
+    }
+    return cachedSnapshots;
+  }
+
+  async function collectStyledFloorFromDom(mesEl, { titleHint = '' } = {}) {
+    const doc = root?.document;
+    if (!doc || !mesEl) {
+      toastMessage('未能定位该楼层画面，请先滚动到该楼层再试', 'warning');
+      return { ok: false, reason: 'missing_mes_el' };
+    }
+    // 解除离屏休眠态以确保完整捕获 DOM
+    mesEl.classList?.remove?.('stm-mes-hibernate');
+    if (mesEl.dataset?.stmOffscreen) {
+      delete mesEl.dataset.stmOffscreen;
+    }
+    const captured = captureStyledFloorSnapshot(mesEl, {
+      doc,
+      win: root,
+      getContext,
+      titleHint,
+    });
+    if (!captured?.ok || !captured.record) {
+      toastMessage(captured?.message || '带美化收藏失败，请稍后重试', 'warning');
+      return { ok: false, reason: captured?.reason || 'capture_failed' };
+    }
+    try {
+      const summary = await saveFloorSnapshot(captured.record);
+      await refreshSnapshotCache({ reRender: true });
+      const floorLabel =
+        summary.mesId >= 0 ? `#${summary.mesId} 楼` : '当前楼层';
+      toastMessage(
+        `已带美化收藏 ${floorLabel}，可在「三横 → 楼层目录 → 美化收藏」重温或导出`,
+        'success',
+      );
+      return { ok: true, summary };
+    } catch (err) {
+      toastMessage(err?.message || '保存带美化收藏失败', 'error');
+      return { ok: false, reason: 'save_failed' };
+    }
+  }
+
+  async function exportSnapshotRecord(record) {
+    if (!record?.htmlDoc) {
+      toastMessage('该收藏快照内容缺失，无法导出', 'warning');
+      return false;
+    }
+    const filename = buildFloorSnapshotFilename(record);
+    try {
+      const BlobCtor = root?.Blob || globalThis.Blob;
+      const blob = new BlobCtor([record.htmlDoc], { type: 'text/html;charset=utf-8' });
+      const res = await saveExportBlob(blob, filename, {
+        doc: root?.document,
+        root,
+        textContent: record.htmlDoc,
+      });
+      if (res?.ok !== false && !res?.cancelled && res?.mode !== 'tauri-fallback') {
+        toastMessage(`已导出带美化楼层「${filename}」`, 'success');
+      }
+      return true;
+    } catch (err) {
+      toastMessage(err?.message || '导出带美化 HTML 失败', 'error');
+      return false;
+    }
+  }
+
+  function closeSnapshotViewer() {
+    if (!snapshotViewerEl && !activeViewerSnapshot) return;
+    viewerKeydownCleanup?.();
+    viewerKeydownCleanup = null;
+    snapshotViewerEl?.remove?.();
+    snapshotViewerEl = null;
+    activeViewerSnapshot = null;
+    onOpenStateChange?.(catalogOpen);
+  }
+
+  async function openSnapshotViewerById(id) {
+    const doc = root?.document;
+    if (!doc) return false;
+    const record = await getFloorSnapshot(id);
+    if (!record || !record.htmlDoc) {
+      toastMessage('未找到该条美化收藏内容', 'warning');
+      return false;
+    }
+    closeSnapshotViewer();
+    activeViewerSnapshot = record;
+
+    const overlay = el(doc, 'div', 'stm-snap-viewer-overlay');
+    overlay.id = 'stm-floor-snapshot-viewer';
+    overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-modal', 'true');
+    overlay.setAttribute('aria-label', `${record.charName} 美化楼层重温`);
+    overlay.addEventListener('click', evt => {
+      if (evt.target === overlay) {
+        closeSnapshotViewer();
+      }
+    });
+
+    const card = el(doc, 'div', 'stm-snap-viewer-card');
+    const head = el(doc, 'div', 'stm-snap-viewer-head');
+    const titleBox = el(doc, 'div', 'stm-snap-viewer-title-box');
+    const titleMain = el(
+      doc,
+      'strong',
+      'stm-snap-viewer-title',
+      record.note || record.title || '美化楼层收藏',
+    );
+    const metaSub = el(
+      doc,
+      'span',
+      'stm-snap-viewer-meta',
+      `${record.charName || '角色'}${record.mesId >= 0 ? ` · #${record.mesId}` : ''}${record.themeName ? ` · ${record.themeName}` : ''}`,
+    );
+    titleBox.append(titleMain, metaSub);
+
+    const headActions = el(doc, 'div', 'stm-snap-viewer-actions');
+    const ctx = getContext?.();
+    const canJumpBack = Boolean(
+      record.mesId >= 0 &&
+        record.chatId &&
+        ctx?.chatId &&
+        String(ctx.chatId) === String(record.chatId) &&
+        Array.isArray(ctx?.chat) &&
+        record.mesId < ctx.chat.length,
+    );
+    if (canJumpBack) {
+      const jumpBtn = el(doc, 'button', 'stm-snap-viewer-btn', '跳回原楼');
+      jumpBtn.type = 'button';
+      jumpBtn.addEventListener('click', () => {
+        closeSnapshotViewer();
+        void jumpToFloor(record.mesId);
+      });
+      headActions.append(jumpBtn);
+    }
+
+    const expBtn = el(doc, 'button', 'stm-snap-viewer-btn stm-snap-viewer-export-btn');
+    expBtn.type = 'button';
+    expBtn.title = '导出为独立单页 HTML 文件永久保存';
+    expBtn.append(
+      createIconNode(doc, 'download', 'stm-inline-svg'),
+      el(doc, 'span', '', '导出 .html'),
+    );
+    expBtn.addEventListener('click', () => {
+      void exportSnapshotRecord(record);
+    });
+
+    const closeBtn = el(doc, 'button', 'stm-snap-viewer-close-btn');
+    closeBtn.type = 'button';
+    closeBtn.title = '关闭重温视图';
+    closeBtn.setAttribute('aria-label', '关闭重温视图');
+    closeBtn.innerHTML = svgMarkup('close');
+    closeBtn.addEventListener('click', () => closeSnapshotViewer());
+
+    headActions.append(expBtn, closeBtn);
+    head.append(titleBox, headActions);
+
+    const frame = el(doc, 'iframe', 'stm-snap-viewer-frame');
+    frame.setAttribute('sandbox', 'allow-same-origin');
+    frame.setAttribute('title', `${record.charName} 美化收藏预览`);
+    frame.setAttribute('srcdoc', record.htmlDoc);
+
+    const notice = el(
+      doc,
+      'div',
+      'stm-snap-viewer-hint',
+      '静态美化隔离重温（仅留存收藏当下的排版、主题与状态栏画面，不运行原卡脚本，存本地 IndexedDB 不占酒馆配置）。',
+    );
+
+    card.append(head, frame, notice);
+    overlay.append(card);
+    doc.body?.append(overlay);
+    snapshotViewerEl = overlay;
+
+    const onKey = evt => {
+      if (evt?.key === 'Escape' && snapshotViewerEl) {
+        evt.stopPropagation?.();
+        closeSnapshotViewer();
+      }
+    };
+    doc.addEventListener?.('keydown', onKey, true);
+    viewerKeydownCleanup = () => {
+      doc.removeEventListener?.('keydown', onKey, true);
+    };
+    onOpenStateChange?.(true);
+    return true;
+  }
+
+  function renderSnapshotsTabContent(doc, ctx, listWrap) {
+    const activeChar =
+      ctx?.characters && ctx.characterId !== undefined && ctx.characterId !== null
+        ? ctx.characters[ctx.characterId]
+        : null;
+    const curCharName = String(activeChar?.name || ctx?.name2 || '').trim();
+    const curCharAvatar = String(activeChar?.avatar || '').trim();
+    const isSameChar = rec => {
+      if (curCharAvatar && rec.charAvatar) return rec.charAvatar === curCharAvatar;
+      if (curCharName && rec.charName) return rec.charName === curCharName;
+      return false;
+    };
+
+    const charMatchedCount = curCharName || curCharAvatar
+      ? cachedSnapshots.filter(isSameChar).length
+      : 0;
+
+    if (curCharName || curCharAvatar) {
+      const scopeBar = el(doc, 'div', 'stm-catalog-snap-scope-bar');
+      const allBtn = el(
+        doc,
+        'button',
+        `stm-catalog-snap-scope-btn${snapshotScope === 'all' ? ' is-active' : ''}`,
+        `全部角色 (${cachedSnapshots.length})`,
+      );
+      allBtn.type = 'button';
+      allBtn.addEventListener('click', () => {
+        snapshotScope = 'all';
+        renderCatalogListOnly();
+      });
+      const charBtn = el(
+        doc,
+        'button',
+        `stm-catalog-snap-scope-btn${snapshotScope === 'char' ? ' is-active' : ''}`,
+        `当前角色 (${charMatchedCount})`,
+      );
+      charBtn.type = 'button';
+      charBtn.addEventListener('click', () => {
+        snapshotScope = 'char';
+        renderCatalogListOnly();
+      });
+      scopeBar.append(allBtn, charBtn);
+      listWrap.append(scopeBar);
+    }
+
+    const q = String(catalogQuery || '').trim().toLowerCase();
+    const scoped =
+      snapshotScope === 'char' && (curCharName || curCharAvatar)
+        ? cachedSnapshots.filter(isSameChar)
+        : cachedSnapshots;
+    const visible = q
+      ? scoped.filter(rec => {
+          const hay = [
+            rec.charName,
+            rec.themeName,
+            rec.title,
+            rec.note,
+            rec.excerpt,
+            rec.mesId >= 0 ? `#${rec.mesId}` : '',
+          ]
+            .join(' ')
+            .toLowerCase();
+          return hay.includes(q);
+        })
+      : scoped;
+
+    if (!snapshotsLoaded && cachedSnapshots.length === 0) {
+      listWrap.append(el(doc, 'div', 'stm-catalog-empty', '正在读取本地美化收藏…'));
+      return;
+    }
+
+    if (visible.length === 0) {
+      const emptyMsg =
+        cachedSnapshots.length === 0
+          ? '还没有带美化收藏的楼层：点任意楼层右下角「··· → 带美化收藏此楼」，或点目录里楼层旁的星标即可留存当下美化原貌。'
+          : snapshotScope === 'char' && charMatchedCount === 0
+            ? '当前角色暂无美化收藏，点上方「全部角色」可查看跨卡收藏。'
+            : '没有匹配的美化收藏';
+      listWrap.append(el(doc, 'div', 'stm-catalog-empty', emptyMsg));
+      return;
+    }
+
+    for (const rec of visible) {
+      const card = el(doc, 'div', 'stm-catalog-snap-card');
+      card.dataset.snapshotId = rec.id;
+
+      const mainBtn = el(doc, 'button', 'stm-catalog-snap-main');
+      mainBtn.type = 'button';
+      mainBtn.addEventListener('click', () => {
+        void openSnapshotViewerById(rec.id);
+      });
+
+      const metaRow = el(doc, 'div', 'stm-catalog-snap-meta');
+      metaRow.append(el(doc, 'span', 'stm-catalog-snap-char', rec.charName || '角色'));
+      if (rec.mesId >= 0) {
+        metaRow.append(el(doc, 'span', 'stm-catalog-floor-num', `#${rec.mesId}`));
+      }
+      if (rec.themeName) {
+        metaRow.append(el(doc, 'span', 'stm-catalog-snap-theme', rec.themeName));
+      }
+      const timeText = formatSnapshotTime(rec.createdAt);
+      if (timeText) {
+        metaRow.append(el(doc, 'span', 'stm-catalog-snap-time', timeText));
+      }
+
+      const titleLine = el(
+        doc,
+        'div',
+        'stm-catalog-snap-title',
+        rec.note || rec.title || '美化楼层收藏',
+      );
+      mainBtn.append(metaRow, titleLine);
+      if (rec.excerpt && rec.excerpt !== titleLine.textContent) {
+        mainBtn.append(el(doc, 'div', 'stm-catalog-snap-excerpt', rec.excerpt));
+      }
+
+      const opsRow = el(doc, 'div', 'stm-catalog-snap-ops');
+      const viewBtn = el(doc, 'button', 'stm-catalog-snap-op-btn is-primary', '重温');
+      viewBtn.type = 'button';
+      viewBtn.addEventListener('click', evt => {
+        evt.stopPropagation();
+        void openSnapshotViewerById(rec.id);
+      });
+
+      const noteBtn = el(doc, 'button', 'stm-catalog-snap-op-btn', '备注');
+      noteBtn.type = 'button';
+      noteBtn.addEventListener('click', evt => {
+        evt.stopPropagation();
+        if (editingSnapshotId === rec.id) {
+          editingSnapshotId = '';
+          editingSnapshotNoteDraft = '';
+        } else {
+          editingSnapshotId = rec.id;
+          editingSnapshotNoteDraft = rec.note || '';
+          confirmDeleteSnapshotId = '';
+        }
+        renderCatalogListOnly();
+      });
+
+      const expBtn = el(doc, 'button', 'stm-catalog-snap-op-btn', '导出');
+      expBtn.type = 'button';
+      expBtn.title = '导出独立带美化 .html 文件';
+      expBtn.addEventListener('click', async evt => {
+        evt.stopPropagation();
+        const full = await getFloorSnapshot(rec.id);
+        if (full) {
+          void exportSnapshotRecord(full);
+        }
+      });
+
+      const isConfirmDel = confirmDeleteSnapshotId === rec.id;
+      const delBtn = el(
+        doc,
+        'button',
+        `stm-catalog-snap-op-btn is-danger${isConfirmDel ? ' is-confirm' : ''}`,
+        isConfirmDel ? '确认删?' : '删除',
+      );
+      delBtn.type = 'button';
+      delBtn.addEventListener('click', async evt => {
+        evt.stopPropagation();
+        if (!isConfirmDel) {
+          confirmDeleteSnapshotId = rec.id;
+          editingSnapshotId = '';
+          renderCatalogListOnly();
+          return;
+        }
+        await deleteFloorSnapshot(rec.id);
+        confirmDeleteSnapshotId = '';
+        if (activeViewerSnapshot?.id === rec.id) {
+          closeSnapshotViewer();
+        }
+        await refreshSnapshotCache({ reRender: true });
+        toastMessage('已移除该条美化收藏', 'info');
+      });
+
+      opsRow.append(viewBtn, noteBtn, expBtn, delBtn);
+      card.append(mainBtn, opsRow);
+
+      if (editingSnapshotId === rec.id) {
+        const noteRow = el(doc, 'div', 'stm-catalog-note-row');
+        const noteInput = el(doc, 'input', 'stm-catalog-note-input');
+        noteInput.type = 'text';
+        noteInput.maxLength = 48;
+        noteInput.placeholder = '输入收藏标题或备注（留空用自动标题）…';
+        noteInput.value = editingSnapshotNoteDraft;
+        noteInput.addEventListener('input', () => {
+          editingSnapshotNoteDraft = noteInput.value;
+        });
+        const commitSnapNote = async () => {
+          await updateFloorSnapshotNote(rec.id, editingSnapshotNoteDraft || noteInput.value);
+          editingSnapshotId = '';
+          editingSnapshotNoteDraft = '';
+          await refreshSnapshotCache({ reRender: true });
+        };
+        noteInput.addEventListener('keydown', evt => {
+          if (evt.key === 'Enter') {
+            evt.preventDefault();
+            void commitSnapNote();
+          } else if (evt.key === 'Escape') {
+            editingSnapshotId = '';
+            editingSnapshotNoteDraft = '';
+            renderCatalogListOnly();
+          }
+        });
+        const saveBtn = el(doc, 'button', 'stm-catalog-note-save', '保存');
+        saveBtn.type = 'button';
+        saveBtn.addEventListener('click', () => void commitSnapNote());
+        noteRow.append(noteInput, saveBtn);
+        card.append(noteRow);
+      }
+
+      listWrap.append(card);
+    }
+  }
+
   function renderCatalogListOnly() {
     if (!catalogDockEl) return;
     const doc = root?.document;
@@ -1160,27 +1601,31 @@ export function createReadingTools({
     const chat = Array.isArray(ctx?.chat) ? ctx.chat : [];
     const bookmarks = readChatBookmarks(ctx);
     const domTextByMesId = new Map();
+    const domNodeByMesId = new Map();
     const chatEl = doc.getElementById?.('chat');
     if (chatEl && typeof chatEl.querySelectorAll === 'function') {
       const renderedNodes = chatEl.querySelectorAll('.mes[mesid]');
       for (const node of renderedNodes) {
         const mId = Number(node?.getAttribute?.('mesid'));
         if (!Number.isInteger(mId) || mId < 0) continue;
+        domNodeByMesId.set(mId, node);
         const visible = extractVisibleDomMesText(node);
         if (visible) domTextByMesId.set(mId, visible);
       }
     }
+    const isSnapshotsTab = catalogFilter === 'snapshots';
     const data = buildFloorCatalogEntries(chat, {
       bookmarks,
-      filter: catalogFilter,
-      query: catalogQuery,
+      filter: isSnapshotsTab ? 'all' : catalogFilter,
+      query: isSnapshotsTab ? '' : catalogQuery,
       domTextByMesId,
     });
 
     const countEl = catalogDockEl._countEl;
     if (countEl) {
-      countEl.textContent =
-        data.hiddenCount > 0
+      countEl.textContent = isSnapshotsTab
+        ? `共 ${cachedSnapshots.length} 条美化收藏`
+        : data.hiddenCount > 0
           ? `共 ${data.totalCount} 楼 · ${data.hiddenCount} 隐藏`
           : `共 ${data.totalCount} 楼`;
     }
@@ -1192,33 +1637,46 @@ export function createReadingTools({
         ['ai', `仅剧情 (${data.aiCount})`],
         ['all', `全部 (${data.totalCount})`],
         ['bookmarked', `书签 (${data.bookmarkCount})`],
+        ['snapshots', `美化收藏 (${cachedSnapshots.length})`],
       ];
       for (const [id, label] of tabDefs) {
-        const active = data.effectiveFilter === id;
+        const active = isSnapshotsTab ? id === 'snapshots' : data.effectiveFilter === id;
         const btn = el(doc, 'button', `stm-catalog-tab${active ? ' is-active' : ''}`, label);
         btn.type = 'button';
         btn.dataset.catalogFilter = id;
         btn.addEventListener('click', () => {
           catalogFilter = id;
+          confirmDeleteSnapshotId = '';
+          editingSnapshotId = '';
+          if (id === 'snapshots') {
+            void refreshSnapshotCache({ reRender: true });
+          }
           renderCatalogListOnly();
         });
         tabsWrap.append(btn);
       }
 
-      const jumpEndBtn = el(doc, 'button', 'stm-catalog-end-btn', '到底');
-      jumpEndBtn.type = 'button';
-      jumpEndBtn.title = '跳到最新楼层';
-      jumpEndBtn.addEventListener('click', () => {
-        if (data.totalCount > 0) {
-          void jumpToFloor(data.totalCount - 1);
-        }
-      });
-      tabsWrap.append(jumpEndBtn);
+      if (!isSnapshotsTab) {
+        const jumpEndBtn = el(doc, 'button', 'stm-catalog-end-btn', '到底');
+        jumpEndBtn.type = 'button';
+        jumpEndBtn.title = '跳到最新楼层';
+        jumpEndBtn.addEventListener('click', () => {
+          if (data.totalCount > 0) {
+            void jumpToFloor(data.totalCount - 1);
+          }
+        });
+        tabsWrap.append(jumpEndBtn);
+      }
     }
 
     const listWrap = catalogDockEl._listWrap;
     if (!listWrap) return;
     listWrap.replaceChildren();
+
+    if (isSnapshotsTab) {
+      renderSnapshotsTabContent(doc, ctx, listWrap);
+      return;
+    }
 
     if (data.items.length === 0) {
       const emptyText =
@@ -1278,6 +1736,26 @@ export function createReadingTools({
         });
         actionsWrap.append(noteBtn);
       }
+
+      const snapBtn = el(doc, 'button', 'stm-catalog-icon-btn stm-catalog-snapshot-btn');
+      snapBtn.type = 'button';
+      snapBtn.title = '带美化收藏此楼（留存当前美化排版与状态栏）';
+      snapBtn.setAttribute('aria-label', snapBtn.title);
+      snapBtn.innerHTML = svgMarkup('star');
+      snapBtn.addEventListener('click', async evt => {
+        evt.stopPropagation();
+        let node = domNodeByMesId.get(item.mesId) || null;
+        if (!node) {
+          const liveChat = doc.getElementById?.('chat');
+          node = queryFloorNodeInChat(liveChat, item.mesId);
+        }
+        if (!node) {
+          toastMessage('该楼层尚未加载到画面，请先点楼层跳过去后再带美化收藏', 'info');
+          return;
+        }
+        await collectStyledFloorFromDom(node, { titleHint: item.displayTitle });
+      });
+      actionsWrap.append(snapBtn);
 
       const starBtn = el(
         doc,
@@ -1393,12 +1871,17 @@ export function createReadingTools({
     const onPointerDown = evt => {
       if (!catalogOpen || !catalogDockEl) return;
       const target = evt?.target;
+      if (snapshotViewerEl && target && snapshotViewerEl.contains?.(target)) return;
       if (target && catalogDockEl.contains?.(target)) return;
       if (target?.closest?.('#stm-option-catalog')) return;
       closeCatalog();
     };
     const onKeyDown = evt => {
       if (evt?.key === 'Escape' && catalogOpen) {
+        if (snapshotViewerEl) {
+          closeSnapshotViewer();
+          return;
+        }
         closeCatalog();
       }
     };
@@ -1410,29 +1893,43 @@ export function createReadingTools({
     };
   }
 
-  function openCatalog() {
+  function openCatalog(initialFilter = '') {
     const doc = root?.document;
     if (!doc) return;
     onBeforeOpenCatalog?.();
     closeAllNativeDrawers();
     ensureCatalogDock(doc);
+    if (
+      initialFilter === 'ai' ||
+      initialFilter === 'all' ||
+      initialFilter === 'bookmarked' ||
+      initialFilter === 'snapshots'
+    ) {
+      catalogFilter = initialFilter;
+    }
     catalogOpen = true;
     editingBookmarkMesId = -1;
     editingBookmarkDraft = '';
+    editingSnapshotId = '';
+    confirmDeleteSnapshotId = '';
     if (catalogDockEl._searchInput) {
       catalogDockEl._searchInput.value = catalogQuery;
     }
     catalogDockEl.classList.add('is-open');
     renderCatalogListOnly();
+    void refreshSnapshotCache({ reRender: true });
     attachOutsideDismiss();
     onOpenStateChange?.(true);
   }
 
   function closeCatalog() {
+    closeSnapshotViewer();
     if (!catalogOpen && !catalogDockEl) return;
     catalogOpen = false;
     editingBookmarkMesId = -1;
     editingBookmarkDraft = '';
+    editingSnapshotId = '';
+    confirmDeleteSnapshotId = '';
     outsideCleanup?.();
     outsideCleanup = null;
     catalogDockEl?.classList?.remove?.('is-open');
@@ -1887,6 +2384,9 @@ export function createReadingTools({
     closeCatalog,
     toggleCatalog,
     isCatalogOpen: () => catalogOpen,
+    isSnapshotViewerOpen: () => Boolean(snapshotViewerEl && snapshotViewerEl.isConnected),
+    closeSnapshotViewer,
+    collectStyledFloorFromDom,
     jumpToFloor,
     startAutoScroll,
     pauseAutoScroll,

@@ -107,7 +107,7 @@ import {
 import {
   readHostGlobalRegexScripts,
   readHostTavernHelperGlobalScripts,
-} from './theme-binding.js?v=1.1.54';
+} from './theme-binding.js?v=1.1.55';
 import {
   applyDiffItemToCurrent,
   computeLineDiff,

@@ -477,6 +477,7 @@ export function createFloorActions({
   getContext = () => null,
   store,
   onOpenStateChange = null,
+  onCollectStyledFloor = null,
 } = {}) {
   let active = false;
   let observer = null;
@@ -810,6 +811,20 @@ export function createFloorActions({
           sub: '原地留个检查点，不离开当前对话',
           actionKey: 'bookmark',
           onClick: () => triggerNativeFloorButton(nativeBookmarkCreate, 'click', root),
+        }),
+      );
+    }
+
+    if (typeof onCollectStyledFloor === 'function') {
+      primaryList.append(
+        makeMenuItem({
+          icon: 'star',
+          label: '带美化收藏此楼',
+          sub: '留存当前美化排版与状态栏样式，换卡换主题也能重温',
+          actionKey: 'collect_styled',
+          onClick: targetMes => {
+            void onCollectStyledFloor(targetMes);
+          },
         }),
       );
     }

@@ -13,7 +13,7 @@ import {
   applyCompanionConfigBackup,
   buildCompanionConfigBackup,
   resetCompanionSettings,
-} from '../core/config-backup.js?v=1.1.54';
+} from '../core/config-backup.js?v=1.1.55';
 import {
   BUILTIN_MINI_GAMES,
   CUSTOM_GAME_AI_PROMPT,
@@ -37,7 +37,7 @@ import {
   NATIVE_TOPBAR_DRAWER_ITEMS,
   RP_TOPBAR_ICON_ITEMS,
   parseHexColorInput,
-} from '../core/schema.js?v=1.1.54';
+} from '../core/schema.js?v=1.1.55';
 import {
   batchCheckExtensionUpdates,
   batchDeleteExtensions,
@@ -66,7 +66,7 @@ import {
 import { getContextLimitChatKey, resolveEffectiveContextLimit } from './context-floor-limit.js?v=1.0.79';
 import { copyTextSafely, openDiagnosticCopyFallback } from '../core/suite-guard.js?v=1.1.10';
 import { createVersionManager } from '../core/version-manager.js?v=1.0.94';
-import { discoverOptionsMenuEntries } from './atmosphere.js?v=1.1.54';
+import { discoverOptionsMenuEntries } from './atmosphere.js?v=1.1.55';
 import { discoverExtensionPanelEntries, discoverWandEntries } from './extensions-tidy.js?v=1.0.100';
 import { closeAllNativeDrawers, openNativeDrawer, toastMessage } from './host-actions.js?v=1.0.8';
 import { discoverExternalTopbarDrawers } from './topbar.js?v=1.1.53';

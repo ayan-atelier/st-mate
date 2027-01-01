@@ -29202,3 +29202,347 @@ input[type="checkbox"].stm-param-stream-input:checked {
   font-size: 11px;
   color: var(--stm-muted);
 }
+
+/* v1.1.55 世界书外部删除、世界书锁排序 & 带美化楼层收藏夹 */
+.stm-cw-delete-book-btn:not(:disabled):hover,
+.stm-cw-delete-book-btn.is-danger {
+  border-color: color-mix(in srgb, var(--stm-danger, #c45454) 55%, var(--stm-border));
+  color: var(--stm-danger, #c45454);
+  background: color-mix(in srgb, var(--stm-danger, #c45454) 10%, var(--stm-card-bg));
+}
+
+.stm-cw-delete-book-drawer {
+  border-color: color-mix(in srgb, var(--stm-danger, #c45454) 42%, var(--stm-border));
+  background: color-mix(in srgb, var(--stm-danger, #c45454) 6%, var(--stm-sub-bg));
+}
+
+.stm-cw-primary-btn.is-danger.stm-cw-delete-book-confirm {
+  background: var(--stm-danger, #c45454);
+  border-color: var(--stm-danger, #c45454);
+  color: #ffffff;
+}
+
+.stm-wi-lock-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.stm-wi-lock-btn .stm-inline-svg {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+}
+
+.stm-wi-lock-btn.is-locked {
+  border-color: color-mix(in srgb, var(--stm-accent) 55%, var(--stm-border));
+  background: color-mix(in srgb, var(--stm-accent) 14%, var(--stm-card-bg));
+  color: var(--stm-accent);
+  font-weight: 500;
+}
+
+.stm-catalog-tabs {
+  flex-wrap: wrap;
+}
+
+.stm-catalog-snapshot-btn:hover {
+  color: var(--stm-accent);
+}
+
+.stm-catalog-snap-scope-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0 6px;
+  flex-shrink: 0;
+}
+
+.stm-catalog-snap-scope-btn {
+  appearance: none;
+  padding: 3px 9px;
+  margin: 0;
+  border-radius: 999px;
+  border: 1px solid var(--stm-border);
+  background: transparent;
+  color: var(--stm-muted);
+  font-size: 11px;
+  line-height: 1.3;
+  cursor: pointer;
+}
+
+.stm-catalog-snap-scope-btn.is-active {
+  border-color: var(--stm-accent);
+  background: color-mix(in srgb, var(--stm-accent) 12%, transparent);
+  color: var(--stm-ink);
+  font-weight: 500;
+}
+
+.stm-catalog-snap-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--stm-border);
+  background: var(--stm-card-bg);
+  flex-shrink: 0;
+}
+
+.stm-catalog-snap-card:hover {
+  border-color: color-mix(in srgb, var(--stm-accent) 44%, var(--stm-border));
+}
+
+.stm-catalog-snap-main {
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  color: var(--stm-ink);
+  text-align: left;
+  cursor: pointer;
+  width: 100%;
+}
+
+.stm-catalog-snap-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--stm-muted);
+}
+
+.stm-catalog-snap-char {
+  font-weight: 600;
+  color: var(--stm-ink);
+  max-width: 130px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stm-catalog-snap-theme {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--stm-accent) 12%, transparent);
+  color: var(--stm-accent);
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stm-catalog-snap-time {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.stm-catalog-snap-title {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--stm-ink);
+  line-height: 1.4;
+}
+
+.stm-catalog-snap-excerpt {
+  font-size: 11.5px;
+  color: var(--stm-muted);
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.stm-catalog-snap-ops {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  padding-top: 4px;
+  border-top: 1px dashed color-mix(in srgb, var(--stm-border) 75%, transparent);
+}
+
+.stm-catalog-snap-op-btn {
+  appearance: none;
+  padding: 3px 8px;
+  margin: 0;
+  border-radius: 6px;
+  border: 1px solid var(--stm-border);
+  background: var(--stm-sub-bg);
+  color: var(--stm-muted);
+  font-size: 11px;
+  line-height: 1.3;
+  cursor: pointer;
+}
+
+.stm-catalog-snap-op-btn:hover {
+  color: var(--stm-ink);
+  border-color: var(--stm-accent);
+}
+
+.stm-catalog-snap-op-btn.is-primary {
+  border-color: color-mix(in srgb, var(--stm-accent) 46%, var(--stm-border));
+  background: color-mix(in srgb, var(--stm-accent) 14%, var(--stm-card-bg));
+  color: var(--stm-accent);
+  font-weight: 500;
+}
+
+.stm-catalog-snap-op-btn.is-danger:hover,
+.stm-catalog-snap-op-btn.is-danger.is-confirm {
+  border-color: var(--stm-danger, #c45454);
+  background: color-mix(in srgb, var(--stm-danger, #c45454) 14%, var(--stm-card-bg));
+  color: var(--stm-danger, #c45454);
+}
+
+.stm-snap-viewer-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 3090;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: max(12px, env(safe-area-inset-top, 0px)) max(12px, env(safe-area-inset-right, 0px))
+    max(12px, env(safe-area-inset-bottom, 0px)) max(12px, env(safe-area-inset-left, 0px));
+  background: rgba(12, 13, 16, 0.68);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  box-sizing: border-box;
+}
+
+.stm-snap-viewer-card {
+  width: min(920px, 100%);
+  height: min(88vh, 88dvh);
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px;
+  border: 1px solid var(--stm-border);
+  background: var(--stm-panel);
+  color: var(--stm-ink);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.36);
+  overflow: hidden;
+}
+
+.stm-snap-viewer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--stm-border);
+  background: var(--stm-sub-bg);
+  flex-shrink: 0;
+}
+
+.stm-snap-viewer-title-box {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.stm-snap-viewer-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--stm-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stm-snap-viewer-meta {
+  font-size: 11px;
+  color: var(--stm-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stm-snap-viewer-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.stm-snap-viewer-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 10px;
+  margin: 0;
+  border-radius: 7px;
+  border: 1px solid var(--stm-border);
+  background: var(--stm-card-bg);
+  color: var(--stm-ink);
+  font-size: 11.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.stm-snap-viewer-btn:hover {
+  border-color: var(--stm-accent);
+  color: var(--stm-accent);
+}
+
+.stm-snap-viewer-close-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  margin: 0;
+  border-radius: 7px;
+  border: 1px solid var(--stm-border);
+  background: var(--stm-card-bg);
+  color: var(--stm-muted);
+  cursor: pointer;
+}
+
+.stm-snap-viewer-close-btn:hover {
+  color: var(--stm-ink);
+  border-color: var(--stm-accent);
+}
+
+.stm-snap-viewer-frame {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  border: 0;
+  background: var(--stm-panel);
+  display: block;
+}
+
+.stm-snap-viewer-hint {
+  padding: 6px 14px;
+  font-size: 11px;
+  color: var(--stm-muted);
+  border-top: 1px solid var(--stm-border);
+  background: var(--stm-sub-bg);
+  flex-shrink: 0;
+}
+
+@media screen and (max-width: 640px) {
+  .stm-snap-viewer-overlay {
+    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+      env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  }
+  .stm-snap-viewer-card {
+    width: 100%;
+    height: 100%;
+    border-radius: 0;
+    border: 0;
+  }
+  .stm-snap-viewer-head {
+    padding: 8px 10px;
+  }
+}
