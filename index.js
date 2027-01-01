@@ -87,10 +87,10 @@ import {
   syncAppearanceForActiveChat,
   syncDayNightAppearanceIfNeeded,
   syncThemeCompanionsForActiveTheme,
-} from './src/modules/theme-binding.js?v=1.1.55';
+} from './src/modules/theme-binding.js?v=1.1.58';
 
-const STM_VERSION = '1.1.57';
-const STM_ASSET_REV = '1.1.57';
+const STM_VERSION = '1.1.58';
+const STM_ASSET_REV = '1.1.58';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，
@@ -1935,7 +1935,7 @@ function createStMateRuntime() {
   function ensureReaderDock() {
     if (readerDock) return Promise.resolve(readerDock);
     return loadLazy('readerDock', async gen => {
-      const mod = await import('./src/shell/reader-dock.js?v=1.1.55');
+      const mod = await import('./src/shell/reader-dock.js?v=1.1.58');
       if (!enabled || gen !== bootGeneration) return null;
       if (!readerDock) {
         readerDock = mod.createReaderDock({
@@ -2142,7 +2142,7 @@ function createStMateRuntime() {
   function ensureThemeStudioModal() {
     if (themeStudioModal) return Promise.resolve(themeStudioModal);
     return loadLazy('themeStudioModal', async gen => {
-      const mod = await import('./src/modules/theme-studio-modal.js?v=1.1.55');
+      const mod = await import('./src/modules/theme-studio-modal.js?v=1.1.58');
       if (!enabled || gen !== bootGeneration) return null;
       if (!themeStudioModal) {
         themeStudioModal = mod.createThemeStudioModal({

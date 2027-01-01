@@ -39,6 +39,7 @@ import {
 } from './host-actions.js?v=1.0.64';
 import { openImageCropDialog } from './image-cropper.js?v=1.1.54';
 import {
+  HOST_TRANSPARENT_BACKGROUND_FILE,
   applyDayNightProfileNow,
   bindCurrentAppearanceToEntity,
   buildHostBackgroundThumbUrl,
@@ -50,9 +51,11 @@ import {
   deleteThemeGroup,
   fetchHostBackgroundLibrary,
   formatCompanionSyncToastNote,
+  formatHostBackgroundLabel,
   getAppearanceBindingForEntity,
   getHostThemeState,
   getThemeCompanionBinding,
+  isTransparentPlaceholderBackground,
   primeHostBackgroundsModule,
   primeHostPowerUserModule,
   primeHostWindowBackdropModule,
@@ -76,7 +79,7 @@ import {
   toggleThemeCompanionScript,
   toggleThemeInGroup,
   unbindAppearanceForEntity,
-} from '../modules/theme-binding.js?v=1.1.55';
+} from '../modules/theme-binding.js?v=1.1.58';
 import {
   buildActiveThemeSnapshotFromContext,
   deleteThemeFromHost,
@@ -1264,8 +1267,13 @@ export function createReaderDock({
 
         // --- 子区 0：酒馆原生配套背景图 ---
         const bgBlock = el('div', 'stm-theme-comp-block');
-        const curHostBg = readCurrentHostBackground({ getContext, doc });
+        const curHostBg = readCurrentHostBackground({
+          getContext,
+          doc,
+          includeTransparent: true,
+        });
         const bgChoices = [...new Set([
+          HOST_TRANSPARENT_BACKGROUND_FILE,
           ...readHostBackgroundLibraryFromDom({ doc, getContext }),
           ...cachedHostBgFiles,
           ...(curHostBg ? [curHostBg] : []),
@@ -1286,9 +1294,10 @@ export function createReaderDock({
           ),
         );
         if (curHostBg && curHostBg !== companion.background) {
+          const curHostBgLabel = formatHostBackgroundLabel(curHostBg);
           const bindCurBgBtn = el('button', 'stm-theme-sub-close', '绑当前壁纸');
           bindCurBgBtn.type = 'button';
-          bindCurBgBtn.title = `一键绑定酒馆当前正在显示的壁纸：${curHostBg}`;
+          bindCurBgBtn.title = `一键绑定酒馆当前正在显示的壁纸：${curHostBgLabel}`;
           bindCurBgBtn.addEventListener('click', () => {
             const next = setThemeCompanionBackground(
               store.get().appearanceStudio,
@@ -1297,7 +1306,7 @@ export function createReaderDock({
             );
             if (!next.ok) return;
             updateAppearanceStudio(next.appearanceStudio);
-            toastMessage(`已为「${themeName}」绑定配套背景图：${curHostBg}`, 'success');
+            toastMessage(`已为「${themeName}」绑定配套背景图：${curHostBgLabel}`, 'success');
           });
           bgHead.append(bindCurBgBtn);
         }
@@ -1312,10 +1321,11 @@ export function createReaderDock({
         bgSelect.append(noneOpt);
 
         for (const bgName of bgChoices) {
+          const bgLabel = formatHostBackgroundLabel(bgName);
           const opt = el(
             'option',
             '',
-            bgName === curHostBg ? `${bgName}（当前壁纸）` : bgName,
+            bgName === curHostBg ? `${bgLabel}（当前壁纸）` : bgLabel,
           );
           opt.value = bgName;
           opt.selected = companion.background === bgName;
@@ -1344,7 +1354,7 @@ export function createReaderDock({
           onAppearanceChanged?.();
           toastMessage(
             chosen
-              ? `已为「${themeName}」绑定配套背景图：${chosen}`
+              ? `已为「${themeName}」绑定配套背景图：${formatHostBackgroundLabel(chosen)}`
               : `已取消「${themeName}」的背景图绑定`,
             chosen ? 'success' : 'info',
           );
@@ -1353,23 +1363,30 @@ export function createReaderDock({
         bgRow.append(bgSelect);
 
         if (companion.background) {
-          const thumb = el('img', 'stm-theme-bg-thumb');
-          const thumbUrl = buildHostBackgroundThumbUrl(companion.background);
-          const rawUrl = buildHostBackgroundUrlPath(companion.background);
-          let thumbFallbackUsed = false;
-          thumb.src = thumbUrl || rawUrl;
-          thumb.alt = companion.background;
-          thumb.loading = 'lazy';
-          thumb.decoding = 'async';
-          thumb.addEventListener('error', () => {
-            if (!thumbFallbackUsed && rawUrl && thumb.src !== rawUrl) {
-              thumbFallbackUsed = true;
-              thumb.src = rawUrl;
-              return;
-            }
-            thumb.hidden = true;
-          });
-          bgRow.prepend(thumb);
+          if (isTransparentPlaceholderBackground(companion.background)) {
+            const swatch = el('span', 'stm-theme-bg-thumb is-transparent-swatch');
+            swatch.title = formatHostBackgroundLabel(companion.background);
+            swatch.setAttribute('aria-label', swatch.title);
+            bgRow.prepend(swatch);
+          } else {
+            const thumb = el('img', 'stm-theme-bg-thumb');
+            const thumbUrl = buildHostBackgroundThumbUrl(companion.background);
+            const rawUrl = buildHostBackgroundUrlPath(companion.background);
+            let thumbFallbackUsed = false;
+            thumb.src = thumbUrl || rawUrl;
+            thumb.alt = companion.background;
+            thumb.loading = 'lazy';
+            thumb.decoding = 'async';
+            thumb.addEventListener('error', () => {
+              if (!thumbFallbackUsed && rawUrl && thumb.src !== rawUrl) {
+                thumbFallbackUsed = true;
+                thumb.src = rawUrl;
+                return;
+              }
+              thumb.hidden = true;
+            });
+            bgRow.prepend(thumb);
+          }
 
           const clearBgBtn = el('button', 'stm-theme-sub-close', '解绑');
           clearBgBtn.type = 'button';

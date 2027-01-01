@@ -29,11 +29,13 @@ import {
 } from './assistant-core.js?v=1.1.44';
 import { readSmartGroupsThemeGroups } from './preset-backend.js?v=1.1.24';
 import {
+  HOST_TRANSPARENT_BACKGROUND_FILE,
   createThemeGroup,
   deleteThemeGroup,
   fetchHostBackgroundLibrary,
   flushHostSettingsNow,
   formatCompanionSyncToastNote,
+  formatHostBackgroundLabel,
   getAppearanceBindingForEntity,
   getHostThemeState,
   getThemeCompanionBinding,
@@ -52,7 +54,7 @@ import {
   toggleThemeCompanionRegex,
   toggleThemeCompanionScript,
   toggleThemeInGroup,
-} from './theme-binding.js?v=1.1.55';
+} from './theme-binding.js?v=1.1.58';
 import {
   CHARACTER_THEME_QUICK_PROMPTS,
   DEFAULT_THEME_LAYOUT_ID,
@@ -1543,12 +1545,19 @@ export function createThemeStudioModal({
     );
 
     // 1. 配套背景图
+    const allBgOptions = [
+      ...new Set([
+        HOST_TRANSPARENT_BACKGROUND_FILE,
+        ...(binding.background ? [binding.background] : []),
+        ...bgFiles,
+      ]),
+    ].filter(Boolean);
     const bgRow = el('div', 'stm-ts-comp-bg-row');
     bgRow.append(
       el(
         'span',
         'stm-ts-comp-label',
-        bgFiles.length > 0 ? `配套背景图（共 ${bgFiles.length} 张）` : '配套背景图',
+        allBgOptions.length > 0 ? `配套背景图（共 ${allBgOptions.length} 张）` : '配套背景图',
       ),
     );
     const bgSelect = el('select', 'stm-ts-inline-select');
@@ -1556,11 +1565,10 @@ export function createThemeStudioModal({
     noneOpt.value = '';
     noneOpt.textContent = '不绑定（随酒馆默认背景）';
     bgSelect.append(noneOpt);
-    const allBgOptions = [...new Set([...(binding.background ? [binding.background] : []), ...bgFiles])];
     for (const f of allBgOptions) {
       const opt = doc.createElement('option');
       opt.value = f;
-      opt.textContent = f;
+      opt.textContent = formatHostBackgroundLabel(f);
       if (f === binding.background) opt.selected = true;
       bgSelect.append(opt);
     }

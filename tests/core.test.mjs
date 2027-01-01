@@ -51958,3 +51958,130 @@ test('v1.1.57 worldbook entry 2-level nested sub-groups (backend hierarchy + sub
     globalThis.fetch = prevFetch;
   }
 });
+
+test('v1.1.58 theme companion allows explicitly binding built-in __transparent.png without regressing unbound defaultBackground guard', async () => {
+  const {
+    HOST_TRANSPARENT_BACKGROUND_FILE,
+    fetchHostBackgroundLibrary,
+    formatCompanionSyncToastNote,
+    formatHostBackgroundLabel,
+    readHostBackgroundLibraryFromDom,
+    setThemeCompanionBackground,
+    syncThemeCompanionsForActiveTheme,
+  } = await import('../src/modules/theme-binding.js?v=1.1.58');
+  const { createReaderDock } = await import('../src/shell/reader-dock.js?v=1.1.58');
+  const { createSettingsStore } = await import('../src/core/schema.js?v=1.1.58');
+
+  assert.equal(HOST_TRANSPARENT_BACKGROUND_FILE, '__transparent.png');
+  assert.equal(
+    formatHostBackgroundLabel('__transparent.png'),
+    '透明背景（__transparent.png · 酒馆内置）',
+  );
+  assert.equal(formatHostBackgroundLabel('snowy_cat.jpg'), 'snowy_cat.jpg');
+
+  const { doc, win } = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  globalThis.document = doc;
+  globalThis.window = win;
+
+  try {
+    const bgMenu = doc.createElement('div');
+    bgMenu.id = 'bg_menu_content';
+    for (const file of ['__transparent.png', 'snowy_cat.jpg']) {
+      const tile = doc.createElement('div');
+      tile.className = 'bg_example';
+      tile.setAttribute('bgfile', file);
+      bgMenu.append(tile);
+    }
+    doc.body.append(bgMenu);
+
+    const bg1 = doc.createElement('div');
+    bg1.id = 'bg1';
+    bg1.style.backgroundImage = 'url("backgrounds/snowy_cat.jpg")';
+    doc.body.append(bg1);
+
+    const themesSel = doc.createElement('select');
+    themesSel.id = 'themes';
+    for (const tName of ['布偶也过冬', '纯CSS夜色']) {
+      const opt = doc.createElement('option');
+      opt.value = tName;
+      opt.textContent = tName;
+      themesSel.append(opt);
+    }
+    themesSel.value = '布偶也过冬';
+    doc.body.append(themesSel);
+
+    const ctx = {
+      characterId: 0,
+      characters: [{ avatar: 'a.png', name: 'A' }],
+      powerUserSettings: { theme: '布偶也过冬' },
+      extensionSettings: { st_mate: { shellEnabled: true } },
+      saveSettingsDebounced() {},
+    };
+
+    // 1) 图库读取保留 __transparent.png，不再静默过滤
+    const domList = readHostBackgroundLibraryFromDom({ doc, getContext: () => ctx });
+    assert.equal(domList.includes('__transparent.png'), true, 'DOM 图库读取应保留 __transparent.png');
+    assert.equal(domList.includes('snowy_cat.jpg'), true);
+
+    const fetched = await fetchHostBackgroundLibrary({
+      getContext: () => ctx,
+      doc,
+      backgroundsMod: {
+        refreshSystemBackgroundEntries: async () => ['__transparent.png', 'snowy_cat.jpg'],
+        getSystemBackgroundEntries: () => ['__transparent.png', 'snowy_cat.jpg'],
+      },
+    });
+    assert.equal(fetched.includes('__transparent.png'), true, '异步壁纸库拉取应保留 __transparent.png');
+
+    // 2) 显式为「纯CSS夜色」绑定 __transparent.png -> 切换时应将 #bg1 切回 __transparent.png 并弹出清晰提示
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+    const b1 = setThemeCompanionBackground(store.get().appearanceStudio, '布偶也过冬', 'snowy_cat.jpg');
+    const b2 = setThemeCompanionBackground(b1.appearanceStudio, '纯CSS夜色', '__transparent.png');
+    store.update({ shellEnabled: true, appearanceStudio: b2.appearanceStudio }, { silent: true });
+
+    const syncRes = syncThemeCompanionsForActiveTheme({
+      getContext: () => ctx,
+      store,
+      doc,
+      activeThemeOverride: '纯CSS夜色',
+      forceBackground: true,
+    });
+    assert.equal(syncRes.backgroundChanged, true, '显式绑定 __transparent.png 必须触发背景切换');
+    assert.equal(syncRes.backgroundName, '__transparent.png');
+    assert.equal(bg1.style.backgroundImage, 'url("backgrounds/__transparent.png")');
+    assert.match(formatCompanionSyncToastNote(syncRes), /已切换为透明背景/);
+
+    // 3) Aa -> 主题管理抽屉：下拉框应呈现「透明背景（__transparent.png · 酒馆内置）」且已绑定时显示棋盘格预览块
+    const dock = createReaderDock({
+      getContext: () => ctx,
+      store,
+      onOpenStateChange() {},
+      onAppearanceChanged() {},
+    });
+    dock.open('themes');
+    const linkBtns = Array.from(doc.querySelectorAll('.stm-theme-icon-btn')).filter(
+      b => String(b.title || '').includes('配套'),
+    );
+    assert.ok(linkBtns.length >= 2);
+    // 点开第 2 个主题「纯CSS夜色」的配套联动子抽屉
+    linkBtns[1].click();
+    const bgSelect = doc.querySelector('.stm-theme-bg-select');
+    assert.ok(bgSelect);
+    const transOpt = Array.from(bgSelect.querySelectorAll('option')).find(
+      o => o.value === '__transparent.png',
+    );
+    assert.ok(transOpt, '配套背景图下拉框必须包含酒馆内置透明背景 __transparent.png');
+    assert.match(transOpt.textContent, /透明背景（__transparent\.png · 酒馆内置）/);
+    assert.ok(
+      doc.querySelector('.stm-theme-bg-thumb.is-transparent-swatch'),
+      '已绑定透明背景时应渲染棋盘格透明预览色块而非空 img',
+    );
+    dock.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});

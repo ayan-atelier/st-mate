@@ -2040,9 +2040,20 @@ function extractBgFileFromCssUrl(cssBgImage) {
   return '';
 }
 
+export const HOST_TRANSPARENT_BACKGROUND_FILE = '__transparent.png';
+
 export function isTransparentPlaceholderBackground(bgFile) {
   const clean = String(bgFile || '').trim().toLowerCase();
-  return !clean || clean === '__transparent.png' || clean.endsWith('/__transparent.png');
+  return !clean || clean === HOST_TRANSPARENT_BACKGROUND_FILE || clean.endsWith('/__transparent.png');
+}
+
+export function formatHostBackgroundLabel(bgFile) {
+  const clean = String(bgFile || '').trim();
+  if (!clean) return '';
+  if (isTransparentPlaceholderBackground(clean)) {
+    return '透明背景（__transparent.png · 酒馆内置）';
+  }
+  return clean;
 }
 
 export function buildHostBackgroundUrlPath(bgFile, { backgroundsMod = null } = {}) {
@@ -2230,7 +2241,7 @@ export function readHostBackgroundLibraryFromDom({
   const seen = new Set();
   const pushFile = raw => {
     const file = String(raw || '').trim();
-    if (!file || isTransparentPlaceholderBackground(file) || seen.has(file)) return;
+    if (!file || seen.has(file)) return;
     seen.add(file);
     out.push(file);
   };
@@ -2286,7 +2297,7 @@ export async function fetchHostBackgroundLibrary({
   const list = [];
   const pushFile = raw => {
     const clean = String(raw || '').trim();
-    if (!clean || isTransparentPlaceholderBackground(clean) || seen.has(clean)) return;
+    if (!clean || seen.has(clean)) return;
     seen.add(clean);
     list.push(clean);
   };
@@ -2294,7 +2305,7 @@ export async function fetchHostBackgroundLibrary({
   for (const f of readHostBackgroundLibraryFromDom({ doc, getContext, backgroundsMod })) {
     pushFile(f);
   }
-  const curBg = readCurrentHostBackground({ getContext, doc });
+  const curBg = readCurrentHostBackground({ getContext, doc, includeTransparent: true });
   if (curBg) pushFile(curBg);
 
   // 1) 优先复用 TauriTavern `scripts/backgrounds.js` 的原生系统背景刷新接口（同步更新 TT 内部 cachedSystemBackgrounds）
@@ -2721,7 +2732,9 @@ export function syncThemeCompanionsForActiveTheme({
   const backdropOverriddenByVibe = Boolean(
     current?.vibe?.backdropMode && current.vibe.backdropMode !== 'theme',
   );
-  const validDesiredBg = !isTransparentPlaceholderBackground(desiredBg) ? desiredBg : '';
+  // 允许用户显式为纯 CSS / 透明系主题绑定酒馆内置透明背景 `__transparent.png`；
+  // 而 defaultBackground 仍过滤透明占位，避免切到未绑背景的主题时误把脚本背景刷成空白。
+  const validDesiredBg = desiredBg;
   const validDefaultBg = !isTransparentPlaceholderBackground(studio.defaultBackground)
     ? studio.defaultBackground
     : '';
@@ -2776,7 +2789,11 @@ export function syncThemeCompanionsForActiveTheme({
     if (bgRes.ok && bgRes.changed) {
       backgroundChanged = true;
       backgroundName = validDesiredBg;
-      if (!backgroundChatLocked && (scriptRes.changed || regexRes.changed)) {
+      if (
+        !backgroundChatLocked &&
+        !isTransparentPlaceholderBackground(validDesiredBg) &&
+        (scriptRes.changed || regexRes.changed)
+      ) {
         scheduleBgPostReloadGuard(validDesiredBg);
       }
     }
@@ -2841,7 +2858,11 @@ export function formatCompanionSyncToastNote(syncRes) {
   else if (rOff > 0) parts.push(`关闭 ${rOff} 条旧主题正则`);
 
   if (syncRes.backgroundChanged) {
-    const bgLabel = syncRes.backgroundRestored ? '已还原原默认背景图' : '同步切换配套背景图';
+    const bgLabel = syncRes.backgroundRestored
+      ? '已还原原默认背景图'
+      : isTransparentPlaceholderBackground(syncRes.backgroundName)
+        ? '已切换为透明背景'
+        : '同步切换配套背景图';
     if (syncRes.backgroundOverriddenByVibe) {
       parts.push(`${bgLabel}（注意：Aa 排版已开独立背景，会盖住原生背景）`);
     } else if (syncRes.backgroundChatLocked) {
