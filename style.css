@@ -17148,6 +17148,7 @@ body.stm-shell-active #user-settings-block:not([data-stm-us-searching="1"]) [dat
 }
 
 .stm-catalog-tab,
+.stm-catalog-sort-btn,
 .stm-catalog-end-btn {
   appearance: none;
   display: inline-flex;
@@ -17166,21 +17167,106 @@ body.stm-shell-active #user-settings-block:not([data-stm-us-searching="1"]) [dat
   white-space: nowrap;
 }
 
-.stm-catalog-tab.is-active {
+.stm-catalog-tab.is-active,
+.stm-catalog-sort-btn.is-desc {
   border-color: var(--stm-accent);
   background: color-mix(in srgb, var(--stm-accent) 14%, transparent);
   color: var(--stm-ink);
   font-weight: 500;
 }
 
-.stm-catalog-end-btn {
+.stm-catalog-sort-btn {
   margin-left: auto;
 }
 
 .stm-catalog-end-btn:hover,
+.stm-catalog-sort-btn:hover,
 .stm-catalog-tab:hover {
   color: var(--stm-ink);
   border-color: var(--stm-accent);
+}
+
+.stm-catalog-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  padding-top: 8px;
+  margin-top: 4px;
+  border-top: 1px solid var(--stm-border);
+  flex-shrink: 0;
+}
+
+.stm-catalog-pager[hidden] {
+  display: none !important;
+}
+
+.stm-catalog-pager-nav,
+.stm-catalog-page-jump {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.stm-catalog-page-btn {
+  appearance: none;
+  min-height: 26px;
+  padding: 2px 8px;
+  margin: 0;
+  border: 1px solid var(--stm-border);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--stm-ink);
+  font-size: 11.5px;
+  line-height: 1.3;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.stm-catalog-page-btn:hover:not(:disabled) {
+  border-color: var(--stm-accent);
+  color: var(--stm-accent);
+}
+
+.stm-catalog-page-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.stm-catalog-page-info {
+  font-size: 11.5px;
+  color: var(--stm-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.stm-catalog-page-input {
+  width: 52px;
+  min-height: 26px;
+  height: 26px;
+  padding: 2px 6px;
+  margin: 0;
+  border: 1px solid var(--stm-border);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--stm-card-bg) 70%, transparent);
+  color: var(--stm-ink);
+  font-size: 11.5px;
+  text-align: center;
+  box-sizing: border-box;
+}
+
+.stm-catalog-page-size-select {
+  min-height: 26px;
+  height: 26px;
+  padding: 2px 6px;
+  margin: 0;
+  border: 1px solid var(--stm-border);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--stm-card-bg) 70%, transparent);
+  color: var(--stm-ink);
+  font-size: 11.5px;
+  cursor: pointer;
 }
 
 .stm-catalog-list {

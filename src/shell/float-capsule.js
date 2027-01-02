@@ -14,6 +14,7 @@
 import { hasActiveChatSelection, setClassIfChanged } from '../core/env.js?v=1.1.11';
 import { createIconNode, svgMarkup } from '../core/icons.js?v=1.0.8';
 import { toastMessage } from './host-actions.js?v=1.0.8';
+import { detectHostChatVirtualization } from './perf-engine.js?v=1.1.16';
 
 export const DEFAULT_STEP_FLOORS = 5;
 export const DOUBLE_TAP_WINDOW_MS = 750;
@@ -1720,7 +1721,9 @@ function wakeFloorsAroundIndex(floors, centerIdx, radius = 3) {
   const from = Math.max(0, centerIdx - radius);
   const to = Math.min(floors.length - 1, centerIdx + radius);
   for (let i = from; i <= to; i += 1) {
-    floors[i]?.classList?.remove?.('stm-mes-hibernate');
+    if (floors[i]?.classList?.contains?.('stm-mes-hibernate')) {
+      floors[i].classList.remove('stm-mes-hibernate');
+    }
   }
 }
 
@@ -1782,7 +1785,11 @@ export function stepChatByFloors(
 
   if (deltaFloors < 0) {
     if (curTop <= 10 && anchorIdx === 0) {
-      if (showMoreEl && typeof showMoreEl.click === 'function') {
+      if (
+        !isFloatHostChatVirtualized(win, chatEl) &&
+        showMoreEl &&
+        typeof showMoreEl.click === 'function'
+      ) {
         showMoreEl.click();
         return { action: 'load_more', targetIndex: 0, targetTop: 0, targetEl: floors[0], padTop };
       }
@@ -1836,27 +1843,79 @@ export function stepChatByFloors(
   return { action: 'step_down', targetIndex: targetIdx, targetTop: rawTargetTop, targetEl, padTop };
 }
 
+function isFloatHostChatVirtualized(win = globalThis, chatEl = null, ctx = null) {
+  const doc = chatEl?.ownerDocument || win?.document || globalThis.document;
+  if (detectHostChatVirtualization(win, doc, ctx)) return true;
+  if (
+    chatEl?.dataset?.chatSurface ||
+    chatEl?.dataset?.ttChatSurface ||
+    chatEl?.hasAttribute?.('data-chat-surface') ||
+    chatEl?.hasAttribute?.('data-tt-chat-surface') ||
+    chatEl?.hasAttribute?.('data-tt-virtual') ||
+    chatEl?.classList?.contains?.('tt-chat-surface')
+  ) {
+    return true;
+  }
+  return false;
+}
+
 /**
  * 悬浮快捷栏「最新楼顶 / 最新楼底」单点直达定位：
  * - boundary === 'top'：主动唤醒最新楼层并精准对齐到最新一条消息正文开头（自动扣除顶栏留白 padTop）；
+ *   在 TauriTavern 聊天虚拟化下若最新楼尚未挂载进当前切片，直接走宿主 `jumpToMessage(lastMesId)` 一跳秒达，绝不改写虚拟节点 class；
  * - boundary === 'bottom'：主动唤醒最新楼层并滚至最新一条消息底部（即聊天最底端）。
  */
 export function jumpToLatestFloorBoundary(
   chatEl,
   boundary = 'top',
-  { smooth = true, win = globalThis } = {},
+  { smooth = true, win = globalThis, ctx = null, hostJumpFn = null } = {},
 ) {
   if (!chatEl) {
     return { action: 'noop', targetIndex: -1, targetTop: 0, targetEl: null, padTop: 8 };
   }
+  const hostVirtualized = isFloatHostChatVirtualized(win, chatEl, ctx);
   const floors = collectVisibleChatFloors(chatEl);
+  const totalChatLen = Array.isArray(ctx?.chat) ? ctx.chat.length : 0;
+  const trueLastMesId = totalChatLen > 0 ? totalChatLen - 1 : -1;
+  const renderedLastMesId =
+    floors.length > 0 ? Number(floors[floors.length - 1]?.getAttribute?.('mesid')) : -1;
+  const latestUnmounted =
+    trueLastMesId >= 0 && (!Number.isInteger(renderedLastMesId) || renderedLastMesId < trueLastMesId);
+
+  // TT 虚拟化远楼层或开启托管投影时，优先调用宿主原生 jumpToMessage（或伴侣跳楼桥接）直达最新楼层开头，一跳到位零卡顿
+  if (boundary === 'top' && trueLastMesId >= 0 && (latestUnmounted || hostVirtualized)) {
+    const hostJump =
+      (typeof ctx?.jumpBoundedChatSurfaceToMessage === 'function' &&
+        ctx.jumpBoundedChatSurfaceToMessage) ||
+      (typeof win?.__TAURITAVERN__?.api?.chatSurface?.jumpToMessage === 'function' &&
+        win.__TAURITAVERN__.api.chatSurface.jumpToMessage.bind(win.__TAURITAVERN__.api.chatSurface)) ||
+      (typeof hostJumpFn === 'function' && hostJumpFn) ||
+      null;
+    if (typeof hostJump === 'function') {
+      try {
+        void Promise.resolve(hostJump(trueLastMesId));
+        return {
+          action: 'latest_top_host',
+          targetIndex: trueLastMesId,
+          targetTop: 0,
+          targetEl: null,
+          padTop: resolveChatTopPadding(chatEl, win),
+        };
+      } catch {
+        // fallback below
+      }
+    }
+  }
+
   if (floors.length === 0) {
     return { action: 'empty', targetIndex: -1, targetTop: 0, targetEl: null, padTop: 8 };
   }
   const lastIdx = floors.length - 1;
   const targetEl = floors[lastIdx];
   const padTop = resolveChatTopPadding(chatEl, win);
-  wakeFloorsAroundIndex(floors, lastIdx, 3);
+  if (!hostVirtualized) {
+    wakeFloorsAroundIndex(floors, lastIdx, 3);
+  }
 
   if (boundary === 'bottom') {
     const clientH = Math.max(1, Number(chatEl.clientHeight) || 600);
@@ -1996,6 +2055,7 @@ export function createFloatCapsule({
   onOpenStateChange = null,
   onToggleMusic = null,
   isMusicPlaying = () => false,
+  onJumpToFloor = null,
 } = {}) {
   let capsuleEl = null;
   let drawerHandleBtn = null;
@@ -4784,7 +4844,9 @@ export function createFloatCapsule({
       settled = true;
       clearStepSettle();
       if (!targetEl.isConnected || !chatEl.isConnected) return;
-      targetEl.classList?.remove?.('stm-mes-hibernate');
+      if (targetEl.classList?.contains?.('stm-mes-hibernate')) {
+        targetEl.classList.remove('stm-mes-hibernate');
+      }
       const freshTop = computeSingleFloorTop(chatEl, targetEl);
       const desired = Math.max(0, Math.round(freshTop - padTop));
       const cur = Number(chatEl.scrollTop) || 0;
@@ -4825,11 +4887,19 @@ export function createFloatCapsule({
     const jumpMode = readJumpMode();
     if (jumpMode === 'latest_floor') {
       pendingStepTarget = null;
+      const curCtx = getContext?.() || null;
       const res = jumpToLatestFloorBoundary(chatEl, dir === 'up' ? 'top' : 'bottom', {
         smooth: true,
         win: root,
+        ctx: curCtx,
+        hostJumpFn: dir === 'up' && typeof onJumpToFloor === 'function' ? onJumpToFloor : null,
       });
-      if (dir === 'up' && res?.targetEl && res.action === 'latest_top') {
+      if (
+        dir === 'up' &&
+        res?.targetEl &&
+        res.action === 'latest_top' &&
+        !isFloatHostChatVirtualized(root, chatEl, curCtx)
+      ) {
         scheduleStepFloorSettle(chatEl, res.targetEl, res.padTop || 8, res.targetTop);
       }
       const tap = tapTracker.recordTap(dir);

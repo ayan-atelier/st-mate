@@ -18,6 +18,7 @@ import {
 import { createIconNode, svgMarkup } from '../core/icons.js?v=1.0.8';
 import { copyTextSafely } from '../core/suite-guard.js?v=1.0.23';
 import { closeAllNativeDrawers, toastMessage } from './host-actions.js?v=1.0.8';
+import { detectHostChatVirtualization } from './perf-engine.js?v=1.1.16';
 
 export const AUTOSCROLL_SPEEDS = Object.freeze([
   { id: 'slow', label: '慢', pxPerSec: 28 },
@@ -28,7 +29,67 @@ export const AUTOSCROLL_SPEEDS = Object.freeze([
 
 const BOOKMARK_META_KEY = 'stm_bookmarks';
 const AUTOSCROLL_SPEED_STORAGE_KEY = 'stm_autoscroll_speed_idx_v1';
+const CATALOG_SORT_STORAGE_KEY = 'stm_catalog_sort_v1';
+const CATALOG_PAGE_SIZE_STORAGE_KEY = 'stm_catalog_page_size_v1';
 const AUTOSCROLL_GPU_SEGMENT_MAX_PX = 1800;
+
+export const CATALOG_PAGE_SIZES = Object.freeze([30, 50, 100, 0]);
+
+/**
+ * 探测宿主（如 TauriTavern ChatSurface）是否开启聊天 DOM 虚拟化。
+ * 复用 perf-engine 的完整宿主探测（含 DOM 标记、虚拟容器与 API 契约）：
+ * 虚拟化开启时严禁改写 `.mes` 的 classList 或点击 `#show_more_messages`，避免触发「关闭虚拟化」异常弹窗。
+ */
+export function isHostChatVirtualized(root = globalThis, doc = root?.document, ctx = null) {
+  return detectHostChatVirtualization(root, doc, ctx);
+}
+
+/**
+ * 纯函数：对楼层目录条目执行正序/倒序排列与分页切片。
+ * `pageSize === 0` 表示不分页（全部展示）。
+ */
+export function paginateFloorCatalogItems(
+  items = [],
+  { sortOrder = 'asc', page = 1, pageSize = 50 } = {},
+) {
+  const list = Array.isArray(items) ? items : [];
+  const safeOrder = sortOrder === 'desc' ? 'desc' : 'asc';
+  const ordered = safeOrder === 'desc' ? [...list].reverse() : list;
+  const totalItems = ordered.length;
+  const rawSize = Number(pageSize);
+  const safePageSize = CATALOG_PAGE_SIZES.includes(rawSize) ? rawSize : 50;
+
+  if (safePageSize === 0 || totalItems === 0) {
+    return {
+      items: ordered,
+      totalItems,
+      totalPages: 1,
+      currentPage: 1,
+      pageSize: safePageSize,
+      sortOrder: safeOrder,
+      startIndex: 0,
+      endIndex: totalItems,
+    };
+  }
+
+  const totalPages = Math.max(1, Math.ceil(totalItems / safePageSize));
+  const rawPage = Number(page);
+  const currentPage = Number.isFinite(rawPage)
+    ? Math.min(totalPages, Math.max(1, Math.floor(rawPage)))
+    : 1;
+  const startIndex = (currentPage - 1) * safePageSize;
+  const endIndex = Math.min(totalItems, startIndex + safePageSize);
+  return {
+    items: ordered.slice(startIndex, endIndex),
+    totalItems,
+    totalPages,
+    currentPage,
+    pageSize: safePageSize,
+    sortOrder: safeOrder,
+    startIndex,
+    endIndex,
+  };
+}
 
 function clampSnippet(text, maxChars = 34) {
   const clean = String(text || '')
@@ -1025,6 +1086,27 @@ export function createReadingTools({
   let catalogDockEl = null;
   let catalogFilter = 'ai';
   let catalogQuery = '';
+  let catalogSortOrder = (() => {
+    try {
+      return root?.localStorage?.getItem?.(CATALOG_SORT_STORAGE_KEY) === 'desc' ? 'desc' : 'asc';
+    } catch {
+      return 'asc';
+    }
+  })();
+  let catalogPageSize = (() => {
+    try {
+      const saved = root?.localStorage?.getItem?.(CATALOG_PAGE_SIZE_STORAGE_KEY);
+      if (saved !== null && saved !== undefined && saved !== '') {
+        const num = Number(saved);
+        if (CATALOG_PAGE_SIZES.includes(num)) return num;
+      }
+    } catch {
+      // ignore
+    }
+    return 50;
+  })();
+  let catalogPage = 1;
+  let lastCatalogChatKey = '';
   let editingBookmarkMesId = -1;
   let editingBookmarkDraft = '';
   let cachedSnapshots = [];
@@ -1165,12 +1247,18 @@ export function createReadingTools({
     settleJumpAbortCleanup = null;
   }
 
-  function scrollChatToFloorNode(doc, targetEl, mesId = null, { fromHostBoundedJump = false } = {}) {
+  function scrollChatToFloorNode(
+    doc,
+    targetEl,
+    mesId = null,
+    { fromHostBoundedJump = false, skipDomClassMutation = false } = {},
+  ) {
     const chatEl = doc?.getElementById?.('chat');
     if (!chatEl || !targetEl) return;
     clearJumpSettleTimer();
 
     const ctx = getContext?.();
+    const hostVirtualized = fromHostBoundedJump || skipDomClassMutation || isHostChatVirtualized(root, doc, ctx);
     const scrollEl = resolveChatScrollContainer(chatEl);
     const curScrollTop = Number(scrollEl.scrollTop || 0);
     const top = computeFloorScrollTop(scrollEl, targetEl);
@@ -1236,16 +1324,19 @@ export function createReadingTools({
       }
     }
 
-    if (flashTimer) {
-      clearTimeout(flashTimer);
-      flashTimer = 0;
-    }
-    targetEl.classList?.remove?.('stm-floor-jump-flash');
-    targetEl.classList?.add?.('stm-floor-jump-flash');
-    flashTimer = setTimeout(() => {
-      flashTimer = 0;
+    // 宿主开启虚拟化（TT ChatSurface）时绝不向受管 .mes 节点写入额外 class，防止破坏投影一致性触发「关闭虚拟化」
+    if (!hostVirtualized) {
+      if (flashTimer) {
+        clearTimeout(flashTimer);
+        flashTimer = 0;
+      }
       targetEl.classList?.remove?.('stm-floor-jump-flash');
-    }, 1500);
+      targetEl.classList?.add?.('stm-floor-jump-flash');
+      flashTimer = setTimeout(() => {
+        flashTimer = 0;
+        targetEl.classList?.remove?.('stm-floor-jump-flash');
+      }, 1500);
+    }
   }
 
   async function jumpToFloor(mesId) {
@@ -1257,7 +1348,7 @@ export function createReadingTools({
 
     // 优先走 TauriTavern 2.5+ 官方虚拟化跳转入口 `jumpBoundedChatSurfaceToMessage(mesId)`：
     // 内部直连 ChatSurface.jumpToMessage -> virtual.force + scrollToIndex 并解除尾部跟随，
-    // 在单楼高达数千像素、scrollHeight 动态变化数倍的长存档里也能一击精准定位！
+    // 一旦宿主接单（返回非 false），绝不再降级闯入 18 轮二分滚动或点击 #show_more_messages，彻底告别卡顿与「关闭虚拟化」弹窗！
     if (chatEl && Number.isInteger(numId) && numId >= 0) {
       const hostJumpFn = await resolveHostBoundedJumpFn({ doc, ctx, root, coreModule });
       if (typeof hostJumpFn === 'function') {
@@ -1267,10 +1358,9 @@ export function createReadingTools({
           if (jumpRet !== false) {
             const mountedNode = await waitForFloorNodeMount(chatEl, numId, {
               root,
-              timeoutMs: 320,
+              timeoutMs: 1200,
             });
             if (mountedNode) {
-              // 等待一帧让虚拟列表完成挂载后的高度测量，再轻对齐到目标楼层顶部并高亮闪烁
               const win = root?.window || root || globalThis;
               await new Promise(resolve => {
                 if (typeof win?.requestAnimationFrame === 'function') {
@@ -1282,13 +1372,16 @@ export function createReadingTools({
               const liveNode = mountedNode.isConnected
                 ? mountedNode
                 : queryFloorNodeInChat(chatEl, numId) || mountedNode;
-              scrollChatToFloorNode(doc, liveNode, numId, { fromHostBoundedJump: true });
+              scrollChatToFloorNode(doc, liveNode, numId, {
+                fromHostBoundedJump: true,
+                skipDomClassMutation: true,
+              });
               onFloorJumped?.(liveNode, numId);
-              return true;
             }
+            return true;
           }
         } catch {
-          // 宿主入口不可用或异常时自动降级到通用定位链路
+          // 宿主入口异常时才降级到通用定位链路
         }
       }
     }
@@ -1994,6 +2087,13 @@ export function createReadingTools({
     if (!doc) return;
     const ctx = getContext?.();
     const chat = Array.isArray(ctx?.chat) ? ctx.chat : [];
+    const curChatKey = `${String(ctx?.characterId ?? ctx?.groupId ?? '')}:${String(
+      typeof ctx?.getCurrentChatId === 'function' ? ctx.getCurrentChatId() : ctx?.chatId || '',
+    )}`;
+    if (curChatKey !== lastCatalogChatKey) {
+      lastCatalogChatKey = curChatKey;
+      catalogPage = 1;
+    }
     const bookmarks = readChatBookmarks(ctx);
     const domTextByMesId = new Map();
     const domNodeByMesId = new Map();
@@ -2041,6 +2141,7 @@ export function createReadingTools({
         btn.dataset.catalogFilter = id;
         btn.addEventListener('click', () => {
           catalogFilter = id;
+          catalogPage = 1;
           confirmDeleteSnapshotId = '';
           editingSnapshotId = '';
           if (id === 'snapshots') {
@@ -2052,9 +2153,33 @@ export function createReadingTools({
       }
 
       if (!isSnapshotsTab) {
-        const jumpEndBtn = el(doc, 'button', 'stm-catalog-end-btn', '到底');
+        const sortBtn = el(
+          doc,
+          'button',
+          `stm-catalog-sort-btn${catalogSortOrder === 'desc' ? ' is-desc' : ''}`,
+          catalogSortOrder === 'desc' ? '倒序 ↓' : '正序 ↑',
+        );
+        sortBtn.type = 'button';
+        sortBtn.title =
+          catalogSortOrder === 'desc'
+            ? '当前按最新楼层在前（倒序）排列，点击切回正序'
+            : '当前按从旧到新（正序）排列，点击切为倒序（最新楼在前）';
+        sortBtn.addEventListener('click', () => {
+          catalogSortOrder = catalogSortOrder === 'desc' ? 'asc' : 'desc';
+          catalogPage = 1;
+          try {
+            root?.localStorage?.setItem?.(CATALOG_SORT_STORAGE_KEY, catalogSortOrder);
+          } catch {
+            // ignore storage errors
+          }
+          renderCatalogListOnly();
+          if (catalogDockEl?._listWrap) catalogDockEl._listWrap.scrollTop = 0;
+        });
+        tabsWrap.append(sortBtn);
+
+        const jumpEndBtn = el(doc, 'button', 'stm-catalog-end-btn', '最新楼顶');
         jumpEndBtn.type = 'button';
-        jumpEndBtn.title = '跳到最新楼层';
+        jumpEndBtn.title = '跳到最新楼层的最开始';
         jumpEndBtn.addEventListener('click', () => {
           if (data.totalCount > 0) {
             void jumpToFloor(data.totalCount - 1);
@@ -2065,8 +2190,13 @@ export function createReadingTools({
     }
 
     const listWrap = catalogDockEl._listWrap;
+    const pagerWrap = catalogDockEl._pagerWrap;
     if (!listWrap) return;
     listWrap.replaceChildren();
+    if (pagerWrap) {
+      pagerWrap.replaceChildren();
+      pagerWrap.hidden = true;
+    }
 
     if (isSnapshotsTab) {
       renderSnapshotsTabContent(doc, ctx, listWrap);
@@ -2084,7 +2214,99 @@ export function createReadingTools({
       return;
     }
 
-    for (const item of data.items) {
+    const paged = paginateFloorCatalogItems(data.items, {
+      sortOrder: catalogSortOrder,
+      page: catalogPage,
+      pageSize: catalogPageSize,
+    });
+    catalogPage = paged.currentPage;
+
+    if (pagerWrap && (paged.totalPages > 1 || paged.totalItems > 30)) {
+      pagerWrap.hidden = false;
+      const navGroup = el(doc, 'div', 'stm-catalog-pager-nav');
+      const prevBtn = el(doc, 'button', 'stm-catalog-page-btn stm-catalog-page-prev', '上一页');
+      prevBtn.type = 'button';
+      prevBtn.disabled = paged.currentPage <= 1;
+      prevBtn.addEventListener('click', () => {
+        if (catalogPage <= 1) return;
+        catalogPage -= 1;
+        renderCatalogListOnly();
+        listWrap.scrollTop = 0;
+      });
+
+      const pageInfo = el(
+        doc,
+        'span',
+        'stm-catalog-page-info',
+        `${paged.currentPage} / ${paged.totalPages} 页`,
+      );
+
+      const nextBtn = el(doc, 'button', 'stm-catalog-page-btn stm-catalog-page-next', '下一页');
+      nextBtn.type = 'button';
+      nextBtn.disabled = paged.currentPage >= paged.totalPages;
+      nextBtn.addEventListener('click', () => {
+        if (catalogPage >= paged.totalPages) return;
+        catalogPage += 1;
+        renderCatalogListOnly();
+        listWrap.scrollTop = 0;
+      });
+      navGroup.append(prevBtn, pageInfo, nextBtn);
+
+      const jumpGroup = el(doc, 'div', 'stm-catalog-page-jump');
+      if (paged.totalPages > 1) {
+        const pageInput = el(doc, 'input', 'stm-catalog-page-input');
+        pageInput.type = 'number';
+        pageInput.min = '1';
+        pageInput.max = String(paged.totalPages);
+        pageInput.inputMode = 'numeric';
+        pageInput.placeholder = '页码';
+        pageInput.setAttribute('aria-label', '输入要跳转的页码');
+        const submitPageJump = () => {
+          const wanted = parseInt(String(pageInput.value || '').trim(), 10);
+          if (!Number.isFinite(wanted)) return;
+          const clamped = Math.min(paged.totalPages, Math.max(1, wanted));
+          catalogPage = clamped;
+          renderCatalogListOnly();
+          listWrap.scrollTop = 0;
+        };
+        pageInput.addEventListener('keydown', evt => {
+          if (evt.key === 'Enter') {
+            evt.preventDefault();
+            submitPageJump();
+          }
+        });
+        const goBtn = el(doc, 'button', 'stm-catalog-page-btn stm-catalog-page-go', '跳页');
+        goBtn.type = 'button';
+        goBtn.addEventListener('click', submitPageJump);
+        jumpGroup.append(pageInput, goBtn);
+      }
+
+      const sizeSel = el(doc, 'select', 'stm-catalog-page-size-select');
+      sizeSel.setAttribute('aria-label', '每页显示楼层数');
+      for (const sz of CATALOG_PAGE_SIZES) {
+        const opt = el(doc, 'option', '', sz === 0 ? '全部' : `${sz}条/页`);
+        opt.value = String(sz);
+        opt.selected = catalogPageSize === sz;
+        sizeSel.append(opt);
+      }
+      sizeSel.value = String(catalogPageSize);
+      sizeSel.addEventListener('change', () => {
+        const nextSize = Number(sizeSel.value);
+        catalogPageSize = CATALOG_PAGE_SIZES.includes(nextSize) ? nextSize : 50;
+        catalogPage = 1;
+        try {
+          root?.localStorage?.setItem?.(CATALOG_PAGE_SIZE_STORAGE_KEY, String(catalogPageSize));
+        } catch {
+          // ignore
+        }
+        renderCatalogListOnly();
+        listWrap.scrollTop = 0;
+      });
+      jumpGroup.append(sizeSel);
+      pagerWrap.append(navGroup, jumpGroup);
+    }
+
+    for (const item of paged.items) {
       const row = el(
         doc,
         'div',
@@ -2251,19 +2473,23 @@ export function createReadingTools({
     searchInput.value = catalogQuery;
     searchInput.addEventListener('input', () => {
       catalogQuery = searchInput.value;
+      catalogPage = 1;
       renderCatalogListOnly();
     });
     searchWrap.append(createIconNode(doc, 'search', 'stm-catalog-search-icon'), searchInput);
 
     const tabsWrap = el(doc, 'div', 'stm-catalog-tabs');
     const listWrap = el(doc, 'div', 'stm-catalog-list');
+    const pagerWrap = el(doc, 'div', 'stm-catalog-pager');
+    pagerWrap.hidden = true;
 
-    body.append(searchWrap, tabsWrap, listWrap);
+    body.append(searchWrap, tabsWrap, listWrap, pagerWrap);
     dock.append(head, body);
     dock._countEl = countEl;
     dock._searchInput = searchInput;
     dock._tabsWrap = tabsWrap;
     dock._listWrap = listWrap;
+    dock._pagerWrap = pagerWrap;
 
     doc.body?.append(dock);
     catalogDockEl = dock;

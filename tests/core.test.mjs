@@ -54470,3 +54470,209 @@ test('v1.1.71 世界书书库管理自动识别「已绑定角色」智能分组
     globalThis.window = prevWin;
   }
 });
+
+test('v1.1.72 楼层目录正倒序/分页/页码跳页 + TT 虚拟化跳楼防撞投影 + 悬浮栏最新楼顶直达', async () => {
+  const {
+    createReadingTools,
+    paginateFloorCatalogItems,
+    isHostChatVirtualized,
+  } = await import('../src/shell/reading-tools.js?v=1.1.72');
+  const { jumpToLatestFloorBoundary } = await import('../src/shell/float-capsule.js?v=1.1.72');
+
+  // 1) 纯函数正倒序与分页切片
+  const sample = Array.from({ length: 125 }, (_, i) => ({ mesId: i }));
+  const p1Asc = paginateFloorCatalogItems(sample, { sortOrder: 'asc', page: 1, pageSize: 50 });
+  assert.equal(p1Asc.totalPages, 3);
+  assert.equal(p1Asc.currentPage, 1);
+  assert.equal(p1Asc.items.length, 50);
+  assert.equal(p1Asc.items[0].mesId, 0);
+  assert.equal(p1Asc.items[49].mesId, 49);
+
+  const p1Desc = paginateFloorCatalogItems(sample, { sortOrder: 'desc', page: 1, pageSize: 50 });
+  assert.equal(p1Desc.items[0].mesId, 124);
+  assert.equal(p1Desc.items[49].mesId, 75);
+
+  const pClamped = paginateFloorCatalogItems(sample, { sortOrder: 'asc', page: 99, pageSize: 50 });
+  assert.equal(pClamped.currentPage, 3);
+  assert.equal(pClamped.items.length, 25);
+
+  const pAll = paginateFloorCatalogItems(sample, { sortOrder: 'asc', page: 2, pageSize: 0 });
+  assert.equal(pAll.totalPages, 1);
+  assert.equal(pAll.currentPage, 1);
+  assert.equal(pAll.items.length, 125);
+
+  // 2) 楼层目录 UI：默认分页 50 条/页、正/倒序切换记忆、页码直跳、每页条数切换、「最新楼顶」按钮
+  const { doc } = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  globalThis.document = doc;
+
+  const storageMap = new Map();
+  const mockStorage = {
+    getItem: k => (storageMap.has(k) ? storageMap.get(k) : null),
+    setItem: (k, v) => storageMap.set(k, String(v)),
+  };
+
+  try {
+    const chatEl = doc.createElement('div');
+    chatEl.id = 'chat';
+    chatEl.clientHeight = 760;
+    chatEl.scrollHeight = 120000;
+    chatEl.scrollTop = 0;
+    chatEl.getBoundingClientRect = () => ({ top: 0, height: 760 });
+    doc.body.append(chatEl);
+
+    let showMoreClicks = 0;
+    const showMoreBtn = doc.createElement('div');
+    showMoreBtn.id = 'show_more_messages';
+    showMoreBtn.addEventListener('click', () => {
+      showMoreClicks += 1;
+    });
+    doc.body.append(showMoreBtn);
+
+    const chat = Array.from({ length: 180 }, (_, i) => ({
+      is_user: i % 2 === 1,
+      name: i % 2 === 1 ? '你' : '林深',
+      mes: `第 ${i} 楼剧情段落`,
+    }));
+
+    const jumpedIds = [];
+    const mockCore = {
+      async jumpBoundedChatSurfaceToMessage(id) {
+        jumpedIds.push(id);
+        // 仅在 #20 时异步挂载节点；#10 模拟超时未挂载，验证绝不回退点 #show_more_messages
+        if (id === 20) {
+          setTimeout(() => {
+            chatEl.replaceChildren();
+            const m = doc.createElement('div');
+            m.className = 'mes';
+            m.setAttribute('mesid', '20');
+            m.offsetTop = 20000;
+            m.offsetHeight = 900;
+            m.getBoundingClientRect = () => ({ top: 100, height: 900 });
+            chatEl.append(m);
+          }, 15);
+        }
+        return true;
+      },
+    };
+
+    const ctx = {
+      chat,
+      characterId: 0,
+      chatId: 'long-chat-180',
+      chatMetadata: {},
+      powerUserSettings: { chat_virtualization_enabled: true },
+      scrollChatSurfaceTo({ top }) {
+        chatEl.scrollTop = top;
+      },
+    };
+
+    const mockRoot = {
+      document: doc,
+      localStorage: mockStorage,
+      window: {
+        requestAnimationFrame: fn => setTimeout(fn, 5),
+        getComputedStyle: () => ({ scrollPaddingTop: '0px', paddingTop: '0px' }),
+      },
+    };
+
+    assert.equal(isHostChatVirtualized(mockRoot, doc, ctx), true);
+
+    const rt = createReadingTools({
+      root: mockRoot,
+      getContext: () => ctx,
+      coreModule: mockCore,
+    });
+
+    rt.openCatalog();
+    // 默认展示 AI 楼层（共 90 条），每页 50 条 -> 首页只渲染 50 条
+    const rowsP1 = doc.querySelectorAll('.stm-catalog-row-main');
+    assert.equal(rowsP1.length, 50, '默认每页仅渲染 50 条而非 90 条全量');
+    const endBtn = doc.querySelector('.stm-catalog-end-btn');
+    assert.equal(endBtn?.textContent, '最新楼顶');
+    const pageInfo1 = doc.querySelector('.stm-catalog-page-info');
+    assert.equal(pageInfo1?.textContent, '1 / 2 页');
+
+    // 切为倒序：首页首条应为最新 AI 楼层 #178，并持久化到 localStorage
+    const sortBtn = doc.querySelector('.stm-catalog-sort-btn');
+    assert.equal(sortBtn?.textContent, '正序 ↑');
+    sortBtn.click();
+    assert.equal(doc.querySelector('.stm-catalog-sort-btn')?.textContent, '倒序 ↓');
+    assert.equal(storageMap.get('stm_catalog_sort_v1'), 'desc');
+    const firstDescBadge = doc.querySelector('.stm-catalog-floor-num');
+    assert.equal(firstDescBadge?.textContent, '#178');
+
+    // 页码直跳到第 2 页：剩余 40 条
+    const pageInput = doc.querySelector('.stm-catalog-page-input');
+    const goBtn = doc.querySelector('.stm-catalog-page-go');
+    pageInput.value = '2';
+    goBtn.click();
+    assert.equal(doc.querySelector('.stm-catalog-page-info')?.textContent, '2 / 2 页');
+    assert.equal(doc.querySelectorAll('.stm-catalog-row-main').length, 40);
+
+    // 切换每页条数为 30 条/页 -> 回到第 1 页，总计 3 页并持久化
+    const sizeSel = doc.querySelector('.stm-catalog-page-size-select');
+    sizeSel.value = '30';
+    sizeSel.dispatchEvent({ type: 'change', target: sizeSel });
+    assert.equal(doc.querySelector('.stm-catalog-page-info')?.textContent, '1 / 3 页');
+    assert.equal(doc.querySelectorAll('.stm-catalog-row-main').length, 30);
+    assert.equal(storageMap.get('stm_catalog_page_size_v1'), '30');
+
+    // 3) TT 虚拟化跳楼安全验证：
+    //    (a) 宿主接单但尚未挂载时绝不降级点 #show_more_messages
+    const okUnmounted = await rt.jumpToFloor(10);
+    assert.equal(okUnmounted, true);
+    assert.equal(showMoreClicks, 0, 'TT 虚拟化下宿主接单后绝不可点击 #show_more_messages');
+
+    //    (b) 宿主接单且挂载目标楼层时，绝不向受管 .mes 写入 stm-floor-jump-flash class
+    const okMounted = await rt.jumpToFloor(20);
+    assert.equal(okMounted, true);
+    const mes20 = doc.querySelector('.mes');
+    assert.equal(mes20?.getAttribute?.('mesid'), '20');
+    assert.equal(
+      mes20?.classList?.contains?.('stm-floor-jump-flash'),
+      false,
+      'TT 虚拟化下绝不向受管 .mes 写入闪烁 class，防止破坏投影一致性',
+    );
+    assert.deepEqual(jumpedIds, [10, 20]);
+
+    // 4) 悬浮快捷栏「最新楼顶」在 TT 虚拟化下直连宿主 jumpToMessage 或 onJumpToFloor 桥接，零卡顿直达最新楼开头
+    const ttJumped = [];
+    const ttWin = {
+      document: doc,
+      __TAURITAVERN__: {
+        api: {
+          chatSurface: {
+            isManagedOwnershipRequired: () => true,
+            jumpToMessage: id => {
+              ttJumped.push(id);
+              return true;
+            },
+          },
+        },
+      },
+    };
+    const hostRes = jumpToLatestFloorBoundary(chatEl, 'top', { win: ttWin, ctx });
+    assert.equal(hostRes.action, 'latest_top_host');
+    assert.equal(hostRes.targetIndex, 179);
+    assert.deepEqual(ttJumped, [179]);
+
+    const bridgedIds = [];
+    const bridgeWin = { document: doc };
+    const bridgeRes = jumpToLatestFloorBoundary(chatEl, 'top', {
+      win: bridgeWin,
+      ctx,
+      hostJumpFn: id => {
+        bridgedIds.push(id);
+        return true;
+      },
+    });
+    assert.equal(bridgeRes.action, 'latest_top_host');
+    assert.equal(bridgeRes.targetIndex, 179);
+    assert.deepEqual(bridgedIds, [179]);
+
+    rt.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});

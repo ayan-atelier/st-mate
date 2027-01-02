@@ -89,8 +89,8 @@ import {
   syncThemeCompanionsForActiveTheme,
 } from './src/modules/theme-binding.js?v=1.1.66';
 
-const STM_VERSION = '1.1.71';
-const STM_ASSET_REV = '1.1.71';
+const STM_VERSION = '1.1.72';
+const STM_ASSET_REV = '1.1.72';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，
@@ -1723,7 +1723,7 @@ function createStMateRuntime() {
       return Promise.resolve({ scrollToLatestReplyTop: floatCapsuleScrollHelper });
     }
     return loadLazy('floatCapsuleMod', async gen => {
-      const mod = await import('./src/shell/float-capsule.js?v=1.1.56');
+      const mod = await import('./src/shell/float-capsule.js?v=1.1.72');
       if (!enabled || gen !== bootGeneration) return null;
       if (typeof mod?.scrollToLatestReplyTop === 'function') {
         floatCapsuleScrollHelper = mod.scrollToLatestReplyTop;
@@ -1735,7 +1735,7 @@ function createStMateRuntime() {
   function ensureFloatCapsule() {
     if (floatCapsule) return Promise.resolve(floatCapsule);
     return loadLazy('floatCapsule', async gen => {
-      const mod = await import('./src/shell/float-capsule.js?v=1.1.56');
+      const mod = await import('./src/shell/float-capsule.js?v=1.1.72');
       if (!enabled || gen !== bootGeneration) return null;
       if (typeof mod?.scrollToLatestReplyTop === 'function') {
         floatCapsuleScrollHelper = mod.scrollToLatestReplyTop;
@@ -1750,6 +1750,10 @@ function createStMateRuntime() {
             void toggleMusicFloat();
           },
           isMusicPlaying: () => Boolean(musicEngine?.getState?.()?.playing),
+          onJumpToFloor: async mesId => {
+            const rt = await ensureReadingTools();
+            return rt?.jumpToFloor?.(mesId);
+          },
           onOpenStateChange: opened => {
             if (!opened) {
               lastDockDismissedAt = Date.now();
@@ -1910,7 +1914,7 @@ function createStMateRuntime() {
   function ensureReadingTools() {
     if (readingTools) return Promise.resolve(readingTools);
     return loadLazy('readingTools', async gen => {
-      const mod = await import('./src/shell/reading-tools.js?v=1.1.66');
+      const mod = await import('./src/shell/reading-tools.js?v=1.1.72');
       if (!enabled || gen !== bootGeneration) return null;
       if (!readingTools) {
         readingTools = mod.createReadingTools({
