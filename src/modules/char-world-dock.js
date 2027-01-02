@@ -200,8 +200,8 @@ import {
   uploadCharacterGalleryFiles,
   upsertWorldToggleSnapshot,
   writeCharacterCoverGallery,
-} from './char-world-backend.js?v=1.1.71';
-import { openCardUpdateDiffModal } from './card-update-diff.js?v=1.1.62';
+} from './char-world-backend.js?v=1.1.73';
+import { openCardUpdateDiffModal } from './card-update-diff.js?v=1.1.73';
 
 function appendGroupedBindOptions(doc, select, names, groupsState, { formatLabel, isSelected }) {
   const list = Array.isArray(names) ? names : [];

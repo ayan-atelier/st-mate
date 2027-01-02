@@ -54676,3 +54676,220 @@ test('v1.1.72 楼层目录正倒序/分页/页码跳页 + TT 虚拟化跳楼防�
     globalThis.document = prevDoc;
   }
 });
+
+test('v1.1.73 iOS 整包替换内存峰值瘦身：上传前即时释放大图 Blob 与对比 DOM + 切卡已载入同存档时跳过二次 openCharacterChat', async () => {
+  const { replaceCharacterCardFromFile } = await import('../src/modules/char-world-backend.js?v=1.1.73');
+  const { openCardUpdateDiffModal } = await import('../src/modules/card-update-diff.js?v=1.1.73');
+
+  const { doc, win } = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevCreateObjUrl = globalThis.URL.createObjectURL;
+  const prevRevokeObjUrl = globalThis.URL.revokeObjectURL;
+  globalThis.document = doc;
+  globalThis.window = win;
+
+  try {
+    // 1) replaceCharacterCardFromFile：内嵌世界书同步提前到 selectCharacterById 之前，
+    //    若 selectCharacterById 已通过 CHAT_CHANGED 载入当前同一存档，绝不重复调第二次 openCharacterChat
+    const listeners = new Map();
+    const eventSource = {
+      on(evt, fn) {
+        if (!listeners.has(evt)) listeners.set(evt, new Set());
+        listeners.get(evt).add(fn);
+      },
+      removeListener(evt, fn) {
+        listeners.get(evt)?.delete(fn);
+      },
+      emit(evt, payload) {
+        for (const fn of [...(listeners.get(evt) || [])]) fn(payload);
+      },
+    };
+
+    const timeline = [];
+    const savedWorldBooks = new Map();
+    const wiMod = {
+      world_names: ['旧书'],
+      selected_world_info: [],
+      world_info: { charLore: [] },
+      async updateWorldInfoList() {},
+      async saveWorldInfo(name, data) {
+        timeline.push(`saveWorldInfo:${name}`);
+        savedWorldBooks.set(name, structuredClone(data));
+      },
+    };
+
+    const ctx = {
+      characterId: 0,
+      chatId: '存档_主线',
+      name1: '阿砚',
+      eventTypes: { CHAT_CHANGED: 'chat_id_changed' },
+      eventSource,
+      characters: [
+        {
+          name: '沈照',
+          avatar: 'shen.png',
+          chat: '存档_主线',
+          data: { name: '沈照', description: '旧设定', extensions: { world: '旧书' } },
+        },
+      ],
+      extensionSettings: {},
+      getRequestHeaders: () => ({ 'Content-Type': 'application/json' }),
+      saveSettingsDebounced() {},
+      async getCharacters() {
+        timeline.push('getCharacters');
+        ctx.characters[0] = {
+          name: '沈照',
+          avatar: 'shen.png',
+          chat: '存档_主线',
+          shallow: true,
+          data: { name: '沈照', extensions: { world: '旧书' } },
+        };
+      },
+    };
+
+    const mockFetch = async (url, init) => {
+      const u = String(url || '');
+      if (u.includes('api/characters/import')) {
+        timeline.push('import');
+        return { ok: true, status: 200, json: async () => ({ file_name: 'shen' }) };
+      }
+      if (u.includes('api/characters/get')) {
+        timeline.push('characters/get');
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            name: '沈照',
+            avatar: 'shen.png',
+            chat: '存档_主线',
+            data: {
+              name: '沈照',
+              description: '新设定',
+              extensions: { world: '旧书' },
+              character_book: {
+                name: '旧书',
+                entries: [{ id: 0, comment: '新条目', keys: ['k'], content: 'v', enabled: true }],
+              },
+            },
+          }),
+        };
+      }
+      if (u.includes('thumbnail?type=avatar')) {
+        timeline.push('thumbnail');
+        return { ok: true, status: 200, json: async () => ({}) };
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    };
+
+    const fakeCard = new Blob(['{"name":"沈照"}'], { type: 'application/json' });
+    fakeCard.name = 'shen_v2.json';
+
+    let openChatCalls = 0;
+    const dedupRes = await replaceCharacterCardFromFile(fakeCard, {
+      getContext: () => ctx,
+      avatar: 'shen.png',
+      fetchImpl: mockFetch,
+      worldInfoModule: wiMod,
+      selectCharacterByIdImpl: async () => {
+        timeline.push('selectCharacterById');
+        ctx.chatId = '存档_主线';
+        eventSource.emit('chat_id_changed', '存档_主线');
+      },
+      openCharacterChatImpl: async () => {
+        openChatCalls += 1;
+        timeline.push('openCharacterChat');
+      },
+      doc,
+    });
+
+    assert.equal(dedupRes.ok, true);
+    assert.equal(dedupRes.dedupedChatReload, true, 'selectCharacterById 已重新载入同一原存档时应识别去重');
+    assert.equal(openChatCalls, 0, '绝不应重复调用第二次 openCharacterChat 造成双倍全量重载');
+    assert.ok(
+      timeline.indexOf('saveWorldInfo:旧书') < timeline.indexOf('selectCharacterById'),
+      '内嵌世界书同步必须先于 selectCharacterById 完成，确保单次切卡重载直接拿到新版世界书',
+    );
+    assert.ok(
+      timeline.indexOf('import') < timeline.indexOf('getCharacters'),
+      'import 之后紧接刷新列表，缩略图预热延后错峰不堵在中间',
+    );
+    if (timeline.includes('thumbnail')) {
+      assert.ok(timeline.indexOf('thumbnail') > timeline.indexOf('selectCharacterById'));
+    }
+
+    // 2) openCardUpdateDiffModal：点击「直接整包替换」时，在发起 /api/characters/import 前就先销毁大图 Blob URL 并清空 <img> DOM
+    const revokedUrls = [];
+    globalThis.URL.createObjectURL = () => 'blob:mock-cover-png-1';
+    globalThis.URL.revokeObjectURL = url => {
+      revokedUrls.push(url);
+    };
+
+    // 构造一个带 tEXt chara 块的合法最小 PNG 文件（触发封面预览 Blob URL 分配）
+    const cardJson = JSON.stringify({
+      spec: 'chara_card_v2',
+      data: { name: '沈照', description: '新版设定正文', first_mes: '新开场白' },
+    });
+    const b64 = Buffer.from(cardJson, 'utf8').toString('base64');
+    const chunkData = Buffer.from(`chara\0${b64}`, 'latin1');
+    const lenBuf = Buffer.alloc(4);
+    lenBuf.writeUInt32BE(chunkData.length, 0);
+    const pngSig = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+    const textType = Buffer.from('tEXt', 'ascii');
+    const fakeCrc = Buffer.alloc(4);
+    const iend = Buffer.from([0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130]);
+    const pngBytes = Buffer.concat([pngSig, lenBuf, textType, chunkData, fakeCrc, iend]);
+    const pngFile = new Blob([pngBytes], { type: 'image/png' });
+    pngFile.name = 'shen_new.png';
+
+    let revokedBeforeImport = false;
+    let imgCountDuringImport = -1;
+    const modalFetch = async (url, init) => {
+      const u = String(url || '');
+      if (u.includes('api/characters/import')) {
+        revokedBeforeImport = revokedUrls.includes('blob:mock-cover-png-1');
+        const activeDlg = doc.getElementById('stm-card-diff-dialog');
+        imgCountDuringImport = activeDlg ? activeDlg.querySelectorAll('img').length : 0;
+        return { ok: true, status: 200, json: async () => ({ file_name: 'shen' }) };
+      }
+      return mockFetch(url, init);
+    };
+
+    let completedMode = '';
+    const modal = await openCardUpdateDiffModal({
+      file: pngFile,
+      getContext: () => ctx,
+      avatar: 'shen.png',
+      fetchImpl: modalFetch,
+      doc,
+      onCompleted: info => {
+        completedMode = info?.mode || '';
+      },
+    });
+    const dlg = modal?.dialog;
+    assert.ok(dlg);
+    assert.ok(dlg.querySelectorAll('img').length >= 2, '打开对比弹窗时展示新旧封面缩略图');
+
+    const fullBtn = dlg.querySelector('.stm-cdiff-full-btn');
+    assert.ok(fullBtn);
+    fullBtn.click();
+    await new Promise(resolve => setTimeout(resolve, 60));
+
+    assert.equal(
+      revokedBeforeImport,
+      true,
+      '发起 /api/characters/import 前必须先 revoke 封面 Blob URL 释放 GPU 大图内存',
+    );
+    assert.equal(
+      imgCountDuringImport,
+      0,
+      '发起 /api/characters/import 期间对比弹窗必须已切换为无 <img> 的轻量进度视图',
+    );
+    assert.equal(completedMode, 'full');
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.URL.createObjectURL = prevCreateObjUrl;
+    globalThis.URL.revokeObjectURL = prevRevokeObjUrl;
+  }
+});

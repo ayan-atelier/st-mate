@@ -21,7 +21,7 @@ import {
   resolveCharacterCardFileFormat,
   saveCharacterScopedRegexScripts,
   saveHostWorldBook,
-} from './char-world-backend.js?v=1.1.62';
+} from './char-world-backend.js?v=1.1.73';
 
 const PNG_SIG = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
 
@@ -1680,13 +1680,20 @@ export async function openCardUpdateDiffModal({
         currentWorldBookName: boundWorldName,
       })
     : null;
+  // 差异模型与快照已构造完毕，立即释放整份原始 rawCard 引用以压低 iOS TT 内存常驻峰值
+  if (parsed && 'rawCard' in parsed) {
+    parsed.rawCard = null;
+  }
 
   const selectedIds = new Set(diffModel ? diffModel.defaultSelectedIds : []);
   const expandedModIds = new Set();
   const expandedItemIds = new Set();
   let busy = false;
   let newCoverObjectUrl = '';
-  if (parsed.hasCoverImage && typeof globalThis.URL?.createObjectURL === 'function') {
+  const hasCoverModule = Boolean(
+    parsed.hasCoverImage && diffModel?.modules?.some(m => m.id === 'cover'),
+  );
+  if (hasCoverModule && typeof globalThis.URL?.createObjectURL === 'function') {
     try {
       newCoverObjectUrl = globalThis.URL.createObjectURL(file);
     } catch {
@@ -1711,7 +1718,20 @@ export async function openCardUpdateDiffModal({
   const dlg = el('dialog', 'stm-dialog stm-card-diff-dialog');
   dlg.id = 'stm-card-diff-dialog';
 
-  const cleanupAndClose = () => {
+  const revokePreviewImagesNow = () => {
+    try {
+      const imgs = dlg.querySelectorAll?.('img') || [];
+      for (const img of imgs) {
+        try {
+          img.removeAttribute?.('src');
+          img.src = '';
+        } catch {
+          // ignore
+        }
+      }
+    } catch {
+      // ignore
+    }
     if (newCoverObjectUrl && typeof globalThis.URL?.revokeObjectURL === 'function') {
       try {
         globalThis.URL.revokeObjectURL(newCoverObjectUrl);
@@ -1720,6 +1740,27 @@ export async function openCardUpdateDiffModal({
       }
       newCoverObjectUrl = '';
     }
+  };
+
+  const renderLightweightBusyView = statusText => {
+    revokePreviewImagesNow();
+    dlg.replaceChildren();
+    const head = el('div', 'stm-dialog-head stm-cdiff-head');
+    head.append(el('div', 'stm-dialog-title', '正在更新角色卡'));
+    const body = el('div', 'stm-dialog-body stm-cdiff-body');
+    body.append(el('p', 'stm-cdiff-fallback-desc', statusText || '正在处理中，请稍候…'));
+    dlg.append(head, body);
+  };
+
+  const yieldForIosMemoryRelease = () => {
+    const ua = String(globalThis.navigator?.userAgent || '');
+    const isIosLike = /iPhone|iPad|iPod/i.test(ua);
+    if (!isIosLike) return Promise.resolve();
+    return new Promise(resolve => setTimeout(resolve, 36));
+  };
+
+  const cleanupAndClose = () => {
+    revokePreviewImagesNow();
     try {
       if (dlg.open && typeof dlg.close === 'function') dlg.close();
     } catch {
@@ -1853,6 +1894,7 @@ export async function openCardUpdateDiffModal({
           const coverRow = el('div', 'stm-cdiff-cover-compare');
           const oldBox = el('div', 'stm-cdiff-thumb-col');
           const oldImg = el('img', 'stm-cdiff-thumb');
+          oldImg.decoding = 'async';
           oldImg.src = oldCoverThumbUrl;
           oldImg.alt = '当前封面';
           oldBox.append(oldImg, el('span', 'stm-cdiff-thumb-cap', '当前封面'));
@@ -1861,6 +1903,7 @@ export async function openCardUpdateDiffModal({
 
           const newBox = el('div', 'stm-cdiff-thumb-col');
           const newImg = el('img', 'stm-cdiff-thumb');
+          newImg.decoding = 'async';
           newImg.src = newCoverObjectUrl;
           newImg.alt = '新卡封面';
           newBox.append(newImg, el('span', 'stm-cdiff-thumb-cap', '新卡封面'));
@@ -1981,7 +2024,9 @@ export async function openCardUpdateDiffModal({
     fullBtn.addEventListener('click', async () => {
       if (busy) return;
       busy = true;
-      renderDiffView();
+      // iOS TT 防 Jetsam 闪退：在发起重型 /api/characters/import 之前，先立即释放 Blob 预览大图与整棵对比 DOM，让 WebKit 先把 GPU 位图内存腾出来
+      renderLightweightBusyView('正在整包替换角色卡并同步世界书，请稍候…');
+      await yieldForIosMemoryRelease();
       try {
         const repRes = await replaceCharacterCardFromFile(file, {
           getContext,
@@ -2023,7 +2068,10 @@ export async function openCardUpdateDiffModal({
       applyBtn.addEventListener('click', async () => {
         if (busy || selectedIds.size === 0) return;
         busy = true;
-        renderDiffView();
+        renderLightweightBusyView('正在写入已勾选的更新模块，请稍候…');
+        if (selectedIds.has('cover:image')) {
+          await yieldForIosMemoryRelease();
+        }
         try {
           const res = await applySelectiveCharacterCardUpdate({
             file,

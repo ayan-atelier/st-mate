@@ -9134,15 +9134,12 @@ export async function replaceCharacterCardFromFile(
     Date.now();
   bustLiveCharacterAvatarDom(replacedAvatar, freshStamp, doc);
 
-  try {
-    const thumbUrl = new URL(
-      `thumbnail?type=avatar&file=${encodeURIComponent(replacedAvatar)}`,
-      base,
-    ).href;
-    await fetchImpl(thumbUrl, { cache: 'reload' }).catch(() => {});
-  } catch {
-    // 忽略缩略图预热异常
-  }
+  const isIosLike = /iPhone|iPad|iPod/i.test(String(globalThis.navigator?.userAgent || ''));
+  const yieldMemoryBreath = () =>
+    isIosLike ? new Promise(resolve => setTimeout(resolve, 28)) : Promise.resolve();
+
+  // iOS TT 内存瘦身：刚完成整卡 PNG 上传解码后，先留一小拍给宿主/Rust 回收瞬时缓冲，再刷角色列表
+  await yieldMemoryBreath();
 
   if (typeof ctx?.getCharacters === 'function') {
     try {
@@ -9155,22 +9152,9 @@ export async function replaceCharacterCardFromFile(
   const charsAfter = Array.isArray(ctx?.characters) ? ctx.characters : [];
   const nextIdx = charsAfter.findIndex(c => c?.avatar === replacedAvatar);
 
-  const selectCharFn =
-    typeof selectCharacterByIdImpl === 'function'
-      ? selectCharacterByIdImpl
-      : typeof ctx?.selectCharacterById === 'function'
-        ? ctx.selectCharacterById
-        : null;
-  if (selectCharFn && nextIdx >= 0) {
-    try {
-      await Promise.resolve(selectCharFn(nextIdx, { switchMenu: false }));
-    } catch {
-      // 忽略切卡异常
-    }
-  }
-
   // 酒馆 /api/characters/import 只会覆盖角色卡文件本身，不会自动把新卡内嵌的 data.character_book 写进 worlds/；
-  // 整包替换后主动强刷完整卡数据，若新卡带有内嵌世界书则自动按新书名覆盖/导入并绑定为角色主世界书。
+  // 先于 selectCharacterById 完成内嵌世界书同步与绑定，确保后续若 selectCharacterById 内部已重载当前聊天时
+  // 能直接拿到新版世界书，绝不需要再重复调用第二次 openCharacterChat 造成 iOS 双倍重载爆内存！
   let syncedWorldBook = '';
   let syncedWorldBookEntries = 0;
   let worldBookSyncError = '';
@@ -9214,18 +9198,88 @@ export async function replaceCharacterCardFromFile(
     }
   }
 
+  const readLiveChatName = liveCtx => {
+    const raw =
+      (typeof liveCtx?.getCurrentChatId === 'function' ? liveCtx.getCurrentChatId() : '') ||
+      (typeof liveCtx?.chatId === 'string' ? liveCtx.chatId : '');
+    return String(raw || '').trim();
+  };
+
+  let selectReloadedSameChat = false;
+  const selectCharFn =
+    typeof selectCharacterByIdImpl === 'function'
+      ? selectCharacterByIdImpl
+      : typeof ctx?.selectCharacterById === 'function'
+        ? ctx.selectCharacterById
+        : null;
+  if (selectCharFn && nextIdx >= 0) {
+    let selectEmittedChatChanged = false;
+    const liveCtxBeforeSelect = getContext?.() || ctx;
+    const evtSource = liveCtxBeforeSelect?.eventSource;
+    const chatChangedEvt =
+      liveCtxBeforeSelect?.eventTypes?.CHAT_CHANGED ||
+      liveCtxBeforeSelect?.event_types?.CHAT_CHANGED ||
+      '';
+    const onSelectChatChanged = () => {
+      selectEmittedChatChanged = true;
+    };
+    if (evtSource && chatChangedEvt && typeof evtSource.on === 'function') {
+      evtSource.on(chatChangedEvt, onSelectChatChanged);
+    }
+    try {
+      await Promise.resolve(selectCharFn(nextIdx, { switchMenu: false }));
+      const liveChatAfterSelect = readLiveChatName(getContext?.() || ctx);
+      if (
+        selectEmittedChatChanged &&
+        currentChatFile &&
+        liveChatAfterSelect &&
+        liveChatAfterSelect === currentChatFile
+      ) {
+        selectReloadedSameChat = true;
+      }
+    } catch {
+      // 忽略切卡异常
+    } finally {
+      if (evtSource && chatChangedEvt) {
+        if (typeof evtSource.removeListener === 'function') {
+          evtSource.removeListener(chatChangedEvt, onSelectChatChanged);
+        } else if (typeof evtSource.off === 'function') {
+          evtSource.off(chatChangedEvt, onSelectChatChanged);
+        }
+      }
+    }
+  }
+
   const openChatFn =
     typeof openCharacterChatImpl === 'function'
       ? openCharacterChatImpl
       : typeof ctx?.openCharacterChat === 'function'
         ? ctx.openCharacterChat
         : null;
-  if (openChatFn && currentChatFile) {
+  if (openChatFn && currentChatFile && !selectReloadedSameChat) {
+    await yieldMemoryBreath();
     try {
       await Promise.resolve(openChatFn(currentChatFile));
     } catch {
       // 忽略重载原聊天异常
     }
+  }
+
+  // 缩略图破缓存预热延后到重型替换与聊天重载全部落定后再静默触发，避免和 /api/characters/import 撞在同一波峰值内存里
+  try {
+    const thumbUrl = new URL(
+      `thumbnail?type=avatar&file=${encodeURIComponent(replacedAvatar)}`,
+      base,
+    ).href;
+    if (isIosLike) {
+      setTimeout(() => {
+        void Promise.resolve(fetchImpl(thumbUrl, { cache: 'reload' })).catch(() => {});
+      }, 240);
+    } else {
+      void Promise.resolve(fetchImpl(thumbUrl, { cache: 'reload' })).catch(() => {});
+    }
+  } catch {
+    // 忽略缩略图预热异常
   }
 
   return {
@@ -9237,6 +9291,7 @@ export async function replaceCharacterCardFromFile(
     syncedWorldBook,
     syncedWorldBookEntries,
     worldBookSyncError,
+    dedupedChatReload: selectReloadedSameChat,
   };
 }
 
