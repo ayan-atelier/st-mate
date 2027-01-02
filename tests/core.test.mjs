@@ -54351,3 +54351,122 @@ test('v1.1.70 批量管理支持安装第三方扩展、三区导入正则与导
   assert.match(dlgSrc, /stm-rxmgr-import-btn/);
   assert.match(dlgSrc, /stm-scrmgr-import-btn/);
 });
+
+test('v1.1.71 世界书书库管理自动识别「已绑定角色」智能分组、未分组自动过滤角色书并支持挑书入组一键隐藏角色书', async () => {
+  const { collectCharacterBoundWorldbooksMap } = await import('../src/modules/char-world-backend.js?v=1.1.71');
+  const { createCharWorldDock } = await import('../src/modules/char-world-dock.js?v=1.1.71');
+  const { createSettingsStore } = await import('../src/core/schema.js?v=1.1.69');
+
+  const { doc, win } = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  globalThis.document = doc;
+  globalThis.window = win;
+
+  try {
+    const wiSel = doc.createElement('select');
+    wiSel.id = 'world_info';
+    const worldNames = ['宋仲庭主书', '宋仲庭番外附加书', '通用古风规则', '通用现代规则', '砚台记忆 · 宋仲庭'];
+    for (const w of worldNames) {
+      const o = doc.createElement('option');
+      o.value = w;
+      o.textContent = w;
+      wiSel.append(o);
+    }
+    doc.body.append(wiSel);
+
+    const ctx = {
+      characterId: 0,
+      characters: [
+        {
+          name: '宋仲庭',
+          avatar: 'song.png',
+          data: { extensions: { world: '宋仲庭主书' } },
+        },
+        {
+          name: '裴知礼',
+          avatar: 'pei.png',
+          data: { extensions: { world: '宋仲庭主书' } },
+        },
+      ],
+      extensionSettings: {
+        st_mate: {
+          shellEnabled: true,
+          worldStudio: {
+            bookGroups: [{ id: 'grp_common', name: '通用设定', books: ['通用古风规则'] }],
+          },
+        },
+        world_info: {
+          charLore: [{ name: 'song', extraBooks: ['宋仲庭番外附加书'] }],
+        },
+      },
+      saveSettingsDebounced() {},
+    };
+
+    // 1) 后端扫描：主世界书 + charLore 附加书均被识别且带归属角色名，记忆书自动排除
+    const boundRes = collectCharacterBoundWorldbooksMap({ getContext: () => ctx, worldNames });
+    assert.equal(boundRes.bookSet.has('宋仲庭主书'), true);
+    assert.equal(boundRes.bookSet.has('宋仲庭番外附加书'), true);
+    assert.equal(boundRes.bookSet.has('通用古风规则'), false);
+    assert.equal(boundRes.bookSet.has('砚台记忆 · 宋仲庭'), false);
+    assert.deepEqual(boundRes.ownersByBook.get('宋仲庭主书'), ['宋仲庭', '裴知礼']);
+    assert.deepEqual(boundRes.ownersByBook.get('宋仲庭番外附加书'), ['宋仲庭']);
+
+    // 2) UI 书库管理：自动呈现「已绑定角色 (2)」与「未分组 (1)」（排除角色书、记忆书与已归组书）
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+    const dock = createCharWorldDock({
+      getContext: () => ctx,
+      store,
+      onOpenStateChange() {},
+    });
+    dock.open('world');
+    const libBtn = Array.from(doc.querySelectorAll('button')).find(b => b.classList?.contains?.('stm-cw-lib-btn'));
+    assert.ok(libBtn);
+    libBtn.click();
+
+    const pills = Array.from(doc.querySelectorAll('.stm-cw-lib-group-pill'));
+    const charPill = pills.find(p => p.dataset?.bookGroupId === 'char_bound');
+    const ungrpPill = pills.find(p => p.dataset?.bookGroupId === 'ungrouped');
+    assert.ok(charPill, '书库管理必须自动展示「已绑定角色」分组药丸');
+    assert.match(charPill.textContent, /已绑定角色 \(2\)/);
+    assert.ok(ungrpPill, '书库管理必须展示「未分组」药丸');
+    assert.match(ungrpPill.textContent, /未分组 \(1\)/, '未分组应自动排除已绑定角色书、记忆书和已分组书');
+
+    // 点进「已绑定角色」仅展示 2 本角色书，并展示「绑：角色名」徽标
+    charPill.click();
+    const charRows = Array.from(doc.querySelectorAll('.stm-cw-lib-name')).map(el => el.textContent);
+    assert.deepEqual(charRows.sort(), ['宋仲庭主书', '宋仲庭番外附加书'].sort());
+    const ownerBadges = Array.from(doc.querySelectorAll('.stm-cw-mini-badge')).filter(b =>
+      b.classList?.contains?.('is-char-owner'),
+    );
+    assert.equal(ownerBadges.length, 2);
+
+    // 点进「未分组」仅展示「通用现代规则」
+    ungrpPill.click();
+    const ungrpRows = Array.from(doc.querySelectorAll('.stm-cw-lib-name')).map(el => el.textContent);
+    assert.deepEqual(ungrpRows, ['通用现代规则']);
+
+    // 点进自定义分组「通用设定」-> 开启「勾选书目入组」-> 点「隐藏已绑角色 (2)」隐藏未入组的角色书
+    const customPill = Array.from(doc.querySelectorAll('.stm-cw-lib-group-pill')).find(
+      p => p.dataset?.bookGroupId === 'grp_common',
+    );
+    customPill.click();
+    doc.querySelector('.stm-cw-lib-group-pick-btn').click();
+    const allPickRowsBefore = Array.from(doc.querySelectorAll('.stm-cw-lib-name')).map(el => el.textContent);
+    assert.equal(allPickRowsBefore.length, 5);
+
+    const hideCharBtn = doc.querySelector('.stm-cw-lib-pick-hide-char-btn');
+    assert.ok(hideCharBtn, '勾选书目入组应提供「隐藏已绑角色」快捷过滤开关');
+    hideCharBtn.click();
+    const pickRowsAfter = Array.from(doc.querySelectorAll('.stm-cw-lib-name')).map(el => el.textContent);
+    assert.equal(pickRowsAfter.includes('宋仲庭主书'), false);
+    assert.equal(pickRowsAfter.includes('宋仲庭番外附加书'), false);
+    assert.equal(pickRowsAfter.includes('通用现代规则'), true);
+
+    dock.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});

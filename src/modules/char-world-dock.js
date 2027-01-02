@@ -118,6 +118,7 @@ import {
   deleteCharacterGalleryItem,
   deleteHostWorldBooks,
   deleteWorldBookGroup,
+  collectCharacterBoundWorldbooksMap,
   deleteWorldInfoBookEntry,
   deleteWorldInfoEntryGroup,
   detectEmbeddedCharacterPersona,
@@ -199,7 +200,7 @@ import {
   uploadCharacterGalleryFiles,
   upsertWorldToggleSnapshot,
   writeCharacterCoverGallery,
-} from './char-world-backend.js?v=1.1.66';
+} from './char-world-backend.js?v=1.1.71';
 import { openCardUpdateDiffModal } from './card-update-diff.js?v=1.1.62';
 
 function appendGroupedBindOptions(doc, select, names, groupsState, { formatLabel, isSelected }) {
@@ -437,7 +438,7 @@ export function createCharWorldDock({
   let renamingBookTarget = '';
   let renameBookDraft = '';
   let renamingBookBusy = false;
-  let activeLibGroupId = 'all'; // 'all' | 'memory' | 'ungrouped' | group.id
+  let activeLibGroupId = 'all'; // 'all' | 'char_bound' | 'memory' | 'ungrouped' | group.id
   let memoryLibSectionExpanded = false;
   let creatingLibGroupOpen = false;
   let newLibGroupDraft = '';
@@ -445,6 +446,7 @@ export function createCharWorldDock({
   let renameLibGroupDraft = '';
   let confirmDeleteLibGroupId = '';
   let pickingBooksForGroupId = '';
+  let pickHideCharBoundBooks = false;
   let assigningBookGroupName = '';
   let confirmDeleteCharOpen = false;
   let deleteCharWithChats = false;
@@ -10967,9 +10969,15 @@ export function createCharWorldDock({
         const favSet = new Set(wsState.favoriteBooks);
         const customBookGroups = Array.isArray(wsState.bookGroups) ? wsState.bookGroups : [];
         const memoryBooksSet = new Set(freshAct.worldNames.filter(isYantaiMemoryWorldbookName));
+        const { bookSet: charBoundBooksSet, ownersByBook: charBoundOwnersByBook } =
+          collectCharacterBoundWorldbooksMap({
+            getContext,
+            worldNames: freshAct.worldNames,
+          });
         if (
           activeLibGroupId !== 'all' &&
           activeLibGroupId !== 'ungrouped' &&
+          !(activeLibGroupId === 'char_bound' && charBoundBooksSet.size > 0) &&
           !(activeLibGroupId === 'memory' && memoryBooksSet.size > 0) &&
           !customBookGroups.some(g => g.id === activeLibGroupId)
         ) {
@@ -10992,6 +11000,7 @@ export function createCharWorldDock({
         }
         const activeCustomGroup =
           activeLibGroupId !== 'all' &&
+          activeLibGroupId !== 'char_bound' &&
           activeLibGroupId !== 'memory' &&
           activeLibGroupId !== 'ungrouped'
             ? customBookGroups.find(g => g.id === activeLibGroupId) || null
@@ -11000,7 +11009,7 @@ export function createCharWorldDock({
           activeCustomGroup && pickingBooksForGroupId === activeCustomGroup.id,
         );
 
-        // 书本自定义分组栏（全部 / 自动记忆书 / 未分组 / 自定义分组药丸 + 新建分组）
+        // 书本自定义分组栏（全部 / 自动已绑定角色 / 自动记忆书 / 未分组 / 自定义分组药丸 + 新建分组）
         if (freshAct.worldNames.length > 0) {
           const grpBar = el('div', 'stm-cw-lib-group-bar');
           const grpPills = el('div', 'stm-cw-lib-group-pills');
@@ -11017,7 +11026,7 @@ export function createCharWorldDock({
               activeLibGroupId = id;
               renamingLibGroupId = '';
               confirmDeleteLibGroupId = '';
-              if (id === 'all' || id === 'memory' || id === 'ungrouped') {
+              if (id === 'all' || id === 'char_bound' || id === 'memory' || id === 'ungrouped') {
                 pickingBooksForGroupId = '';
               }
               renderLibRows();
@@ -11026,20 +11035,27 @@ export function createCharWorldDock({
           };
 
           grpPills.append(makeGroupPill('all', '全部书', String(freshAct.worldNames.length)));
+          if (charBoundBooksSet.size > 0) {
+            const charPill = makeGroupPill('char_bound', '已绑定角色', String(charBoundBooksSet.size));
+            charPill.title = '自动识别全部角色卡绑定的主世界书与角色附加书，免手动逐本归类';
+            grpPills.append(charPill);
+          }
           if (memoryBooksSet.size > 0) {
             const memPill = makeGroupPill('memory', '记忆书', String(memoryBooksSet.size));
             memPill.title = '自动归类砚台记忆插件生成的全部记忆世界书（支持搜索与批量管理）';
             grpPills.append(memPill);
           }
-          if (customBookGroups.length > 0) {
+          if (customBookGroups.length > 0 || charBoundBooksSet.size > 0 || memoryBooksSet.size > 0) {
             const ungroupedCount = freshAct.worldNames.filter(
-              n => !allGroupedBooksSet.has(n) && !memoryBooksSet.has(n),
+              n => !allGroupedBooksSet.has(n) && !memoryBooksSet.has(n) && !charBoundBooksSet.has(n),
             ).length;
-            grpPills.append(makeGroupPill('ungrouped', '未分组', String(ungroupedCount)));
-            for (const grp of customBookGroups) {
-              const memberCount = (grp.books || []).filter(b => validSet.has(b)).length;
-              grpPills.append(makeGroupPill(grp.id, grp.name, String(memberCount)));
-            }
+            const ungrpPill = makeGroupPill('ungrouped', '未分组', String(ungroupedCount));
+            ungrpPill.title = '仅显示尚未归入自定义分组且未绑定角色的独立世界书，方便快速整理';
+            grpPills.append(ungrpPill);
+          }
+          for (const grp of customBookGroups) {
+            const memberCount = (grp.books || []).filter(b => validSet.has(b)).length;
+            grpPills.append(makeGroupPill(grp.id, grp.name, String(memberCount)));
           }
 
           const addGrpBtn = el(
@@ -11248,17 +11264,25 @@ export function createCharWorldDock({
         const filteredNames = freshAct.worldNames.filter(n => {
           if (libraryOnlyFav && !favSet.has(n)) return false;
           if (!isPickingMembers) {
+            if (activeLibGroupId === 'char_bound' && !charBoundBooksSet.has(n)) return false;
             if (activeLibGroupId === 'memory' && !memoryBooksSet.has(n)) return false;
-            if (activeLibGroupId === 'ungrouped' && (allGroupedBooksSet.has(n) || memoryBooksSet.has(n))) {
+            if (
+              activeLibGroupId === 'ungrouped' &&
+              (allGroupedBooksSet.has(n) || memoryBooksSet.has(n) || charBoundBooksSet.has(n))
+            ) {
               return false;
             }
             if (activeGroupBookSet && !activeGroupBookSet.has(n)) return false;
+          } else if (pickHideCharBoundBooks && charBoundBooksSet.has(n) && !activeGroupBookSet?.has(n)) {
+            return false;
           }
           if (!q) return true;
           if (n.toLowerCase().includes(q)) return true;
           const m = metaByBook[n];
           if (m?.alias && m.alias.toLowerCase().includes(q)) return true;
           if (m?.note && m.note.toLowerCase().includes(q)) return true;
+          const owners = charBoundOwnersByBook.get(n);
+          if (owners?.some(owner => owner.toLowerCase().includes(q))) return true;
           return false;
         });
 
@@ -11491,6 +11515,23 @@ export function createCharWorldDock({
             ),
           );
           const pickBatchActions = el('div', 'stm-cw-inline-actions');
+          if (charBoundBooksSet.size > 0) {
+            const hideCharBtn = el(
+              'button',
+              `stm-cw-mini-btn stm-cw-lib-pick-hide-char-btn${pickHideCharBoundBooks ? ' is-accent' : ''}`,
+              pickHideCharBoundBooks
+                ? `已隐藏角色书 (${charBoundBooksSet.size})`
+                : `隐藏已绑角色 (${charBoundBooksSet.size})`,
+            );
+            hideCharBtn.type = 'button';
+            hideCharBtn.setAttribute('aria-pressed', String(pickHideCharBoundBooks));
+            hideCharBtn.title = '挑书入组时隐藏角色自带/附加的世界书，避免在大量角色书里翻找';
+            hideCharBtn.addEventListener('click', () => {
+              pickHideCharBoundBooks = !pickHideCharBoundBooks;
+              renderLibRows();
+            });
+            pickBatchActions.append(hideCharBtn);
+          }
           const addAllFilteredBtn = el(
             'button',
             'stm-cw-mini-btn is-accent stm-cw-lib-pick-add-all',
@@ -11602,6 +11643,14 @@ export function createCharWorldDock({
             pickCheck.tabIndex = -1;
             pickCheck.setAttribute('aria-hidden', 'true');
             pickRowBtn.append(pickCheck, el('span', 'stm-cw-lib-name', wName));
+            const pickOwners = charBoundOwnersByBook.get(wName);
+            if (pickOwners && pickOwners.length > 0) {
+              const ownerLabel =
+                pickOwners.length > 1 ? `绑：${pickOwners[0]} 等${pickOwners.length}卡` : `绑：${pickOwners[0]}`;
+              const ownerBadge = el('span', 'stm-cw-mini-badge is-char-owner', ownerLabel);
+              ownerBadge.title = `已绑定角色：${pickOwners.join('、')}`;
+              pickRowBtn.append(ownerBadge);
+            }
             const toggleMemberBtn = el(
               'button',
               `stm-cw-mini-btn stm-cw-lib-member-toggle${inThisGroup ? ' is-accent' : ''}`,
@@ -11640,6 +11689,14 @@ export function createCharWorldDock({
             pickBtn.append(el('span', 'stm-cw-lib-note', wName));
           } else if (bookMeta?.note) {
             pickBtn.append(el('span', 'stm-cw-lib-note', bookMeta.note));
+          }
+          const bookOwners = charBoundOwnersByBook.get(wName);
+          if (bookOwners && bookOwners.length > 0) {
+            const ownerLabel =
+              bookOwners.length > 1 ? `绑：${bookOwners[0]} 等${bookOwners.length}卡` : `绑：${bookOwners[0]}`;
+            const ownerBadge = el('span', 'stm-cw-mini-badge is-char-owner', ownerLabel);
+            ownerBadge.title = `已绑定角色：${bookOwners.join('、')}`;
+            pickBtn.append(ownerBadge);
           }
           if (activeHit) {
             pickBtn.append(
@@ -11983,6 +12040,18 @@ export function createCharWorldDock({
                 key: `stm_grp:${grp.id || grp.name}`,
                 name: grp.name,
                 books: members,
+              });
+            }
+            const charBoundRest = visibleRegularNames.filter(
+              n => !emittedInLib.has(n) && charBoundBooksSet.has(n),
+            );
+            if (charBoundRest.length > 0) {
+              charBoundRest.forEach(n => emittedInLib.add(n));
+              items.push({
+                type: 'group',
+                key: 'stm_grp:__char_bound__',
+                name: '已绑定角色',
+                books: charBoundRest,
               });
             }
             const rest = visibleRegularNames.filter(n => !emittedInLib.has(n));

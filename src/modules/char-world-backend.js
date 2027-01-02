@@ -7208,6 +7208,95 @@ function collectCharacterLinkedWorldbookSet(ctx) {
 }
 
 /**
+ * 自动扫描当前酒馆所有角色卡绑定的主世界书与角色附加书（charLore.extraBooks），
+ * 返回 `{ bookSet, ownersByBook }` 供世界书书库自动归入「已绑定角色」分组与隐藏筛选使用。
+ * 自动排除砚台记忆插件生成的聊天记忆书（记忆书由「记忆书」智能分组单独收纳）。
+ */
+export function collectCharacterBoundWorldbooksMap({ getContext, worldNames = [] } = {}) {
+  const bookSet = new Set();
+  const ownersByBook = new Map();
+  const ctx = typeof getContext === 'function' ? getContext() : null;
+  if (!ctx || typeof ctx !== 'object') {
+    return { bookSet, ownersByBook };
+  }
+
+  const validSet =
+    Array.isArray(worldNames) && worldNames.length > 0
+      ? new Set(worldNames.map(n => String(n ?? '')).filter(Boolean))
+      : null;
+
+  const avatarToName = new Map();
+  const stemToName = new Map();
+  const chars = Array.isArray(ctx.characters) ? ctx.characters : [];
+  for (const ch of chars) {
+    if (!ch || typeof ch !== 'object') continue;
+    const av = String(ch.avatar || '').trim();
+    const displayName = String(ch.name || av.replace(/\.[^.]+$/, '') || '').trim();
+    if (av && displayName) {
+      avatarToName.set(av, displayName);
+      stemToName.set(av.replace(/\.[^.]+$/, ''), displayName);
+    }
+  }
+
+  const addEntry = (rawBook, ownerName = '') => {
+    const book = String(rawBook ?? '').trim();
+    if (!book) return;
+    if (validSet && !validSet.has(book)) return;
+    if (isYantaiMemoryWorldbookName(book)) return;
+    bookSet.add(book);
+    if (!ownersByBook.has(book)) ownersByBook.set(book, []);
+    const cleanOwner = String(ownerName || '').trim();
+    if (cleanOwner) {
+      const list = ownersByBook.get(book);
+      if (!list.includes(cleanOwner)) list.push(cleanOwner);
+    }
+  };
+
+  // 1) 角色卡主绑定世界书（characters[*].data.extensions.world / extensions.world）
+  for (const ch of chars) {
+    if (!ch || typeof ch !== 'object') continue;
+    const w = String(ch?.data?.extensions?.world ?? ch?.extensions?.world ?? '').trim();
+    if (w) {
+      const owner = String(ch.name || ch.avatar || '').replace(/\.[^.]+$/, '').trim();
+      addEntry(w, owner);
+    }
+  }
+
+  // 2) 角色附加世界书（world_info.charLore[*].extraBooks）
+  const wiSources = [
+    ctx.extensionSettings?.world_info?.charLore,
+    ctx.extension_settings?.world_info?.charLore,
+    ctx.worldInfo?.charLore,
+  ];
+  for (const charLore of wiSources) {
+    if (!Array.isArray(charLore)) continue;
+    for (const item of charLore) {
+      if (!item || typeof item !== 'object') continue;
+      const rawKey = String(item.name || '').trim();
+      const owner =
+        avatarToName.get(rawKey) ||
+        stemToName.get(rawKey) ||
+        stemToName.get(rawKey.replace(/\.[^.]+$/, '')) ||
+        rawKey.replace(/\.[^.]+$/, '');
+      const extras = Array.isArray(item.extraBooks) ? item.extraBooks : [];
+      for (const b of extras) addEntry(b, owner);
+    }
+  }
+
+  // 3) 兼容浅加载角色卡缓存（如 Preset Transfer 已缓存的角色主书映射）
+  const ptNode = ctx.extensionSettings?.presetTransfer || ctx.extension_settings?.presetTransfer;
+  const cachedByAvatar = ptNode?.worldbookCharacterWorldCache?.byAvatar;
+  if (cachedByAvatar && typeof cachedByAvatar === 'object') {
+    for (const [av, val] of Object.entries(cachedByAvatar)) {
+      const owner = avatarToName.get(av) || stemToName.get(av.replace(/\.[^.]+$/, '')) || av.replace(/\.[^.]+$/, '');
+      addEntry(val, owner);
+    }
+  }
+
+  return { bookSet, ownersByBook };
+}
+
+/**
  * 读取并解析「预设转移工具 (Preset Transfer)」的世界书书本分组状态（v4 flat 交错顺序 + v3 binding 兼容 + 自动绑定/未绑定动态组）。
  * 未检测到预设转移工具分组数据时返回 `{ available: false, items: [], groups: [] }`，绝不干扰非用户。
  */
