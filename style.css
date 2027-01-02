@@ -9787,8 +9787,9 @@ button.stm-preset-save-btn:disabled {
 
 .stm-entry-group-toggle {
   appearance: none;
-  flex: 1 1 168px;
-  min-width: 0;
+  flex: 1 1 auto;
+  min-width: 72px;
+  max-width: 100%;
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
@@ -30379,4 +30380,55 @@ input[type="checkbox"].stm-param-stream-input:checked {
     flex: 0 0 auto;
     width: 100%;
   }
+}
+
+/* 批量管理：扩展安装展开区 */
+.stm-extmgr-install-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 11px;
+  margin-bottom: 8px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--stm-accent) 34%, var(--stm-border));
+  background: color-mix(in srgb, var(--stm-accent) 6%, var(--stm-surface));
+}
+
+.stm-extmgr-install-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--stm-text);
+}
+
+.stm-extmgr-install-row {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.stm-extmgr-install-url {
+  flex: 2 1 220px;
+  min-width: 0;
+}
+
+.stm-extmgr-install-branch {
+  flex: 1 1 120px;
+  min-width: 0;
+}
+
+.stm-extmgr-install-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.stm-extmgr-install-global {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--stm-text-muted);
+  cursor: pointer;
 }

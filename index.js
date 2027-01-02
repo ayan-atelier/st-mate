@@ -89,8 +89,8 @@ import {
   syncThemeCompanionsForActiveTheme,
 } from './src/modules/theme-binding.js?v=1.1.66';
 
-const STM_VERSION = '1.1.69';
-const STM_ASSET_REV = '1.1.69';
+const STM_VERSION = '1.1.70';
+const STM_ASSET_REV = '1.1.70';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，
@@ -2306,7 +2306,7 @@ function createStMateRuntime() {
   function ensureSettingsDialog() {
     if (settingsDialog) return Promise.resolve(settingsDialog);
     return loadLazy('settingsDialog', async gen => {
-      const mod = await import('./src/shell/settings-dialog.js?v=1.1.65');
+      const mod = await import('./src/shell/settings-dialog.js?v=1.1.70');
       if (!enabled || gen !== bootGeneration) return null;
       if (!settingsDialog) {
         settingsDialog = mod.createSettingsDialog({

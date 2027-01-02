@@ -52823,7 +52823,8 @@ test('v1.1.63 entry group headers wrap actions onto second line on narrow screen
   assert.match(headBlock, /flex-wrap:\s*wrap;/, '分组标题栏必须允许折行防止窄屏挤压');
 
   const toggleBlock = css.match(/\.stm-entry-group-toggle\s*\{[\s\S]*?\}/)?.[0] || '';
-  assert.match(toggleBlock, /flex:\s*1\s+1\s+168px;/, '分组标题区需保留基础宽度以便窄屏让操作栏折行');
+  assert.match(toggleBlock, /flex:\s*1\s+1\s+auto;/, '分组标题区按内容宽度自动判断单排或折行，短名不强占整行');
+  assert.match(toggleBlock, /min-width:\s*72px;/, '分组标题区保留合理最小宽度');
   assert.match(toggleBlock, /flex-wrap:\s*wrap;/, '分组标题与计数允许温柔折行互不挤压');
 
   const titleBlock = css.match(/\.stm-entry-group-title\s*\{[\s\S]*?\}/)?.[0] || '';
@@ -54206,4 +54207,147 @@ test('v1.1.69 reader-dock 主题管理集成美化插图面板：点击展开、
     globalThis.fetch = prevFetch;
     clearSessionIllustrationBackupsForTest();
   }
+});
+
+test('v1.1.70 批量管理支持安装第三方扩展、三区导入正则与导入酒馆助手脚本 + 短分组名自动单排对齐', async () => {
+  const { installThirdPartyExtension } = await import('../src/core/extension-batch-manager.js?v=1.1.70');
+  const { importRegexScriptsToScope, parseRegexImportPayload } = await import('../src/core/regex-batch-manager.js?v=1.1.70');
+  const { importTavernHelperScriptsToScope, parseTavernHelperScriptImportPayload } = await import('../src/core/script-batch-manager.js?v=1.1.70');
+
+  // 1) 安装第三方扩展：校验非法 URL、透传 branch/global 到 /api/extensions/install 并处理 403
+  const badUrlRes = await installThirdPartyExtension({ url: 'ftp://bad.example/repo' });
+  assert.equal(badUrlRes.ok, false);
+
+  const installCalls = [];
+  const okInstall = await installThirdPartyExtension({
+    url: 'https://github.com/ayan-atelier/demo-plugin',
+    branch: 'main',
+    global: false,
+    getContext: () => ({ getRequestHeaders: () => ({ 'X-CSRF-Token': 'tok' }) }),
+    fetcher: async (u, init) => {
+      installCalls.push({ url: String(u), body: JSON.parse(init.body) });
+      return { ok: true, json: async () => ({ extensionName: 'third-party/demo-plugin', display_name: '演示插件' }) };
+    },
+    apiRoot: 'http://127.0.0.1:8000/',
+  });
+  assert.equal(okInstall.ok, true);
+  assert.equal(okInstall.displayName, '演示插件');
+  assert.equal(okInstall.needsReload, true);
+  assert.deepEqual(installCalls[0].body, {
+    url: 'https://github.com/ayan-atelier/demo-plugin',
+    global: false,
+    branch: 'main',
+  });
+
+  const forbiddenInstall = await installThirdPartyExtension({
+    url: 'https://github.com/ayan-atelier/demo-plugin',
+    global: true,
+    fetcher: async () => ({ ok: false, status: 403, text: async () => 'Forbidden' }),
+    apiRoot: 'http://127.0.0.1:8000/',
+  });
+  assert.equal(forbiddenInstall.ok, false);
+  assert.match(forbiddenInstall.error, /管理员|全局/);
+
+  // 2) 正则三区导入（全局/预设/局部）：支持单条、数组、包装对象，同名去重更新，并提示总开关状态
+  const parsedRx = parseRegexImportPayload({
+    regex_scripts: [
+      { scriptName: '状态栏美化', findRegex: '<bar>.*?</bar>', replaceString: '<div>ok</div>', placement: [2] },
+      { invalid: true },
+    ],
+  });
+  assert.equal(parsedRx.scripts.length, 1);
+  assert.equal(parsedRx.skipped, 1);
+
+  let savedSettingsCount = 0;
+  const rxCtx = {
+    characterId: 0,
+    characters: [
+      {
+        name: '测试卡',
+        avatar: 'test.png',
+        data: { extensions: { regex_scripts: [{ id: 'r-old', scriptName: '已有正则', findRegex: 'a', replaceString: 'b', placement: [2] }] } },
+      },
+    ],
+    extensionSettings: {
+      regex: [{ id: 'g-1', scriptName: '全局旧条', findRegex: 'x', replaceString: 'y', placement: [2] }],
+      character_allowed_regex: [],
+    },
+    saveSettingsDebounced() { savedSettingsCount += 1; },
+    writeExtensionField(_chid, field, val) {
+      if (field === 'regex_scripts') rxCtx.characters[0].data.extensions.regex_scripts = val;
+    },
+  };
+
+  const globalRxRes = await importRegexScriptsToScope(
+    'global',
+    [
+      { scriptName: '全局旧条', findRegex: 'x2', replaceString: 'y2', placement: [2] },
+      { scriptName: '全局新条', findRegex: 'z', replaceString: 'w', placement: [2] },
+    ],
+    { getContext: () => rxCtx, reloadChat: false },
+  );
+  assert.equal(globalRxRes.ok, true);
+  assert.equal(globalRxRes.updated, 1);
+  assert.equal(globalRxRes.added, 1);
+  assert.equal(rxCtx.extensionSettings.regex.length, 2);
+  assert.equal(rxCtx.extensionSettings.regex[0].findRegex, 'x2');
+
+  const scopedRxRes = await importRegexScriptsToScope(
+    'scoped',
+    { scriptName: '局部新美化', findRegex: '<hud>', replaceString: '<div/>', placement: [2] },
+    { getContext: () => rxCtx, reloadChat: false },
+  );
+  assert.equal(scopedRxRes.ok, true);
+  assert.equal(scopedRxRes.added, 1);
+  assert.equal(scopedRxRes.scopePaused, true, '局部总开关未开时应返回 scopePaused 以便 UI 提醒');
+  assert.equal(rxCtx.characters[0].data.extensions.regex_scripts.length, 2);
+  assert.ok(savedSettingsCount >= 2);
+
+  // 3) 酒馆助手脚本三区导入（单条脚本 + 文件夹包 + 同名原地更新）
+  const parsedSc = parseTavernHelperScriptImportPayload([
+    { type: 'script', id: 's1', name: '脚本A', content: 'console.log(1)', enabled: true },
+    {
+      type: 'folder',
+      id: 'f1',
+      name: '美化合集',
+      enabled: true,
+      scripts: [{ type: 'script', id: 's2', name: '脚本B', content: 'console.log(2)', enabled: true }],
+    },
+  ]);
+  assert.equal(parsedSc.nodes.length, 2);
+
+  const treesByScope = {
+    global: [{ type: 'script', id: 's1', name: '脚本A', content: 'old()', enabled: false }],
+    preset: [],
+    character: [],
+  };
+  const fakeRoot = {
+    TavernHelper: {
+      getScriptTrees: ({ type }) => treesByScope[type] || [],
+      updateScriptTreesWith: (fn, { type }) => {
+        treesByScope[type] = fn(treesByScope[type] || []);
+      },
+    },
+  };
+
+  const scRes = importTavernHelperScriptsToScope('global', parsedSc.nodes, {
+    root: fakeRoot,
+    getContext: () => rxCtx,
+  });
+  assert.equal(scRes.ok, true);
+  assert.equal(scRes.updated, 1);
+  assert.equal(scRes.added, 1);
+  assert.equal(treesByScope.global.length, 2);
+  assert.equal(treesByScope.global[0].content, 'console.log(1)');
+  assert.equal(treesByScope.global[1].type, 'folder');
+  assert.equal(treesByScope.global[1].scripts[0].name, '脚本B');
+
+  // 4) settings-dialog 批量管理源码已露出三处安装/导入入口按钮
+  const dlgSrc = fs.readFileSync(
+    path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'shell', 'settings-dialog.js'),
+    'utf8',
+  );
+  assert.match(dlgSrc, /stm-extmgr-install-toggle-btn/);
+  assert.match(dlgSrc, /stm-rxmgr-import-btn/);
+  assert.match(dlgSrc, /stm-scrmgr-import-btn/);
 });

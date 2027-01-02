@@ -968,3 +968,134 @@ export function batchAssignGlobalRegexGroup(
     groups: nextGroups,
   };
 }
+
+function generateRegexUuid() {
+  if (typeof globalThis.crypto?.randomUUID === 'function') {
+    return globalThis.crypto.randomUUID();
+  }
+  return `stm_rx_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 9)}`;
+}
+
+/**
+ * 解析导入的酒馆正则 JSON（兼容单条正则对象、数组、以及 { regex_scripts / scripts / regex } 包装结构）。
+ */
+export function parseRegexImportPayload(rawInput) {
+  let list = [];
+  if (Array.isArray(rawInput)) {
+    list = rawInput;
+  } else if (rawInput && typeof rawInput === 'object') {
+    if (Array.isArray(rawInput.regex_scripts)) list = rawInput.regex_scripts;
+    else if (Array.isArray(rawInput.scripts)) list = rawInput.scripts;
+    else if (Array.isArray(rawInput.regex)) list = rawInput.regex;
+    else list = [rawInput];
+  }
+
+  const valid = [];
+  let skipped = 0;
+  for (const item of list) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      skipped += 1;
+      continue;
+    }
+    const hasName = typeof item.scriptName === 'string' && item.scriptName.trim().length > 0;
+    const hasFind = typeof item.findRegex === 'string';
+    const hasPlacement = Array.isArray(item.placement);
+    if (!hasName && !hasFind && !hasPlacement) {
+      skipped += 1;
+      continue;
+    }
+    const normalized = {
+      ...item,
+      id: typeof item.id === 'string' && item.id.trim() ? item.id.trim() : generateRegexUuid(),
+      scriptName: String(item.scriptName || '导入正则').trim(),
+      findRegex: typeof item.findRegex === 'string' ? item.findRegex : '',
+      replaceString: typeof item.replaceString === 'string' ? item.replaceString : '',
+      trimStrings: Array.isArray(item.trimStrings) ? item.trimStrings.map(s => String(s ?? '')) : [],
+      placement: Array.isArray(item.placement) ? item.placement.map(n => Number(n)).filter(Number.isFinite) : [2],
+      disabled: Boolean(item.disabled),
+      markdownOnly: Boolean(item.markdownOnly),
+      promptOnly: Boolean(item.promptOnly),
+      runOnEdit: Boolean(item.runOnEdit),
+      substituteRegex: Number.isFinite(Number(item.substituteRegex)) ? Number(item.substituteRegex) : 0,
+      minDepth: item.minDepth === null || item.minDepth === undefined || item.minDepth === '' ? null : Number(item.minDepth),
+      maxDepth: item.maxDepth === null || item.maxDepth === undefined || item.maxDepth === '' ? null : Number(item.maxDepth),
+    };
+    valid.push(normalized);
+  }
+  return { scripts: valid, skipped };
+}
+
+/**
+ * 将解析后的正则条目批量导入指定作用域（global / preset / scoped），同名或同 ID 原位更新，其余追加。
+ */
+export async function importRegexScriptsToScope(
+  scope,
+  rawItems,
+  { getContext, engineModule = null, reloadChat = true, doc = globalThis.document } = {},
+) {
+  const safeScope = normalizeScope(scope);
+  const scopeCtx = resolveRawScopeContext(safeScope, { getContext, engineModule });
+  if (!scopeCtx.available || !scopeCtx.writable || scopeCtx.unavailableReason) {
+    return {
+      ok: false,
+      reason: scopeCtx.unavailableReason || 'not_writable',
+      added: 0,
+      updated: 0,
+      skipped: 0,
+      total: 0,
+      names: [],
+      scopePaused: false,
+    };
+  }
+
+  const parsed = parseRegexImportPayload(rawItems);
+  if (parsed.scripts.length === 0) {
+    return {
+      ok: false,
+      reason: 'no_valid_regex',
+      added: 0,
+      updated: 0,
+      skipped: parsed.skipped,
+      total: 0,
+      names: [],
+      scopePaused: safeScope !== 'global' && !scopeCtx.scopeAllowed,
+    };
+  }
+
+  const nextList = Array.isArray(scopeCtx.rawList) ? scopeCtx.rawList.map(item => (item && typeof item === 'object' ? { ...item } : item)) : [];
+  let added = 0;
+  let updated = 0;
+  const names = [];
+
+  for (const incoming of parsed.scripts) {
+    const idx = nextList.findIndex(
+      existing =>
+        existing &&
+        typeof existing === 'object' &&
+        ((incoming.id && String(existing.id || '').trim() === incoming.id) ||
+          (incoming.scriptName && String(existing.scriptName || '').trim() === incoming.scriptName)),
+    );
+    if (idx >= 0) {
+      const keepId = String(nextList[idx]?.id || '').trim() || incoming.id;
+      nextList[idx] = { ...nextList[idx], ...incoming, id: keepId };
+      updated += 1;
+    } else {
+      nextList.push(incoming);
+      added += 1;
+    }
+    names.push(incoming.scriptName);
+  }
+
+  await persistScopeScripts(scopeCtx, nextList);
+  scheduleReloadCurrentChat(scopeCtx.ctx, { reloadChat });
+
+  return {
+    ok: true,
+    added,
+    updated,
+    skipped: parsed.skipped,
+    total: added + updated,
+    names,
+    scopePaused: safeScope !== 'global' && !scopeCtx.scopeAllowed,
+  };
+}

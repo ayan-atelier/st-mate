@@ -516,3 +516,218 @@ export function collectTavernHelperScriptsForExport(scope, targetIds, { root = g
   }
   return out;
 }
+
+function normalizeImportedScriptNode(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const hasContent = typeof raw.content === 'string';
+  const hasScriptType = raw.type === 'script';
+  const hasName = typeof raw.name === 'string' && raw.name.trim().length > 0;
+  if (!hasScriptType && !(hasContent && hasName)) return null;
+  const id = typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : generateSafeFolderId();
+  return {
+    ...raw,
+    type: 'script',
+    id,
+    name: String(raw.name || '导入脚本').trim(),
+    content: typeof raw.content === 'string' ? raw.content : '',
+    enabled: raw.enabled !== undefined ? Boolean(raw.enabled) : true,
+  };
+}
+
+/**
+ * 解析导入的《酒馆助手》脚本 JSON（兼容单条脚本、文件夹节点、脚本数组、或 { scripts } 包装）。
+ */
+export function parseTavernHelperScriptImportPayload(rawInput) {
+  let rawNodes = [];
+  if (Array.isArray(rawInput)) {
+    rawNodes = rawInput;
+  } else if (rawInput && typeof rawInput === 'object') {
+    if (isFolderNode(rawInput) && rawInput.type === 'folder') {
+      rawNodes = [rawInput];
+    } else if (Array.isArray(rawInput.scripts) && !rawInput.type && typeof rawInput.content !== 'string') {
+      rawNodes = rawInput.scripts;
+    } else {
+      rawNodes = [rawInput];
+    }
+  }
+
+  const nodes = [];
+  let skipped = 0;
+  for (const raw of rawNodes) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      skipped += 1;
+      continue;
+    }
+    if (isFolderNode(raw) && raw.type === 'folder') {
+      const children = [];
+      for (const ch of Array.isArray(raw.scripts) ? raw.scripts : []) {
+        const sc = normalizeImportedScriptNode(ch);
+        if (sc) children.push(sc);
+        else skipped += 1;
+      }
+      if (children.length > 0) {
+        nodes.push({
+          ...raw,
+          type: 'folder',
+          id: typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : generateSafeFolderId(),
+          name: String(raw.name || '导入脚本夹').trim(),
+          enabled: raw.enabled !== false,
+          scripts: children,
+        });
+      }
+      continue;
+    }
+    const sc = normalizeImportedScriptNode(raw);
+    if (sc) nodes.push(sc);
+    else skipped += 1;
+  }
+  return { nodes, skipped };
+}
+
+/**
+ * 将解析后的《酒馆助手》脚本或文件夹原子导入指定作用域（global / preset / character）。
+ */
+export function importTavernHelperScriptsToScope(
+  scope,
+  rawPayload,
+  { root = globalThis, getContext } = {},
+) {
+  const safeScope = normalizeScope(scope);
+  const readSnap = readTavernHelperScopeScripts(safeScope, { root, getContext });
+  if (!readSnap.available || !readSnap.writable || readSnap.unavailableReason) {
+    return {
+      ok: false,
+      reason: readSnap.unavailableReason || 'tavern_helper_unavailable',
+      added: 0,
+      updated: 0,
+      skipped: 0,
+      total: 0,
+      names: [],
+    };
+  }
+
+  const parsed = parseTavernHelperScriptImportPayload(rawPayload);
+  if (parsed.nodes.length === 0) {
+    return {
+      ok: false,
+      reason: 'no_valid_scripts',
+      added: 0,
+      updated: 0,
+      skipped: parsed.skipped,
+      total: 0,
+      names: [],
+    };
+  }
+
+  const res = commitScriptTreesTransform(
+    safeScope,
+    trees => {
+      let nextTrees = Array.isArray(trees) ? trees.map(n => (n && typeof n === 'object' ? { ...n } : n)) : [];
+      let added = 0;
+      let updated = 0;
+      const names = [];
+
+      const upsertSingleScript = incoming => {
+        let replaced = false;
+        nextTrees = nextTrees.map(node => {
+          if (!node || typeof node !== 'object') return node;
+          if (isFolderNode(node)) {
+            let folderTouched = false;
+            const mapped = (Array.isArray(node.scripts) ? node.scripts : []).map(ch => {
+              if (
+                !replaced &&
+                ch &&
+                ((incoming.id && String(ch.id || '').trim() === incoming.id) ||
+                  (incoming.name && String(ch.name || '').trim() === incoming.name))
+              ) {
+                replaced = true;
+                folderTouched = true;
+                return { ...ch, ...incoming, id: String(ch.id || '').trim() || incoming.id };
+              }
+              return ch;
+            });
+            return folderTouched ? { ...node, scripts: mapped } : node;
+          }
+          if (
+            !replaced &&
+            ((incoming.id && String(node.id || '').trim() === incoming.id) ||
+              (incoming.name && String(node.name || '').trim() === incoming.name))
+          ) {
+            replaced = true;
+            return { ...node, ...incoming, id: String(node.id || '').trim() || incoming.id };
+          }
+          return node;
+        });
+        if (replaced) {
+          updated += 1;
+        } else {
+          nextTrees.push(incoming);
+          added += 1;
+        }
+        names.push(incoming.name);
+      };
+
+      for (const node of parsed.nodes) {
+        if (isFolderNode(node)) {
+          const targetIdx = nextTrees.findIndex(
+            existing =>
+              isFolderNode(existing) &&
+              ((node.id && String(existing.id || '').trim() === node.id) ||
+                String(existing.name || '').trim().toLowerCase() === node.name.toLowerCase()),
+          );
+          if (targetIdx >= 0) {
+            const folder = nextTrees[targetIdx];
+            const existingChildren = Array.isArray(folder.scripts) ? [...folder.scripts] : [];
+            for (const ch of node.scripts) {
+              const chIdx = existingChildren.findIndex(
+                e =>
+                  e &&
+                  ((ch.id && String(e.id || '').trim() === ch.id) ||
+                    (ch.name && String(e.name || '').trim() === ch.name)),
+              );
+              if (chIdx >= 0) {
+                existingChildren[chIdx] = { ...existingChildren[chIdx], ...ch, id: String(existingChildren[chIdx].id || '').trim() || ch.id };
+                updated += 1;
+              } else {
+                existingChildren.push(ch);
+                added += 1;
+              }
+              names.push(ch.name);
+            }
+            nextTrees[targetIdx] = { ...folder, scripts: existingChildren };
+          } else {
+            nextTrees.push(node);
+            added += node.scripts.length;
+            for (const ch of node.scripts) names.push(ch.name);
+          }
+        } else {
+          upsertSingleScript(node);
+        }
+      }
+
+      return { trees: nextTrees, changed: added + updated > 0, added, updated, names };
+    },
+    { root },
+  );
+
+  if (!res.ok) {
+    return {
+      ok: false,
+      reason: res.reason || 'write_failed',
+      error: res.error || '',
+      added: 0,
+      updated: 0,
+      skipped: parsed.skipped,
+      total: 0,
+      names: [],
+    };
+  }
+  return {
+    ok: true,
+    added: Number(res.added) || 0,
+    updated: Number(res.updated) || 0,
+    skipped: parsed.skipped,
+    total: (Number(res.added) || 0) + (Number(res.updated) || 0),
+    names: Array.isArray(res.names) ? res.names : [],
+  };
+}

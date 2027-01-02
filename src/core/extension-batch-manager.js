@@ -637,3 +637,88 @@ export async function batchDeleteExtensions(
 
   return summary;
 }
+
+/**
+ * 通过酒馆原生 `/api/extensions/install` 接口从 Git 仓库链接安装第三方扩展。
+ */
+export async function installThirdPartyExtension({
+  url,
+  branch = '',
+  global = false,
+  getContext,
+  fetcher = (...args) => globalThis.fetch(...args),
+  apiRoot = globalThis.location?.href || 'http://127.0.0.1:8000/',
+} = {}) {
+  const cleanUrl = String(url || '').trim();
+  const cleanBranch = String(branch || '').trim();
+  if (!cleanUrl) {
+    return { ok: false, error: '请先输入扩展的 Git 仓库链接（如 https://github.com/作者/仓库）' };
+  }
+  let parsed;
+  try {
+    parsed = new URL(cleanUrl);
+  } catch {
+    return { ok: false, error: '仓库链接格式无效，请填写完整的 http:// 或 https:// 地址' };
+  }
+  if (!['http:', 'https:'].includes(parsed.protocol)) {
+    return { ok: false, error: '仅支持 http:// 或 https:// 协议的扩展仓库链接' };
+  }
+
+  const body = { url: cleanUrl, global: Boolean(global) };
+  if (cleanBranch) body.branch = cleanBranch;
+
+  try {
+    const resp = await fetcher(buildApiUrl('/api/extensions/install', apiRoot), {
+      method: 'POST',
+      headers: buildJsonHeaders(getContext),
+      body: JSON.stringify(body),
+    });
+    if (!resp?.ok) {
+      const txt = await resp?.text?.().catch(() => '');
+      if (resp?.status === 403) {
+        return {
+          ok: false,
+          error: '当前账号没有安装全局扩展的权限，请取消勾选「全局安装」或使用管理员账号',
+        };
+      }
+      if (/already exists|已存在/i.test(txt)) {
+        return {
+          ok: false,
+          error: '该扩展目录已存在，请刷新列表查看或先卸载旧目录后再重新安装',
+        };
+      }
+      return {
+        ok: false,
+        error: mapHttpErrorMessage(resp?.status, txt, '安装'),
+      };
+    }
+
+    let payload = {};
+    try {
+      payload = await resp.json();
+    } catch {
+      payload = {};
+    }
+    const rawName = String(
+      payload?.display_name ||
+        payload?.extensionName ||
+        parsed.pathname.split('/').filter(Boolean).pop()?.replace(/\.git$/i, '') ||
+        '新扩展',
+    ).trim();
+
+    return {
+      ok: true,
+      displayName: rawName,
+      folderName: stripThirdPartyPrefix(payload?.extensionName || rawName),
+      global: Boolean(global),
+      branch: cleanBranch,
+      needsReload: true,
+      payload,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err?.message || '安装请求异常，请检查网络或代理设置后重试',
+    };
+  }
+}

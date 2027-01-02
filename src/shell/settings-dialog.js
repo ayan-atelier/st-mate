@@ -37,7 +37,7 @@ import {
   NATIVE_TOPBAR_DRAWER_ITEMS,
   RP_TOPBAR_ICON_ITEMS,
   parseHexColorInput,
-} from '../core/schema.js?v=1.1.65';
+} from '../core/schema.js?v=1.1.69';
 import {
   MAX_CUSTOM_REPLY_SOUND_BYTES,
   REPLY_SOUND_TONE_OPTIONS,
@@ -50,25 +50,28 @@ import {
   batchSetExtensionsEnabled,
   batchUpdateExtensions,
   discoverThirdPartyExtensions,
-} from '../core/extension-batch-manager.js?v=1.1.41';
+  installThirdPartyExtension,
+} from '../core/extension-batch-manager.js?v=1.1.70';
 import {
   TAVERN_HELPER_SCRIPT_SCOPES,
   batchDeleteTavernHelperScripts,
   batchMoveTavernHelperScriptsToFolder,
   batchToggleTavernHelperScripts,
   collectTavernHelperScriptsForExport,
+  importTavernHelperScriptsToScope,
   readTavernHelperScopeScripts,
-} from '../core/script-batch-manager.js?v=1.0.8';
+} from '../core/script-batch-manager.js?v=1.1.70';
 import {
   REGEX_BATCH_SCOPES,
   batchAssignGlobalRegexGroup,
   batchDeleteRegexScripts,
   batchToggleRegexScripts,
   collectRegexScriptsForExport,
+  importRegexScriptsToScope,
   primeHostRegexEngineModule,
   readRegexScopeScripts,
   setRegexScopeAllowed,
-} from '../core/regex-batch-manager.js?v=1.0.36';
+} from '../core/regex-batch-manager.js?v=1.1.70';
 import { getContextLimitChatKey, resolveEffectiveContextLimit } from './context-floor-limit.js?v=1.0.79';
 import { copyTextSafely, openDiagnosticCopyFallback } from '../core/suite-guard.js?v=1.1.10';
 import { createVersionManager } from '../core/version-manager.js?v=1.0.94';
@@ -301,7 +304,7 @@ export function createSettingsDialog({
   const extMgrUi = {
     loaded: false,
     loading: false,
-    busyAction: '', // '' | 'checking' | 'updating' | 'toggling' | 'deleting'
+    busyAction: '', // '' | 'checking' | 'updating' | 'toggling' | 'deleting' | 'installing'
     abortController: null,
     items: [],
     selected: new Set(),
@@ -310,6 +313,10 @@ export function createSettingsDialog({
     notice: '',
     error: '',
     confirmDelete: false,
+    installOpen: false,
+    installUrl: '',
+    installBranch: '',
+    installGlobal: false,
     reloadNeeded: false,
   };
   const scriptMgrUi = {
@@ -4987,6 +4994,22 @@ export function createSettingsDialog({
         filterRow.append(pill);
       }
 
+      const installExtBtn = el(
+        'button',
+        `stm-pill-btn ${extMgrUi.installOpen ? 'is-active' : 'is-primary'} stm-extmgr-install-toggle-btn`,
+        extMgrUi.installOpen ? '收起安装' : '+ 安装扩展',
+      );
+      installExtBtn.type = 'button';
+      installExtBtn.disabled = busyNow;
+      installExtBtn.title = '输入 GitHub 仓库链接直接安装第三方扩展';
+      installExtBtn.addEventListener('click', () => {
+        extMgrUi.installOpen = !extMgrUi.installOpen;
+        extMgrUi.confirmDelete = false;
+        extMgrUi.error = '';
+        renderExtDynamicParts();
+      });
+      filterRow.append(installExtBtn);
+
       const checkUpdatesBtn = el(
         'button',
         `stm-pill-btn stm-extmgr-check-btn${extMgrUi.busyAction === 'checking' ? ' is-active' : ''}`,
@@ -5096,8 +5119,121 @@ export function createSettingsDialog({
       batchBar.append(batchLeft, batchRight);
       toolbarSlot.append(batchBar);
 
-      // 4) 内联批量卸载二次确认面板
+      // 4) 内联安装扩展 & 批量卸载二次确认面板
       confirmSlot.replaceChildren();
+      if (extMgrUi.installOpen) {
+        const installBox = el('div', 'stm-extmgr-install-box');
+        installBox.append(
+          el(
+            'div',
+            'stm-extmgr-install-title',
+            '从 Git 仓库链接安装第三方扩展（同酒馆原生「安装扩展」）',
+          ),
+        );
+        const urlRow = el('div', 'stm-extmgr-install-row');
+        const urlInput = el('input', 'stm-api-input stm-compact-input stm-extmgr-install-url');
+        urlInput.type = 'url';
+        urlInput.placeholder = '粘贴 GitHub 仓库链接，例如 https://github.com/作者/仓库';
+        urlInput.value = extMgrUi.installUrl;
+        urlInput.disabled = busyNow;
+        urlInput.addEventListener('input', () => {
+          extMgrUi.installUrl = urlInput.value;
+        });
+
+        const branchInput = el('input', 'stm-api-input stm-compact-input stm-extmgr-install-branch');
+        branchInput.type = 'text';
+        branchInput.placeholder = '分支名（可选，留空用默认）';
+        branchInput.value = extMgrUi.installBranch;
+        branchInput.disabled = busyNow;
+        branchInput.addEventListener('input', () => {
+          extMgrUi.installBranch = branchInput.value;
+        });
+        urlRow.append(urlInput, branchInput);
+        installBox.append(urlRow);
+
+        const footRow = el('div', 'stm-extmgr-install-foot');
+        const globalLabel = el('label', 'stm-extmgr-install-global');
+        const globalCb = el('input', 'stm-extmgr-cb');
+        globalCb.type = 'checkbox';
+        globalCb.checked = Boolean(extMgrUi.installGlobal);
+        globalCb.disabled = busyNow;
+        globalCb.addEventListener('change', () => {
+          extMgrUi.installGlobal = Boolean(globalCb.checked);
+        });
+        globalLabel.append(globalCb, el('span', '', '为所有账号安装（全局 · 需管理员）'));
+
+        const actWrap = el('div', 'stm-extmgr-confirm-actions');
+        const doInstall = async () => {
+          if (extMgrUi.busyAction) return;
+          const targetUrl = String(urlInput.value || extMgrUi.installUrl || '').trim();
+          const targetBranch = String(branchInput.value || extMgrUi.installBranch || '').trim();
+          if (!targetUrl) {
+            extMgrUi.error = '请先粘贴要安装的扩展 Git 仓库链接';
+            renderExtDynamicParts();
+            return;
+          }
+          extMgrUi.busyAction = 'installing';
+          extMgrUi.error = '';
+          extMgrUi.notice = '正在拉取并安装扩展，请稍候…';
+          renderExtDynamicParts();
+          try {
+            const res = await installThirdPartyExtension({
+              url: targetUrl,
+              branch: targetBranch,
+              global: extMgrUi.installGlobal,
+              getContext,
+            });
+            if (!res.ok) {
+              extMgrUi.error = res.error || '安装扩展失败';
+              extMgrUi.notice = '';
+              toastMessage(extMgrUi.error, 'error');
+              return;
+            }
+            extMgrUi.installUrl = '';
+            extMgrUi.installBranch = '';
+            extMgrUi.installOpen = false;
+            extMgrUi.reloadNeeded = true;
+            extMgrUi.error = '';
+            extMgrUi.notice = `已安装扩展「${res.displayName}」，刷新酒馆后即可生效。`;
+            toastMessage(`已安装扩展「${res.displayName}」，请刷新酒馆生效`, 'success');
+            extMgrUi.busyAction = '';
+            await ensureExtMgrLoaded({ force: true });
+            return;
+          } finally {
+            if (extMgrUi.busyAction === 'installing') {
+              extMgrUi.busyAction = '';
+              renderExtDynamicParts();
+            }
+          }
+        };
+        urlInput.addEventListener('keydown', evt => {
+          if (evt.key === 'Enter') {
+            evt.preventDefault();
+            void doInstall();
+          }
+        });
+
+        const submitBtn = el(
+          'button',
+          'stm-pill-btn is-primary stm-extmgr-install-submit-btn',
+          extMgrUi.busyAction === 'installing' ? '安装中…' : '立即安装',
+        );
+        submitBtn.type = 'button';
+        submitBtn.disabled = busyNow;
+        submitBtn.addEventListener('click', () => void doInstall());
+
+        const cancelBtn = el('button', 'stm-pill-btn', '取消');
+        cancelBtn.type = 'button';
+        cancelBtn.disabled = busyNow;
+        cancelBtn.addEventListener('click', () => {
+          extMgrUi.installOpen = false;
+          renderExtDynamicParts();
+        });
+        actWrap.append(submitBtn, cancelBtn);
+        footRow.append(globalLabel, actWrap);
+        installBox.append(footRow);
+        confirmSlot.append(installBox);
+      }
       if (extMgrUi.confirmDelete && selCount > 0 && !busyNow) {
         const box = el('div', 'stm-extmgr-confirm-box');
         const includesSelf = selectedItems.some(it => it.isSelf);
@@ -5445,6 +5581,71 @@ export function createSettingsDialog({
           renderScriptDynamicParts();
         });
         filterRow.append(folderSel);
+      }
+
+      if (snap.available && !snap.unavailableReason) {
+        const curScopeLabel =
+          TAVERN_HELPER_SCRIPT_SCOPES.find(s => s.id === scriptMgrUi.scope)?.label || '脚本';
+        const importScriptInput = el('input', 'stm-scrmgr-import-input');
+        importScriptInput.type = 'file';
+        importScriptInput.accept = '.json,application/json';
+        importScriptInput.multiple = true;
+        importScriptInput.hidden = true;
+        importScriptInput.addEventListener('change', async () => {
+          const files = Array.from(importScriptInput.files || []);
+          importScriptInput.value = '';
+          if (files.length === 0) return;
+          const allPayloads = [];
+          const badFiles = [];
+          for (const file of files) {
+            try {
+              const text = await file.text();
+              const parsed = JSON.parse(text);
+              if (Array.isArray(parsed)) allPayloads.push(...parsed);
+              else allPayloads.push(parsed);
+            } catch {
+              badFiles.push(file.name || '未命名文件');
+            }
+          }
+          if (allPayloads.length === 0) {
+            scriptMgrUi.error = badFiles.length
+              ? `文件不是有效的 JSON：${badFiles.join('、')}`
+              : '未读取到可导入的脚本内容。';
+            scriptMgrUi.notice = '';
+            renderScriptDynamicParts();
+            return;
+          }
+          const res = importTavernHelperScriptsToScope(scriptMgrUi.scope, allPayloads, {
+            root: globalThis,
+            getContext,
+          });
+          if (!res.ok) {
+            scriptMgrUi.error =
+              res.reason === 'no_valid_scripts'
+                ? '所选 JSON 中未识别到有效的《酒馆助手》脚本格式。'
+                : res.error || `导入${curScopeLabel}失败。`;
+            scriptMgrUi.notice = '';
+            toastMessage(scriptMgrUi.error, 'error');
+            renderScriptDynamicParts();
+            return;
+          }
+          const summaryParts = [];
+          if (res.added > 0) summaryParts.push(`新增 ${res.added} 个`);
+          if (res.updated > 0) summaryParts.push(`更新 ${res.updated} 个`);
+          if (res.skipped > 0) summaryParts.push(`跳过无效 ${res.skipped} 项`);
+          if (badFiles.length > 0) summaryParts.push(`解析失败 ${badFiles.length} 个文件`);
+          scriptMgrUi.error = '';
+          scriptMgrUi.notice = `已导入${curScopeLabel}：${summaryParts.join('，')}。`;
+          toastMessage(`已导入 ${res.total} 个${curScopeLabel}`, 'success');
+          renderScriptDynamicParts({ reloadFromHost: true });
+        });
+
+        const importScriptBtn = el('button', 'stm-pill-btn is-primary stm-scrmgr-import-btn', '+ 导入脚本');
+        importScriptBtn.type = 'button';
+        importScriptBtn.disabled = !snap.writable;
+        importScriptBtn.title = `导入一个或多个 .json 脚本文件到当前「${curScopeLabel}」区`;
+        importScriptBtn.addEventListener('click', () => importScriptInput.click());
+        filterRow.append(importScriptBtn, importScriptInput);
       }
       toolbarSlot.append(filterRow);
 
@@ -6064,6 +6265,80 @@ export function createSettingsDialog({
           renderRegexDynamicParts();
         });
         filterRow.append(groupSel);
+      }
+
+      if (snap.available && !snap.unavailableReason) {
+        const importRxInput = el('input', 'stm-rxmgr-import-input');
+        importRxInput.type = 'file';
+        importRxInput.accept = '.json,application/json';
+        importRxInput.multiple = true;
+        importRxInput.hidden = true;
+        importRxInput.addEventListener('change', async () => {
+          const files = Array.from(importRxInput.files || []);
+          importRxInput.value = '';
+          if (files.length === 0 || regexMgrUi.busy) return;
+          regexMgrUi.busy = true;
+          renderRegexDynamicParts();
+          try {
+            const allPayloads = [];
+            const badFiles = [];
+            for (const file of files) {
+              try {
+                const text = await file.text();
+                const parsed = JSON.parse(text);
+                if (Array.isArray(parsed)) allPayloads.push(...parsed);
+                else if (parsed && Array.isArray(parsed.regex_scripts)) allPayloads.push(...parsed.regex_scripts);
+                else if (parsed && Array.isArray(parsed.scripts)) allPayloads.push(...parsed.scripts);
+                else if (parsed && Array.isArray(parsed.regex)) allPayloads.push(...parsed.regex);
+                else allPayloads.push(parsed);
+              } catch {
+                badFiles.push(file.name || '未命名文件');
+              }
+            }
+            if (allPayloads.length === 0) {
+              regexMgrUi.error = badFiles.length
+                ? `文件不是有效的 JSON：${badFiles.join('、')}`
+                : '未读取到可导入的正则内容。';
+              regexMgrUi.notice = '';
+              return;
+            }
+            const res = await importRegexScriptsToScope(regexMgrUi.scope, allPayloads, {
+              getContext,
+              doc: globalThis.document,
+            });
+            if (!res.ok) {
+              regexMgrUi.error =
+                res.reason === 'no_valid_regex'
+                  ? '所选 JSON 中未识别到有效的酒馆正则格式。'
+                  : `导入${scopeLabel}失败，请先确认已选中目标预设或角色卡。`;
+              regexMgrUi.notice = '';
+              toastMessage(regexMgrUi.error, 'error');
+              return;
+            }
+            const parts = [];
+            if (res.added > 0) parts.push(`新增 ${res.added} 条`);
+            if (res.updated > 0) parts.push(`更新 ${res.updated} 条`);
+            if (res.skipped > 0) parts.push(`跳过无效 ${res.skipped} 项`);
+            if (badFiles.length > 0) parts.push(`解析失败 ${badFiles.length} 个文件`);
+            const pauseTip = res.scopePaused ? `（提醒：当前${scopeLabel}总开关未开启，可在上方一键开启）` : '';
+            regexMgrUi.error = '';
+            regexMgrUi.notice = `已导入${scopeLabel}：${parts.join('，')}。${pauseTip}`;
+            toastMessage(`已导入 ${res.total} 条${scopeLabel}`, 'success');
+          } catch (err) {
+            regexMgrUi.error = err?.message || `导入${scopeLabel}失败`;
+            toastMessage(regexMgrUi.error, 'error');
+          } finally {
+            regexMgrUi.busy = false;
+            renderRegexDynamicParts({ reloadFromHost: true });
+          }
+        });
+
+        const importRxBtn = el('button', 'stm-pill-btn is-primary stm-rxmgr-import-btn', '+ 导入正则');
+        importRxBtn.type = 'button';
+        importRxBtn.disabled = regexMgrUi.busy || !snap.writable;
+        importRxBtn.title = `导入一个或多个 .json 正则文件到当前「${scopeLabel}」区`;
+        importRxBtn.addEventListener('click', () => importRxInput.click());
+        filterRow.append(importRxBtn, importRxInput);
       }
       toolbarSlot.append(filterRow);
 
