@@ -53793,3 +53793,16 @@ test('v1.1.66 home options-menu guard, ext-tidy flex fix, TT bg sync hardening, 
     globalThis.fetch = prevFetch;
   }
 });
+
+test('v1.1.67 reader-dock center height cap matches full viewport height like other desktop docks', () => {
+  const cssSrc = fs.readFileSync(
+    path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'style.css'),
+    'utf8',
+  );
+  const start = cssSrc.indexOf('.stm-reader-dock {');
+  assert.ok(start >= 0);
+  const end = cssSrc.indexOf('}', start);
+  const block = cssSrc.slice(start, end + 1);
+  assert.doesNotMatch(block, /min\(\s*480px/, '.stm-reader-dock 不得被 480px 截断导致桌面居中态拉不满屏幕');
+  assert.match(block, /max-height:\s*calc\(100dvh - var\(--stm-drawer-top\) - 10px\)/);
+});
