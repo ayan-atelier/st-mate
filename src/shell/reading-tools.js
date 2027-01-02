@@ -16,6 +16,7 @@ import {
   updateFloorSnapshotNote,
 } from '../core/floor-snapshot-store.js?v=1.1.55';
 import { createIconNode, svgMarkup } from '../core/icons.js?v=1.0.8';
+import { copyTextSafely } from '../core/suite-guard.js?v=1.0.23';
 import { closeAllNativeDrawers, toastMessage } from './host-actions.js?v=1.0.8';
 
 export const AUTOSCROLL_SPEEDS = Object.freeze([
@@ -36,6 +37,150 @@ function clampSnippet(text, maxChars = 34) {
   if (!clean) return '';
   if (clean.length <= maxChars) return clean;
   return `${clean.slice(0, maxChars).trim()}…`;
+}
+
+/**
+ * 直接从内存 `ctx.chat[mesId]` 秒级读取任意楼层（含重Roll分支 swipes）的完整原文，
+ * 无需等待远楼层 DOM 滚动加载或虚拟列表挂载。
+ */
+export function readChatFloorEditorData(ctx, mesId) {
+  const chat = Array.isArray(ctx?.chat) ? ctx.chat : [];
+  const numId = Number(mesId);
+  if (!Number.isInteger(numId) || numId < 0 || numId >= chat.length) return null;
+  const msg = chat[numId];
+  if (!msg || typeof msg !== 'object') return null;
+  const rawSwipes = Array.isArray(msg.swipes) && msg.swipes.length > 0 ? msg.swipes : null;
+  const swipeCount = rawSwipes ? rawSwipes.length : 1;
+  const rawSwipeIdx = Number(msg.swipe_id);
+  const swipeIndex =
+    rawSwipes && Number.isInteger(rawSwipeIdx) && rawSwipeIdx >= 0 && rawSwipeIdx < rawSwipes.length
+      ? rawSwipeIdx
+      : 0;
+  const text =
+    rawSwipes && typeof rawSwipes[swipeIndex] === 'string'
+      ? rawSwipes[swipeIndex]
+      : String(msg.mes ?? '');
+
+  return {
+    mesId: numId,
+    totalFloors: chat.length,
+    name: String(msg.name || (msg.is_user ? '我' : 'AI')).trim(),
+    isUser: Boolean(msg.is_user),
+    isHidden: Boolean(msg.is_system),
+    sendDate: String(msg.send_date || '').trim(),
+    swipes: rawSwipes ? rawSwipes.map(s => String(s ?? '')) : null,
+    swipeIndex,
+    swipeCount,
+    text,
+  };
+}
+
+/**
+ * 直接写回 `ctx.chat[mesId]` 原文（同步对应 swipe 分支），并在该楼层刚好挂在当前 DOM 时顺手刷新画面，最后落盘保存。
+ */
+export async function applyChatFloorTextEdit(
+  ctx,
+  mesId,
+  nextText,
+  { swipeIndex = null, doc = globalThis.document } = {},
+) {
+  const chat = Array.isArray(ctx?.chat) ? ctx.chat : [];
+  const numId = Number(mesId);
+  if (!Number.isInteger(numId) || numId < 0 || numId >= chat.length) {
+    return { ok: false, reason: 'invalid_mes_id' };
+  }
+  const msg = chat[numId];
+  if (!msg || typeof msg !== 'object') {
+    return { ok: false, reason: 'missing_message' };
+  }
+
+  const text = String(nextText ?? '');
+  msg.mes = text;
+
+  let resolvedSwipeIdx = 0;
+  if (Array.isArray(msg.swipes) && msg.swipes.length > 0) {
+    if (Number.isInteger(swipeIndex) && swipeIndex >= 0 && swipeIndex < msg.swipes.length) {
+      resolvedSwipeIdx = swipeIndex;
+    } else if (
+      Number.isInteger(msg.swipe_id) &&
+      msg.swipe_id >= 0 &&
+      msg.swipe_id < msg.swipes.length
+    ) {
+      resolvedSwipeIdx = msg.swipe_id;
+    }
+    msg.swipes[resolvedSwipeIdx] = text;
+    msg.swipe_id = resolvedSwipeIdx;
+  }
+
+  // 仅当该楼层此刻已挂载在 #chat DOM 中时同步刷新节点，绝不强行翻页/加载远楼层
+  let domSynced = false;
+  try {
+    const chatEl = doc?.getElementById?.('chat');
+    let mesEl = null;
+    if (chatEl?.children) {
+      for (const child of chatEl.children) {
+        if (child?.classList?.contains?.('mes') && Number(child.getAttribute?.('mesid')) === numId) {
+          mesEl = child;
+          break;
+        }
+      }
+    }
+    if (mesEl) {
+      if (typeof ctx.updateMessageBlock === 'function') {
+        ctx.updateMessageBlock(numId, msg);
+        domSynced = true;
+      } else {
+        const mesTextEl = mesEl.querySelector?.('.mes_text');
+        if (mesTextEl) {
+          if (typeof ctx.messageFormatting === 'function') {
+            mesTextEl.innerHTML = ctx.messageFormatting(
+              text,
+              msg.name,
+              Boolean(msg.is_system),
+              Boolean(msg.is_user),
+              numId,
+            );
+          } else {
+            mesTextEl.textContent = text;
+          }
+          domSynced = true;
+        }
+      }
+      if (Array.isArray(msg.swipes) && msg.swipes.length > 0) {
+        const counter = mesEl.querySelector?.('.swipes-counter');
+        if (counter) {
+          counter.textContent = `${resolvedSwipeIdx + 1}/${msg.swipes.length}`;
+        }
+      }
+    }
+  } catch {
+    // ignore DOM sync errors
+  }
+
+  try {
+    const evtName = ctx?.eventTypes?.MESSAGE_EDITED || 'message_edited';
+    ctx?.eventSource?.emit?.(evtName, numId);
+  } catch {
+    // ignore emit errors
+  }
+
+  try {
+    if (typeof ctx?.saveChatConditional === 'function') {
+      await ctx.saveChatConditional();
+    } else if (typeof ctx?.saveChat === 'function') {
+      await ctx.saveChat();
+    }
+  } catch (err) {
+    return { ok: false, reason: 'save_failed', error: err };
+  }
+
+  return {
+    ok: true,
+    mesId: numId,
+    text,
+    swipeIndex: resolvedSwipeIdx,
+    domSynced,
+  };
 }
 
 function stripNonNarrativeBlocks(rawText) {
@@ -891,6 +1036,13 @@ export function createReadingTools({
   let snapshotViewerEl = null;
   let activeViewerSnapshot = null;
   let viewerKeydownCleanup = null;
+  let floorEditorEl = null;
+  let floorEditorMesId = -1;
+  let floorEditorSwipeIdx = 0;
+  let floorEditorBaseline = '';
+  let floorEditorDraft = '';
+  let floorEditorSaving = false;
+  let floorEditorKeyCleanup = null;
   let outsideCleanup = null;
   let flashTimer = 0;
 
@@ -1264,7 +1416,250 @@ export function createReadingTools({
     snapshotViewerEl?.remove?.();
     snapshotViewerEl = null;
     activeViewerSnapshot = null;
-    onOpenStateChange?.(catalogOpen);
+    onOpenStateChange?.(catalogOpen || Boolean(floorEditorEl && floorEditorEl.isConnected));
+  }
+
+  function closeFloorEditor() {
+    if (!floorEditorEl && floorEditorMesId < 0) return;
+    floorEditorKeyCleanup?.();
+    floorEditorKeyCleanup = null;
+    floorEditorEl?.remove?.();
+    floorEditorEl = null;
+    floorEditorMesId = -1;
+    floorEditorSwipeIdx = 0;
+    floorEditorBaseline = '';
+    floorEditorDraft = '';
+    floorEditorSaving = false;
+    onOpenStateChange?.(catalogOpen || Boolean(snapshotViewerEl && snapshotViewerEl.isConnected));
+  }
+
+  function openFloorEditor(mesId, { swipeIndex = null } = {}) {
+    const doc = root?.document;
+    const ctx = getContext?.();
+    const data = readChatFloorEditorData(ctx, mesId);
+    if (!doc || !data) {
+      toastMessage(`未能读取第 #${mesId} 楼内容`, 'warning');
+      return false;
+    }
+
+    closeSnapshotViewer();
+    closeFloorEditor();
+
+    floorEditorMesId = data.mesId;
+    floorEditorSwipeIdx =
+      data.swipes &&
+      Number.isInteger(swipeIndex) &&
+      swipeIndex >= 0 &&
+      swipeIndex < data.swipes.length
+        ? swipeIndex
+        : data.swipeIndex;
+    const initialText = data.swipes ? data.swipes[floorEditorSwipeIdx] ?? data.text : data.text;
+    floorEditorBaseline = initialText;
+    floorEditorDraft = initialText;
+    floorEditorSaving = false;
+
+    const overlay = el(doc, 'div', 'stm-floor-editor-overlay');
+    overlay.id = 'stm-catalog-floor-editor';
+    overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-modal', 'true');
+    overlay.setAttribute('aria-label', `第 #${data.mesId} 楼原文查看与编辑`);
+    overlay.addEventListener('click', evt => {
+      if (evt.target === overlay) {
+        closeFloorEditor();
+      }
+    });
+
+    const card = el(doc, 'div', 'stm-floor-editor-card');
+    const head = el(doc, 'div', 'stm-floor-editor-head');
+    const titleWrap = el(doc, 'div', 'stm-floor-editor-title-wrap');
+    titleWrap.append(
+      el(doc, 'span', 'stm-floor-editor-floor-tag', `#${data.mesId}`),
+      el(doc, 'strong', 'stm-floor-editor-speaker', data.name || (data.isUser ? '我' : 'AI')),
+      el(
+        doc,
+        'span',
+        `stm-floor-editor-badge${data.isUser ? ' is-user' : ''}${data.isHidden ? ' is-hidden' : ''}`,
+        data.isHidden ? '已隐藏' : data.isUser ? '我' : 'AI',
+      ),
+    );
+
+    const headNav = el(doc, 'div', 'stm-floor-editor-nav');
+    const prevFloorBtn = el(doc, 'button', 'stm-floor-editor-nav-btn stm-floor-editor-prev-btn');
+    prevFloorBtn.type = 'button';
+    prevFloorBtn.disabled = data.mesId <= 0;
+    prevFloorBtn.title = '查看上一楼';
+    prevFloorBtn.append(
+      createIconNode(doc, 'chevronleft', 'stm-inline-svg'),
+      el(doc, 'span', '', '上一楼'),
+    );
+    prevFloorBtn.addEventListener('click', () => {
+      if (data.mesId > 0) openFloorEditor(data.mesId - 1);
+    });
+
+    const nextFloorBtn = el(doc, 'button', 'stm-floor-editor-nav-btn stm-floor-editor-next-btn');
+    nextFloorBtn.type = 'button';
+    nextFloorBtn.disabled = data.mesId >= data.totalFloors - 1;
+    nextFloorBtn.title = '查看下一楼';
+    nextFloorBtn.append(
+      el(doc, 'span', '', '下一楼'),
+      createIconNode(doc, 'chevronright', 'stm-inline-svg'),
+    );
+    nextFloorBtn.addEventListener('click', () => {
+      if (data.mesId < data.totalFloors - 1) openFloorEditor(data.mesId + 1);
+    });
+
+    const closeBtn = el(doc, 'button', 'stm-floor-editor-close-btn');
+    closeBtn.type = 'button';
+    closeBtn.title = '关闭查看器';
+    closeBtn.setAttribute('aria-label', '关闭查看器');
+    closeBtn.innerHTML = svgMarkup('close');
+    closeBtn.addEventListener('click', () => closeFloorEditor());
+
+    headNav.append(prevFloorBtn, nextFloorBtn, closeBtn);
+    head.append(titleWrap, headNav);
+    card.append(head);
+
+    if (data.swipes && data.swipeCount > 1) {
+      const swipeBar = el(doc, 'div', 'stm-floor-editor-swipe-bar');
+      const swipeLabel = el(
+        doc,
+        'span',
+        'stm-floor-editor-swipe-label',
+        `重Roll 分支 ${floorEditorSwipeIdx + 1} / ${data.swipeCount}${
+          floorEditorSwipeIdx === data.swipeIndex ? '（当前生效）' : ''
+        }`,
+      );
+      const swipeBtns = el(doc, 'div', 'stm-floor-editor-swipe-actions');
+      const prevSwipeBtn = el(doc, 'button', 'stm-floor-editor-nav-btn stm-floor-editor-swipe-prev');
+      prevSwipeBtn.type = 'button';
+      prevSwipeBtn.disabled = floorEditorSwipeIdx <= 0;
+      prevSwipeBtn.title = '查看上一个重Roll分支';
+      prevSwipeBtn.innerHTML = svgMarkup('chevronleft');
+      prevSwipeBtn.addEventListener('click', () => {
+        if (floorEditorSwipeIdx > 0) {
+          openFloorEditor(data.mesId, { swipeIndex: floorEditorSwipeIdx - 1 });
+        }
+      });
+
+      const nextSwipeBtn = el(doc, 'button', 'stm-floor-editor-nav-btn stm-floor-editor-swipe-next');
+      nextSwipeBtn.type = 'button';
+      nextSwipeBtn.disabled = floorEditorSwipeIdx >= data.swipeCount - 1;
+      nextSwipeBtn.title = '查看下一个重Roll分支';
+      nextSwipeBtn.innerHTML = svgMarkup('chevronright');
+      nextSwipeBtn.addEventListener('click', () => {
+        if (floorEditorSwipeIdx < data.swipeCount - 1) {
+          openFloorEditor(data.mesId, { swipeIndex: floorEditorSwipeIdx + 1 });
+        }
+      });
+
+      swipeBtns.append(prevSwipeBtn, nextSwipeBtn);
+      swipeBar.append(swipeLabel, swipeBtns);
+      card.append(swipeBar);
+    }
+
+    const body = el(doc, 'div', 'stm-floor-editor-body');
+    const textarea = el(doc, 'textarea', 'stm-floor-editor-textarea');
+    textarea.rows = 14;
+    textarea.placeholder = '该楼层正文为空…';
+    textarea.value = floorEditorDraft;
+    body.append(textarea);
+    card.append(body);
+
+    const foot = el(doc, 'div', 'stm-floor-editor-foot');
+    const metaEl = el(doc, 'span', 'stm-floor-editor-meta');
+    const actionsEl = el(doc, 'div', 'stm-floor-editor-actions');
+
+    const copyBtn = el(doc, 'button', 'stm-floor-editor-btn stm-floor-editor-copy-btn');
+    copyBtn.type = 'button';
+    copyBtn.append(createIconNode(doc, 'copy', 'stm-inline-svg'), el(doc, 'span', '', '复制全文'));
+    copyBtn.addEventListener('click', async () => {
+      const ok = await copyTextSafely(textarea.value, { doc, root });
+      toastMessage(ok ? `已复制第 #${data.mesId} 楼原文` : '复制失败，请手动全选复制', ok ? 'success' : 'warning');
+    });
+
+    const jumpBtn = el(doc, 'button', 'stm-floor-editor-btn stm-floor-editor-jump-btn', '跳到该楼');
+    jumpBtn.type = 'button';
+    jumpBtn.title = '关闭查看器并滚动定位到该楼层';
+    jumpBtn.addEventListener('click', () => {
+      const targetId = data.mesId;
+      closeFloorEditor();
+      void jumpToFloor(targetId);
+    });
+
+    const saveBtn = el(doc, 'button', 'stm-floor-editor-btn is-primary stm-floor-editor-save-btn');
+    saveBtn.type = 'button';
+    saveBtn.append(createIconNode(doc, 'check', 'stm-inline-svg'), el(doc, 'span', '', '保存修改'));
+
+    const syncEditorFooterState = () => {
+      const charCount = Array.from(String(textarea.value || '')).length;
+      const dirty =
+        textarea.value !== floorEditorBaseline ||
+        Boolean(data.swipes && floorEditorSwipeIdx !== data.swipeIndex);
+      metaEl.textContent = dirty
+        ? `${charCount} 字 · 有未保存修改`
+        : `${charCount} 字 · 直读内存（免跳转等待）`;
+      saveBtn.disabled = floorEditorSaving || !dirty;
+    };
+
+    textarea.addEventListener('input', () => {
+      floorEditorDraft = textarea.value;
+      syncEditorFooterState();
+    });
+
+    const commitFloorSave = async () => {
+      if (floorEditorSaving) return;
+      floorEditorSaving = true;
+      syncEditorFooterState();
+      const res = await applyChatFloorTextEdit(getContext?.(), data.mesId, textarea.value, {
+        swipeIndex: data.swipes ? floorEditorSwipeIdx : null,
+        doc,
+      });
+      floorEditorSaving = false;
+      if (res.ok) {
+        floorEditorBaseline = res.text;
+        floorEditorDraft = res.text;
+        data.swipeIndex = res.swipeIndex;
+        syncEditorFooterState();
+        if (catalogOpen) {
+          renderCatalogListOnly();
+        }
+        toastMessage(`已保存第 #${data.mesId} 楼修改`, 'success');
+      } else {
+        syncEditorFooterState();
+        toastMessage('保存楼层修改失败，请稍后重试', 'error');
+      }
+    };
+
+    saveBtn.addEventListener('click', () => {
+      void commitFloorSave();
+    });
+
+    actionsEl.append(copyBtn, jumpBtn, saveBtn);
+    foot.append(metaEl, actionsEl);
+    card.append(foot);
+
+    overlay.append(card);
+    doc.body?.append(overlay);
+    floorEditorEl = overlay;
+    syncEditorFooterState();
+
+    const onKeyDown = evt => {
+      if (evt?.key === 'Escape') {
+        evt.stopPropagation?.();
+        closeFloorEditor();
+      } else if ((evt?.ctrlKey || evt?.metaKey) && String(evt?.key || '').toLowerCase() === 's') {
+        evt.preventDefault?.();
+        if (!saveBtn.disabled) {
+          void commitFloorSave();
+        }
+      }
+    };
+    doc.addEventListener?.('keydown', onKeyDown, true);
+    floorEditorKeyCleanup = () => {
+      doc.removeEventListener?.('keydown', onKeyDown, true);
+    };
+    onOpenStateChange?.(true);
+    return true;
   }
 
   async function openSnapshotViewerById(id) {
@@ -1717,6 +2112,17 @@ export function createReadingTools({
       mainBtn.append(titleSpan);
 
       const actionsWrap = el(doc, 'div', 'stm-catalog-row-actions');
+      const inspectBtn = el(doc, 'button', 'stm-catalog-icon-btn stm-catalog-inspect-btn');
+      inspectBtn.type = 'button';
+      inspectBtn.title = '直查 / 编辑此楼原文（免跳转等待）';
+      inspectBtn.setAttribute('aria-label', inspectBtn.title);
+      inspectBtn.innerHTML = svgMarkup('file');
+      inspectBtn.addEventListener('click', evt => {
+        evt.stopPropagation();
+        openFloorEditor(item.mesId);
+      });
+      actionsWrap.append(inspectBtn);
+
       if (item.bookmarked) {
         const noteBtn = el(doc, 'button', 'stm-catalog-icon-btn stm-catalog-note-btn');
         noteBtn.type = 'button';
@@ -1872,12 +2278,17 @@ export function createReadingTools({
       if (!catalogOpen || !catalogDockEl) return;
       const target = evt?.target;
       if (snapshotViewerEl && target && snapshotViewerEl.contains?.(target)) return;
+      if (floorEditorEl && target && floorEditorEl.contains?.(target)) return;
       if (target && catalogDockEl.contains?.(target)) return;
       if (target?.closest?.('#stm-option-catalog')) return;
       closeCatalog();
     };
     const onKeyDown = evt => {
       if (evt?.key === 'Escape' && catalogOpen) {
+        if (floorEditorEl) {
+          closeFloorEditor();
+          return;
+        }
         if (snapshotViewerEl) {
           closeSnapshotViewer();
           return;
@@ -1923,6 +2334,7 @@ export function createReadingTools({
   }
 
   function closeCatalog() {
+    closeFloorEditor();
     closeSnapshotViewer();
     if (!catalogOpen && !catalogDockEl) return;
     catalogOpen = false;
@@ -2360,6 +2772,7 @@ export function createReadingTools({
 
   function handleChatChanged() {
     clearJumpSettleTimer();
+    closeFloorEditor();
     catalogQuery = '';
     editingBookmarkMesId = -1;
     editingBookmarkDraft = '';
@@ -2386,6 +2799,9 @@ export function createReadingTools({
     isCatalogOpen: () => catalogOpen,
     isSnapshotViewerOpen: () => Boolean(snapshotViewerEl && snapshotViewerEl.isConnected),
     closeSnapshotViewer,
+    openFloorEditor,
+    closeFloorEditor,
+    isFloorEditorOpen: () => Boolean(floorEditorEl && floorEditorEl.isConnected),
     collectStyledFloorFromDom,
     jumpToFloor,
     startAutoScroll,

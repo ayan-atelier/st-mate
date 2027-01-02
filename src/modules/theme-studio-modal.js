@@ -54,7 +54,7 @@ import {
   toggleThemeCompanionRegex,
   toggleThemeCompanionScript,
   toggleThemeInGroup,
-} from './theme-binding.js?v=1.1.59';
+} from './theme-binding.js?v=1.1.66';
 import {
   CHARACTER_THEME_QUICK_PROMPTS,
   DEFAULT_THEME_LAYOUT_ID,
@@ -83,7 +83,7 @@ import {
   saveThemeToHost,
   scanThemeConflicts,
   unbindThemeFromEntityKey,
-} from './theme-studio-backend.js?v=1.1.55';
+} from './theme-studio-backend.js?v=1.1.66';
 
 function formatByteLabel(bytes = 0) {
   const n = Number(bytes) || 0;

@@ -55,7 +55,7 @@ import { createMobileKeyboardGuard } from './src/shell/mobile-keyboard-guard.js?
 import { createRootScrollGuard } from './src/shell/root-scroll-guard.js?v=1.1.41';
 import { createFloorActions } from './src/shell/floor-actions.js?v=1.1.55';
 import { createTopbar } from './src/shell/topbar.js?v=1.1.53';
-import { createHomeCloak } from './src/shell/home-cloak.js?v=1.1.12';
+import { createHomeCloak } from './src/shell/home-cloak.js?v=1.1.66';
 import { createTapImmersive } from './src/shell/tap-immersive.js?v=1.1.40';
 import { createAtmosphere } from './src/shell/atmosphere.js?v=1.1.55';
 import { createPerfEngine, sanitizeStreamingReasoningHeadingIds } from './src/shell/perf-engine.js?v=1.1.16';
@@ -87,10 +87,10 @@ import {
   syncAppearanceForActiveChat,
   syncDayNightAppearanceIfNeeded,
   syncThemeCompanionsForActiveTheme,
-} from './src/modules/theme-binding.js?v=1.1.59';
+} from './src/modules/theme-binding.js?v=1.1.66';
 
-const STM_VERSION = '1.1.65';
-const STM_ASSET_REV = '1.1.65';
+const STM_VERSION = '1.1.66';
+const STM_ASSET_REV = '1.1.66';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，
@@ -1711,7 +1711,7 @@ function createStMateRuntime() {
   function ensureCharWorldBackendMod() {
     if (cachedCharWorldBackend) return Promise.resolve(cachedCharWorldBackend);
     return loadLazy('charWorldBackend', async gen => {
-      const mod = await import('./src/modules/char-world-backend.js?v=1.1.62');
+      const mod = await import('./src/modules/char-world-backend.js?v=1.1.66');
       if (!enabled || gen !== bootGeneration) return null;
       cachedCharWorldBackend = mod;
       return cachedCharWorldBackend;
@@ -1910,7 +1910,7 @@ function createStMateRuntime() {
   function ensureReadingTools() {
     if (readingTools) return Promise.resolve(readingTools);
     return loadLazy('readingTools', async gen => {
-      const mod = await import('./src/shell/reading-tools.js?v=1.1.55');
+      const mod = await import('./src/shell/reading-tools.js?v=1.1.66');
       if (!enabled || gen !== bootGeneration) return null;
       if (!readingTools) {
         readingTools = mod.createReadingTools({
@@ -1972,7 +1972,7 @@ function createStMateRuntime() {
   function ensureReaderDock() {
     if (readerDock) return Promise.resolve(readerDock);
     return loadLazy('readerDock', async gen => {
-      const mod = await import('./src/shell/reader-dock.js?v=1.1.59');
+      const mod = await import('./src/shell/reader-dock.js?v=1.1.66');
       if (!enabled || gen !== bootGeneration) return null;
       if (!readerDock) {
         readerDock = mod.createReaderDock({
@@ -2179,7 +2179,7 @@ function createStMateRuntime() {
   function ensureThemeStudioModal() {
     if (themeStudioModal) return Promise.resolve(themeStudioModal);
     return loadLazy('themeStudioModal', async gen => {
-      const mod = await import('./src/modules/theme-studio-modal.js?v=1.1.59');
+      const mod = await import('./src/modules/theme-studio-modal.js?v=1.1.66');
       if (!enabled || gen !== bootGeneration) return null;
       if (!themeStudioModal) {
         themeStudioModal = mod.createThemeStudioModal({
@@ -2220,7 +2220,7 @@ function createStMateRuntime() {
   function ensureCharWorldDock() {
     if (charWorldDock) return Promise.resolve(charWorldDock);
     return loadLazy('charWorldDock', async gen => {
-      const mod = await import('./src/modules/char-world-dock.js?v=1.1.64');
+      const mod = await import('./src/modules/char-world-dock.js?v=1.1.66');
       if (!enabled || gen !== bootGeneration) return null;
       if (!charWorldDock) {
         charWorldDock = mod.createCharWorldDock({
@@ -2704,7 +2704,16 @@ function createStMateRuntime() {
       if (!enabled || globalThis.document?.hidden) return;
       const mode = store.get()?.appearanceStudio?.dayNightAuto?.mode || 'off';
       if (mode !== 'off') {
-        runDayNightSync({ force: false, silentToast: true });
+        const res = runDayNightSync({ force: false, silentToast: true });
+        if (res?.reason === 'already_in_period') {
+          // 切回前台时顺手做一次幂等背景视觉校对：若之前在 iOS TT 异步竞态下丢了配套壁纸，立刻补齐
+          syncThemeCompanionsForActiveTheme({
+            getContext,
+            store,
+            doc: globalThis.document,
+            forceBackground: false,
+          });
+        }
       }
     };
     globalThis.document?.addEventListener?.('visibilitychange', onDayNightVisibility);
@@ -2761,6 +2770,7 @@ function createStMateRuntime() {
           Boolean(welcomeGuide?.isOpen?.()) ||
           Boolean(settingsDialog?.isOpen?.()) ||
           Boolean(readerDock?.isOpen?.()) ||
+          Boolean(readingTools?.isFloorEditorOpen?.()) ||
           Boolean(readingTools?.isSnapshotViewerOpen?.()) ||
           Boolean(readingTools?.isCatalogOpen?.()) ||
           Boolean(contextFloorLimit?.isOpen?.()) ||
@@ -2816,6 +2826,10 @@ function createStMateRuntime() {
           }
           if (readerDock?.isOpen?.()) {
             readerDock.close();
+            return true;
+          }
+          if (readingTools?.isFloorEditorOpen?.()) {
+            readingTools.closeFloorEditor();
             return true;
           }
           if (readingTools?.isSnapshotViewerOpen?.()) {

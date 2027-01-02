@@ -44,7 +44,7 @@ import {
   reapplyBoundAppearanceForEntity,
   resolveEffectiveThemeGroups,
   setBoundThemeForEntity,
-} from './theme-binding.js?v=1.1.59';
+} from './theme-binding.js?v=1.1.66';
 import {
   bindQrSetToScope,
   createAndBindQrSet,
@@ -78,10 +78,12 @@ import {
 } from './entry-library-backend.js?v=1.1.52';
 import { createEntryLibraryPanel } from './entry-library-panel.js?v=1.1.52';
 import {
+  applyGreetingsFindReplace,
   applyWorldbookFindReplace,
   createFindReplacePanel,
+  scanGreetingsMatches,
   scanWorldbookMatches,
-} from './find-replace.js?v=1.0.86';
+} from './find-replace.js?v=1.1.66';
 import {
   CHAR_PROFILE_AUTO_SAVE_MS,
   REGEX_PLACEMENT_OPTIONS,
@@ -97,6 +99,7 @@ import {
   batchSetWorldInfoEntriesDoubleRecursion,
   batchSetWorldInfoEntriesEnabled,
   batchSetWorldInfoEntriesTriggerMode,
+  batchUpdateWorldBookGroupMembers,
   bindCharacterPrimaryWorldBook,
   bindChatWorldBook,
   buildAddAlternateGreetingPatch,
@@ -196,7 +199,7 @@ import {
   uploadCharacterGalleryFiles,
   upsertWorldToggleSnapshot,
   writeCharacterCoverGallery,
-} from './char-world-backend.js?v=1.1.62';
+} from './char-world-backend.js?v=1.1.66';
 import { openCardUpdateDiffModal } from './card-update-diff.js?v=1.1.62';
 
 function appendGroupedBindOptions(doc, select, names, groupsState, { formatLabel, isSelected }) {
@@ -347,6 +350,7 @@ export function createCharWorldDock({
   let greetingSectionOpen = false;
   let editingGreeting = false;
   let confirmDeleteGreeting = false;
+  let greetingFindReplaceUndo = null; // { avatar, chid, firstMes, alternateGreetings }
   let exportMenuOpen = false;
   let exportingFormat = '';
   let exportIncludePersona = false;
@@ -414,6 +418,8 @@ export function createCharWorldDock({
   let quickJumpGroupsSeeded = false;
   let libraryBatchMode = false;
   const librarySelectedBooks = new Set();
+  let libBatchGroupTargetId = '';
+  let libBatchNewGroupDraft = '';
   let confirmDeleteBookName = '';
   let confirmDeleteOutsideBook = '';
   let confirmBatchDeleteBooks = false;
@@ -513,6 +519,8 @@ export function createCharWorldDock({
     wiEditUndoPillEl: null,
     wiEditUndoLabelEl: null,
     wiEntryRevertBtnEl: null,
+    greetingFindReplaceSlotEl: null,
+    greetingFindReplaceBtnEl: null,
   };
 
   const cleanups = [];
@@ -736,6 +744,83 @@ export function createCharWorldDock({
       }
       liveRefs.wiFindReplaceBtnEl?.classList?.toggle?.('is-active', false);
       liveRefs.wiFindReplaceBtnEl?.setAttribute?.('aria-expanded', 'false');
+    },
+  });
+
+  const greetingsFindReplacePanel = createFindReplacePanel({
+    mode: 'greetings',
+    getTargetName: () => {
+      const p = readMergedCharProfile(getContext?.());
+      return p?.kind === 'char' ? String(p.avatar || p.chid || '') : '';
+    },
+    scan: opts => {
+      const p = readMergedCharProfile(getContext?.());
+      if (!p || p.kind !== 'char') {
+        return { entries: [], totalMatches: 0, totalEntries: 0 };
+      }
+      return scanGreetingsMatches(p.greetings, opts);
+    },
+    apply: opts => {
+      const latest = readMergedCharProfile(getContext?.());
+      if (!latest || latest.kind !== 'char') {
+        return { ok: false, modifiedEntries: 0, totalReplacements: 0 };
+      }
+      const preSnap = {
+        avatar: latest.avatar,
+        chid: latest.chid,
+        firstMes: String(latest.firstMes ?? ''),
+        alternateGreetings: Array.isArray(latest.alternateGreetings)
+          ? [...latest.alternateGreetings]
+          : [],
+      };
+      const res = applyGreetingsFindReplace(latest.greetings, opts);
+      if (res.ok) {
+        greetingFindReplaceUndo = preSnap;
+        const patch = {
+          firstMes: res.nextFirstMes,
+          alternateGreetings: res.nextAlternateGreetings,
+        };
+        queueCharacterDraftPatch(latest, patch);
+        void flushAllPendingSaves();
+        setSaveBadge('ok', `已替换 ${res.totalReplacements} 处开场白`);
+        toastMessage(
+          `已替换 ${res.modifiedEntries} 条开场白中的 ${res.totalReplacements} 处（可一键撤回）`,
+          'success',
+        );
+        renderBodyPreservingScroll();
+      }
+      return res;
+    },
+    onUndo: () => {
+      const snap = greetingFindReplaceUndo;
+      const latest = readMergedCharProfile(getContext?.());
+      if (!snap || !latest || latest.kind !== 'char' || latest.avatar !== snap.avatar) {
+        return false;
+      }
+      greetingFindReplaceUndo = null;
+      queueCharacterDraftPatch(latest, {
+        firstMes: snap.firstMes,
+        alternateGreetings: [...snap.alternateGreetings],
+      });
+      void flushAllPendingSaves();
+      setSaveBadge('ok', '已撤回开场白替换');
+      toastMessage('已撤回本次开场白批量替换', 'success');
+      renderBodyPreservingScroll();
+      return true;
+    },
+    onLocate: item => {
+      if (!Number.isInteger(item?.greetingIndex)) return;
+      selectedGreetingIndex = item.greetingIndex;
+      greetingSectionOpen = true;
+      confirmDeleteGreeting = false;
+      renderBodyPreservingScroll();
+    },
+    onClose: () => {
+      if (liveRefs.greetingFindReplaceSlotEl) {
+        greetingsFindReplacePanel.mountInto(liveRefs.greetingFindReplaceSlotEl);
+      }
+      liveRefs.greetingFindReplaceBtnEl?.classList?.toggle?.('is-active', false);
+      liveRefs.greetingFindReplaceBtnEl?.setAttribute?.('aria-expanded', 'false');
     },
   });
 
@@ -3282,6 +3367,18 @@ export function createCharWorldDock({
         pillBar.append(pill);
       }
 
+      const greetFrBtn = el(
+        'button',
+        `stm-cw-mini-btn stm-cw-greeting-fr-btn${greetingsFindReplacePanel.isOpen() ? ' is-active' : ''}`,
+      );
+      greetFrBtn.type = 'button';
+      greetFrBtn.title = '在主开场白与全部备用开场白中查找并批量替换';
+      greetFrBtn.setAttribute('aria-expanded', String(greetingsFindReplacePanel.isOpen()));
+      greetFrBtn.append(
+        createIconNode(doc, 'repeat', 'stm-inline-svg'),
+        el('span', '', '查找替换'),
+      );
+
       const addGreetBtn = el('button', 'stm-cw-mini-btn is-accent');
       addGreetBtn.type = 'button';
       addGreetBtn.append(createIconNode(doc, 'plus', 'stm-inline-svg'), el('span', '', '新增备用'));
@@ -3302,8 +3399,22 @@ export function createCharWorldDock({
         }
       });
 
-      pillRowWrap.append(pillBar, addGreetBtn);
+      const greetBarActions = el('div', 'stm-cw-greeting-bar-actions');
+      greetBarActions.append(greetFrBtn, addGreetBtn);
+      pillRowWrap.append(pillBar, greetBarActions);
       greetBody.append(pillRowWrap);
+
+      const greetingFindReplaceSlot = el('div', 'stm-fr-slot stm-cw-greeting-fr-slot');
+      liveRefs.greetingFindReplaceSlotEl = greetingFindReplaceSlot;
+      liveRefs.greetingFindReplaceBtnEl = greetFrBtn;
+      greetFrBtn.addEventListener('click', () => {
+        const nextOpen = greetingsFindReplacePanel.toggle();
+        greetFrBtn.classList.toggle('is-active', nextOpen);
+        greetFrBtn.setAttribute('aria-expanded', String(nextOpen));
+        greetingsFindReplacePanel.mountInto(greetingFindReplaceSlot, { focusFind: nextOpen });
+      });
+      greetingsFindReplacePanel.mountInto(greetingFindReplaceSlot);
+      greetBody.append(greetingFindReplaceSlot);
 
       const curGreeting = profile.greetings[selectedGreetingIndex] || profile.greetings[0];
 
@@ -10787,9 +10898,10 @@ export function createCharWorldDock({
           `stm-cw-mini-btn stm-cw-lib-batch-toggle${libraryBatchMode ? ' is-accent' : ''}`,
         );
         batchToggleBtn.type = 'button';
+        batchToggleBtn.title = '多选世界书以批量归入分组或批量删除';
         batchToggleBtn.append(
-          createIconNode(doc, libraryBatchMode ? 'check' : 'trash', 'stm-inline-svg'),
-          el('span', '', libraryBatchMode ? '退出批量' : '批量删除'),
+          createIconNode(doc, libraryBatchMode ? 'check' : 'list', 'stm-inline-svg'),
+          el('span', '', libraryBatchMode ? '退出多选' : '多选管理'),
         );
         batchToggleBtn.addEventListener('click', () => {
           libraryBatchMode = !libraryBatchMode;
@@ -10797,6 +10909,9 @@ export function createCharWorldDock({
           confirmBatchDeleteBooks = false;
           if (!libraryBatchMode) {
             librarySelectedBooks.clear();
+            libBatchNewGroupDraft = '';
+          } else {
+            pickingBooksForGroupId = '';
           }
           renderBodyPreservingScroll();
         });
@@ -11227,7 +11342,204 @@ export function createCharWorldDock({
           }
 
           batchBar.append(batchLeft, batchRight);
+
+          // 批量归入 / 移出世界书分组操作行（支持多选书目一键入组或直接新建分组并入组）
+          const batchGroupRow = el('div', 'stm-cw-lib-batch-group-row');
+          const hasValidBatchTarget =
+            libBatchGroupTargetId === '__new__' ||
+            customBookGroups.some(g => g.id === libBatchGroupTargetId);
+          if (!hasValidBatchTarget) {
+            libBatchGroupTargetId =
+              activeCustomGroup?.id || customBookGroups[0]?.id || '__new__';
+          }
+
+          const grpSelect = el('select', 'stm-cw-select stm-cw-lib-batch-group-select');
+          grpSelect.setAttribute('aria-label', '选择要批量归入的世界书分组');
+          for (const g of customBookGroups) {
+            const opt = el('option', '', g.name);
+            opt.value = g.id;
+            opt.selected = g.id === libBatchGroupTargetId;
+            grpSelect.append(opt);
+          }
+          const newOpt = el('option', '', '+ 新建世界书分组…');
+          newOpt.value = '__new__';
+          newOpt.selected = libBatchGroupTargetId === '__new__';
+          grpSelect.append(newOpt);
+          grpSelect.addEventListener('change', () => {
+            libBatchGroupTargetId = grpSelect.value;
+            renderLibRows();
+          });
+          batchGroupRow.append(grpSelect);
+
+          let newGroupInputEl = null;
+          if (libBatchGroupTargetId === '__new__') {
+            newGroupInputEl = el('input', 'stm-cw-input stm-cw-lib-batch-new-group-input');
+            newGroupInputEl.type = 'text';
+            newGroupInputEl.maxLength = 32;
+            newGroupInputEl.placeholder = '输入新分组名称…';
+            newGroupInputEl.value = libBatchNewGroupDraft;
+            newGroupInputEl.addEventListener('input', () => {
+              libBatchNewGroupDraft = newGroupInputEl.value;
+            });
+            batchGroupRow.append(newGroupInputEl);
+          }
+
+          const applyBatchGroupBtn = el(
+            'button',
+            'stm-cw-mini-btn is-accent stm-cw-lib-batch-group-apply',
+            libBatchGroupTargetId === '__new__'
+              ? selCount > 0
+                ? `建组并归入 (${selCount})`
+                : '建组并归入'
+              : selCount > 0
+                ? `归入分组 (${selCount})`
+                : '归入分组',
+          );
+          applyBatchGroupBtn.type = 'button';
+          applyBatchGroupBtn.disabled = selCount === 0;
+          const runBatchAssignGroup = () => {
+            if (librarySelectedBooks.size === 0) return;
+            let studioState = getWorldStudioState();
+            let targetGid = libBatchGroupTargetId;
+            if (targetGid === '__new__') {
+              const nameRaw = String(newGroupInputEl?.value ?? libBatchNewGroupDraft ?? '').trim();
+              const created = createWorldBookGroup(studioState, nameRaw);
+              if (!created.ok) {
+                toastMessage(
+                  created.reason === 'duplicate' ? '已有同名世界书分组' : '请先输入新分组名称',
+                  'warning',
+                );
+                return;
+              }
+              studioState = created.worldStudio;
+              targetGid = created.group.id;
+              libBatchGroupTargetId = targetGid;
+              libBatchNewGroupDraft = '';
+            }
+            const res = batchUpdateWorldBookGroupMembers(
+              studioState,
+              targetGid,
+              [...librarySelectedBooks],
+              { mode: 'add' },
+            );
+            if (!res.ok) return;
+            updateWorldStudioState(res.worldStudio);
+            if (res.changedCount > 0) {
+              toastMessage(`已将 ${res.changedCount} 本世界书归入分组「${res.groupName}」`, 'success');
+            } else {
+              toastMessage(`所选世界书均已在分组「${res.groupName}」中`, 'info');
+            }
+            librarySelectedBooks.clear();
+            confirmBatchDeleteBooks = false;
+            renderLibRows();
+          };
+          applyBatchGroupBtn.addEventListener('click', runBatchAssignGroup);
+          if (newGroupInputEl) {
+            newGroupInputEl.addEventListener('keydown', evt => {
+              if (evt.key === 'Enter' && !evt.isComposing) {
+                evt.preventDefault();
+                runBatchAssignGroup();
+              }
+            });
+          }
+          batchGroupRow.append(applyBatchGroupBtn);
+
+          if (activeCustomGroup) {
+            const removeFromGroupBtn = el(
+              'button',
+              'stm-cw-mini-btn stm-cw-lib-batch-group-remove',
+              selCount > 0 ? `移出本组 (${selCount})` : '移出本组',
+            );
+            removeFromGroupBtn.type = 'button';
+            removeFromGroupBtn.disabled = selCount === 0;
+            removeFromGroupBtn.addEventListener('click', () => {
+              if (librarySelectedBooks.size === 0) return;
+              const res = batchUpdateWorldBookGroupMembers(
+                getWorldStudioState(),
+                activeCustomGroup.id,
+                [...librarySelectedBooks],
+                { mode: 'remove' },
+              );
+              if (!res.ok) return;
+              updateWorldStudioState(res.worldStudio);
+              toastMessage(
+                res.changedCount > 0
+                  ? `已从分组「${activeCustomGroup.name}」移出 ${res.changedCount} 本世界书`
+                  : '所选书目不在当前分组中',
+                res.changedCount > 0 ? 'success' : 'info',
+              );
+              librarySelectedBooks.clear();
+              confirmBatchDeleteBooks = false;
+              renderLibRows();
+            });
+            batchGroupRow.append(removeFromGroupBtn);
+          }
+
+          batchBar.append(batchGroupRow);
           batchBarSlot.append(batchBar);
+        } else if (isPickingMembers && activeCustomGroup && freshAct.worldNames.length > 0) {
+          const pickBatchBar = el('div', 'stm-cw-lib-pick-batch-bar');
+          const notInGroupFiltered = filteredNames.filter(n => !activeGroupBookSet?.has(n));
+          const inGroupFiltered = filteredNames.filter(n => activeGroupBookSet?.has(n));
+          const validInGroupCount = (activeCustomGroup.books || []).filter(b => validSet.has(b)).length;
+
+          pickBatchBar.append(
+            el(
+              'span',
+              'stm-cw-lib-pick-batch-hint',
+              `正在为「${activeCustomGroup.name}」多选书目（已入组 ${validInGroupCount} 本）`,
+            ),
+          );
+          const pickBatchActions = el('div', 'stm-cw-inline-actions');
+          const addAllFilteredBtn = el(
+            'button',
+            'stm-cw-mini-btn is-accent stm-cw-lib-pick-add-all',
+            notInGroupFiltered.length > 0
+              ? `当前筛选全选入组 (${notInGroupFiltered.length})`
+              : '当前筛选已全在组内',
+          );
+          addAllFilteredBtn.type = 'button';
+          addAllFilteredBtn.disabled = notInGroupFiltered.length === 0;
+          addAllFilteredBtn.addEventListener('click', () => {
+            const res = batchUpdateWorldBookGroupMembers(
+              getWorldStudioState(),
+              activeCustomGroup.id,
+              notInGroupFiltered,
+              { mode: 'add' },
+            );
+            if (res.ok) {
+              updateWorldStudioState(res.worldStudio);
+              toastMessage(`已批量将 ${res.changedCount} 本世界书归入「${activeCustomGroup.name}」`, 'success');
+              renderLibRows();
+            }
+          });
+
+          const removeAllFilteredBtn = el(
+            'button',
+            'stm-cw-mini-btn stm-cw-lib-pick-remove-all',
+            inGroupFiltered.length > 0
+              ? `当前筛选全部移出 (${inGroupFiltered.length})`
+              : '全部移出',
+          );
+          removeAllFilteredBtn.type = 'button';
+          removeAllFilteredBtn.disabled = inGroupFiltered.length === 0;
+          removeAllFilteredBtn.addEventListener('click', () => {
+            const res = batchUpdateWorldBookGroupMembers(
+              getWorldStudioState(),
+              activeCustomGroup.id,
+              inGroupFiltered,
+              { mode: 'remove' },
+            );
+            if (res.ok) {
+              updateWorldStudioState(res.worldStudio);
+              toastMessage(`已从「${activeCustomGroup.name}」批量移出 ${res.changedCount} 本世界书`, 'info');
+              renderLibRows();
+            }
+          });
+
+          pickBatchActions.append(addAllFilteredBtn, removeAllFilteredBtn);
+          pickBatchBar.append(pickBatchActions);
+          batchBarSlot.append(pickBatchBar);
         }
 
         if (filteredNames.length === 0) {
@@ -11284,7 +11596,12 @@ export function createCharWorldDock({
             const inThisGroup = activeGroupBookSet?.has(wName);
             const pickRowBtn = el('button', 'stm-cw-lib-pick');
             pickRowBtn.type = 'button';
-            pickRowBtn.append(el('span', 'stm-cw-lib-name', wName));
+            const pickCheck = el('input', 'stm-cw-lib-check');
+            pickCheck.type = 'checkbox';
+            pickCheck.checked = Boolean(inThisGroup);
+            pickCheck.tabIndex = -1;
+            pickCheck.setAttribute('aria-hidden', 'true');
+            pickRowBtn.append(pickCheck, el('span', 'stm-cw-lib-name', wName));
             const toggleMemberBtn = el(
               'button',
               `stm-cw-mini-btn stm-cw-lib-member-toggle${inThisGroup ? ' is-accent' : ''}`,
@@ -11305,6 +11622,7 @@ export function createCharWorldDock({
             };
             pickRowBtn.addEventListener('click', toggleMembership);
             toggleMemberBtn.addEventListener('click', toggleMembership);
+            row.classList.toggle('is-batch-selected', Boolean(inThisGroup));
             row.append(pickRowBtn, toggleMemberBtn);
             targetParent.append(row);
             return;
@@ -12310,6 +12628,8 @@ export function createCharWorldDock({
       greetingSectionOpen = false;
       editingGreeting = false;
       confirmDeleteGreeting = false;
+      greetingFindReplaceUndo = null;
+      greetingsFindReplacePanel.resetForTargetChange();
       exportMenuOpen = false;
       resetScopedRegexUiState();
       expandedEditorIds.clear();

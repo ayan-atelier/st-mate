@@ -79,7 +79,7 @@ import {
   toggleThemeCompanionScript,
   toggleThemeInGroup,
   unbindAppearanceForEntity,
-} from '../modules/theme-binding.js?v=1.1.59';
+} from '../modules/theme-binding.js?v=1.1.66';
 import {
   buildActiveThemeSnapshotFromContext,
   deleteThemeFromHost,
@@ -88,7 +88,7 @@ import {
   parseThemeJsonFileText,
   renameThemeInHost,
   saveThemeToHost,
-} from '../modules/theme-studio-backend.js?v=1.1.55';
+} from '../modules/theme-studio-backend.js?v=1.1.66';
 import { readSmartGroupsThemeGroups } from '../modules/preset-backend.js?v=1.1.24';
 
 const FONT_OPTIONS = Object.freeze([

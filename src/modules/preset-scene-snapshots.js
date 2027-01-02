@@ -25,7 +25,7 @@ import {
   applyTavernHelperScriptStates,
   readHostGlobalRegexScripts,
   readHostTavernHelperGlobalScripts,
-} from './theme-binding.js?v=1.1.59';
+} from './theme-binding.js?v=1.1.66';
 
 export const MAX_PRESET_SCENE_SNAPSHOTS = 30;
 

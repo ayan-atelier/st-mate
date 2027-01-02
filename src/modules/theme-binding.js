@@ -2403,21 +2403,30 @@ export function selectHostBackgroundByFile(
     return { ok: false, changed: false, skipped: true, reason: 'empty_target', background: '' };
   }
 
+  const ctx = typeof getContext === 'function' ? getContext() : null;
+  const chatLocked = Boolean(ctx?.chatMetadata?.custom_background);
+  const bg1 = doc?.getElementById?.('bg1');
+  const normalizedTarget = target.replace(/^backgrounds\//i, '');
+
   const currentBg = readCurrentHostBackground({
     getContext,
     doc,
     includeTransparent: isTransparentPlaceholderBackground(target),
   });
-  if (!force && currentBg && currentBg === target) {
+  const bg1VisualFile = extractBgFileFromCssUrl(bg1?.style?.backgroundImage);
+  const bg1VisuallyAligned =
+    !bg1?.style ||
+    chatLocked ||
+    bg1VisualFile === target ||
+    bg1VisualFile === normalizedTarget;
+  if (!force && currentBg && currentBg === target && bg1VisuallyAligned) {
     return { ok: true, changed: false, skipped: true, background: target };
   }
 
-  const ctx = typeof getContext === 'function' ? getContext() : null;
+  clearBgPostReloadGuards();
+
   const activeBgMod = backgroundsMod || cachedHostBackgroundsMod;
   const cssUrl = buildHostBackgroundCssUrl(target, { backgroundsMod: activeBgMod });
-  const chatLocked = Boolean(ctx?.chatMetadata?.custom_background);
-  const bg1 = doc?.getElementById?.('bg1');
-  const normalizedTarget = target.replace(/^backgrounds\//i, '');
   const isCustomOrUrl =
     target.startsWith('user/') ||
     target.startsWith('/') ||
@@ -2576,22 +2585,46 @@ export function selectHostBackgroundByFile(
             await mod.refreshSystemBackgroundEntries();
           }
           if (seq !== bgFallbackSyncSeq) return;
-          const prevName = mod?.background_settings?.name;
-          const prevUrl = mod?.background_settings?.url;
           await mod.applyGlobalBackground(normalizedTarget);
           if (seq !== bgFallbackSyncSeq) return;
           const effectiveAfter = mod?.background_settings?.url || effectiveCssUrl;
           syncCtxBackgroundSettings(effectiveAfter);
-          // 无论 applyGlobalBackground 是否因相同 name/url 早退，强制补推一次 window-backdrop 确保真机 Rust 层同步到位
-          if (force || prevName === normalizedTarget && prevUrl === effectiveAfter) {
-            if (!pushWindowBackdrop(effectiveAfter)) {
-              const wb = await primeHostWindowBackdropModule({ doc });
-              if (wb && seq === bgFallbackSyncSeq) {
-                pushWindowBackdrop(effectiveAfter, wb);
-              }
+          // 无论 applyGlobalBackground 是否因同 name/url 早退，始终补推 showBackgroundImage 与 Rust window-backdrop，
+          // 避免 iOS TauriTavern 切昼夜/切主题时原生壁纸渲染层未立即刷新（直到切后台重进才生效）
+          if (typeof mod?.showBackgroundImage === 'function') {
+            try {
+              mod.showBackgroundImage(effectiveAfter);
+            } catch {
+              // ignore
+            }
+          }
+          if (!pushWindowBackdrop(effectiveAfter)) {
+            const wb = await primeHostWindowBackdropModule({ doc });
+            if (wb && seq === bgFallbackSyncSeq) {
+              pushWindowBackdrop(effectiveAfter, wb);
             }
           }
           syncDomAndEvents(effectiveAfter, { flushSettings: true });
+          // 360ms 二次核验：防止主题异步 applyTheme 晚到冲刷掉 #bg1 或 window-backdrop
+          const verifyTid = setTimeout(() => {
+            if (seq !== bgFallbackSyncSeq) return;
+            const liveCtx = typeof getContext === 'function' ? getContext() : null;
+            if (liveCtx?.chatMetadata?.custom_background) return;
+            const liveBg1 = doc?.getElementById?.('bg1');
+            const liveFile = extractBgFileFromCssUrl(liveBg1?.style?.backgroundImage);
+            if (liveBg1?.style && liveFile !== target && liveFile !== normalizedTarget) {
+              liveBg1.style.backgroundImage = effectiveAfter;
+              if (typeof mod?.showBackgroundImage === 'function') {
+                try {
+                  mod.showBackgroundImage(effectiveAfter);
+                } catch {
+                  // ignore
+                }
+              }
+              pushWindowBackdrop(effectiveAfter);
+            }
+          }, 360);
+          bgPostReloadGuardTimers.push(verifyTid);
         } catch {
           if (seq !== bgFallbackSyncSeq) return;
           applyFallbackWrite();
@@ -2743,21 +2776,33 @@ export function syncThemeCompanionsForActiveTheme({
     clearBgPostReloadGuards();
     if (!targetFile || !doc) return;
     const expectedUrl = buildHostBackgroundCssUrl(targetFile);
+    const normalizedExpected = targetFile.replace(/^backgrounds\//i, '');
     const guardSeq = ++bgPostReloadGuardSeq;
-    for (const delay of [220, 720]) {
+    for (const delay of [260, 760]) {
       const tid = setTimeout(() => {
         if (guardSeq !== bgPostReloadGuardSeq) return;
         const liveCtx = typeof getContext === 'function' ? getContext() : null;
         if (liveCtx?.chatMetadata?.custom_background) return;
         const liveBg1 = doc?.getElementById?.('bg1');
         const curFile = extractBgFileFromCssUrl(liveBg1?.style?.backgroundImage);
-        if (!curFile || isTransparentPlaceholderBackground(curFile)) {
+        const drifted =
+          !curFile ||
+          isTransparentPlaceholderBackground(curFile) ||
+          (curFile !== targetFile && curFile !== normalizedExpected);
+        if (drifted) {
           if (liveBg1?.style) {
             liveBg1.style.backgroundImage = expectedUrl;
           }
           if (cachedHostBackgroundsMod?.background_settings) {
             cachedHostBackgroundsMod.background_settings.name = targetFile;
             cachedHostBackgroundsMod.background_settings.url = expectedUrl;
+          }
+          if (typeof cachedHostBackgroundsMod?.showBackgroundImage === 'function') {
+            try {
+              cachedHostBackgroundsMod.showBackgroundImage(expectedUrl);
+            } catch {
+              // ignore
+            }
           }
           if (typeof cachedHostWindowBackdropMod?.applyWindowBackdrop === 'function') {
             try {
@@ -2792,7 +2837,7 @@ export function syncThemeCompanionsForActiveTheme({
       if (
         !backgroundChatLocked &&
         !isTransparentPlaceholderBackground(validDesiredBg) &&
-        (scriptRes.changed || regexRes.changed)
+        (scriptRes.changed || regexRes.changed || forceBackground)
       ) {
         scheduleBgPostReloadGuard(validDesiredBg);
       }
@@ -3005,36 +3050,73 @@ export function applyDayNightProfileNow({
 
   if (!skipTheme && profile.theme) {
     const selectDrifted = Boolean(hostState.selectTheme && hostState.selectTheme !== profile.theme);
+    let themeAsyncPending = false;
+    let deferredCompanionDone = false;
+    let deferredFallbackTimer = 0;
+
+    const runDeferredCompanions = () => {
+      if (deferredCompanionDone) return;
+      deferredCompanionDone = true;
+      if (deferredFallbackTimer) {
+        clearTimeout(deferredFallbackTimer);
+        deferredFallbackTimer = 0;
+      }
+      syncThemeCompanionsForActiveTheme({
+        getContext,
+        store,
+        doc,
+        activeThemeOverride: profile.theme,
+        forceBackground: true,
+      });
+    };
+
     if (force || profile.theme !== hostState.activeTheme || selectDrifted) {
       const res = selectHostThemeByName(profile.theme, {
         getContext,
         doc,
         force: Boolean(force || selectDrifted),
         onAsyncApplied: info => {
-          if (info?.applied) {
-            syncThemeCompanionsForActiveTheme({
-              getContext,
-              store,
-              doc,
-              activeThemeOverride: profile.theme,
-              forceBackground: true,
-            });
+          if (info?.applied !== false) {
+            if (themeAsyncPending) {
+              runDeferredCompanions();
+            } else {
+              syncThemeCompanionsForActiveTheme({
+                getContext,
+                store,
+                doc,
+                activeThemeOverride: profile.theme,
+                forceBackground: true,
+              });
+            }
           }
           onAsyncApplied?.(info);
         },
       });
-      if (res.ok && !res.skipped) themeChanged = true;
-      else if (res.reason === 'theme_not_found') themeMissing = true;
-      else if (res.retryNeeded) retryNeeded = true;
+      if (res.ok && !res.skipped) {
+        themeChanged = true;
+        themeAsyncPending = Boolean(res.asyncPending);
+      } else if (res.reason === 'theme_not_found') {
+        themeMissing = true;
+      } else if (res.retryNeeded) {
+        retryNeeded = true;
+      }
     }
     if (!themeMissing && !retryNeeded) {
-      companionSyncRes = syncThemeCompanionsForActiveTheme({
-        getContext,
-        store,
-        doc,
-        activeThemeOverride: profile.theme,
-        forceBackground: Boolean(force || themeChanged),
-      });
+      if (themeAsyncPending) {
+        // 异步加载主题时延后同步配套壁纸，杜绝 seq=1 与 onAsyncApplied 的 seq=2 互抢把壁纸取消掉
+        deferredFallbackTimer = setTimeout(() => {
+          deferredFallbackTimer = 0;
+          runDeferredCompanions();
+        }, 650);
+      } else {
+        companionSyncRes = syncThemeCompanionsForActiveTheme({
+          getContext,
+          store,
+          doc,
+          activeThemeOverride: profile.theme,
+          forceBackground: Boolean(force || themeChanged),
+        });
+      }
     }
   }
 

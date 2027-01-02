@@ -53322,3 +53322,474 @@ test('v1.1.65 reply completion sound adds longer melodies, 1~3 repeats, stop con
     globalThis.window = prevWin;
   }
 });
+
+test('v1.1.66 home options-menu guard, ext-tidy flex fix, TT bg sync hardening, greetings find-replace, worldbook batch grouping & floor catalog direct edit', async () => {
+  const { createHomeCloak } = await import('../src/shell/home-cloak.js?v=1.1.66');
+  const {
+    applyDayNightProfileNow,
+    selectHostBackgroundByFile,
+  } = await import('../src/modules/theme-binding.js?v=1.1.66');
+  const {
+    applyGreetingsFindReplace,
+    scanGreetingsMatches,
+  } = await import('../src/modules/find-replace.js?v=1.1.66');
+  const { batchUpdateWorldBookGroupMembers } = await import(
+    '../src/modules/char-world-backend.js?v=1.1.66'
+  );
+  const { createCharWorldDock } = await import('../src/modules/char-world-dock.js?v=1.1.66');
+  const {
+    applyChatFloorTextEdit,
+    createReadingTools,
+    readChatFloorEditorData,
+  } = await import('../src/shell/reading-tools.js?v=1.1.66');
+  const { createSettingsStore } = await import('../src/core/schema.js?v=1.1.66');
+
+  // 1) Bug #2: style.css 扩展面板外层子容器改用 flex: 0 0 auto，杜绝移动端纵轴 flex 挤压成重叠幽灵界面
+  const cssSrc = fs.readFileSync(
+    path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'style.css'),
+    'utf8',
+  );
+  const heroBlock = cssSrc.slice(
+    cssSrc.indexOf('.stm-ext-hero-card {'),
+    cssSrc.indexOf('.stm-ext-hero-main {'),
+  );
+  assert.match(heroBlock, /flex:\s*0 0 auto !important/);
+  assert.doesNotMatch(heroBlock, /flex:\s*1 1 100%/);
+  const tidiedBlock = cssSrc.slice(
+    cssSrc.indexOf('.extensions_block.stm-ext-tidied > #extensions_settings,'),
+    cssSrc.indexOf('.stm-ext-lowfreq-toggle {'),
+  );
+  assert.match(tidiedBlock, /flex:\s*0 0 auto !important/);
+  assert.doesNotMatch(tidiedBlock, /flex:\s*1 1 100%/);
+
+  const { doc, win } = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevFetch = globalThis.fetch;
+  globalThis.document = doc;
+  globalThis.window = win;
+
+  try {
+    // 2) Bug #1: 书架首页点击三横菜单 #options_button 后，reconcile() 绝不可误关用户手动打开的菜单
+    const chatEl = doc.createElement('div');
+    chatEl.id = 'chat';
+    const shelfEl = doc.createElement('div');
+    shelfEl.className = 'jd-bookshelf';
+    chatEl.append(shelfEl);
+
+    const optBtn = doc.createElement('div');
+    optBtn.id = 'options_button';
+    const optMenu = doc.createElement('div');
+    optMenu.id = 'options';
+    optMenu.style.display = 'block';
+    let optBtnClicks = 0;
+    optBtn.addEventListener('click', () => {
+      optBtnClicks += 1;
+      optMenu.style.display = optMenu.style.display === 'block' ? 'none' : 'block';
+    });
+    doc.body.append(chatEl, optBtn, optMenu);
+
+    const cloakCtx = {
+      characterId: undefined,
+      groupId: undefined,
+      characters: [],
+      chat: [],
+      extensionSettings: { st_mate: { shellEnabled: true, modules: { bookshelf: true } } },
+      saveSettingsDebounced() {},
+    };
+    const cloakStore = createSettingsStore({ getContext: () => cloakCtx });
+    cloakStore.hydrate();
+
+    const cloak = createHomeCloak({
+      getContext: () => cloakCtx,
+      store: cloakStore,
+    });
+    // 首次进入书架态会收起从聊天页退回残留的三横菜单
+    cloak.refresh();
+    assert.equal(optMenu.style.display, 'none', '首次进入书架态应清理聊天页残留菜单');
+
+    // 用户在书架首页手动点击三横按钮打开菜单
+    optBtn.dispatchEvent({ type: 'pointerdown', target: optBtn, isTrusted: true });
+    optMenu.style.display = 'block';
+    const clicksBeforeReconcile = optBtnClicks;
+    // 模拟 300ms 后由 DOM 变化触发再次 reconcile()
+    cloak.refresh();
+    assert.equal(optBtnClicks, clicksBeforeReconcile, '用户点击三横后 reconcile 不得派发模拟点击关闭菜单');
+    assert.equal(optMenu.style.display, 'block', '用户打开的三横菜单应保持展开');
+    cloak.destroy();
+
+    // 3) Bug #3: iOS TT 伴侣壁纸视觉偏移自愈 + 无条件补推 showBackgroundImage / window-backdrop + 异步主题切换不提前抢跑
+    const bg1 = doc.createElement('div');
+    bg1.id = 'bg1';
+    bg1.style.backgroundImage = 'url("backgrounds/old_day.jpg")';
+    doc.body.append(bg1);
+
+    const showBgCalls = [];
+    const backdropCalls = [];
+    const applyGlobalCalls = [];
+    const fakeBgMod = {
+      background_settings: { name: 'night_sky.jpg', url: 'url("backgrounds/night_sky.jpg")' },
+      getSystemBackgroundEntries: () => [{ filename: 'night_sky.jpg' }],
+      applyGlobalBackground: async name => {
+        applyGlobalCalls.push(name);
+      },
+      showBackgroundImage: url => {
+        showBgCalls.push(url);
+      },
+    };
+    const fakeWbMod = {
+      applyWindowBackdrop: payload => {
+        backdropCalls.push(payload);
+      },
+    };
+    const bgCtx = {
+      chatMetadata: {},
+      backgroundSettings: { name: 'night_sky.jpg', url: 'url("backgrounds/night_sky.jpg")' },
+      eventTypes: { BACKGROUND_CHANGED: 'background_changed' },
+      eventSource: { emit() {} },
+      saveSettingsDebounced() {},
+    };
+    // 即使 background_settings.name 已等于 night_sky.jpg，只要 #bg1 实际仍画着 old_day.jpg 就绝不跳过
+    const bgRes = selectHostBackgroundByFile('night_sky.jpg', {
+      getContext: () => bgCtx,
+      doc,
+      force: false,
+      backgroundsMod: fakeBgMod,
+      windowBackdropMod: fakeWbMod,
+    });
+    assert.equal(bgRes.ok, true);
+    assert.equal(bgRes.skipped, false, '#bg1 视觉与目标不一致时不得误判跳过');
+    await new Promise(r => setTimeout(r, 25));
+    assert.deepEqual(applyGlobalCalls, ['night_sky.jpg']);
+    assert.equal(showBgCalls.length, 1, 'TT 路径完成后必须补推 showBackgroundImage');
+    assert.equal(backdropCalls.length, 1, 'TT 路径完成后必须无条件补推 applyWindowBackdrop');
+
+    // 异步主题切换竞态测试：#themes change 被 intercept（defaultPrevented=true）时，不提前同步调用壁纸
+    const themeSel = doc.createElement('select');
+    themeSel.id = 'themes';
+    for (const tn of ['白天主题', '夜间主题']) {
+      const o = doc.createElement('option');
+      o.value = tn;
+      o.textContent = tn;
+      themeSel.append(o);
+    }
+    themeSel.value = '白天主题';
+    themeSel.addEventListener('change', evt => {
+      evt.preventDefault?.();
+    });
+    doc.body.append(themeSel);
+
+    const dnCtx = {
+      powerUserSettings: { theme: '白天主题' },
+      chatMetadata: {},
+      extensionSettings: {
+        st_mate: {
+          shellEnabled: true,
+          appearanceStudio: {
+            dayNightAuto: {
+              mode: 'schedule',
+              dayProfile: { theme: '白天主题' },
+              nightProfile: { theme: '夜间主题' },
+            },
+            themeCompanions: {
+              夜间主题: { background: 'starry_night.jpg', scripts: [], regexIds: [] },
+            },
+          },
+        },
+      },
+      saveSettingsDebounced() {},
+    };
+    const dnStore = createSettingsStore({ getContext: () => dnCtx });
+    dnStore.hydrate();
+    bg1.style.backgroundImage = 'url("backgrounds/day_morning.jpg")';
+    const dnApplyRes = applyDayNightProfileNow({
+      period: 'night',
+      getContext: () => dnCtx,
+      store: dnStore,
+      doc,
+      force: true,
+    });
+    assert.equal(dnApplyRes.ok, true);
+    assert.equal(dnApplyRes.companionSyncRes, null, '主题异步加载期间不得提前抢跑壁纸同步造成竞态');
+    // 模拟异步主题完成：更新 powerUserSettings.theme，等 lazy settlement 回调触发配套壁纸
+    dnCtx.powerUserSettings.theme = '夜间主题';
+    await new Promise(r => setTimeout(r, 120));
+    assert.match(
+      String(bg1.style.backgroundImage || ''),
+      /starry_night\.jpg/,
+      '异步主题就绪后应自动触发夜间配套壁纸写入 #bg1',
+    );
+
+    // 4) Feature #4: 开场白查找替换（纯函数 + 角色档案 UI 替换与一键撤回）
+    const sampleGreetings = [
+      { index: 0, isPrimary: true, label: '#1 主开场白', content: '阿渊推开门，问阿渊今天想吃什么。' },
+      { index: 1, isPrimary: false, label: '#2 备用开场白', content: '雨夜里，阿渊撑着伞站在路口。' },
+      { index: 2, isPrimary: false, label: '#3 备用开场白', content: '这段没有命中。' },
+    ];
+    const gScan = scanGreetingsMatches(sampleGreetings, { query: '阿渊' });
+    assert.equal(gScan.totalEntries, 2);
+    assert.equal(gScan.totalMatches, 3);
+
+    const gApply = applyGreetingsFindReplace(sampleGreetings, {
+      query: '阿渊',
+      replacement: '阿砚',
+      selectedIds: ['greeting:0'],
+    });
+    assert.equal(gApply.ok, true);
+    assert.equal(gApply.modifiedEntries, 1);
+    assert.equal(gApply.totalReplacements, 2);
+    assert.equal(gApply.nextFirstMes, '阿砚推开门，问阿砚今天想吃什么。');
+    assert.equal(gApply.nextAlternateGreetings[0], '雨夜里，阿渊撑着伞站在路口。', '未选中的备用开场白不得被改动');
+
+    // 5) Feature #5: 世界书书本分组批量归入/移出（纯函数）
+    const ws0 = { bookGroups: [{ id: 'g1', name: '古风组', books: ['古风A'] }] };
+    const wsAdd = batchUpdateWorldBookGroupMembers(ws0, 'g1', ['古风A', '古风B', '古风C', '古风B'], {
+      mode: 'add',
+    });
+    assert.equal(wsAdd.ok, true);
+    assert.equal(wsAdd.changedCount, 2);
+    assert.deepEqual(wsAdd.worldStudio.bookGroups[0].books, ['古风A', '古风B', '古风C']);
+
+    const wsRem = batchUpdateWorldBookGroupMembers(wsAdd.worldStudio, 'g1', ['古风A', '古风C'], {
+      mode: 'remove',
+    });
+    assert.equal(wsRem.ok, true);
+    assert.equal(wsRem.changedCount, 2);
+    assert.deepEqual(wsRem.worldStudio.bookGroups[0].books, ['古风B']);
+
+    // 4b + 5b) 端到端 UI 验证：角色档案开场白查找替换+撤回 & 世界书书库多选分组/勾选入组全选
+    const wiSelect = doc.createElement('select');
+    wiSelect.id = 'world_editor_select';
+    for (const [idx, bn] of ['修仙书1', '修仙书2', '现代书3'].entries()) {
+      const o = doc.createElement('option');
+      o.value = String(idx);
+      o.textContent = bn;
+      wiSelect.append(o);
+    }
+    doc.body.append(wiSelect);
+
+    const charObj = {
+      name: '开场白测试卡',
+      avatar: 'greet_test.png',
+      first_mes: '旧名字在窗边看着你，旧名字笑了笑。',
+      data: {
+        name: '开场白测试卡',
+        first_mes: '旧名字在窗边看着你，旧名字笑了笑。',
+        alternate_greetings: ['备用开场里的旧名字也挥了挥手。'],
+        extensions: { world: '修仙书1' },
+      },
+    };
+    const mergedPayloads = [];
+    globalThis.fetch = async (url, init) => {
+      const u = String(url || '');
+      if (u.includes('/api/characters/merge-attributes')) {
+        mergedPayloads.push(JSON.parse(init?.body || '{}'));
+        return { ok: true, status: 200, json: async () => ({ ok: true }) };
+      }
+      if (u.includes('/api/worldinfo/get')) {
+        return { ok: true, status: 200, json: async () => ({ entries: {} }) };
+      }
+      return { ok: true, status: 200, json: async () => ({}) };
+    };
+
+    const dockCtx = {
+      characterId: 0,
+      characters: [charObj],
+      chat: [],
+      extensionSettings: { st_mate: { shellEnabled: true } },
+      getRequestHeaders: () => ({ 'Content-Type': 'application/json' }),
+      saveSettingsDebounced() {},
+    };
+    const dockStore = createSettingsStore({ getContext: () => dockCtx });
+    dockStore.hydrate();
+
+    const dock = createCharWorldDock({
+      getContext: () => dockCtx,
+      store: dockStore,
+      onOpenStateChange() {},
+    });
+    dock.open('char');
+
+    // 展开开场白折页 -> 打开查找替换 -> 查找「旧名字」替换为「新名字」
+    const greetFold = doc.querySelector('.stm-cw-greet-fold-head');
+    assert.ok(greetFold);
+    greetFold.click();
+    const greetFrBtn = doc.querySelector('.stm-cw-greeting-fr-btn');
+    assert.ok(greetFrBtn, '开场白工具栏应渲染「查找替换」入口按钮');
+    greetFrBtn.click();
+
+    const frPanel = doc.querySelector('.stm-fr-panel');
+    assert.ok(frPanel);
+    assert.equal(frPanel.dataset.stmFindReplace, 'greetings');
+    assert.equal(frPanel.querySelector('.stm-fr-scopes'), null, '开场白模式不应显示冗余的标题/关键词范围复选框');
+
+    const frInputs = Array.from(frPanel.querySelectorAll('.stm-fr-input'));
+    frInputs[0].value = '旧名字';
+    frInputs[0].dispatchEvent({ type: 'input', target: frInputs[0] });
+    frInputs[1].value = '新名字';
+    frInputs[1].dispatchEvent({ type: 'input', target: frInputs[1] });
+    frPanel.querySelector('.stm-fr-apply-btn').click();
+    await new Promise(r => setTimeout(r, 25));
+
+    assert.equal(charObj.first_mes, '新名字在窗边看着你，新名字笑了笑。', '主开场白应已批量替换并写回角色卡');
+    assert.equal(
+      charObj.data.alternate_greetings[0],
+      '备用开场里的新名字也挥了挥手。',
+      '备用开场白应同步批量替换',
+    );
+    assert.ok(mergedPayloads.length >= 1);
+
+    // 点「撤回本次替换」还原主/备用开场白
+    const frUndoBtn = doc.querySelector('.stm-fr-feedback-undo');
+    assert.ok(frUndoBtn, '替换完成后应展示「撤回本次替换」按钮');
+    frUndoBtn.click();
+    await new Promise(r => setTimeout(r, 25));
+    assert.equal(charObj.first_mes, '旧名字在窗边看着你，旧名字笑了笑。', '撤回后应完整还原主开场白');
+    assert.equal(charObj.data.alternate_greetings[0], '备用开场里的旧名字也挥了挥手。', '撤回后应完整还原备用开场白');
+
+    // 切到世界书 -> 书库管理 -> 多选管理 -> 勾选两本 -> 新建分组并归入
+    dock.open('world');
+    await new Promise(r => setTimeout(r, 25));
+    const libTrigger = doc.querySelector('.stm-cw-lib-btn');
+    assert.ok(libTrigger, '世界书页应渲染「书库管理」按钮');
+    libTrigger.click();
+    const batchBtn = doc.querySelector('.stm-cw-lib-batch-toggle');
+    assert.ok(batchBtn, '书库管理应渲染「多选管理」按钮');
+    batchBtn.click();
+
+    const libChecks = Array.from(doc.querySelectorAll('.stm-cw-lib-check'));
+    assert.equal(libChecks.length, 3);
+    libChecks[0].checked = true;
+    libChecks[0].dispatchEvent({ type: 'change', target: libChecks[0] });
+    libChecks[1].checked = true;
+    libChecks[1].dispatchEvent({ type: 'change', target: libChecks[1] });
+
+    const newGrpInput = doc.querySelector('.stm-cw-lib-batch-new-group-input');
+    assert.ok(newGrpInput, '无现有分组时多选条应默认展开新建分组输入框');
+    newGrpInput.value = '仙侠合集';
+    newGrpInput.dispatchEvent({ type: 'input', target: newGrpInput });
+    doc.querySelector('.stm-cw-lib-batch-group-apply').click();
+
+    const afterBatchGroups = dockStore.get().worldStudio.bookGroups;
+    assert.equal(afterBatchGroups.length, 1);
+    assert.equal(afterBatchGroups[0].name, '仙侠合集');
+    assert.deepEqual(afterBatchGroups[0].books, ['修仙书1', '修仙书2']);
+
+    // 切到「仙侠合集」分组 -> 勾选 1 本 -> 点「移出本组 (1)」验证批量移出
+    const grpPillInBatch = Array.from(doc.querySelectorAll('.stm-cw-lib-group-pill')).find(
+      p => p.dataset?.bookGroupId === afterBatchGroups[0].id,
+    );
+    assert.ok(grpPillInBatch);
+    grpPillInBatch.click();
+    const grpChecks = Array.from(doc.querySelectorAll('.stm-cw-lib-check'));
+    assert.equal(grpChecks.length, 2);
+    grpChecks[0].checked = true;
+    grpChecks[0].dispatchEvent({ type: 'change', target: grpChecks[0] });
+    doc.querySelector('.stm-cw-lib-batch-group-remove').click();
+    assert.deepEqual(dockStore.get().worldStudio.bookGroups[0].books, ['修仙书2']);
+
+    // 退出多选 -> 点「勾选书目入组」-> 点「当前筛选全选入组」把全部 3 本一键入组
+    doc.querySelector('.stm-cw-lib-batch-toggle').click();
+    doc.querySelector('.stm-cw-lib-group-pick-btn').click();
+    const pickAddAllBtn = doc.querySelector('.stm-cw-lib-pick-add-all');
+    assert.ok(pickAddAllBtn, '勾选书目入组模式应渲染「当前筛选全选入组」按钮');
+    pickAddAllBtn.click();
+    assert.deepEqual(dockStore.get().worldStudio.bookGroups[0].books, ['修仙书2', '修仙书1', '现代书3']);
+
+    // 再点「当前筛选全部移出」一键移出
+    doc.querySelector('.stm-cw-lib-pick-remove-all').click();
+    assert.deepEqual(dockStore.get().worldStudio.bookGroups[0].books, []);
+    dock.destroy();
+
+    // 6) Feature #6: 楼层目录直查 / 直编任意远楼层原文（含重Roll分支切换与上下翻楼）
+    const longChat = Array.from({ length: 40 }, (_, i) => ({
+      name: i % 2 === 0 ? '林深' : '我',
+      is_user: i % 2 === 1,
+      is_system: false,
+      mes: i === 0 ? '第0楼分支二原文' : `第 ${i} 楼原始剧情正文`,
+      ...(i === 0 ? { swipes: ['第0楼分支一原文', '第0楼分支二原文'], swipe_id: 1 } : {}),
+    }));
+    let chatSavedCount = 0;
+    const editedEvents = [];
+    const rtCtx = {
+      chat: longChat,
+      chatMetadata: {},
+      eventTypes: { MESSAGE_EDITED: 'message_edited' },
+      eventSource: {
+        emit(evt, payload) {
+          editedEvents.push({ evt, payload });
+        },
+      },
+      async saveChatConditional() {
+        chatSavedCount += 1;
+      },
+    };
+
+    const floor0Data = readChatFloorEditorData(rtCtx, 0);
+    assert.equal(floor0Data.swipeCount, 2);
+    assert.equal(floor0Data.swipeIndex, 1);
+    assert.equal(floor0Data.text, '第0楼分支二原文');
+
+    const rt = createReadingTools({
+      root: win,
+      getContext: () => rtCtx,
+    });
+    rt.openCatalog('all');
+
+    const inspectBtns = Array.from(doc.querySelectorAll('.stm-catalog-inspect-btn'));
+    assert.equal(inspectBtns.length, 40, '楼层目录每一行都应提供「直查 / 编辑」按钮');
+    inspectBtns[0].click();
+
+    assert.equal(rt.isFloorEditorOpen(), true);
+    const editorOverlay = doc.getElementById('stm-catalog-floor-editor');
+    assert.ok(editorOverlay);
+    const editorTa = editorOverlay.querySelector('.stm-floor-editor-textarea');
+    assert.equal(editorTa.value, '第0楼分支二原文', '无需等待远楼层 DOM 挂载，应秒级直读内存原文');
+
+    // 切到上一个重Roll分支（分支 1/2）并修改保存
+    editorOverlay.querySelector('.stm-floor-editor-swipe-prev').click();
+    const editorOverlay2 = doc.getElementById('stm-catalog-floor-editor');
+    const editorTa2 = editorOverlay2.querySelector('.stm-floor-editor-textarea');
+    assert.equal(editorTa2.value, '第0楼分支一原文');
+    editorTa2.value = '第0楼分支一（已秒改）';
+    editorTa2.dispatchEvent({ type: 'input', target: editorTa2 });
+    editorOverlay2.querySelector('.stm-floor-editor-save-btn').click();
+    await new Promise(r => setTimeout(r, 20));
+
+    assert.equal(longChat[0].mes, '第0楼分支一（已秒改）');
+    assert.equal(longChat[0].swipes[0], '第0楼分支一（已秒改）');
+    assert.equal(longChat[0].swipe_id, 0);
+    assert.equal(chatSavedCount, 1, '保存后应自动调用 saveChatConditional 落盘');
+    assert.deepEqual(editedEvents, [{ evt: 'message_edited', payload: 0 }]);
+
+    // 点「下一楼」直接翻到 #1 楼
+    editorOverlay2.querySelector('.stm-floor-editor-next-btn').click();
+    const editorOverlay3 = doc.getElementById('stm-catalog-floor-editor');
+    assert.equal(
+      editorOverlay3.querySelector('.stm-floor-editor-textarea').value,
+      '第 1 楼原始剧情正文',
+    );
+
+    // 直接测试纯函数 applyChatFloorTextEdit 对已挂载 DOM 节点的同步刷新
+    const mesNode = doc.createElement('div');
+    mesNode.className = 'mes';
+    mesNode.setAttribute('mesid', '1');
+    const mesText = doc.createElement('div');
+    mesText.className = 'mes_text';
+    mesText.textContent = '旧渲染';
+    mesNode.append(mesText);
+    chatEl.append(mesNode);
+    const editRes = await applyChatFloorTextEdit(rtCtx, 1, '第 1 楼新正文', { doc });
+    assert.equal(editRes.ok, true);
+    assert.equal(editRes.domSynced, true);
+    assert.equal(mesText.textContent, '第 1 楼新正文');
+
+    rt.closeFloorEditor();
+    assert.equal(rt.isFloorEditorOpen(), false);
+    rt.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.fetch = prevFetch;
+  }
+});

@@ -545,7 +545,126 @@ export function applyWorldbookFindReplace(
 }
 
 /**
- * 可复用的「全局查找并替换」内联工作面板（预设馆与世界书工作台共享）。
+ * 扫描角色卡全部开场白（#1 主开场白 + 全部备用开场白）的命中片段。
+ */
+export function scanGreetingsMatches(
+  greetings = [],
+  { query = '', matchCase = false } = {},
+) {
+  const q = String(query ?? '');
+  const list = Array.isArray(greetings) ? greetings : [];
+  if (!q || list.length === 0) {
+    return { entries: [], totalMatches: 0, totalEntries: 0 };
+  }
+
+  const entries = [];
+  let totalMatches = 0;
+
+  for (let i = 0; i < list.length; i += 1) {
+    const raw = list[i];
+    const index = Number.isInteger(raw?.index) ? raw.index : i;
+    const isPrimary = typeof raw?.isPrimary === 'boolean' ? raw.isPrimary : index === 0;
+    const label =
+      String(raw?.label || '').trim() || (isPrimary ? '#1 主开场白' : `#${index + 1} 备用开场白`);
+    const text = String(raw?.content ?? '');
+    const snips = extractMatchSnippets(text, q, { matchCase });
+    if (snips.totalCount === 0) continue;
+
+    totalMatches += snips.totalCount;
+    entries.push({
+      id: `greeting:${index}`,
+      greetingIndex: index,
+      title: label,
+      enabled: true,
+      isPrimary,
+      matchCount: snips.totalCount,
+      fields: [
+        {
+          key: 'content',
+          label: '正文',
+          count: snips.totalCount,
+          snippets: snips.snippets,
+          overflowCount: snips.overflowCount,
+        },
+      ],
+    });
+  }
+
+  return {
+    entries,
+    totalMatches,
+    totalEntries: entries.length,
+  };
+}
+
+/**
+ * 对角色卡开场白列表执行纯函数查找替换，返回可直接写入角色卡的 `{ firstMes, alternateGreetings }` 补丁数据。
+ */
+export function applyGreetingsFindReplace(
+  greetings = [],
+  { query = '', replacement = '', matchCase = false, selectedIds = null } = {},
+) {
+  const q = String(query ?? '');
+  const rep = String(replacement ?? '');
+  const list = Array.isArray(greetings) ? greetings : [];
+  if (!q || list.length === 0) {
+    return {
+      ok: false,
+      modifiedEntries: 0,
+      totalReplacements: 0,
+      modifiedIndexes: [],
+      nextFirstMes: String(list[0]?.content ?? ''),
+      nextAlternateGreetings: list.slice(1).map(g => String(g?.content ?? '')),
+    };
+  }
+
+  const allowedSet =
+    selectedIds instanceof Set
+      ? selectedIds
+      : Array.isArray(selectedIds)
+        ? new Set(selectedIds.map(String))
+        : null;
+
+  let nextFirstMes = '';
+  const nextAlternateGreetings = [];
+  const modifiedIndexes = [];
+  let totalReplacements = 0;
+
+  for (let i = 0; i < list.length; i += 1) {
+    const raw = list[i];
+    const index = Number.isInteger(raw?.index) ? raw.index : i;
+    const id = `greeting:${index}`;
+    const text = String(raw?.content ?? '');
+    let nextText = text;
+
+    if (!allowedSet || allowedSet.has(id)) {
+      const r = replaceTextLiteral(text, q, rep, { matchCase });
+      if (r.count > 0) {
+        nextText = r.text;
+        modifiedIndexes.push(index);
+        totalReplacements += r.count;
+      }
+    }
+
+    if (index === 0) {
+      nextFirstMes = nextText;
+    } else {
+      nextAlternateGreetings.push(nextText);
+    }
+  }
+
+  return {
+    ok: modifiedIndexes.length > 0,
+    modifiedEntries: modifiedIndexes.length,
+    totalReplacements,
+    modifiedIndexes,
+    nextFirstMes,
+    nextAlternateGreetings,
+  };
+}
+
+/**
+ * 可复用的「全局查找并替换」内联工作面板（预设馆、世界书工作台与角色开场白共享）。
  */
 export function createFindReplacePanel({
   mode = 'preset',
@@ -557,13 +676,15 @@ export function createFindReplacePanel({
   onClose = null,
 } = {}) {
   const isWorldbook = mode === 'worldbook';
+  const isGreetings = mode === 'greetings';
+  const itemUnit = isGreetings ? '条开场白' : '条条目';
   const state = {
     open: false,
     query: '',
     replacement: '',
     matchCase: false,
     includeContent: true,
-    includeTitle: true,
+    includeTitle: !isGreetings,
     includeKeys: isWorldbook,
     includeDisabled: true,
     deselectedIds: new Set(),
@@ -625,7 +746,7 @@ export function createFindReplacePanel({
     const msg = el(
       'span',
       'stm-fr-feedback-text',
-      `已替换 ${res.modifiedEntries} 条条目中的 ${res.totalReplacements} 处`,
+      `已替换 ${res.modifiedEntries} ${itemUnit}中的 ${res.totalReplacements} 处`,
     );
     feedbackBarEl.append(createIconNode(doc, 'check', 'stm-inline-svg'), msg);
 
@@ -658,7 +779,7 @@ export function createFindReplacePanel({
       el(
         'span',
         'stm-fr-confirm-text',
-        `「替换为」为空，确认删除所选 ${selectedIds.length} 条条目中的 ${selectedMatches} 处匹配？`,
+        `「替换为」为空，确认删除所选 ${selectedIds.length} ${itemUnit}中的 ${selectedMatches} 处匹配？`,
       ),
     );
     const actions = el('div', 'stm-fr-confirm-actions');
@@ -775,14 +896,20 @@ export function createFindReplacePanel({
         'stm-fr-hint',
         isWorldbook
           ? '输入要查找的词（如打错字的配角名），下方会实时高亮预览所有命中条目，可单独取消勾选后再一键替换。'
-          : '输入要查找的词，下方会实时高亮预览当前预设所有命中条目（自动跳过系统占位槽），替换后支持一键撤回。',
+          : isGreetings
+            ? '输入要查找的词（如人称、称呼或错别字），下方会实时高亮预览主开场白与全部备用开场白的命中片段，可逐条勾选后一键替换并支持撤回。'
+            : '输入要查找的词，下方会实时高亮预览当前预设所有命中条目（自动跳过系统占位槽），替换后支持一键撤回。',
       );
       resultsWrapEl.append(hint);
       return;
     }
 
     if (lastScanResult.entries.length === 0) {
-      const noScope = !state.includeContent && !state.includeTitle && (!isWorldbook || !state.includeKeys);
+      const noScope =
+        !isGreetings &&
+        !state.includeContent &&
+        !state.includeTitle &&
+        (!isWorldbook || !state.includeKeys);
       resultsWrapEl.append(
         el(
           'div',
@@ -908,7 +1035,15 @@ export function createFindReplacePanel({
     const titleWrap = el('div', 'stm-fr-title-wrap');
     titleWrap.append(
       createIconNode(doc, 'repeat', 'stm-inline-svg'),
-      el('strong', 'stm-fr-title', isWorldbook ? '全局查找并替换 · 世界书' : '全局查找并替换 · 预设'),
+      el(
+        'strong',
+        'stm-fr-title',
+        isWorldbook
+          ? '全局查找并替换 · 世界书'
+          : isGreetings
+            ? '批量查找并替换 · 开场白'
+            : '全局查找并替换 · 预设',
+      ),
     );
     const closeBtn = el('button', 'stm-fr-close-btn');
     closeBtn.type = 'button';
@@ -929,7 +1064,11 @@ export function createFindReplacePanel({
     findWrap.append(createIconNode(doc, 'search', 'stm-fr-input-icon'));
     findInputEl = el('input', 'stm-fr-input has-clear');
     findInputEl.type = 'text';
-    findInputEl.placeholder = isWorldbook ? '查找（如打错的角色名、专有名词）…' : '查找预设条目中的文字…';
+    findInputEl.placeholder = isWorldbook
+      ? '查找（如打错的角色名、专有名词）…'
+      : isGreetings
+        ? '查找主开场白与全部备用开场白中的文字…'
+        : '查找预设条目中的文字…';
     findInputEl.value = state.query;
     findClearBtnEl = el('button', 'stm-fr-input-clear');
     findClearBtnEl.type = 'button';
@@ -1000,35 +1139,37 @@ export function createFindReplacePanel({
     repRow.append(repWrap, replaceActionBtnEl);
     panel.append(repRow);
 
-    // 范围勾选条
-    const scopeRow = el('div', 'stm-fr-scopes');
-    const scopeDefs = isWorldbook
-      ? [
-          { key: 'includeContent', label: '正文' },
-          { key: 'includeTitle', label: '标题/备注' },
-          { key: 'includeKeys', label: '关键词' },
-          { key: 'includeDisabled', label: '含已停用' },
-        ]
-      : [
-          { key: 'includeContent', label: '正文' },
-          { key: 'includeTitle', label: '标题' },
-          { key: 'includeDisabled', label: '含已关闭' },
-        ];
-    for (const def of scopeDefs) {
-      const chip = el('label', `stm-fr-scope-chip${state[def.key] ? ' is-checked' : ''}`);
-      const cb = el('input', 'stm-fr-scope-cb');
-      cb.type = 'checkbox';
-      cb.checked = Boolean(state[def.key]);
-      cb.addEventListener('change', () => {
-        state[def.key] = cb.checked;
-        state.confirmEmptyDelete = false;
-        chip.classList.toggle('is-checked', cb.checked);
-        refreshResults();
-      });
-      chip.append(cb, el('span', '', def.label));
-      scopeRow.append(chip);
+    // 范围勾选条（开场白仅含正文，无需多余范围复选框）
+    if (!isGreetings) {
+      const scopeRow = el('div', 'stm-fr-scopes');
+      const scopeDefs = isWorldbook
+        ? [
+            { key: 'includeContent', label: '正文' },
+            { key: 'includeTitle', label: '标题/备注' },
+            { key: 'includeKeys', label: '关键词' },
+            { key: 'includeDisabled', label: '含已停用' },
+          ]
+        : [
+            { key: 'includeContent', label: '正文' },
+            { key: 'includeTitle', label: '标题' },
+            { key: 'includeDisabled', label: '含已关闭' },
+          ];
+      for (const def of scopeDefs) {
+        const chip = el('label', `stm-fr-scope-chip${state[def.key] ? ' is-checked' : ''}`);
+        const cb = el('input', 'stm-fr-scope-cb');
+        cb.type = 'checkbox';
+        cb.checked = Boolean(state[def.key]);
+        cb.addEventListener('change', () => {
+          state[def.key] = cb.checked;
+          state.confirmEmptyDelete = false;
+          chip.classList.toggle('is-checked', cb.checked);
+          refreshResults();
+        });
+        chip.append(cb, el('span', '', def.label));
+        scopeRow.append(chip);
+      }
+      panel.append(scopeRow);
     }
-    panel.append(scopeRow);
 
     confirmBarEl = el('div', 'stm-fr-confirm-bar');
     confirmBarEl.hidden = true;

@@ -6320,6 +6320,70 @@ export function toggleBookInWorldBookGroup(worldStudio = {}, groupId = '', bookN
 }
 
 /**
+ * 批量将多本世界书加入或移出指定书本分组（纯函数，自动去重，支持单书属于多个分组）。
+ */
+export function batchUpdateWorldBookGroupMembers(
+  worldStudio = {},
+  groupId = '',
+  bookNames = [],
+  { mode = 'add' } = {},
+) {
+  const gid = String(groupId || '').trim();
+  const cleanBooks = [];
+  const seenInput = new Set();
+  for (const raw of Array.isArray(bookNames) ? bookNames : []) {
+    const clean = String(raw || '').trim();
+    if (!clean || seenInput.has(clean)) continue;
+    seenInput.add(clean);
+    cleanBooks.push(clean);
+  }
+  const prevGroups = Array.isArray(worldStudio?.bookGroups) ? worldStudio.bookGroups : [];
+  if (!gid || cleanBooks.length === 0) {
+    return { ok: false, changedCount: 0, groupName: '', worldStudio };
+  }
+
+  let found = false;
+  let groupName = '';
+  let changedCount = 0;
+  const isRemove = mode === 'remove';
+
+  const nextGroups = prevGroups.map(g => {
+    const books = Array.isArray(g?.books)
+      ? g.books.map(b => String(b || '').trim()).filter(Boolean)
+      : [];
+    if (g?.id !== gid) return { ...g, books };
+    found = true;
+    groupName = String(g?.name || '').trim();
+    if (isRemove) {
+      const removeSet = new Set(cleanBooks);
+      const kept = [];
+      for (const b of books) {
+        if (removeSet.has(b)) changedCount += 1;
+        else kept.push(b);
+      }
+      return { ...g, books: kept };
+    }
+    const existing = new Set(books);
+    const merged = [...books];
+    for (const b of cleanBooks) {
+      if (!existing.has(b)) {
+        existing.add(b);
+        merged.push(b);
+        changedCount += 1;
+      }
+    }
+    return { ...g, books: merged };
+  });
+
+  return {
+    ok: found,
+    changedCount,
+    groupName,
+    worldStudio: found ? { ...worldStudio, bookGroups: nextGroups } : worldStudio,
+  };
+}
+
+/**
  * 搜索与筛选世界书条目（支持 `all` / `constant` / `keyword` / `disabled` 四种模式及标题/关键词/正文实时检索）。
  */
 export function filterWorldInfoEntries(

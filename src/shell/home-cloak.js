@@ -106,7 +106,26 @@ export function createHomeCloak({
   let bookshelfCheckBoundDoc = null;
   let rafId = 0;
   let cloaked = false;
+  let cloakEnteredAt = 0;
+  const CLOAK_ENTRY_MENU_SETTLE_MS = 900;
   const originalLabels = new WeakMap();
+
+  function isOptionsMenuInteractionTarget(node) {
+    let cur = node;
+    while (cur && cur.nodeType !== 9) {
+      if (cur.id === 'options_button' || cur.id === 'options') return true;
+      cur = cur.parentNode || null;
+    }
+    return false;
+  }
+
+  const onUserOptionsInteraction = evt => {
+    // 忽略伴侣自身 closeNativeOptionsMenu 派发的非可信模拟点击，仅在用户真实点击三横/菜单时立即释放残影收起窗口
+    if (evt?.isTrusted === false) return;
+    if (isOptionsMenuInteractionTarget(evt?.target)) {
+      cloakEnteredAt = 0;
+    }
+  };
 
   const onBookshelfComposerToggle = evt => {
     const t = evt?.target;
@@ -421,13 +440,23 @@ export function createHomeCloak({
     setClassIfChanged(doc.body, 'stm-show-home-composer', shouldShowComposer);
 
     if (prevCloakedClass !== shouldCloak || prevNativeHomeClass !== onNativeHome) {
+      if (shouldCloak && !prevCloakedClass) {
+        cloakEnteredAt = Date.now();
+      } else if (!shouldCloak) {
+        cloakEnteredAt = 0;
+      }
       if (shouldCloak || onNativeHome) {
         closeNativeOptionsMenu(doc, { includeWand: true });
       }
       onHomeStateChange?.({ cloaked: shouldCloak, nativeHome: onNativeHome });
-    } else if (shouldCloak) {
-      // 兜底：若玩家通过三横菜单「关闭聊天」退回书架时酒馆原生淡出被阻断或延迟，进入书架态立即收起残留菜单
-      closeNativeOptionsMenu(doc);
+    } else if (shouldCloak && cloakEnteredAt > 0) {
+      // 仅在刚退回书架的短过渡窗（900ms）内兜底清理因酒馆原生淡出延迟残留的「关闭聊天」三横菜单；
+      // 稳定停留在书架后，用户主动点左下角 #options_button 打开菜单时绝不再误关
+      if (Date.now() - cloakEnteredAt <= CLOAK_ENTRY_MENU_SETTLE_MS) {
+        closeNativeOptionsMenu(doc);
+      } else {
+        cloakEnteredAt = 0;
+      }
     }
 
     enhanceBookshelfToolbar();
@@ -449,7 +478,11 @@ export function createHomeCloak({
 
     if (bookshelfCheckBoundDoc !== doc && typeof doc.addEventListener === 'function') {
       bookshelfCheckBoundDoc?.removeEventListener?.('change', onBookshelfComposerToggle, true);
+      bookshelfCheckBoundDoc?.removeEventListener?.('pointerdown', onUserOptionsInteraction, true);
+      bookshelfCheckBoundDoc?.removeEventListener?.('click', onUserOptionsInteraction, true);
       doc.addEventListener('change', onBookshelfComposerToggle, true);
+      doc.addEventListener('pointerdown', onUserOptionsInteraction, true);
+      doc.addEventListener('click', onUserOptionsInteraction, true);
       bookshelfCheckBoundDoc = doc;
     }
 
@@ -541,8 +574,11 @@ export function createHomeCloak({
     chatObserver = null;
     observedChatEl = null;
     bookshelfCheckBoundDoc?.removeEventListener?.('change', onBookshelfComposerToggle, true);
+    bookshelfCheckBoundDoc?.removeEventListener?.('pointerdown', onUserOptionsInteraction, true);
+    bookshelfCheckBoundDoc?.removeEventListener?.('click', onUserOptionsInteraction, true);
     bookshelfCheckBoundDoc = null;
     cloaked = false;
+    cloakEnteredAt = 0;
     globalThis.document?.body.classList.remove(
       'stm-home-cloak',
       'stm-native-home',
