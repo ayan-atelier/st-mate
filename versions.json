@@ -1,11 +1,18 @@
 {
   "schema": 1,
   "extension": "st-mate",
-  "latest": "1.1.67",
+  "latest": "1.1.68",
   "releases": [
     {
-      "version": "1.1.67",
+      "version": "1.1.68",
       "branch": "main",
+      "settings_schema": 1,
+      "minimum_client_version": "1.12.0",
+      "notes": "打通底栏「☰ 三横菜单 → 存档管理」直达伴侣存档管理浮窗：① 开启「配套组件 → 存档管理」时，在聊天页点三横菜单里的「存档管理」将直接弹出伴侣存档管理浮窗（支持多选批量删除、置顶、备注名与标签），不再误进酒馆原版聊天记录；关闭该组件时自动无损回退酒馆原版；② 伴侣存档管理浮窗顶部新增「原版记录」一键入口，方便按需切回酒馆原版弹窗执行导入聊天或查看备份。"
+    },
+    {
+      "version": "1.1.67",
+      "branch": "release-1.1.67",
       "settings_schema": 1,
       "minimum_client_version": "1.12.0",
       "notes": "修复桌面端「Aa 排版与背景 / 主题管理」面板在居中模式下被旧版 480px 高度上限截断、只能撑到屏幕一半的问题：将 .stm-reader-dock 最大高度统一对齐预设/API/世界书面板（calc(100dvh - var(--stm-drawer-top) - 10px)），内容较短时仍紧凑贴合正文预览，切到主题列表或展开细项时自然铺满屏幕高度。"

@@ -1469,6 +1469,7 @@ export function createAtmosphere({
   isHomeCloaked,
   onOpenCatalog = null,
   onOpenContextLimit = null,
+  onOpenChatArchive = null,
   loadLocalFont = loadLocalFontFile,
 }) {
   const backdropCache = createBackdropCache({ root: globalThis });
@@ -1544,6 +1545,73 @@ export function createAtmosphere({
   let menuDividerEl = null;
   let catalogOptionItem = null;
   let contextLimitOptionItem = null;
+  let boundSelectChatHost = null;
+  let bypassingArchiveIntercept = false;
+
+  function isSelectChatTarget(node) {
+    let cur = node;
+    while (cur && cur.nodeType !== 9) {
+      if (cur.id === 'option_select_chat') return true;
+      cur = cur.parentNode || null;
+    }
+    return false;
+  }
+
+  const onSelectChatIntercept = event => {
+    if (bypassingArchiveIntercept || event?.isTrusted === false) return;
+    if (event?.type === 'keydown' && event.key !== 'Enter' && event.key !== ' ') return;
+    if (!isSelectChatTarget(event?.target)) return;
+    const current = store.get();
+    if (
+      !current.shellEnabled ||
+      current.modules?.chatArchive === false ||
+      typeof onOpenChatArchive !== 'function'
+    ) {
+      return;
+    }
+    const doc = globalThis.document;
+    event.preventDefault?.();
+    event.stopPropagation?.();
+    event.stopImmediatePropagation?.();
+    closeNativeOptionsMenu(doc);
+    onOpenChatArchive();
+  };
+
+  function syncSelectChatArchiveIntercept(doc, active) {
+    const targetHost = active
+      ? doc?.getElementById?.('options') || (doc?.addEventListener ? doc : null)
+      : null;
+    if (boundSelectChatHost === targetHost) return;
+    if (boundSelectChatHost) {
+      boundSelectChatHost.removeEventListener?.('click', onSelectChatIntercept, true);
+      boundSelectChatHost.removeEventListener?.('keydown', onSelectChatIntercept, true);
+      boundSelectChatHost = null;
+    }
+    if (targetHost) {
+      // 挂在 #options 祖先节点捕获阶段，严格先于酒馆注册在 #option_select_chat 或冒泡阶段的原生监听触发
+      targetHost.addEventListener?.('click', onSelectChatIntercept, true);
+      targetHost.addEventListener?.('keydown', onSelectChatIntercept, true);
+      boundSelectChatHost = targetHost;
+    }
+  }
+
+  function openNativeChatHistory() {
+    const doc = globalThis.document;
+    const selectChatEl = doc?.getElementById?.('option_select_chat');
+    if (!selectChatEl) return false;
+    bypassingArchiveIntercept = true;
+    try {
+      const jq = globalThis.jQuery || globalThis.$ || null;
+      if (typeof jq === 'function') {
+        jq(selectChatEl).trigger('click');
+      } else if (typeof selectChatEl.click === 'function') {
+        selectChatEl.click();
+      }
+    } finally {
+      bypassingArchiveIntercept = false;
+    }
+    return true;
+  }
   let boundOptionsBtn = null;
   const onOptionsBtnClick = () => {
     applyOptionsMenuFold();
@@ -2966,6 +3034,14 @@ export function createAtmosphere({
 
     syncCatalogOptionItem(doc, container, Boolean(current.shellEnabled));
     syncContextLimitOptionItem(doc, container, showContextLimitOption);
+    syncSelectChatArchiveIntercept(
+      doc,
+      Boolean(
+        current.shellEnabled &&
+          current.modules?.chatArchive !== false &&
+          typeof onOpenChatArchive === 'function',
+      ),
+    );
   }
 
   function invalidateCurrentEntityBackdrop() {
@@ -2996,6 +3072,7 @@ export function createAtmosphere({
     lastAppliedCustomCss = null;
 
     restoreOptionsMenu();
+    syncSelectChatArchiveIntercept(globalThis.document, false);
     removeCatalogOptionItem(globalThis.document);
     removeContextLimitOptionItem(globalThis.document);
     backdropCache.destroy();
@@ -3032,6 +3109,7 @@ export function createAtmosphere({
     notifyMessageRendered,
     applyCustomFontNow,
     invalidateCurrentEntityBackdrop,
+    openNativeChatHistory,
     destroy,
   };
 }

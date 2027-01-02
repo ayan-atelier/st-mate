@@ -28,11 +28,13 @@ export function createChatArchiveModal({
   store,
   onOpenStateChange = null,
   onBeforeSwitchChat = null,
+  onOpenNativeChats = null,
   fetcher = (...args) => globalThis.fetch?.(...args),
 } = {}) {
   let dialogEl = null;
   let scopeCurrentBtn = null;
   let scopeRecentBtn = null;
+  let nativeChatsBtn = null;
   let newChatBtn = null;
   let searchInputEl = null;
   let filterBarEl = null;
@@ -175,6 +177,9 @@ export function createChatArchiveModal({
     }
     if (scopeRecentBtn) {
       scopeRecentBtn.classList.toggle('is-active', activeScope === 'recent');
+    }
+    if (nativeChatsBtn) {
+      nativeChatsBtn.hidden = !hasCurrent;
     }
     if (newChatBtn) {
       newChatBtn.hidden = !hasCurrent;
@@ -672,6 +677,19 @@ export function createChatArchiveModal({
     );
 
     const headerRight = el('div', 'stm-dialog-header-actions');
+    if (typeof onOpenNativeChats === 'function') {
+      nativeChatsBtn = el('button', 'stm-row-inline-btn stm-archive-native-btn', '原版记录');
+      nativeChatsBtn.type = 'button';
+      nativeChatsBtn.title = '切换到酒馆原生聊天记录弹窗（可用于导入聊天或查看备份）';
+      nativeChatsBtn.addEventListener('click', () => {
+        close();
+        onOpenNativeChats();
+      });
+      headerRight.append(nativeChatsBtn);
+    } else {
+      nativeChatsBtn = null;
+    }
+
     newChatBtn = el('button', 'stm-pill-btn stm-archive-new-btn', '+ 新开存档');
     newChatBtn.type = 'button';
     newChatBtn.addEventListener('click', async () => {

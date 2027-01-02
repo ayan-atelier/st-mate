@@ -57,7 +57,7 @@ import { createFloorActions } from './src/shell/floor-actions.js?v=1.1.55';
 import { createTopbar } from './src/shell/topbar.js?v=1.1.53';
 import { createHomeCloak } from './src/shell/home-cloak.js?v=1.1.66';
 import { createTapImmersive } from './src/shell/tap-immersive.js?v=1.1.40';
-import { createAtmosphere } from './src/shell/atmosphere.js?v=1.1.55';
+import { createAtmosphere } from './src/shell/atmosphere.js?v=1.1.68';
 import { createPerfEngine, sanitizeStreamingReasoningHeadingIds } from './src/shell/perf-engine.js?v=1.1.16';
 import {
   applyReasoningBindingForPreset,
@@ -89,8 +89,8 @@ import {
   syncThemeCompanionsForActiveTheme,
 } from './src/modules/theme-binding.js?v=1.1.66';
 
-const STM_VERSION = '1.1.67';
-const STM_ASSET_REV = '1.1.67';
+const STM_VERSION = '1.1.68';
+const STM_ASSET_REV = '1.1.68';
 
 /**
  * 移动端浏览器无 Ctrl+F5 强刷能力：启动时自动为 st-mate/style.css 附加当前版本号参数，
@@ -2149,7 +2149,7 @@ function createStMateRuntime() {
   function ensureChatArchiveModal() {
     if (chatArchiveModal) return Promise.resolve(chatArchiveModal);
     return loadLazy('chatArchiveModal', async gen => {
-      const mod = await import('./src/modules/chat-archive-modal.js?v=1.1.35');
+      const mod = await import('./src/modules/chat-archive-modal.js?v=1.1.68');
       if (!enabled || gen !== bootGeneration) return null;
       if (!chatArchiveModal) {
         chatArchiveModal = mod.createChatArchiveModal({
@@ -2169,6 +2169,9 @@ function createStMateRuntime() {
               presetDock?.flushPendingSave?.(),
               charWorldDock?.flushPendingSave?.(),
             ]);
+          },
+          onOpenNativeChats: () => {
+            atmosphere?.openNativeChatHistory?.();
           },
         });
       }
@@ -2554,6 +2557,9 @@ function createStMateRuntime() {
       },
       onOpenContextLimit: () => {
         void openContextLimit();
+      },
+      onOpenChatArchive: () => {
+        void openChatArchive();
       },
     });
 

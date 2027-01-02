@@ -53806,3 +53806,106 @@ test('v1.1.67 reader-dock center height cap matches full viewport height like ot
   assert.doesNotMatch(block, /min\(\s*480px/, '.stm-reader-dock 不得被 480px 截断导致桌面居中态拉不满屏幕');
   assert.match(block, /max-height:\s*calc\(100dvh - var\(--stm-drawer-top\) - 10px\)/);
 });
+
+test('v1.1.68 options menu archive item opens companion archive modal with native escape hatch and lossless fallback', async () => {
+  const { createAtmosphere } = await import('../src/shell/atmosphere.js?v=1.1.68');
+  const { createChatArchiveModal } = await import('../src/modules/chat-archive-modal.js?v=1.1.68');
+  const { createSettingsStore } = await import('../src/core/schema.js?v=1.1.68');
+
+  const { doc, win } = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  globalThis.document = doc;
+  globalThis.window = win;
+
+  try {
+    const optionsEl = doc.createElement('div');
+    optionsEl.id = 'options';
+    const optionsContent = doc.createElement('div');
+    optionsContent.className = 'options-content';
+    const selectChatEl = doc.createElement('a');
+    selectChatEl.id = 'option_select_chat';
+    const labelSpan = doc.createElement('span');
+    labelSpan.textContent = '管理聊天文件';
+    selectChatEl.append(labelSpan);
+    optionsContent.append(selectChatEl);
+    optionsEl.append(optionsContent);
+    doc.body.append(optionsEl);
+
+    let nativeClicks = 0;
+    selectChatEl.addEventListener('click', () => {
+      nativeClicks += 1;
+    });
+
+    const ctx = {
+      characterId: 0,
+      characters: [{ name: '测试角色', avatar: 'test.png', chat: 'c1' }],
+      chat: [{ mes: 'hello' }],
+      getCurrentChatId: () => 'c1',
+      extensionSettings: {
+        st_mate: {
+          shellEnabled: true,
+          modules: { chatArchive: true },
+        },
+      },
+      getRequestHeaders: () => ({ 'Content-Type': 'application/json' }),
+      saveSettingsDebounced() {},
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+
+    let companionOpenCount = 0;
+    let atm = null;
+    const modal = createChatArchiveModal({
+      getContext: () => ctx,
+      store,
+      onOpenNativeChats: () => {
+        atm.openNativeChatHistory();
+      },
+      fetcher: async () => ({
+        ok: true,
+        json: async () => [{ file_name: 'c1.jsonl', mes: 'hello', chat_items: 1 }],
+      }),
+    });
+
+    atm = createAtmosphere({
+      getContext: () => ctx,
+      store,
+      isHomeCloaked: () => false,
+      onOpenChatArchive: () => {
+        companionOpenCount += 1;
+        modal.open();
+      },
+    });
+    atm.refresh();
+
+    // 1) 开启「存档管理」组件时，点击三横菜单「存档管理」直达伴侣存档管理浮窗，不触发原生
+    selectChatEl.click();
+    await new Promise(r => setTimeout(r, 15));
+    assert.equal(companionOpenCount, 1, '开启伴侣存档管理时，三横菜单点存档管理应直接打开伴侣浮窗');
+    assert.equal(nativeClicks, 0, '不得同时触发酒馆原生聊天记录弹窗');
+    assert.equal(modal.isOpen(), true);
+
+    // 2) 点击浮窗顶部「原版记录」可一键关闭伴侣浮窗并放行触发酒馆原生聊天记录
+    const nativeBtn = doc.querySelector('.stm-archive-native-btn');
+    assert.ok(nativeBtn, '伴侣存档管理浮窗顶部应提供「原版记录」切换入口');
+    assert.equal(nativeBtn.hidden, false);
+    nativeBtn.click();
+    assert.equal(modal.isOpen(), false, '点击「原版记录」后应关闭伴侣浮窗');
+    assert.equal(nativeClicks, 1, '点击「原版记录」应放行触发酒馆原生聊天记录');
+
+    // 3) 关闭「配套组件 → 存档管理」后，三横菜单自动无损回退原生弹窗
+    store.update({ modules: { chatArchive: false } });
+    atm.refresh();
+    selectChatEl.click();
+    assert.equal(companionOpenCount, 1, '关闭伴侣存档管理组件后不得再拦截三横菜单');
+    assert.equal(nativeClicks, 2, '关闭伴侣存档管理组件后应无损回退酒馆原生聊天记录');
+
+    modal.destroy();
+    atm.destroy();
+    await new Promise(r => setTimeout(r, 15));
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});
