@@ -53909,3 +53909,301 @@ test('v1.1.68 options menu archive item opens companion archive modal with nativ
     globalThis.window = prevWin;
   }
 });
+
+test('v1.1.69 美化插图扫描与无损替换引擎：自动跳过字体/注释/@import、追踪 CSS 变量方位并支持备份还原与本地上传', async () => {
+  const {
+    TRANSPARENT_PIXEL_DATA_URI,
+    scanThemeCssIllustrations,
+    applyIllustrationReplacements,
+    readThemeIllustrationBackups,
+    recordThemeIllustrationBackup,
+    clearThemeIllustrationBackup,
+    uploadThemeIllustrationFile,
+    clearSessionIllustrationBackupsForTest,
+  } = await import('../src/modules/theme-illustrations.js');
+  const { normalizeAppearanceStudio } = await import('../src/core/schema.js');
+
+  clearSessionIllustrationBackupsForTest();
+
+  const sampleCss = `
+    @import url("https://cdn.example.com/external-base.css");
+    @font-face {
+      font-family: "MyFont";
+      src: url("https://cdn.example.com/font.woff2") format("woff2");
+    }
+    /* 被注释掉的旧贴纸：background: url("https://cdn.example.com/commented-out.png"); */
+    :root {
+      /* 左下角看报老人 */
+      --corner-elder: url("https://img.example.com/elder.png?v=1");
+    }
+    body::before {
+      position: fixed;
+      left: 12px;
+      bottom: 8px;
+      background-image: var(--corner-elder);
+    }
+    /* 输入框小卡车 */
+    #send_form::before {
+      left: 4px;
+      bottom: 0;
+      background: url('https://img.example.com/truck.png') no-repeat center / contain;
+    }
+    @media (max-width: 768px) {
+      #send_form::before {
+        background-image: url("https://img.example.com/truck.png");
+      }
+    }
+    .mes::after {
+      right: 10px;
+      bottom: 6px;
+      background-image: url(https://img.example.com/boat.webp), linear-gradient(transparent, transparent);
+      filter: url(#svg-glow);
+    }
+  `;
+
+  // 1) 扫描验证：准确过滤 @import / @font-face / 注释 / SVG #filter，正确追踪 --var 与中文注释并合并重复 URL
+  const scanned = scanThemeCssIllustrations(sampleCss);
+  assert.equal(scanned.hasExternalImport, true);
+  assert.equal(scanned.items.length, 3, '应精确识别 3 处去重插图（老人、卡车、小船）');
+  assert.equal(scanned.totalOccurrences, 4, '含卡车桌面+移动端共 4 次出现');
+
+  const elder = scanned.items[0];
+  assert.equal(elder.url, 'https://img.example.com/elder.png?v=1');
+  assert.equal(elder.commentHint, '左下角看报老人');
+  assert.match(elder.locationLabel, /页面背景 \/ 边角.*左下角/);
+
+  const truck = scanned.items[1];
+  assert.equal(truck.url, 'https://img.example.com/truck.png');
+  assert.equal(truck.count, 2, '桌面与 @media 中相同卡车 URL 应合并为一项');
+  assert.match(truck.locationLabel, /输入框 \/ 底栏.*左下角/);
+  assert.equal(truck.commentHint, '输入框小卡车');
+
+  const boat = scanned.items[2];
+  assert.equal(boat.url, 'https://img.example.com/boat.webp');
+  assert.match(boat.locationLabel, /消息气泡 \/ 正文.*右下角/);
+
+  // 2) 精准倒序替换：替换卡车 2 处出现，绝不误伤注释、@font-face 或相邻 linear-gradient
+  const replaced = applyIllustrationReplacements(sampleCss, [
+    { occurrences: truck.occurrences, nextUrl: '/user/images/_yantai_theme_illustrations/my_cat.png' },
+  ]);
+  assert.equal(replaced.ok, true);
+  assert.equal(replaced.replacedCount, 2);
+  assert.match(replaced.css, /commented-out\.png/, '注释中的 URL 不得被误改');
+  assert.match(replaced.css, /font\.woff2/, '@font-face 字体链接不得被误改');
+  assert.match(replaced.css, /linear-gradient\(transparent, transparent\)/, '多图层渐变语法必须完好无损');
+  assert.equal(
+    (replaced.css.match(/\/user\/images\/_yantai_theme_illustrations\/my_cat\.png/g) || []).length,
+    2,
+  );
+
+  // 拒绝不安全协议
+  const bad = applyIllustrationReplacements(sampleCss, [
+    { occurrences: boat.occurrences, nextUrl: 'javascript:alert(1)' },
+  ]);
+  assert.equal(bad.ok, false);
+
+  // 3) 隐藏两处不同插图：每处独立保留占位，不跨槽位合并
+  const hiddenBoth = applyIllustrationReplacements(sampleCss, [
+    { occurrences: elder.occurrences, nextUrl: TRANSPARENT_PIXEL_DATA_URI },
+    { occurrences: boat.occurrences, nextUrl: TRANSPARENT_PIXEL_DATA_URI },
+  ]);
+  assert.equal(hiddenBoth.ok, true);
+  const rescanHidden = scanThemeCssIllustrations(hiddenBoth.css);
+  const hiddenItems = rescanHidden.items.filter(it => it.isHidden);
+  assert.equal(hiddenItems.length, 2, '两处已隐藏插图必须独立展示以便分别恢复');
+
+  // 4) 备份持久化 + schema 归一化 + 首次原图保护
+  let studio = normalizeAppearanceStudio({});
+  const rec1 = recordThemeIllustrationBackup(studio, '丰子恺', truck.slotKey, 'https://img.example.com/truck.png');
+  assert.equal(rec1.changed, true);
+  studio = normalizeAppearanceStudio(rec1.appearanceStudio);
+  assert.equal(readThemeIllustrationBackups(studio, '丰子恺')[truck.slotKey], 'https://img.example.com/truck.png');
+
+  // 二次更换不得覆盖最初记录的原图
+  const rec2 = recordThemeIllustrationBackup(studio, '丰子恺', truck.slotKey, '/user/images/new2.png');
+  assert.equal(rec2.changed, false);
+  assert.equal(readThemeIllustrationBackups(studio, '丰子恺')[truck.slotKey], 'https://img.example.com/truck.png');
+
+  // 超长 data:image/... 只放会话内存，不膨胀 settings.json
+  const hugeDataUri = `data:image/png;base64,${'A'.repeat(900)}`;
+  const recHuge = recordThemeIllustrationBackup(studio, '丰子恺', boat.slotKey, hugeDataUri);
+  assert.equal(recHuge.changed, false);
+  assert.equal(readThemeIllustrationBackups(studio, '丰子恺')[boat.slotKey], hugeDataUri);
+  assert.equal(studio.themeIllustrationBackups['丰子恺'][boat.slotKey], undefined);
+
+  const cleared = clearThemeIllustrationBackup(studio, '丰子恺', truck.slotKey);
+  assert.equal(cleared.changed, true);
+  assert.equal(readThemeIllustrationBackups(cleared.appearanceStudio, '丰子恺')[truck.slotKey], undefined);
+
+  // 5) 本地图片上传（保留 PNG 透明通道 / 小 SVG 直接内联）
+  const prevFR = globalThis.FileReader;
+  globalThis.FileReader = class MockFileReader {
+    readAsDataURL(file) {
+      this.result = file._dataUrl;
+      queueMicrotask(() => this.onload?.());
+    }
+  };
+  try {
+    const uploadedBodies = [];
+    const pngRes = await uploadThemeIllustrationFile(
+      { name: 'sticker.png', type: 'image/png', size: 1200, _dataUrl: 'data:image/png;base64,iVBORw0KGgo=' },
+      {
+        getContext: () => ({ getRequestHeaders: () => ({ 'X-CSRF-Token': 't1' }) }),
+        fetchImpl: async (url, init) => {
+          uploadedBodies.push({ url, body: JSON.parse(init.body) });
+          return { ok: true, json: async () => ({ path: 'user/images/_yantai_theme_illustrations/sticker_1.png' }) };
+        },
+        doc: { baseURI: 'http://127.0.0.1:8000/' },
+      },
+    );
+    assert.equal(pngRes.url, '/user/images/_yantai_theme_illustrations/sticker_1.png');
+    assert.equal(uploadedBodies[0].body.format, 'png');
+    assert.equal(uploadedBodies[0].body.ch_name, '_yantai_theme_illustrations');
+
+    const svgRes = await uploadThemeIllustrationFile(
+      { name: 'star.svg', type: 'image/svg+xml', size: 200, _dataUrl: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=' },
+      { getContext: () => ({}) },
+    );
+    assert.equal(svgRes.localInline, true);
+    assert.equal(svgRes.url, 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=');
+  } finally {
+    globalThis.FileReader = prevFR;
+    clearSessionIllustrationBackupsForTest();
+  }
+});
+
+test('v1.1.69 reader-dock 主题管理集成美化插图面板：点击展开、换链落盘、隐藏与全部还原闭环', async () => {
+  const { createReaderDock } = await import('../src/shell/reader-dock.js?v=1.1.69');
+  const { createSettingsStore } = await import('../src/core/schema.js?v=1.1.69');
+  const { clearSessionIllustrationBackupsForTest } = await import('../src/modules/theme-illustrations.js?v=1.1.69');
+  clearSessionIllustrationBackupsForTest();
+
+  const { doc, win } = createMiniDomHarness();
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevFetch = globalThis.fetch;
+  globalThis.document = doc;
+  globalThis.window = win;
+
+  const savedThemes = [];
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url || '');
+    if (u.includes('api/themes/save')) {
+      savedThemes.push(JSON.parse(init.body));
+      return { ok: true, json: async () => ({}) };
+    }
+    if (u.includes('api/settings/save')) {
+      return { ok: true, json: async () => ({}) };
+    }
+    return { ok: true, json: async () => ({ themes: [] }) };
+  };
+
+  try {
+    const themesSelect = doc.createElement('select');
+    themesSelect.id = 'themes';
+    const opt = doc.createElement('option');
+    opt.value = '丰子恺测试主题';
+    opt.textContent = '丰子恺测试主题';
+    opt.selected = true;
+    themesSelect.append(opt);
+    themesSelect.value = '丰子恺测试主题';
+    doc.body.append(themesSelect);
+
+    const customStyle = doc.createElement('style');
+    customStyle.id = 'custom-style';
+    const origCss = '/* 右下角小猫 */\nbody::after { right: 8px; bottom: 8px; background-image: url("https://img.example.com/cat_orig.png"); }';
+    customStyle.textContent = origCss;
+    doc.head.append(customStyle);
+
+    const ctx = {
+      powerUserSettings: {
+        theme: '丰子恺测试主题',
+        custom_css: origCss,
+      },
+      extensionSettings: { st_mate: {} },
+      getRequestHeaders: () => ({ 'Content-Type': 'application/json' }),
+      saveSettingsDebounced() {},
+    };
+    const store = createSettingsStore({ getContext: () => ctx });
+    store.hydrate();
+
+    const dock = createReaderDock({
+      getContext: () => ctx,
+      store,
+      onPreviewAtmosphere() {},
+      onAppearanceChanged() {},
+      onOpenStateChange() {},
+    });
+
+    dock.open('themes');
+
+    // 应显示「插图 (1)」入口按钮
+    const toggleBtn = doc.querySelector('.stm-theme-illu-toggle');
+    assert.ok(toggleBtn, '当前主题右侧应显示「插图」替换入口');
+    assert.match(toggleBtn.textContent, /插图 \(1\)/);
+
+    // 点击展开插图替换面板
+    toggleBtn.click();
+    const panel = doc.querySelector('.stm-theme-illu-panel');
+    assert.ok(panel, '点击后应展开美化插图替换面板');
+    const locEl = panel.querySelector('.stm-theme-illu-loc');
+    const commentEl = panel.querySelector('.stm-theme-illu-comment');
+    assert.ok(locEl && /页面背景 \/ 边角 · 右下角/.test(locEl.textContent));
+    assert.ok(commentEl && /右下角小猫/.test(commentEl.textContent));
+
+    // 粘贴新链接并点击「应用」
+    const urlInput = panel.querySelector('.stm-theme-illu-url');
+    assert.ok(urlInput);
+    urlInput.value = 'https://img.example.com/my_new_oc.png';
+    const applyBtn = Array.from(panel.querySelectorAll('.stm-theme-mini-btn')).find(
+      b => b.textContent === '应用',
+    );
+    assert.ok(applyBtn);
+    applyBtn.click();
+    await new Promise(r => setTimeout(r, 30));
+
+    assert.equal(savedThemes.length, 1, '应用换图应落盘到 /api/themes/save');
+    assert.match(savedThemes[0].custom_css, /my_new_oc\.png/);
+    assert.match(ctx.powerUserSettings.custom_css, /my_new_oc\.png/);
+    assert.equal(
+      store.get().appearanceStudio.themeIllustrationBackups['丰子恺测试主题']['body::after|background-image|0'],
+      'https://img.example.com/cat_orig.png',
+      '首次换图应自动记住原图地址以便无损还原',
+    );
+
+    // 点击「隐藏」应替换为 1x1 透明像素占位，并保留最初的原图备份
+    const hideBtn = Array.from(doc.querySelectorAll('.stm-theme-mini-btn')).find(
+      b => b.textContent === '隐藏',
+    );
+    assert.ok(hideBtn, '可见插图应提供「隐藏」按钮');
+    hideBtn.click();
+    await new Promise(r => setTimeout(r, 30));
+    assert.equal(savedThemes.length, 2);
+    assert.match(savedThemes[1].custom_css, /R0lGODlhAQABAIAAAAAAAP\/\/\/yH5BAEAAAAALAAAAAABAAEAAAIBRAA7/);
+    assert.equal(
+      store.get().appearanceStudio.themeIllustrationBackups['丰子恺测试主题']['body::after|background-image|0'],
+      'https://img.example.com/cat_orig.png',
+      '隐藏后仍需保留最初原图地址',
+    );
+
+    // 点击「全部还原」应完整恢复最初原图并清空备份
+    const restoreAllBtn = Array.from(doc.querySelectorAll('.stm-theme-sub-close')).find(
+      b => b.textContent === '全部还原',
+    );
+    assert.ok(restoreAllBtn, '改动后面板头部应出现「全部还原」按钮');
+    restoreAllBtn.click();
+    await new Promise(r => setTimeout(r, 30));
+
+    assert.equal(savedThemes.length, 3);
+    assert.match(savedThemes[2].custom_css, /cat_orig\.png/);
+    assert.match(ctx.powerUserSettings.custom_css, /cat_orig\.png/);
+    assert.equal(store.get().appearanceStudio.themeIllustrationBackups['丰子恺测试主题'], undefined);
+
+    dock.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.fetch = prevFetch;
+    clearSessionIllustrationBackupsForTest();
+  }
+});

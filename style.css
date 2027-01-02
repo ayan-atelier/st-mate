@@ -30127,3 +30127,256 @@ input[type="checkbox"].stm-param-stream-input:checked {
     max-width: 140px;
   }
 }
+
+/* ============================================================================
+ * 美化插图一键替换面板（位于 Aa 排版与背景 -> 主题管理）
+ * ========================================================================== */
+.stm-theme-illu-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 11px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--stm-accent) 26%, var(--stm-border));
+  background: color-mix(in srgb, var(--stm-surface-alt, var(--stm-surface)) 76%, transparent);
+}
+
+.stm-theme-illu-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.stm-theme-illu-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.stm-theme-illu-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--stm-text);
+}
+
+.stm-theme-illu-count {
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--stm-border);
+  background: color-mix(in srgb, var(--stm-accent) 10%, transparent);
+  color: var(--stm-text-muted);
+}
+
+.stm-theme-illu-head-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.stm-theme-illu-copy-row {
+  margin-top: 2px;
+}
+
+.stm-theme-illu-empty {
+  padding: 10px 11px;
+  border-radius: 8px;
+  border: 1px dashed var(--stm-border);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--stm-text-muted);
+}
+
+.stm-theme-illu-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 360px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.stm-theme-illu-card {
+  display: grid;
+  grid-template-columns: 58px minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+  padding: 8px 9px;
+  border-radius: 9px;
+  border: 1px solid var(--stm-border);
+  background: var(--stm-surface);
+  transition: border-color 0.15s ease;
+}
+
+.stm-theme-illu-card.is-modified {
+  border-color: color-mix(in srgb, var(--stm-accent) 44%, var(--stm-border));
+}
+
+.stm-theme-illu-card.is-hidden {
+  opacity: 0.86;
+  border-style: dashed;
+}
+
+.stm-theme-illu-thumb {
+  position: relative;
+  width: 58px;
+  height: 58px;
+  border-radius: 7px;
+  overflow: hidden;
+  border: 1px solid var(--stm-border);
+  display: grid;
+  place-items: center;
+  background-color: color-mix(in srgb, var(--stm-text) 5%, var(--stm-surface));
+  background-image:
+    linear-gradient(45deg, color-mix(in srgb, var(--stm-text) 8%, transparent) 25%, transparent 25%),
+    linear-gradient(-45deg, color-mix(in srgb, var(--stm-text) 8%, transparent) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, color-mix(in srgb, var(--stm-text) 8%, transparent) 75%),
+    linear-gradient(-45deg, transparent 75%, color-mix(in srgb, var(--stm-text) 8%, transparent) 75%);
+  background-size: 12px 12px;
+  background-position: 0 0, 0 6px, 6px -6px, -6px 0;
+}
+
+.stm-theme-illu-thumb.is-hidden-box {
+  background-image: none;
+  border-style: dashed;
+}
+
+.stm-theme-illu-thumb-label {
+  font-size: 10.5px;
+  color: var(--stm-text-muted);
+}
+
+.stm-theme-illu-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.stm-theme-illu-thumb.is-broken .stm-theme-illu-img {
+  opacity: 0.16;
+}
+
+.stm-theme-illu-broken-badge {
+  position: absolute;
+  inset: auto 3px 3px 3px;
+  text-align: center;
+  font-size: 10px;
+  line-height: 1.3;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(205, 62, 62, 0.9);
+  color: #ffffff;
+}
+
+.stm-theme-illu-body {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.stm-theme-illu-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  min-width: 0;
+}
+
+.stm-theme-illu-loc {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--stm-text);
+}
+
+.stm-theme-illu-comment {
+  font-size: 11.5px;
+  color: var(--stm-accent);
+  font-weight: 500;
+}
+
+.stm-theme-illu-pill {
+  font-size: 10.5px;
+  padding: 0 6px;
+  line-height: 1.5;
+  border-radius: 999px;
+  border: 1px solid var(--stm-border);
+  color: var(--stm-text-muted);
+}
+
+.stm-theme-illu-pill.is-changed {
+  border-color: color-mix(in srgb, var(--stm-accent) 48%, var(--stm-border));
+  background: color-mix(in srgb, var(--stm-accent) 12%, transparent);
+  color: var(--stm-text);
+}
+
+.stm-theme-illu-pill.is-warn {
+  border-color: rgba(212, 146, 52, 0.45);
+  background: rgba(212, 146, 52, 0.14);
+  color: var(--stm-text);
+}
+
+.stm-theme-illu-sub {
+  font-size: 11px;
+  color: var(--stm-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stm-theme-illu-controls {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.stm-theme-illu-url {
+  flex: 1 1 150px;
+  min-width: 0;
+}
+
+.stm-theme-illu-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.stm-theme-mini-btn.is-upload {
+  border-color: color-mix(in srgb, var(--stm-accent) 45%, var(--stm-border));
+  background: color-mix(in srgb, var(--stm-accent) 11%, transparent);
+}
+
+.stm-theme-mini-btn.is-restore,
+.stm-theme-sub-close.is-restore {
+  border-color: color-mix(in srgb, var(--stm-accent) 42%, var(--stm-border));
+  color: var(--stm-accent);
+}
+
+@media (max-width: 640px) {
+  .stm-theme-illu-card {
+    grid-template-columns: 50px minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .stm-theme-illu-thumb {
+    width: 50px;
+    height: 50px;
+  }
+
+  .stm-theme-illu-controls {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .stm-theme-illu-url {
+    flex: 0 0 auto;
+    width: 100%;
+  }
+}

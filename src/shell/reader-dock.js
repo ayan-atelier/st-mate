@@ -26,7 +26,7 @@ import {
   parseHexColorInput,
   sanitizeAssetUrl,
   sanitizeHexColor,
-} from '../core/schema.js?v=1.1.59';
+} from '../core/schema.js?v=1.1.69';
 import { warmBuiltinFontPreconnect } from './atmosphere.js?v=1.1.55';
 import {
   closeAllNativeDrawers,
@@ -88,7 +88,17 @@ import {
   parseThemeJsonFileText,
   renameThemeInHost,
   saveThemeToHost,
-} from '../modules/theme-studio-backend.js?v=1.1.66';
+} from '../modules/theme-studio-backend.js?v=1.1.69';
+import {
+  TRANSPARENT_PIXEL_DATA_URI,
+  applyIllustrationReplacements,
+  clearThemeIllustrationBackup,
+  readThemeIllustrationBackups,
+  recordThemeIllustrationBackup,
+  sanitizeIllustrationUrl,
+  scanThemeCssIllustrations,
+  uploadThemeIllustrationFile,
+} from '../modules/theme-illustrations.js?v=1.1.69';
 import { readSmartGroupsThemeGroups } from '../modules/preset-backend.js?v=1.1.24';
 
 const FONT_OPTIONS = Object.freeze([
@@ -573,6 +583,12 @@ export function createReaderDock({
   let companionRegexFilter = '';
   let cachedHostBgFiles = [];
   let hostBgFetchInFlight = false;
+  // 美化插图一键替换面板状态
+  let illustrationPanelOpen = false;
+  let illustrationBusyKey = '';
+  let illustrationDraftUrls = {};
+  let illustrationCopyOpen = false;
+  let illustrationCopyDraft = '';
   let themeBgPreloadAttempted = false;
   let themeCatalogFallbackInFlight = false;
   let themeCatalogFallbackAttempted = false;
@@ -2036,6 +2052,34 @@ export function createReaderDock({
       }
     });
     statusRight.append(syncToggleBtn);
+
+    const activeThemeSnapForIllu = hostTheme.activeTheme
+      ? buildActiveThemeSnapshotFromContext({ getContext, doc })
+      : null;
+    const illuScan = activeThemeSnapForIllu
+      ? scanThemeCssIllustrations(activeThemeSnapForIllu.custom_css)
+      : { items: [], totalOccurrences: 0, hasExternalImport: false };
+
+    if (hostTheme.activeTheme) {
+      const illuCount = illuScan.items.length;
+      const illuBtn = el(
+        'button',
+        `stm-theme-mini-btn stm-theme-illu-toggle${illustrationPanelOpen ? ' is-active' : ''}`,
+        illuCount > 0 ? `插图 (${illuCount})` : '插图',
+      );
+      illuBtn.type = 'button';
+      illuBtn.setAttribute('aria-expanded', String(illustrationPanelOpen));
+      illuBtn.title = '识别当前美化自定义 CSS 中的装饰插图位置，支持一键粘贴链接、传本地图、隐藏或还原原图';
+      illuBtn.addEventListener('click', () => {
+        illustrationPanelOpen = !illustrationPanelOpen;
+        if (!illustrationPanelOpen) {
+          illustrationCopyOpen = false;
+        }
+        renderBodyPreservingScroll();
+      });
+      statusRight.append(illuBtn);
+    }
+
     if (typeof onOpenThemeStudio === 'function') {
       const openStudioBtn = el('button', 'stm-theme-mini-btn is-studio', '完整美化管理 ›');
       openStudioBtn.type = 'button';
@@ -2048,6 +2092,422 @@ export function createReaderDock({
     }
     statusBar.append(statusRight);
     secThemes.append(statusBar);
+
+    if (illustrationPanelOpen && hostTheme.activeTheme && activeThemeSnapForIllu) {
+      const activeThemeName = hostTheme.activeTheme;
+      const activeCss = activeThemeSnapForIllu.custom_css || '';
+      const backups = readThemeIllustrationBackups(studio, activeThemeName);
+      const restorableItems = illuScan.items.filter(item => {
+        const orig = backups[item.slotKey];
+        return Boolean(orig && orig !== item.url);
+      });
+
+      const persistThemeCss = async (nextCss, { nextStudio = null, successText = '美化插图已更新并保存' } = {}) => {
+        const freshSnap = buildActiveThemeSnapshotFromContext({ getContext, doc });
+        if (!freshSnap) {
+          toastMessage('未检测到当前主题，无法保存改动', 'warning');
+          return false;
+        }
+        await saveThemeToHost(
+          { ...freshSnap, custom_css: nextCss },
+          { getContext, doc, activate: true },
+        );
+        if (nextStudio) {
+          updateAppearanceStudio(nextStudio, { reRender: false });
+        } else {
+          onAppearanceChanged?.();
+        }
+        toastMessage(successText, 'success');
+        if (isOpen) renderBodyPreservingScroll();
+        return true;
+      };
+
+      const illuPanel = el('div', 'stm-theme-illu-panel');
+      const illuHead = el('div', 'stm-theme-illu-head');
+      const illuTitleWrap = el('div', 'stm-theme-illu-title-wrap');
+      illuTitleWrap.append(el('strong', 'stm-theme-illu-title', '美化插图替换'));
+      illuTitleWrap.append(
+        el(
+          'span',
+          'stm-theme-illu-count',
+          illuScan.items.length > 0 ? `${illuScan.items.length} 处可换` : '未检测到',
+        ),
+      );
+      illuHead.append(illuTitleWrap);
+
+      const illuHeadActs = el('div', 'stm-theme-illu-head-acts');
+      const copyBtn = el(
+        'button',
+        `stm-theme-sub-close${illustrationCopyOpen ? ' is-active' : ''}`,
+        '存为副本',
+      );
+      copyBtn.type = 'button';
+      copyBtn.title = '把当前换图后的美化另存为一个新主题副本，不覆盖原作者原版';
+      copyBtn.disabled = Boolean(illustrationBusyKey);
+      copyBtn.addEventListener('click', () => {
+        illustrationCopyOpen = !illustrationCopyOpen;
+        if (illustrationCopyOpen && !illustrationCopyDraft.trim()) {
+          illustrationCopyDraft = `${activeThemeName} · 换图版`;
+        }
+        renderBodyPreservingScroll();
+      });
+      illuHeadActs.append(copyBtn);
+
+      if (restorableItems.length > 0) {
+        const restoreAllBtn = el('button', 'stm-theme-sub-close is-restore', '全部还原');
+        restoreAllBtn.type = 'button';
+        restoreAllBtn.disabled = Boolean(illustrationBusyKey);
+        restoreAllBtn.title = `将已改动/隐藏的 ${restorableItems.length} 处插图全部恢复为原美化原图`;
+        restoreAllBtn.addEventListener('click', async () => {
+          if (illustrationBusyKey) return;
+          illustrationBusyKey = '__all__';
+          renderBodyPreservingScroll();
+          try {
+            const patches = restorableItems.map(item => ({
+              occurrences: item.occurrences,
+              nextUrl: backups[item.slotKey],
+            }));
+            const applied = applyIllustrationReplacements(activeCss, patches);
+            if (!applied.ok) {
+              toastMessage(applied.error || '还原失败', 'error');
+              return;
+            }
+            const cleared = clearThemeIllustrationBackup(
+              store.get().appearanceStudio,
+              activeThemeName,
+            );
+            illustrationDraftUrls = {};
+            await persistThemeCss(applied.css, {
+              nextStudio: cleared.changed ? cleared.appearanceStudio : null,
+              successText: `已还原 ${restorableItems.length} 处美化原图`,
+            });
+          } catch (err) {
+            toastMessage(err?.message || '还原插图失败', 'error');
+          } finally {
+            illustrationBusyKey = '';
+            if (isOpen) renderBodyPreservingScroll();
+          }
+        });
+        illuHeadActs.append(restoreAllBtn);
+      }
+
+      const closeIlluBtn = el('button', 'stm-theme-sub-close', '收起');
+      closeIlluBtn.type = 'button';
+      closeIlluBtn.addEventListener('click', () => {
+        illustrationPanelOpen = false;
+        illustrationCopyOpen = false;
+        renderBodyPreservingScroll();
+      });
+      illuHeadActs.append(closeIlluBtn);
+      illuHead.append(illuHeadActs);
+      illuPanel.append(illuHead);
+
+      illuPanel.append(
+        el(
+          'div',
+          'stm-theme-sub-hint',
+          '自动识别当前主题自定义 CSS 中的装饰插图；换图后立即生效并保留原图记录，随时可点「还原」或先「存为副本」保护原美化。',
+        ),
+      );
+
+      if (illustrationCopyOpen) {
+        const copyRow = el('div', 'stm-theme-quick-group-row stm-theme-illu-copy-row');
+        const copyInput = el('input', 'stm-theme-mini-input');
+        copyInput.type = 'text';
+        copyInput.value = illustrationCopyDraft || `${activeThemeName} · 换图版`;
+        copyInput.placeholder = '输入新主题副本名称…';
+        copyInput.addEventListener('input', () => {
+          illustrationCopyDraft = copyInput.value;
+        });
+        const doSaveCopy = async () => {
+          const nextName = String(copyInput.value || '').trim();
+          if (!nextName) {
+            toastMessage('请输入副本主题名称', 'warning');
+            return;
+          }
+          if (illustrationBusyKey) return;
+          illustrationBusyKey = '__copy__';
+          renderBodyPreservingScroll();
+          try {
+            const freshSnap = buildActiveThemeSnapshotFromContext({ getContext, doc });
+            if (!freshSnap) {
+              toastMessage('未检测到当前主题', 'warning');
+              return;
+            }
+            await saveThemeToHost(
+              { ...freshSnap, name: nextName },
+              { getContext, doc, activate: true },
+            );
+            illustrationCopyOpen = false;
+            illustrationCopyDraft = '';
+            onAppearanceChanged?.();
+            toastMessage(`已另存并切换到新美化「${nextName}」`, 'success');
+          } catch (err) {
+            toastMessage(err?.message || '另存副本失败', 'error');
+          } finally {
+            illustrationBusyKey = '';
+            if (isOpen) renderBodyPreservingScroll();
+          }
+        };
+        copyInput.addEventListener('keydown', evt => {
+          if (evt.key === 'Enter') {
+            evt.preventDefault();
+            void doSaveCopy();
+          }
+        });
+        const copySaveBtn = el(
+          'button',
+          'stm-theme-mini-btn is-active',
+          illustrationBusyKey === '__copy__' ? '保存中…' : '保存并切换',
+        );
+        copySaveBtn.type = 'button';
+        copySaveBtn.disabled = Boolean(illustrationBusyKey);
+        copySaveBtn.addEventListener('click', () => void doSaveCopy());
+        copyRow.append(copyInput, copySaveBtn);
+        illuPanel.append(copyRow);
+      }
+
+      if (illuScan.items.length === 0) {
+        const emptyText = illuScan.hasExternalImport
+          ? `当前主题「${activeThemeName}」的自定义 CSS 中未直接写明插图链接（检测到外部 @import 样式表，写在远程 CSS 或角色卡脚本中的插图暂不支持直接替换）。`
+          : `当前主题「${activeThemeName}」的自定义 CSS 中暂未检测到可替换的装饰插图（若插图来自角色卡正则或外部脚本，暂不支持直接替换）。`;
+        illuPanel.append(el('div', 'stm-theme-illu-empty', emptyText));
+      } else {
+        const illuList = el('div', 'stm-theme-illu-list');
+        for (const item of illuScan.items) {
+          const origUrl = backups[item.slotKey] || '';
+          const hasBackup = Boolean(origUrl && origUrl !== item.url);
+          const isBusy = illustrationBusyKey === item.slotKey;
+
+          const card = el(
+            'div',
+            `stm-theme-illu-card${item.isHidden ? ' is-hidden' : ''}${hasBackup ? ' is-modified' : ''}`,
+          );
+
+          // 左侧棋盘格缩略图（方便看清透明底 PNG 贴纸）
+          const thumbBox = el('div', 'stm-theme-illu-thumb');
+          if (item.isHidden) {
+            thumbBox.classList.add('is-hidden-box');
+            thumbBox.append(el('span', 'stm-theme-illu-thumb-label', '已隐藏'));
+          } else {
+            const img = el('img', 'stm-theme-illu-img');
+            img.src = item.url;
+            img.alt = item.locationLabel;
+            img.loading = 'lazy';
+            img.decoding = 'async';
+            img.addEventListener('error', () => {
+              thumbBox.classList.add('is-broken');
+              if (!thumbBox.querySelector('.stm-theme-illu-broken-badge')) {
+                thumbBox.append(el('span', 'stm-theme-illu-broken-badge', '失效'));
+              }
+            });
+            thumbBox.append(img);
+          }
+
+          const bodyCol = el('div', 'stm-theme-illu-body');
+
+          // 位置标题 + 作者注释提示 + 状态徽标
+          const metaRow = el('div', 'stm-theme-illu-meta');
+          metaRow.append(el('span', 'stm-theme-illu-loc', item.locationLabel));
+          if (item.commentHint) {
+            metaRow.append(el('span', 'stm-theme-illu-comment', `「${item.commentHint}」`));
+          }
+          if (item.count > 1) {
+            metaRow.append(el('span', 'stm-theme-illu-pill', `共 ${item.count} 处`));
+          }
+          if (item.isHidden) {
+            metaRow.append(el('span', 'stm-theme-illu-pill is-warn', '已隐藏'));
+          } else if (hasBackup) {
+            metaRow.append(el('span', 'stm-theme-illu-pill is-changed', '已替换'));
+          }
+          bodyCol.append(metaRow);
+
+          const urlPreviewText = item.isHidden
+            ? '当前已隐藏（点击「显示原图」可随时恢复）'
+            : item.isDataUri
+              ? `内嵌图片 (data:image · ${Math.max(1, Math.round(item.url.length / 1024))} KB)`
+              : item.url;
+          const subLine = el(
+            'div',
+            'stm-theme-illu-sub',
+            `${item.selectorHint ? `${item.selectorHint} · ` : ''}${urlPreviewText}`,
+          );
+          subLine.title = item.isDataUri ? item.selectorHint : `${item.selectorHint}\n${item.url}`;
+          bodyCol.append(subLine);
+
+          const replaceSlotWithUrl = async (rawNextUrl, successMsg) => {
+            const safeNext = sanitizeIllustrationUrl(rawNextUrl);
+            if (!safeNext) {
+              toastMessage('请输入有效的图片链接（支持 https://、/user/... 或本地传图）', 'warning');
+              return;
+            }
+            if (safeNext === item.url) {
+              toastMessage('新图片与当前一致，无需重复替换', 'info');
+              return;
+            }
+            if (illustrationBusyKey) return;
+            illustrationBusyKey = item.slotKey;
+            renderBodyPreservingScroll();
+            try {
+              const applied = applyIllustrationReplacements(activeCss, [
+                { occurrences: item.occurrences, nextUrl: safeNext },
+              ]);
+              if (!applied.ok) {
+                toastMessage(applied.error || '替换插图失败', 'error');
+                return;
+              }
+              const rec = recordThemeIllustrationBackup(
+                store.get().appearanceStudio,
+                activeThemeName,
+                item.slotKey,
+                item.url,
+              );
+              delete illustrationDraftUrls[item.slotKey];
+              await persistThemeCss(applied.css, {
+                nextStudio: rec.changed ? rec.appearanceStudio : null,
+                successText: successMsg || `已更换「${item.locationLabel}」插图`,
+              });
+            } catch (err) {
+              toastMessage(err?.message || '替换插图失败', 'error');
+            } finally {
+              illustrationBusyKey = '';
+              if (isOpen) renderBodyPreservingScroll();
+            }
+          };
+
+          const restoreSlot = async () => {
+            if (!origUrl || illustrationBusyKey) return;
+            illustrationBusyKey = item.slotKey;
+            renderBodyPreservingScroll();
+            try {
+              const applied = applyIllustrationReplacements(activeCss, [
+                { occurrences: item.occurrences, nextUrl: origUrl },
+              ]);
+              if (!applied.ok) {
+                toastMessage(applied.error || '还原插图失败', 'error');
+                return;
+              }
+              const cleared = clearThemeIllustrationBackup(
+                store.get().appearanceStudio,
+                activeThemeName,
+                item.slotKey,
+              );
+              delete illustrationDraftUrls[item.slotKey];
+              await persistThemeCss(applied.css, {
+                nextStudio: cleared.changed ? cleared.appearanceStudio : null,
+                successText: `已将「${item.locationLabel}」还原为原图`,
+              });
+            } catch (err) {
+              toastMessage(err?.message || '还原插图失败', 'error');
+            } finally {
+              illustrationBusyKey = '';
+              if (isOpen) renderBodyPreservingScroll();
+            }
+          };
+
+          // 输入链接 + 操作按钮
+          const controlsRow = el('div', 'stm-theme-illu-controls');
+          const urlInput = el('input', 'stm-theme-mini-input stm-theme-illu-url');
+          urlInput.type = 'text';
+          urlInput.placeholder = '粘贴新图链接，或点「传本地图」…';
+          const defaultInputVal =
+            illustrationDraftUrls[item.slotKey] !== undefined
+              ? illustrationDraftUrls[item.slotKey]
+              : !item.isHidden && !item.isDataUri
+                ? item.url
+                : '';
+          urlInput.value = defaultInputVal;
+          urlInput.disabled = isBusy;
+          urlInput.addEventListener('input', () => {
+            illustrationDraftUrls[item.slotKey] = urlInput.value;
+          });
+          urlInput.addEventListener('keydown', evt => {
+            if (evt.key === 'Enter') {
+              evt.preventDefault();
+              void replaceSlotWithUrl(urlInput.value);
+            }
+          });
+
+          const btnGroup = el('div', 'stm-theme-illu-btns');
+
+          const applyBtn = el('button', 'stm-theme-mini-btn', isBusy ? '处理中…' : '应用');
+          applyBtn.type = 'button';
+          applyBtn.disabled = Boolean(illustrationBusyKey);
+          applyBtn.addEventListener('click', () => void replaceSlotWithUrl(urlInput.value));
+          btnGroup.append(applyBtn);
+
+          const fileInput = el('input', 'stm-theme-illu-file-input');
+          fileInput.type = 'file';
+          fileInput.accept = 'image/png,image/webp,image/gif,image/jpeg,image/bmp,image/svg+xml,image/*';
+          fileInput.hidden = true;
+          fileInput.addEventListener('change', async () => {
+            const chosen = fileInput.files?.[0];
+            fileInput.value = '';
+            if (!chosen || illustrationBusyKey) return;
+            illustrationBusyKey = item.slotKey;
+            renderBodyPreservingScroll();
+            try {
+              const uploaded = await uploadThemeIllustrationFile(chosen, { getContext, doc });
+              illustrationBusyKey = '';
+              await replaceSlotWithUrl(
+                uploaded.url,
+                `已上传并更换「${item.locationLabel}」插图`,
+              );
+            } catch (err) {
+              toastMessage(err?.message || '上传本地插图失败', 'error');
+              illustrationBusyKey = '';
+              if (isOpen) renderBodyPreservingScroll();
+            }
+          });
+
+          const uploadBtn = el('button', 'stm-theme-mini-btn is-upload', '传本地图');
+          uploadBtn.type = 'button';
+          uploadBtn.disabled = Boolean(illustrationBusyKey);
+          uploadBtn.title = '选择本机图片上传至酒馆持久化目录（保留透明底 PNG 与 GIF 动图）';
+          uploadBtn.addEventListener('click', () => fileInput.click());
+          btnGroup.append(uploadBtn, fileInput);
+
+          if (item.isHidden) {
+            if (hasBackup) {
+              const showBtn = el('button', 'stm-theme-mini-btn is-restore', '显示原图');
+              showBtn.type = 'button';
+              showBtn.disabled = Boolean(illustrationBusyKey);
+              showBtn.addEventListener('click', () => void restoreSlot());
+              btnGroup.append(showBtn);
+            }
+          } else {
+            const hideBtn = el('button', 'stm-theme-mini-btn', '隐藏');
+            hideBtn.type = 'button';
+            hideBtn.disabled = Boolean(illustrationBusyKey);
+            hideBtn.title = '隐藏此处的装饰插图（随时可点「显示原图」恢复）';
+            hideBtn.addEventListener('click', () =>
+              void replaceSlotWithUrl(
+                TRANSPARENT_PIXEL_DATA_URI,
+                `已隐藏「${item.locationLabel}」装饰插图`,
+              ),
+            );
+            btnGroup.append(hideBtn);
+
+            if (hasBackup) {
+              const restoreBtn = el('button', 'stm-theme-mini-btn is-restore', '还原');
+              restoreBtn.type = 'button';
+              restoreBtn.disabled = Boolean(illustrationBusyKey);
+              restoreBtn.title = '还原为此位置原来的美化插图';
+              restoreBtn.addEventListener('click', () => void restoreSlot());
+              btnGroup.append(restoreBtn);
+            }
+          }
+
+          controlsRow.append(urlInput, btnGroup);
+          bodyCol.append(controlsRow);
+          card.append(thumbBox, bodyCol);
+          illuList.append(card);
+        }
+        illuPanel.append(illuList);
+      }
+
+      secThemes.append(illuPanel);
+    }
 
     // 1.5 日夜外观锁定条（无损改写随系统切换日夜的美化媒体查询 + :root color-scheme，不修改主题原文件）
     const activeSchemeLock =

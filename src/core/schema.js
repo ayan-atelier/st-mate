@@ -363,6 +363,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
     themeGroups: Object.freeze([]),
     favoriteThemes: Object.freeze([]),
     themeCompanions: Object.freeze({}),
+    themeIllustrationBackups: Object.freeze({}),
     companionAutoSync: true,
     hideMoonNoteFeatured: false,
     colorSchemeLock: 'auto', // auto (跟随系统) | light (固定白天) | dark (固定夜间)
@@ -1552,6 +1553,34 @@ export function normalizeAppearanceStudio(raw = {}) {
     }
   }
 
+  const themeIllustrationBackups = {};
+  if (
+    src.themeIllustrationBackups &&
+    typeof src.themeIllustrationBackups === 'object' &&
+    !Array.isArray(src.themeIllustrationBackups)
+  ) {
+    let themeCount = 0;
+    for (const [rawTheme, rawMap] of Object.entries(src.themeIllustrationBackups)) {
+      if (themeCount >= 30) break;
+      const themeName = typeof rawTheme === 'string' ? rawTheme.trim().slice(0, 160) : '';
+      if (!themeName || !rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap)) continue;
+      const cleanedSlots = {};
+      let slotCount = 0;
+      for (const [rawSlot, rawOrig] of Object.entries(rawMap)) {
+        if (slotCount >= 48) break;
+        const slotKey = typeof rawSlot === 'string' ? rawSlot.trim().slice(0, 180) : '';
+        const origUrl = typeof rawOrig === 'string' ? rawOrig.trim() : '';
+        if (!slotKey || !origUrl || origUrl.length > 600) continue;
+        cleanedSlots[slotKey] = origUrl;
+        slotCount += 1;
+      }
+      if (slotCount > 0) {
+        themeIllustrationBackups[themeName] = cleanedSlots;
+        themeCount += 1;
+      }
+    }
+  }
+
   const companionAutoSync = pickBool(src.companionAutoSync, true);
   const hideMoonNoteFeatured = pickBool(src.hideMoonNoteFeatured, false);
   const colorSchemeLock =
@@ -1567,6 +1596,7 @@ export function normalizeAppearanceStudio(raw = {}) {
     themeGroups,
     favoriteThemes,
     themeCompanions,
+    themeIllustrationBackups,
     companionAutoSync,
     hideMoonNoteFeatured,
     colorSchemeLock,

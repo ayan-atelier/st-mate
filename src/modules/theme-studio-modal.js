@@ -20,7 +20,7 @@ import {
 } from '../core/companion-kit.js?v=1.0.98';
 import { hasActiveChatSelection } from '../core/env.js?v=1.0.8';
 import { createIconNode, svgMarkup } from '../core/icons.js?v=1.0.8';
-import { MAX_THEME_GROUPS, normalizeAppearanceStudio } from '../core/schema.js?v=1.1.55';
+import { MAX_THEME_GROUPS, normalizeAppearanceStudio } from '../core/schema.js?v=1.1.69';
 import { toastMessage } from '../shell/host-actions.js?v=1.0.8';
 import { readSecretsMap } from './api-backend.js?v=1.0.89';
 import {
@@ -83,7 +83,7 @@ import {
   saveThemeToHost,
   scanThemeConflicts,
   unbindThemeFromEntityKey,
-} from './theme-studio-backend.js?v=1.1.66';
+} from './theme-studio-backend.js?v=1.1.69';
 
 function formatByteLabel(bytes = 0) {
   const n = Number(bytes) || 0;
